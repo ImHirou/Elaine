@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A mob takes up what lies by it (docs/conventions/mob-ai.md) - and is given what a dispenser holds.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   Mob (aiStep: its "looting", pickUpItem, equipItemIfPossible, canReplaceCurrentItem, compareArmor, compareWeapons,
+//   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
+//   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
+//   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
+//   getPreferredWeaponType), Pig (canUseSlot, canDispenserEquipIntoSlot, getEquipSound), ArmorStand.canUseSlot,
+//   EquipmentDispenseItemBehavior.dispenseEquipment.
+// Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
+// Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
+// this when it dies is Game::drop_death_loot (server/items/loot.cpp).
+//
+// What is NOT here:
+//   * the game rule mob_griefing: as it is made, on ("&& serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)");
+//   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
+//     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
+//   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
+//   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
+//   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
+//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...).
+#include "server/mobs/pickup.hpp"
+
+#include <algorithm>
+#include <iterator>
+
+#include "item/codec.hpp"
+#include "item/combat.hpp"
+#include "item/components.hpp"
+#include "item/tool.hpp"
+#include "server/mobs/goals.hpp"
+
+#include PROTO_GEN_ATTRIBUTES_HPP
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace eq = item::equip;
+namespace entity_type = proto::gen::entity_type;
+
+namespace pickup {
+
+namespace {
+
+template <usize N>
+bool among(const unsigned short (&ids)[N], const ItemStack& stack) {
+    return std::binary_search(std::begin(ids), std::end(ids), static_cast<unsigned short>(stack.item()));
+}
+
+// The value ENCHANTMENTS begins with: how many there are ("getOrDefault(ENCHANTMENTS, EMPTY).entrySet().size()").
+u32 enchantment_count(const ItemStack& stack) {
+    const item::Patches::Found f = item::effective(stack, item::component::kEnchantments);
+    u32 n = 0;
+    if (f.state == item::Patches::State::kSet) get_varint_slow(f.value.data(), f.value.data() + f.value.size(), n);
+    return n;
+}
+
+bool named(const ItemStack& stack) {
+    return item::effective(stack, item::component::kCustomName).state == item::Patches::State::kSet;
+}
+
+// Mob.canReplaceEqualItem: of two that are worth the same, the one with more enchantments; else the one less worn; else
+// the one with a name.
+bool can_replace_equal(const ItemStack& found, const ItemStack& current) {
+    const u32 enchantments = enchantment_count(found), had = enchantment_count(current);
+    if (enchantments != had) return enchantments > had;
+    const i32 damage = item::damage_value(found), worn = item::damage_value(current);
+    if (damage != worn) return damage < worn;
+    return named(found) && !named(current);
+}
+
+}  // namespace
+
+bool fits(const ItemStack& stack, u32 type) {
+    if (LIKELY(!(stack.info().flags & world::item_flag::kEquipRestricted))) return true;
+    const auto* const row = std::lower_bound(std::begin(mobs::kWearers), std::end(mobs::kWearers), stack.item(),
+                                             [](const mobs::Wearers& w, u32 item) { return w.item < item; });
+    if (row == std::end(mobs::kWearers) || row->item != stack.item()) return false;
+    const unsigned short* const first = mobs::kTypes + row->first;
+    return std::find(first, first + row->count, static_cast<unsigned short>(type)) != first + row->count;
+}
+
+bool can_hold(mobs::ClassMask classes, const ItemStack& stack) {
+    // WitherSkeleton.canHoldItem: "!itemStack.is(ItemTags.WITHER_SKELETON_DISLIKED_WEAPONS) && super.canHoldItem(itemStack)"
+    return !(classes & mobs::kClassWitherSkeleton) || !among(mobs::kWitherSkeletonDislikedWeapons, stack);
+}
+
+bool wants(mobs::ClassMask classes, const ItemStack& stack) {
+    // Zombie.wantsToPickUp: "itemStack.is(Items.GLOW_INK_SAC) ? false : super.wantsToPickUp(level, itemStack)" - but a
+    // zombified piglin's, "return canHoldItem(itemStack)": that one takes a glow ink sac as well.
+    if ((classes & mobs::kClassZombie) && !(classes & mobs::kClassZombifiedPiglin) && stack.item() == gen::item::kGlowInkSac)
+        return false;
+    // AbstractSkeleton.wantsToPickUp: "itemStack.is(ItemTags.SPEARS) ? false : super.wantsToPickUp(level, itemStack)"
+    if ((classes & mobs::kClassAbstractSkeleton) && among(mobs::kSpears, stack)) return false;
+    return can_hold(classes, stack);
+}
+
+std::span<const unsigned short> preferred_weapons(mobs::ClassMask classes) {
+    // AbstractSkeleton: "return ItemTags.SKELETON_PREFERRED_WEAPONS"; WitherSkeleton: "return null".
+    if (!(classes & mobs::kClassAbstractSkeleton) || (classes & mobs::kClassWitherSkeleton)) return {};
+    return mobs::kSkeletonPreferredWeapons;
+}
+
+bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, const Bases& bases,
+                 std::span<const unsigned short> preferred) {
+    if (current.empty()) return true;
+    // getApproximateAttributeWith: what the item's own modifiers make of the mob's base - not its enchantments', and not
+    // what the mob has on beside it.
+    const auto differs = [&](u32 attribute, double base, bool& better) {
+        const double now = item::attribute_with(found, attribute, base, slot);
+        const double was = item::attribute_with(current, attribute, base, slot);
+        better = now > was;
+        return now != was;
+    };
+    bool better = false;
+    if (armor_slot(slot)) {  // compareArmor
+        // "EnchantmentHelper.has(currentItemStack, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE)": the curse of binding
+        if (current.enchantment_level(gen::reg::enchantment::kBindingCurse)) return false;
+        if (differs(gen::attribute::kArmor, bases.armor, better)) return better;
+        if (differs(gen::attribute::kArmorToughness, bases.toughness, better)) return better;
+        return can_replace_equal(found, current);
+    }
+    if (slot != eq::kMainhand) return false;
+    if (!preferred.empty()) {  // compareWeapons
+        const auto of = [&](const ItemStack& s) {
+            return std::find(preferred.begin(), preferred.end(), static_cast<unsigned short>(s.item())) != preferred.end();
+        };
+        const bool had = of(current), has = of(found);
+        if (had != has) return has;
+    }
+    if (differs(gen::attribute::kAttackDamage, bases.attack, better)) return better;
+    return can_replace_equal(found, current);
+}
+
+}  // namespace pickup
+
+namespace {
+
+constexpr u32 kNone = entity::kNone;
+constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: withGuaranteedDrop
+
+}  // namespace
+
+// LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
+// DisabledSlots shut, a hand while it shows no arms), and a pig's saddle ("isAlive() && !isBaby()").
+bool Game::can_use_slot(u32 row, u32 slot) const {
+    const u32 type = ents_.type[row];
+    const entity::Cold* c = ents_.cold(row);
+    if (type == entity_type::kArmorStand) {
+        // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
+        static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
+        if (slot == eq::kBody || slot == eq::kSaddle) return false;
+        if (c && ((c->disabled_slots >> kFilter[slot]) & 1)) return false;
+        return slot > eq::kOffhand || (c && (c->bits & entity::cold::kShowArms));
+    }
+    if (type == entity_type::kPig && slot == eq::kSaddle) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    return true;
+}
+
+// LivingEntity.setItemSlot(slot, stack), of whoever is in the world for a tick or more: what is on is heard
+// (onEquipItem), a skeleton looks at its goals again, and what it does to the wearer's attributes, and whoever sees it,
+// come with the wearer's next tick (detectEquipmentUpdates: a player's own, else Game::show_worn). (What an entity is
+// made with is set_mob_item's: its first tick is before it, and onEquipItem says nothing then.)
+void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
+    const bool player = row < players_.size();
+    const bool other = !item::same_item_same_components(equipment(row, slot), stack);
+    const u32 its = ents_.slot[row];
+    const entity::Cold* c = ents_.cold(row);
+    const bool first_tick =
+        !player && its < movers_.size() && movers_[its].kind != gen::physics::kMoverNone && movers_[its].body.first_tick;
+    // "if (!isSilent() && equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(),
+    // getZ(), getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong())"
+    if (other && !first_tick && !(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
+        // Pig.getEquipSound: "slot == EquipmentSlot.SADDLE ? SoundEvents.PIG_SADDLE : super.getEquipSound(...)"
+        const u32 sound =
+            ents_.type[row] == entity_type::kPig && slot == eq::kSaddle ? gen::sound::kEntityPigSaddle : stack.info().equip_sound;
+        play_sound(sound, gen::physics::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                   1.0f);
+    }
+    if (player) {
+        Inventory& inv = players_[row].menu.inv;
+        static constexpr u8 kSlots[eq::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,
+                                                  inv::kChest, inv::kHead,    inv::kBody, inv::kSaddle};
+        (slot == eq::kMainhand ? inv.selected_item() : inv.items[kSlots[slot]]) = std::move(stack);
+        touch_inventory(row);
+        return;
+    }
+    ents_.make_cold(row).worn[slot] = std::move(stack);
+    worn_pending_.push_back(ents_.handle(row));
+    reassess_weapon(row);  // AbstractSkeleton.onEquipItem
+    wake(its);             // (boots of leather stand on powder snow: Body::leather_boots is read by a tick in full)
+}
+
+// ---------------------------------------------------------------------------- what lies by a mob
+
+// Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`, the caller's to ask): every item whose box touches its
+// own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1)), that may be picked up by now, is one it
+// wants or does not. NoAI does not stop it. True: it took something.
+bool Game::pick_up_loot(u32 slot) {
+    if (LIKELY(item_slot_.empty())) return false;
+    u32 row = ents_.by_slot(slot);
+    const world::Aabb area = world::inflated(box_of(row), 1.0, 0.0, 1.0);
+    // (The cells are by where an item stands; its box reaches half its width further: EntityTypes.ITEM, 0.25.)
+    constexpr double kHalf = 0.125;
+    item_scratch_.clear();
+    item_grid_.for_each(item_cell_of(area.min[0] - kHalf), item_cell_of(area.min[2] - kHalf), item_cell_of(area.max[0] + kHalf),
+                        item_cell_of(area.max[2] + kHalf), [&](u32 lies) {
+                            if (world::intersects(area, box_of(ents_.by_slot(lies)))) item_scratch_.push_back(lies);
+                        });
+    if (LIKELY(item_scratch_.empty()) || dead_or_dying(row)) return false;
+    // Vanilla hands them out by entity section, and in one as they came into it: the oldest first is that, but for two
+    // that lie in two sections.
+    std::sort(item_scratch_.begin(), item_scratch_.end(), [&](u32 a, u32 b) { return movers_[a].order < movers_[b].order; });
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[ents_.type[row]]];
+    // What anything it finds is weighed over (nothing it puts on changes a base).
+    const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
+    const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
+                              base(gen::attribute::kAttackDamage)};
+    bool took = false;
+    for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
+        const u32 lies = item_scratch_[i], k = item_of_slot_[lies];
+        if (k == kNone) continue;  // "if (entity.isRemoved() ...": into a stack before it
+        // hasPickUpDelay, which its own tick counts down: before the mob's in this pass, or after it. (One that came
+        // during the pass has had no tick: its delay is all of what it was made with.)
+        const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
+        if (item_pickup_[k] > std::max(item_born_[k], ticked)) continue;
+        const ItemStack found = ents_.item[ents_.by_slot(lies)];
+        if (found.empty() || !pickup::wants(type.classes, found)) continue;
+        // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
+        const u32 count = equip_if_possible(slot, found, bases);
+        if (count == 0) continue;
+        took = true;
+        // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
+        row = ents_.by_slot(slot);
+        const u32 item_row = ents_.by_slot(lies);
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
+        tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
+        // "itemStack.shrink(equippedItem.getCount()); if (itemStack.isEmpty()) entity.discard()" (in place: whoever sees
+        // it takes that many off it by the packet)
+        ents_.item[item_row].shrink(count);
+        if (ents_.item[item_row].empty()) remove_item(lies);
+    }
+    return took;
+}
+
+// Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the
+// place of what is there, if it is the better; a piece of armour that is no better than its own into a hand that holds
+// nothing. What was there falls by its chance ("Math.max(random.nextFloat() - 0.1f, 0.0f) < dropChance"), or is gone.
+// What it takes it leaves whole when it dies (setGuaranteedDrop), and it is a mob that stays (persistenceRequired).
+// `bases`: the mob's, of the attributes it compares by. How many of the stack it took; 0: none.
+u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases) {
+    u32 row = ents_.by_slot(slot);
+    const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
+    // getEquipmentSlotForItem and isEquippableInSlot: a slot of its own that the mob cannot use, or that this is not made
+    // for it to wear in, and it is not taken into the hand either ("slot == equippable.slot() && ...").
+    u32 where = found.equip_slot();
+    if (where == item::kNoEquipSlot)
+        where = eq::kMainhand;
+    else if (!can_use_slot(row, where) || !pickup::fits(found, ents_.type[row]))
+        return 0;
+    bool replaces = pickup::can_replace(found, equipment(row, where), where, bases, pickup::preferred_weapons(classes));
+    if (pickup::armor_slot(where) && !replaces) {
+        where = eq::kMainhand;
+        replaces = equipment(row, where).empty();
+    }
+    if (!replaces || !pickup::can_hold(classes, found)) return 0;
+    if (const ItemStack current = equipment(row, where); !current.empty()) {
+        const float chance = ents_.cold(row)->drop_chance[where];
+        if (std::max(random_float() - 0.1f, 0.0f) < chance) {
+            spawn_item(current, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
+            row = ents_.by_slot(slot);
+        }
+    }
+    const u32 count = pickup::taken_of(where, found.count());
+    equip_in_world(row, where, found.with_count(count));
+    keep_equipped(ents_.by_slot(slot), where);
+    return count;
+}
+
+// Mob.setGuaranteedDrop(slot) and setPersistenceRequired()
+void Game::keep_equipped(u32 row, u32 slot) {
+    entity::Cold& c = ents_.make_cold(row);
+    c.drop_chance[slot] = kGuaranteedDrop;
+    c.bits |= entity::cold::kPersistent;
+}
+
+// ---------------------------------------------------------------------------- what a dispenser puts on
+
+// EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed): one of `stack` - which has a slot it is worn in - is
+// put on whoever stands in the block `at` with that slot empty, may wear it and lets a dispenser: a player and an
+// armour stand do, a mob that may pick things up does, and a pig its saddle. False: nobody there.
+bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
+    const world::Aabb area{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)},
+                           {at.x + 1.0, at.y + 1.0, at.z + 1.0}};
+    const u32 where = stack.equip_slot();
+    // LivingEntity.canEquipWithDispenser. (Its `dispensable` is true of every item: gen_mobs looks.)
+    const auto can = [&](u32 row) {
+        if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
+        const u32 type = ents_.type[row];
+        const bool mob = entity_type::kInfo[type].mob;
+        if (mob && mobs::kMobOf[type] == mobs::kNoMob) return false;
+        if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
+        if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
+        if (!mob || (type == entity_type::kPig && where == eq::kSaddle)) return true;  // canDispenserEquipIntoSlot
+        const entity::Cold* c = ents_.cold(row);
+        return c && (c->bits & entity::cold::kPickUpLoot);
+    };
+    // "entities.getFirst()": of several, vanilla's is the first that came into its section, sixteen blocks a side - made
+    // there, loaded there or walked in - and of two sections the one with the lower x, then z. Here it is the one that has
+    // been in the world longest (Mover::order: the order they tick in), and a player, who has none, comes behind them all.
+    // So what is still different: one that walked in after a younger one was there already, a player who was there first,
+    // and two that stand on the two sides of a section's border.
+    const auto before = [&](u32 a, u32 b) {
+        const auto order = [&](u32 slot) { return slot < movers_.size() ? movers_[slot].order : kNone; };
+        return order(a) != order(b) ? order(a) < order(b) : a < b;
+    };
+    u32 found = kNone;  // by its slot
+    const auto look = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if (row == kNone || !living(row) || !world::intersects(area, box_of(row)) || !can(row)) return;
+        if (found == kNone || before(slot, found)) found = slot;
+    };
+    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+    push_grid_.for_each(x0, z0, x1, z1, look);
+    still_grid_.for_each(x0, z0, x1, z1, look);
+    if (found == kNone) return false;
+    equip_in_world(ents_.by_slot(found), where, stack.with_count(1));
+    if (const u32 row = ents_.by_slot(found); entity_type::kInfo[ents_.type[row]].mob) keep_equipped(row, where);
+    return true;
+}
+
+}  // namespace server

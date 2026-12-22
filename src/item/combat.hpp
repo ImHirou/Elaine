@@ -33,6 +33,8 @@ void item_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out);
 // The row of the stack's own components: kItems[0] for a stack that has none of them. Each
 // reader below is that row's, less what a patch took away.
 const combat::Item& combat_row(const ItemStack& stack);
+// ItemAttributeModifiers.compute(attribute, baseValue, slot): what those modifiers alone make of a base in a slot.
+double attribute_with(const ItemStack& stack, u32 attribute, double base, u32 slot);
 
 // ItemStack.get(DataComponents.WEAPON)
 struct Weapon {

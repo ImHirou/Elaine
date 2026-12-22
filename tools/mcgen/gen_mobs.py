@@ -355,9 +355,10 @@ ENTITY = "net.minecraft.world.entity."
 TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
-PICKS = "left out: a mob picks nothing up"
 RAIDS = "left out: raids"
 PATROLS = "left out: patrols"
+NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
+                  "that has another answer than Mob's has one")
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -487,8 +488,8 @@ PORTED_MOBS = {
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
             "playEatingSound": "ported", "playStepSound": "left out: footsteps",
-            "mobInteract": "left out: the saddle (what is fed to it is Animal's, and is there)", "canUseSlot": "left out: the saddle",
-            "canDispenserEquipIntoSlot": "left out: the saddle", "getEquipSound": "left out: the saddle",
+            "mobInteract": "left out: a hand that puts a saddle on it, and riding (what is fed to it is Animal's, and is there)", "canUseSlot": "ported",
+            "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
             "thunderHit": "left out: lightning", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
             "getRiddenSpeed": "left out: riding", "boost": "left out: riding", "getDefaultDimensions": "engine",
             "getBreedOffspring": "ported", "isFood": "engine",
@@ -722,9 +723,10 @@ PORTED_MOBS = {
             "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
-            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": PICKS, "wantsToPickUp": PICKS,
+            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine",
+            "canHoldItem": "left out: no egg for a young one that rides (nothing rides)", "wantsToPickUp": "ported",
             "finalizeSpawn": "left out: a jockey",
-            "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": "ported", "setConversionTime": "ported",
+            "onOffspringSpawnedFromEgg": "ported", "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
         },
     },
@@ -851,8 +853,8 @@ PORTED_MOBS = {
             "getStepSound": "left out: footsteps", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
             "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
-            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": PICKS, "getPreferredWeaponType": PICKS,
-            "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": PICKS,
+            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": NO_FIGHT_BRAIN, "getPreferredWeaponType": "ported",
+            "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": "ported",
         },
     },
     # Its freezingTracker (ConversionTracker): in powder snow it becomes a stray (server/mobs/mob_monsters.cpp).
@@ -884,7 +886,7 @@ PORTED_MOBS = {
         + SKELETON_GOALS,
         "declares": {
             "registerGoals": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "getPreferredWeaponType": PICKS, "canHoldItem": PICKS,
+            "getStepSound": "left out: footsteps", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
             "populateDefaultEquipmentSlots": "ported", "populateDefaultEquipmentEnchantments": "ported",
             "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported", "canBeAffected": "engine",
         },
@@ -1054,7 +1056,7 @@ PORTED_MOBS = {
             "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAmbientSound": "ported",
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "randomizeReinforcementsChance": "ported",
-            "isPreventingPlayerRest": "ported", "wantsToPickUp": PICKS,
+            "isPreventingPlayerRest": "ported", "wantsToPickUp": "ported",
         },
     },
     # server/mobs/mob_polar_bear.cpp: an animal that is neutral (NeutralMob, as an enderman is) and eats nothing - it is
@@ -1514,9 +1516,10 @@ def _dye_mix(data, colors: list[str]) -> list[list[int]]:
 
 
 def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict, block_tags: dict, item_tags: dict, cfloat32,
-         data, biome_tags: dict) -> dict:
+         data, biome_tags: dict, components_of) -> dict:
     """`fluid_tags`, `block_tags`, `item_tags`, `biome_tags`: the tags of fluids, blocks, items and biomes, flattened to
-    ids (a biome's: its place among the names, sorted). `data`: the jar's data (gen.VanillaData)."""
+    ids (a biome's: its place among the names, sorted). `data`: the jar's data (gen.VanillaData). `components_of`: the
+    components an item has by default, by its name."""
     entity_ids = {name.split(":", 1)[1]: e["protocol_id"] for name, e in static_regs["minecraft:entity_type"]["entries"].items()}
     block_ids = static_regs["minecraft:block"]["entries"]
     block_names = sorted(block_ids, key=lambda name: block_ids[name]["protocol_id"])
@@ -1761,6 +1764,33 @@ inline constexpr unsigned char kFloor[] = {
     if illagers != sorted(entity_ids[n] for n in tagged_types("illager_friends", "AbstractIllager.considersEntityAsAlly")):
         die("the entity type tag #illager_friends is not the types of class AbstractIllager any more: Game::can_target asks "
             "only of an illager whether the other is its friend, where friends that are none would ask it of them too")
+    # Whom an item that says so fits (Equippable.canBeEquippedBy: allowed_entities), of the ones that do not fit
+    # everybody: a saddle, a harness, the armour of animals. (The rest of the component is world::ItemInfo's.)
+    wearers: list[tuple] = []
+    for name in item_ids:
+        equippable = components_of(name).get("minecraft:equippable")
+        if equippable is None:
+            continue
+        if not equippable.get("dispensable", True):
+            die(f"{name}: a dispenser puts it on nobody (EQUIPPABLE.dispensable) - Game::dispense_equipment asks no item for that")
+        allowed = equippable.get("allowed_entities")
+        if allowed is None:
+            continue
+        fits: list[str] = []
+        for v in [allowed] if isinstance(allowed, str) else allowed:
+            fits += tagged_types(v[1:].split(":", 1)[1], name) if v.startswith("#") else [v.split(":", 1)[1]]
+        wearers.append((item_ids[name], *type_list(sorted(set(fits))), name.split(":", 1)[1]))
+    if not any(name == "saddle" for *_, name in wearers):
+        die("no saddle among the items that say whom they fit: read Equippable.canBeEquippedBy again")
+    wearers.sort()
+    # What a class makes of an item it finds (server/mobs/pickup.cpp): the tag an AbstractSkeleton would rather hold
+    # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem).
+    picks = {}
+    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons"):
+        if not item_tags.get("minecraft:" + tag):
+            die(f"the item tag #{tag} is gone: a skeleton asked it of what it picks up - read AbstractSkeleton and WitherSkeleton again")
+        picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
+
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
     if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
         die(f"the entity type tag #burn_in_daylight is {burns}: gone, or with a tag in it (Mob.aiStep asks it: burnUndead)")
@@ -2087,6 +2117,20 @@ inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(s
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
 inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for i in sorted(igniters)) + """};
+// What a mob makes of an item that lies by it (server/mobs/pickup.cpp), by item id, sorted: ItemTags.
+// SKELETON_PREFERRED_WEAPONS (AbstractSkeleton.getPreferredWeaponType), SPEARS (what its wantsToPickUp leaves lie) and
+// WITHER_SKELETON_DISLIKED_WEAPONS (what WitherSkeleton.canHoldItem does).
+inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skeleton_preferred_weapons"] + """};
+inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
+inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
+// Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
+// everybody): the entity types kTypes[first .. first + count), by item id.
+struct Wearers {
+    unsigned short item, first;
+    unsigned char count;
+};
+inline constexpr Wearers kWearers[] = {
+""" + "".join(f"    {{{item}, {first}, {count}}},  // {name}\n" for item, first, count, name in wearers) + """};
 // EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE: whom a charge of wind does not turn on who shot it
 // (LivingEntity.resolveMobResponsibleForDamage).
 inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(t) for t in calm) + """};

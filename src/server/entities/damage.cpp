@@ -43,6 +43,7 @@
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
+#include "server/items/loot.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -239,8 +240,11 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
         if (!cold) return;
         const BlockPos above{floor_int(ents_.x[row]), floor_int(ents_.y[row]) + 1, floor_int(ents_.z[row])};
         entity::Cold& c = ents_.make_cold(row);
-        for (ItemStack& worn : c.worn)
-            if (!worn.empty()) pop_resource(above, worn.take());
+        for (ItemStack& worn : c.worn) {
+            if (worn.empty()) continue;
+            ItemStack stack = worn.take();  // "equipment.set(slot, ItemStack.EMPTY)", whether it drops or not
+            if (!loot::never_drops(stack)) pop_resource(above, std::move(stack));
+        }
     };
     if (source.is(dmg::kTagBypassesInvulnerability)) {
         remove_entity(slot);  // kill

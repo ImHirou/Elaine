@@ -3605,7 +3605,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                 flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
                                 flatten_tags(data.tags("item"), item_ids, "minecraft:item"), cfloat32, data,
                                 flatten_tags(data.tags("worldgen/biome"), {n: i for i, n in enumerate(data.entries("worldgen/biome"))},
-                                             "minecraft:worldgen/biome")))
+                                             "minecraft:worldgen/biome"),
+                                lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"]))
     tables.update(gen_spawning.emit(hdr, version, game, static_regs, flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
                                     flatten_tags(data.tags("worldgen/biome"),
                                                  {n: i for i, n in enumerate(data.entries("worldgen/biome"))}, "minecraft:worldgen/biome"),

@@ -29,7 +29,7 @@
 //   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
 //     villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
 //     decides it is drawn);
-//   * what a mob picks up (what it is made holding and wearing is server/mobs/equipment.cpp);
+//   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
@@ -234,14 +234,15 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     return true;
 }
 
-// ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()"; Spider.tick:
+// ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()", then what lies by a mob that may
+// pick it up (`picks`: cold::kPickUpLoot - of any mob, pickup.cpp); Spider.tick:
 // "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
 // drowningTracker.tick()", of a husk, its eyes in water as this tick last found them (a zombie's own is not: it
 // would make a drowned); Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded;
 // SnowGolem.aiStep - which is no monster's, and has its water and its own behind Mob's all the same -, and IronGolem's.
 // True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone:
 // whoever called asks for its slot again.)
-bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
+bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     const mobs::Mob& type = mob_of(m);
     // (The tail of LivingEntity.aiStep, before Mob's own: water and rain hurt what is sensitive to them - and what is
     // hurt is not at rest.)
@@ -250,21 +251,23 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
         if ((row = ents_.by_slot(slot)) == kNone) return false;
     }
     if (type.burns) burn_undead(row, m);
+    // (A silverfish that went into a stone is discarded, and picks up nothing more.)
+    if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
+        ents_.by_slot(slot) != kNone)
+        remove_entity(slot);
+    const bool took = UNLIKELY(picks) && ents_.by_slot(slot) != kNone && pick_up_loot(slot);
     if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
-        return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0);
+        return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0) || took;
     if ((type.classes & mobs::kClassHusk) && (row = ents_.by_slot(slot)) != kNone)
         conversion_tick(slot, row, m, kHuskDrowns, movers_[slot].body.eyes_in_water);
     // Endermite.aiStep, behind Monster's: its life - it may be over, and the endermite gone.
     if ((type.classes & mobs::kClassEndermite) && (row = ents_.by_slot(slot)) != kNone) endermite_ages(slot, row, m);
-    if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
-        ents_.by_slot(slot) != kNone)
-        remove_entity(slot);
     // SnowGolem.aiStep, behind Mob's: it melts, and leaves snow (mob_snow_golem.cpp).
     if (UNLIKELY(type.classes & mobs::kClassSnowGolem) && (row = ents_.by_slot(slot)) != kNone) snow_golem_step(slot, row);
     // IronGolem.aiStep, behind Mob's: "updatePersistentAnger(level, true)" (its two counters are nobody's here).
     if (UNLIKELY(type.classes & mobs::kClassIronGolem) && (row = ents_.by_slot(slot)) != kNone)
         update_persistent_anger(row, m, true);
-    return false;
+    return took;
 }
 
 // Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
@@ -594,7 +597,8 @@ void Game::set_mob_item(u32 row, u32 slot, ItemStack stack) {
     entity::Cold& c = ents_.make_cold(row);
     c.worn[slot] = std::move(stack);
     equipment_changed(row, tracker_.shown_equipment(row), c.worn);
-    tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data());
+    if (!tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data()))
+        worn_pending_.push_back(ents_.handle(row));  // (not now: with its next tick)
 }
 
 // AbstractSkeleton.reassessWeaponGoal: both its weapon goals are taken away - one that runs is stopped - and

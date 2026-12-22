@@ -69,6 +69,19 @@ void item_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
     }
 }
 
+double attribute_with(const ItemStack& stack, u32 attribute, double base, u32 slot) {
+    const combat::Item& row = combat_row(stack);
+    double value = base;
+    if (LIKELY(!row.modifiers) || removed(stack, component::kAttributeModifiers)) return value;
+    for (u32 i = 0; i < row.modifiers; ++i) {
+        const combat::Modifier& m = combat::kModifiers[row.first_modifier + i];
+        if (!((m.slots >> slot) & 1) || m.attribute != attribute) continue;
+        // ADD_VALUE, ADD_MULTIPLIED_BASE, ADD_MULTIPLIED_TOTAL - in the order they are listed, not by operation
+        value += m.operation == 0 ? m.amount : m.amount * (m.operation == 1 ? base : value);
+    }
+    return value;
+}
+
 Weapon weapon_of(const ItemStack& stack) {
     const combat::Item& row = combat_row(stack);
     if (!(row.flags & combat::kWeapon) || removed(stack, component::kWeapon)) return {};

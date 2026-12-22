@@ -20,8 +20,8 @@
 //   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
 //   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
-//   * what a mob picks up (Mob.aiStep: canPickUpLoot), and a weapon's reach in a mob's hand (ATTACK_RANGE: a
-//     spear's - it reaches as a fist does);
+//   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
+//     reaches as a fist does);
 //   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
 //   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
 //
@@ -365,17 +365,21 @@ bool Game::think_at_rest(u32 slot) {
     phys::Kind own;
     const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
     if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot)), kind = &own;
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
-        if (kind != &own) own = *kind, kind = &own;
-        const PoseSize size = size_of_ageable(row);
-        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+    bool picks = false;  // Mob.canPickUpLoot
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr)) {
+        picks = (cold->bits & entity::cold::kPickUpLoot) != 0;
+        if (is_small(row, *cold)) {
+            if (kind != &own) own = *kind, kind = &own;
+            const PoseSize size = size_of_ageable(row);
+            own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+        }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
     // stands in, a creeper's fuse, the sun (mob_before, mob_after).
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
     const bool monster = (classes & mobs::kClassMonster) != 0;
-    // (a snow golem's: its snow; an iron golem's: its anger)
-    const bool after = (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)) != 0;
+    // (a snow golem's: its snow; an iron golem's: its anger; any mob's that may: what lies by it)
+    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)) != 0;
     u32 at = row;
     if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -397,11 +401,12 @@ bool Game::think_at_rest(u32 slot) {
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
     // more to do - it is opening - is ticked in full from the next tick on.)
     if (shulker && !wakes) {
-        if (shulker_step(slot, t.row, m)) wake(slot);
+        if (UNLIKELY(picks)) mob_after(slot, t.row, m, true);
+        if (shulker_step(slot, ents_.by_slot(slot), m)) wake(slot);
         return false;
     }
     // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
-    if (UNLIKELY(after) && !wakes) mob_after(slot, t.row, m);
+    if (UNLIKELY(after) && !wakes) mob_after(slot, t.row, m, picks);
     return wakes;
 }
 

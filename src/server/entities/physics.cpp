@@ -367,6 +367,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Kind own;
     if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
+    const bool picks = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot);  // Mob.canPickUpLoot
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
     const bool small = UNLIKELY(cold != nullptr) && is_small(row, *cold);
     if (UNLIKELY(small)) {
@@ -507,11 +508,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
     // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone; a
-    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out).
-    if (UNLIKELY(mind != nullptr) && UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes &
-                                              (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem))) {
+    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out). And of any mob that may:
+    // it takes up what lies by it.
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(picks || (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                                                        (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
-        wants |= mob_after(slot, row, *mind);
+        wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
     // ...and the tail of Shulker.tick: where it can stay, and how far it is open by now.

@@ -66,6 +66,9 @@ namespace loot {
 struct Who;
 struct Drop;
 }  // namespace loot
+namespace pickup {
+struct Bases;
+}  // namespace pickup
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -1137,7 +1140,7 @@ class Game {
     float special_multiplier(proto::BlockPos pos) const;
     u32 count_of_types(std::span<const unsigned short> types) const;
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
-    bool mob_after(u32 slot, u32 row, ai::Mind& mind);
+    bool mob_after(u32 slot, u32 row, ai::Mind& mind, bool picks);
     void burn_undead(u32 row, ai::Mind& mind);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
@@ -1279,6 +1282,13 @@ class Game {
     void fireball_hit_entity(u32 slot, u32 victim);
     void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
+    // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
+    bool pick_up_loot(u32 slot);
+    u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
+    bool can_use_slot(u32 row, u32 slot) const;
+    void equip_in_world(u32 row, u32 slot, ItemStack stack);
+    void keep_equipped(u32 row, u32 slot);
+    bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
     void snow_golem_throw(MobTick& t, u32 target);
     bool snow_golem_melts(u32 row) const;
@@ -1539,7 +1549,7 @@ class Game {
         attribute_changed(row, a);
     }
     void attribute_changed(u32 row, u32 a);
-    void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now);
+    void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set = true);
     void attributes_loaded(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
@@ -3110,7 +3120,7 @@ class Game {
     bool spawner_blocks_work_ = true;
     i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
-    std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
+    std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick, or was not shown (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;

@@ -127,4 +127,8 @@ u32 enchantment_anvil_cost(u32 enchantment);
 // Repairable.isValidRepairItem of the item's own REPAIRABLE: `with` is one of what mends it.
 bool repairs(u32 item, u32 with);
 
+// EnchantmentHelper.has(stack, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP), the curse of vanishing: what dies or
+// breaks with it on leaves it to nobody.
+bool never_drops(const item::ItemStack& stack);
+
 }  // namespace server::loot

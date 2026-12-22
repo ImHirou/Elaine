@@ -690,13 +690,13 @@ void Tracker::broadcast(u32 e, std::span<const u8> framed, base::ByteBuf* const*
         if (row(p)[word] & bit) outs[p]->append(framed.data(), framed.size());
 }
 
-void Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs) {
+bool Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs) {
     namespace equip = item::equip;
     // collectEquipmentChanges: the slots whose stack is not the one viewers know (ItemStack.matches).
     u32 changed = 0;
     if (equip_[e] == kNone) {
         for (u32 slot = 0; slot < equip::kCount; ++slot) changed |= static_cast<u32>(!now[slot].empty()) << slot;
-        if (!changed) return;  // shows nothing, as before
+        if (!changed) return true;  // shows nothing, as before
         if (!equipment_free_.empty()) {
             equip_[e] = equipment_free_.back();
             equipment_free_.pop_back();
@@ -708,13 +708,13 @@ void Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* c
     Equipment& shown = equipment_[equip_[e]];
     for (u32 slot = 0; slot < equip::kCount; ++slot)
         changed |= static_cast<u32>(!item::matches(shown.slot[slot], now[slot])) << slot;
-    if (!changed) return;
+    if (!changed) return true;
     {
         u64 heavy = 0;
         for (u32 slot = 0; slot < equip::kCount; ++slot)
             if (changed & (1u << slot)) heavy += item::heavy_bytes(now[slot]);
         // Not now: nothing is marked as shown, so the next call finds the same difference.
-        if (UNLIKELY(heavy) && !afford(heavy * sent_[e].viewers)) return;
+        if (UNLIKELY(heavy) && !afford(heavy * sent_[e].viewers)) return false;
     }
 
     base::ByteBuf& packets = scratch_;
@@ -737,6 +737,7 @@ void Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* c
     shown.heavy = 0;
     for (u32 slot = 0; slot < equip::kCount; ++slot) shown.heavy += item::heavy_bytes(shown.slot[slot]);
     broadcast(e, {packets.data, packets.len}, outs);
+    return true;
 }
 
 void Tracker::drop_equipment(u32 e) {

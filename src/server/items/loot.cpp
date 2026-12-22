@@ -759,6 +759,12 @@ bool repairs(u32 item, u32 with) {
     return set != rows::kNone && in_set(set, with);
 }
 
+bool never_drops(const ItemStack& stack) {
+    bool never = false;
+    for (const u16 e : rows::kNeverDrops) never |= stack.enchantment_level(e) > 0;
+    return never;
+}
+
 }  // namespace loot
 
 // Block.getDrops(state, level, pos, blockEntity, breaker, tool) - or, of a table that is named
@@ -876,9 +882,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         if (looting != 0.0f) chance = chance + looting;
         ItemStack stack = now[slot];
         if (stack.empty()) continue;
-        bool stays = false;
-        for (const u16 e : rows::kNeverDrops) stays |= stack.enchantment_level(e) > 0;
-        if (stays || (!player_killed && !preserve)) continue;
+        if (loot::never_drops(stack) || (!player_killed && !preserve)) continue;
         if (!(random_float() < chance)) continue;
         if (!preserve && stack.damageable()) {  // "maxDamage - random.nextInt(1 + random.nextInt(Math.max(maxDamage - 3, 1)))"
             const i32 most = item::max_damage(stack);

@@ -1354,15 +1354,15 @@ TEST(Tracker, HeavyEquipmentWaitsForATickThatCanPayForIt) {
     Worn wb, wc;
     const item::ItemStack megabyte = heavy(it::kStone);
     for (u32 slot = 0; slot < 5; ++slot) wb.slot[slot] = wc.slot[slot] = megabyte;
-    w.tracker.show_equipment(b, wb.slot, w.outs.data());
-    w.tracker.show_equipment(c, wc.slot, w.outs.data());
+    EXPECT_TRUE(w.tracker.show_equipment(b, wb.slot, w.outs.data()));
+    EXPECT_FALSE(w.tracker.show_equipment(c, wc.slot, w.outs.data()));  // (told: whoever calls asks again)
     w.tick();
     EXPECT_EQ(equips(take(w.client(a).log)), five(idb));
     EXPECT_EQ(w.view(a, b).equipment.at(0), (Stack{it::kStone, 1, -2}));
     EXPECT_TRUE(w.view(a, c).equipment.empty());
-    // ...and the other when it is asked about again, which is every tick.
-    w.tracker.show_equipment(b, wb.slot, w.outs.data());
-    w.tracker.show_equipment(c, wc.slot, w.outs.data());
+    // ...and the other when it is asked about again, with the next tick.
+    EXPECT_TRUE(w.tracker.show_equipment(b, wb.slot, w.outs.data()));
+    EXPECT_TRUE(w.tracker.show_equipment(c, wc.slot, w.outs.data()));
     w.tick();
     EXPECT_EQ(equips(take(w.client(a).log)), five(idc));
     EXPECT_EQ(w.view(a, c).equipment.size(), 5u);
