@@ -146,12 +146,14 @@ class Patches {
     };
 
     PatchId intern(std::span<const Entry> index, std::span<const u8> wire);
+    u32 hash_of(std::span<const u8> wire) const;
     void drop(PatchId id);
     void rehash(u32 buckets);
 
     std::vector<Patch*> slots_;   // id -> patch; [0] is never used
     std::vector<PatchId> free_;   // ids to hand out again
     std::vector<PatchId> table_;  // open addressing by Patch::hash, 0 = empty; a power of two, at most half full
+    u64 key_[2];                  // what hash_of goes by: drawn with the store, told to nobody
     u32 live_ = 0;
     base::ByteBuf values_;  // read_untrusted: the re-encoded values of the patch being read
     base::ByteBuf wire_;    // ...and the patch being assembled from them
@@ -180,10 +182,31 @@ class ThreadPatches {
     ThreadPatches& operator=(const ThreadPatches&) = delete;
 };
 
+// How much of a value has been read before. A text, and a tag that a codec made (a lock's, a map's marks), come out of a
+// second reading as they went into it; and where such a value holds values of its own - a lock in a lock, an item that a line
+// of text shows - to read each twice is to read the innermost two to the power of how deep it lies.
+enum class Known : u8 {
+    kNothing,  // a client's bytes, a file's
+    kTexts,    // a value put together by its codec (value_from_nbt): its texts and tags are as their codecs wrote them
+    kAll,      // read already - as a value inside this one, or in the store: what is asked is where it ends
+};
 // One value of component `type` as a client sent it (the bytes its StreamCodec reads), read
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
 // one place that knows what a value may be. kUnsupported: a component, or a value, that is not read.
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out);
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing);
+
+// A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long as the packet
+// lasts; a patch that lies in more than this many others is not read. They are counted in one place for both forms
+// of a component (the wire's in components.cpp, the tag's in codec.cpp), each of which reads values by way of the other:
+// what a client may send can be read again from the file it was saved in.
+inline constexpr u32 kMaxPatchDepth = 8;
+inline constinit thread_local u32 patch_depth = 0;  // patches around the one that is being read
+struct InPatch {
+    InPatch() { ++patch_depth; }
+    ~InPatch() { --patch_depth; }
+    InPatch(const InPatch&) = delete;
+    InPatch& operator=(const InPatch&) = delete;
+};
 
 // Registry.get(TagKey): does the registry ("minecraft:item") have this tag ("minecraft:logs")?
 // The tags are those every client is told (update_tags).

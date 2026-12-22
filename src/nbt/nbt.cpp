@@ -272,16 +272,17 @@ Tag Tag::get(std::string_view key) const {
 
 // ---------------------------------------------------------------------------- writing a loaded tag back
 
-void Doc::write(Tag tag, base::ByteBuf& out) {
-    if (tag.type == kCompound) return write_compound(tag, out);
+void Doc::write(Tag tag, base::ByteBuf& out, std::string_view without) {
+    if (tag.type == kCompound) return write_compound(tag, out, without);
     if (tag.type == kList) return write_list(tag, out);
     const auto b = tag.bytes();
     out.append(b.data(), b.size());
 }
 
-void Doc::write_compound(Tag tag, base::ByteBuf& out) {
+void Doc::write_compound(Tag tag, base::ByteBuf& out, std::string_view without) {
     const usize mark = order_.size();
-    for (const Tag e : tag.entries()) order_.push_back(e.at);
+    for (const Tag e : tag.entries())
+        if (LIKELY(without.empty()) || e.name() != without) order_.push_back(e.at);
     const auto name = [&](u32 node) { return Tag{this, node, kCompound, false}.name(); };
     std::sort(order_.begin() + static_cast<std::ptrdiff_t>(mark), order_.end(), [&](u32 a, u32 b) {
         const int c = name(a).compare(name(b));

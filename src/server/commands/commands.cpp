@@ -1613,7 +1613,7 @@ struct Game::Commands {
                 // SoundEvents.ITEM_PICKUP: ((random - random) * 0.7 + 1) * 2
                 g.play_sound(gen::sound::kEntityItemPickup, cb::Sound::kSourcePlayers, g.ents_.x[pi], g.ents_.y[pi],
                              g.ents_.z[pi], 0.2f, ((g.random_float() - g.random_float()) * 0.7f + 1.0f) * 2.0f);
-                p.menu.send_changes(g.out(pi), p.threshold, g.containers(p));  // containerMenu.broadcastChanges
+                g.tell_menu(pi);  // containerMenu.broadcastChanges
                 g.dirty_[pi] |= kEquipDirty;
             }
             if (slot == slots[0]) first = g.display_name(pi);
@@ -1652,9 +1652,9 @@ struct Game::Commands {
             Player& p = g.players_[pi];
             const i32 n = static_cast<i32>(p.menu.clear_matching(matches, counting, limit, g.menu_ctx(pi)));
             if (!counting) {
-                g.apply_effects(pi);                                           // (the grid's result, cell by cell)
-                p.menu.send_changes(g.out(pi), p.threshold, g.containers(p));  // containerMenu.broadcastChanges
-                p.menu.own_grid_changed(g.menu_ctx(pi));                       // inventoryMenu.slotsChanged
+                g.apply_effects(pi);                      // (the grid's result, cell by cell)
+                g.tell_menu(pi);                          // containerMenu.broadcastChanges
+                p.menu.own_grid_changed(g.menu_ctx(pi));  // inventoryMenu.slotsChanged
                 g.apply_effects(pi);
                 g.dirty_[pi] |= kEquipDirty;  // (whoever sees it is shown what it holds and wears with its tick)
             }

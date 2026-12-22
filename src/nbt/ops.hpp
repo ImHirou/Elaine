@@ -5,12 +5,38 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
 
 namespace nbt {
+
+// The entries of a compound by their names, for who asks for one after another: Tag::get walks the compound, and
+// a loop over its entries that asks "is this the last of its name?" walks it once an entry. That is nothing for the
+// handful an item or a block entity has, and a second for the twenty-seven thousand that fit the two mebibytes a
+// client's tag may weigh. So a compound of a few is still walked, with nothing made for it, and the entries of a
+// larger one are sorted by name, once (sorted and not hashed: no names make it slow).
+//
+// Of a name that comes twice a map keeps the place of the first entry and the value of the last (HashMap.put).
+class ByName {
+  public:
+    // `asked`: how many names it will be asked for, where that is not each of its own: for a few it is walked, however large.
+    explicit ByName(Tag compound, u32 asked = ~0u);
+    Tag get(std::string_view name) const;                                    // Tag::get: the last entry of that name, or no tag
+    Tag first(std::string_view name) const;                                  // ...and the first
+    bool kept(Tag entry) const { return get(entry.name()).at == entry.at; }  // of its name, the map holds this one
+    u32 count() const;                                                       // how many names there are
+
+  private:
+    static constexpr u32 kFew = 16;
+    std::string_view name_of(u32 at) const { return Tag{compound_.doc, at, kCompound, false}.name(); }
+    Tag entry(u32 at) const { return {compound_.doc, at, static_cast<Type>(compound_.doc->node(at).type), false}; }
+
+    Tag compound_;
+    std::vector<u32> sorted_;  // the records of its entries, by name and, of one name, as they came; empty: it is walked
+};
 
 // Tag.equals: the same type and the same value - compounds as maps, floats as Float.equals
 // compares them (NaN is NaN, 0.0 is not -0.0).

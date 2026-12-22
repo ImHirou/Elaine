@@ -1876,10 +1876,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (!p.instabuild()) return;
             const auto c = sb::SetCreativeModeSlot::decode(rd);
             ItemStack stack;
-            // A heavy stack costs the tick thread its reading: more of them than a client may
-            // send in a while is refused unread - as a stack that is not read is.
-            if (rd.ok && rd.remaining() > item::kHeavyPatchBytes && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
-                LOG_DEBUG("%s sends heavy item stacks too fast, one refused", p.name.c_str());
+            // A stack's components cost the tick thread their reading, small ones by the byte as much as heavy ones: more
+            // of them than a client may send in a while are refused unread - as a stack that is not read is. (A stack
+            // without any is six bytes, and never refused. The creative inventory's own are under a hundred; a drag over all
+            // the slots of stacks just short of heavy is 184 KiB, a twentieth of what may come at once.)
+            if (rd.ok && rd.remaining() > 16 && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
+                LOG_DEBUG("%s sends item stacks with components too fast, one refused", p.name.c_str());
                 return on_creative_slot(pi, c.slot, {}, true);
             }
             const item::Verdict v = rd.ok ? item::read_untrusted(rd, stack) : item::Verdict::kMalformed;

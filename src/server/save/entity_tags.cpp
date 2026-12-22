@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "base/each_once.hpp"
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
@@ -199,11 +200,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (const nbt::Tag tags = tag.get("Tags"); tags.type == nbt::kList && tags.size() <= 1024) {  // TAG_LIST_CODEC
         bool strings = true;
         for (const nbt::Tag t : tags.elements()) strings &= t.type == nbt::kString;
-        if (strings)
-            for (const nbt::Tag t : tags.elements()) {
-                std::string s = nbt::to_utf8(t.str());
-                if (std::find(c.tags.begin(), c.tags.end(), s) == c.tags.end()) c.tags.push_back(std::move(s));
-            }
+        if (strings) {
+            for (const nbt::Tag t : tags.elements()) c.tags.push_back(nbt::to_utf8(t.str()));
+            base::each_once(c.tags);  // ("this.tags" is a set)
+        }
     }
     if (const nbt::Tag data = tag.get("data"); data.type == nbt::kCompound && data.size()) {  // CustomData.CODEC
         c.data.push_back(nbt::kCompound);

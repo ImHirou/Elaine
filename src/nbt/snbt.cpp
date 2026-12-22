@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <string>
 #include <vector>
 
 #include "base/java_number.hpp"
@@ -698,6 +700,10 @@ struct Parser {
     bool map_literal(Val& out) {
         if (!ch('{')) return false;
         out.type = kCompound;
+        // Which of `keys` a name is, once they are more than a few: a string of SNBT - a client may put one in an item, of 64 KB
+        // - holds eleven thousand, and looking through all that came before at each is their number squared.
+        constexpr usize kFewKeys = 16;
+        std::map<std::string, usize> places;
         for (bool first = true;; first = false) {  // map_entries
             const u32 before_separator = pos;
             if (!first && !ch(',')) {
@@ -713,9 +719,17 @@ struct Parser {
             }
             if (!to_mutf8(key, name)) return false;
             // ImmutableMap.Builder.buildKeepingLast
-            const auto same = std::find(out.keys.begin(), out.keys.end(), name);
-            if (same != out.keys.end()) {
-                out.items[static_cast<usize>(same - out.keys.begin())] = std::move(value);
+            const usize count = out.keys.size();
+            usize at;
+            if (count <= kFewKeys) {
+                at = static_cast<usize>(std::find(out.keys.begin(), out.keys.end(), name) - out.keys.begin());
+            } else {
+                if (places.empty())
+                    for (usize i = 0; i < count; ++i) places.emplace(out.keys[i], i);
+                at = places.emplace(name, count).first->second;
+            }
+            if (at != count) {
+                out.items[at] = std::move(value);
             } else {
                 out.keys.push_back(std::move(name));
                 out.items.push_back(std::move(value));

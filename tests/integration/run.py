@@ -2486,6 +2486,120 @@ def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
     assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
 
 
+@test(tick_rate=50)      # (what is forgiven is forgiven by the tick)
+def heavy_stacks_are_used_at_a_measure(srv: Server):
+    """A barrel whose stack has a tag of nine hundred kilobytes keeps that tag. Sixteen mebibytes may be copied so at once,
+    and an eighth of one more with every tick: of twenty-eight that one write sets nineteen stand. Where one was refused there
+    is no block and the stack is in the hand; what has no such tag is set all the while; and a little later the next one is.
+    What is told of a menu with such stacks in it is measured in the same way: told later, and nothing of it lost - by whatever
+    has it told, an orb of experience too."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wire = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    c.send("set_creative_mode_slot", struct.pack(">h", 36) + wire)
+    give(c, 45, I["kStone"], 1)
+    settle(c)
+
+    def use(at: tuple, seq: int, hand: int = 0) -> tuple:
+        return "use_item_on", varint(hand) + mc.pack_block_pos(*at) + varint(1) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + varint(seq)
+
+    def above(at: tuple) -> tuple:
+        return at[0], at[1] + 1, at[2]
+
+    ground = [(x, -61, z) for z in (10, 11, 12, 13) for x in range(5, 12)]
+    mark = len(c.menu_log)
+    c.send_together(*[use(at, i + 1) for i, at in enumerate(ground)], use((8, -61, 7), 40, hand=1))
+    changes = collect(c)
+    stand = [changes[above(at)] != AIR for at in ground]
+    n = sum(stand)
+    assert n in (19, 20) and stand == [True] * n + [False] * (28 - n), stand     # (20: the write came in more loops than one)
+    assert changes[(8, -60, 7)] == mc.BLOCK["kStone"]
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert told and set(told) == {"container_set_content"} and len(told) <= 3, told
+    assert c.slots[36][:2] == (I["kBarrel"], 1) and c.slots[45] == plain("kStone")
+    settle(c, ticks=12)
+    click(c, ground[-1], 1, seq=41)
+    assert collect(c)[above(ground[-1])] != AIR
+
+    # Four of the stack: a whole menu is more than a frame holds, and comes slot by slot and with the cursor behind them.
+    # Sixteen times that, for clicks on a state of it that never was, a loop apart: five, and then one in some thirty ticks.
+    # (She stands in a hundred orbs meanwhile, and takes one every other tick: each has what changed told at once.)
+    for slot in (37, 38, 39):
+        c.send("set_creative_mode_slot", struct.pack(">h", slot) + wire)
+    srv.console("summon experience_orb 8.5 -60 8.5 {Value:1,Count:100}")
+    srv.wait_log("Summoned new Experience Orb")
+    for _ in range(50):
+        settle(c, ticks=1)
+        if c.xp and c.xp[1]:
+            break
+    assert c.xp[1], c.xp
+
+    def wholes() -> int:
+        return sum(m[0] == "set_cursor_item" for m in c.menu_log[mark:])
+
+    mark = len(c.menu_log)
+    for _ in range(16):
+        menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
+        settle(c, ticks=1)
+    n = wholes()
+    assert 4 <= n <= 10, n
+    menu_click(c, 45, 0, PICKUP, state=(c.state_id + 1000) & 32767)      # the last is done at once, and shown when its time comes
+    for _ in range(80):
+        if wholes() > n and c.cursor:
+            break
+        settle(c, ticks=1)
+    assert c.cursor == plain("kStone") and c.slots[45] is None, (wholes(), n, c.cursor)
+    assert [c.slots[k][:2] for k in (36, 37, 38, 39)] == [(I["kBarrel"], 1)] * 4
+
+
+@test(tick_rate=50)
+def a_heavy_stack_is_named(srv: Server):
+    """An anvil makes its result anew with every letter that is typed, and copies all the stack holds. Fifty letters at a run, the
+    longest name there is, are taken for a stack of nine hundred kilobytes. Of four hundred names that come at once some hundred
+    are, and the rest are not: the client, whose own anvil has made each of them, is shown its menu as it is here - and the
+    next name is taken again."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wire = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    c.send("set_creative_mode_slot", struct.pack(">h", 36) + wire)
+    give(c, 37, I["kAnvil"])
+    c.send("set_carried_item", struct.pack(">h", 1))
+    click(c, (8, -61, 11), 1, seq=1)
+    click(c, (8, -60, 11), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kAnvil"
+    menu_click(c, 3 + 27, 0, QUICK_MOVE)
+    settle(c)
+
+    def name() -> str | None:
+        """What the client is shown it would get."""
+        made = c.window["slots"][2]
+        return made and made[2].get("kCustomName")
+
+    def shown_as(done, ticks: int = 60) -> str | None:
+        for _ in range(ticks):
+            if done():
+                break
+            settle(c, ticks=1)
+        return name()
+
+    def wholes() -> int:
+        return sum(m[0] == "container_set_content" for m in c.menu_log[mark:])
+
+    mark = len(c.menu_log)
+    c.send_together(*[("rename_item", mc.mc_str("b" * (n + 1))) for n in range(50)])
+    assert shown_as(lambda: name() == "b" * 50) == "b" * 50
+    assert not wholes()                 # (what changed, and nothing else)
+    c.send_together(*[("rename_item", mc.mc_str(f"c{n}")) for n in range(400)])
+    last = shown_as(lambda: wholes())
+    assert wholes() and re.fullmatch(r"c\d+", last) and 50 <= int(last[1:]) < 200, last
+    settle(c, ticks=3)                  # (a tick forgives one name and more)
+    c.send("rename_item", mc.mc_str("done"))
+    assert shown_as(lambda: name() == "done") == "done"
+
+
 @test()
 def equipment_is_shown(srv: Server):
     """What Bob holds and wears, as Alice sees it."""
@@ -3158,6 +3272,60 @@ def menu_clicks_with_components(srv: Server):
     # ...and said as it is once more: silence.
     assert click(21, 0, PICKUP, changed={21: (sword, 1, values)}, carried=None) == []
 
+    # In a list {"": x} stands for x, and {"": x, more} for itself: what begins so is looked into to its end, once - and not
+    # once to see and once more to hash, at each of sixty levels.
+    deep = 7
+    for _ in range(60):
+        deep = [{"": deep, "x": 1}]
+    give_stack(c, 10, "kStone", {"kCustomData": mc.nbt({"l": deep})})
+    settle(c)
+    nested = (I["kStone"], 1, {"kCustomData": {"l": deep}})
+    assert click(10, 0, PICKUP, changed={10: None}, carried=nested) == []
+    assert click(10, 0, PICKUP, changed={10: nested}, carried=None) == []
+
+
+@test()
+def clicks_that_come_at_once(srv: Server):
+    """A client that hangs for a moment sends all its clicks in one go, and once the first is answered the others are clicks on
+    a state of the menu that is no more. Vanilla answers each of those with the whole menu; what counts for its client is the
+    last. So the first is answered at once, and the rest together when all of them are done: with what the menu is then."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 9, I["kStone"], 64)
+    c.slots[9] = plain("kStone", 64)
+    settle(c)
+
+    def click_on(slot: int, state: int) -> tuple:
+        return "container_click", varint(0) + varint(state) + struct.pack(">hb", slot, 0) + varint(PICKUP) + varint(0) + mc.hashed_stack(None)
+
+    # Taken from slot 9, laid into 10, taken from 10, laid into 11...: thirty steps on, in one write. (A write may still come
+    # in two loops, and each of them answers for itself.)
+    along = [9 + (k + 1) // 2 for k in range(60)]
+    mark = len(c.menu_log)
+    c.send_together(*[click_on(slot, (c.state_id + 1000) & 32767) for slot in along])
+    settle(c, ticks=2)
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert set(told) == {"container_set_content"} and 2 <= len(told) <= 4, told
+    assert {i: s for i, s in enumerate(c.slots) if s} == {39: plain("kStone", 64)} and c.cursor is None, c.slots
+
+    # The first of them on the state it is in: answered with what it changed, and with that the others are too late.
+    mark = len(c.menu_log)
+    c.send_together(*[click_on(slot, c.state_id) for slot in reversed(along)])
+    settle(c, ticks=2)
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert told[:2] == ["container_set_slot", "set_cursor_item"] and set(told[2:]) == {"container_set_content"} and len(told) <= 6, told
+    assert {i: s for i, s in enumerate(c.slots) if s} == {9: plain("kStone", 64)} and c.cursor is None, c.slots
+
+    # One by one, a loop apart: as ever.
+    for slot, answer in ((9, [("container_set_slot", 9, None), ("set_cursor_item", plain("kStone", 64))]),
+                         (12, [("container_set_slot", 12, plain("kStone", 64))])):
+        mark = len(c.menu_log)
+        menu_click(c, slot, 0, PICKUP)
+        settle(c, ticks=2)
+        assert c.menu_log[mark:] == answer, c.menu_log[mark:]
+    assert server_menu(c)[12] == plain("kStone", 64)
+
 
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
@@ -3338,6 +3506,83 @@ def picking_up_with_a_chest_open(srv: Server):
             break
     assert a.window and plain("kStone", 1) in a.window["slots"][27:], a.window["slots"][27:]
     assert not of_type(a, "kItem")
+
+
+@test()
+def using_the_hand_with_a_chest_open(srv: Server):
+    """What a client asks for while a screen is open - its own never does, the screen has the keys - is done as it always is, and
+    the screen is told what it changed of the inventory. (Each of these stopped the server: the menu was told without
+    the chest behind it.)"""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 36, I["kChest"])
+    click(c, (8, -61, 10), 1, seq=1)
+    collect(c)
+    give(c, 36, I["kDiamondHelmet"])
+    give(c, 37, I["kMap"])
+    settle(c)
+    click(c, (8, -60, 10), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kGeneric9x3"
+    hotbar = 27 + 27        # where the hotbar begins on this screen
+    assert c.window["slots"][hotbar] == plain("kDiamondHelmet")
+
+    use(c, 3, 0.0, 0.0)     # the helmet goes on (creative: and stays in the hand)
+    collect(c)
+    c.send("pick_item_from_block", mc.pack_block_pos(8, -61, 8) + b"\x00")     # grass, which creative makes: in the next free slot
+    settle(c)
+    assert plain("kGrassBlock") in c.window["slots"][hotbar:], c.window["slots"][hotbar:]
+    c.send("set_carried_item", struct.pack(">h", 1))
+    use(c, 4, 0.0, 0.0)     # an empty map becomes a map
+    collect(c)
+    assert I["kFilledMap"] in [s[0] for s in c.window["slots"][hotbar:] if s], c.window["slots"][hotbar:]
+    # The screen is as good as before: the helmet, taken out of the hotbar and laid into the chest.
+    menu_click(c, hotbar, 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert c.window["slots"][0] == plain("kDiamondHelmet") and c.window["slots"][hotbar] is None
+    close_window(c)
+    settle(c)
+    assert server_menu(c)[5] == plain("kDiamondHelmet")
+
+
+@test(tick_rate=50)
+def the_menu_beneath_an_open_one_is_told(srv: Server):
+    """What a creative player writes is its own menu, whichever is open, and a stack that is refused is shown as the slot is here:
+    at once - or later, where the client has been told more of its menus than it is at once, and with the chest open still.
+    (The off hand is in no chest's menu: nothing but its own says what is in it.)"""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 36, I["kChest"])
+    click(c, (8, -61, 10), 1, seq=1)
+    collect(c)
+    heavy = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    for slot in (36, 37, 38):
+        c.send("set_creative_mode_slot", struct.pack(">h", slot) + heavy)
+    settle(c)
+    click(c, (8, -60, 10), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kGeneric9x3"
+    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})})
+
+    def shown_within(ticks: int) -> bool:
+        """The client has the stack in its off hand, as it wrote it. Does it learn that there is none?"""
+        c.slots[45] = plain("kStone")
+        c.send("set_creative_mode_slot", struct.pack(">h", 45) + refused)
+        for _ in range(ticks):
+            settle(c, ticks=1)
+            if c.slots[45] is None:
+                return True
+        return False
+
+    assert shown_within(4)
+    for _ in range(8):      # (almost three megabytes each: after six of them it waits, for some twenty ticks each)
+        menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
+        settle(c, ticks=1)
+    assert shown_within(200)
+    assert c.window and [c.slots[k][:2] for k in (36, 37, 38)] == [(I["kBarrel"], 1)] * 3
 
 
 @test()
@@ -7907,6 +8152,13 @@ def a_spawner_spawns(srv: Server):
     run_command(a, "gamerule minecraft:spawner_blocks_work true")
     hit((9, -61, 12))
     assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:cow"'
+    # What the tag in an egg says beside its type goes into the spawner too, an operator's: but no other type
+    # (TypedEntityData.stripId takes "id" out of a client's tag, where a client may have put it).
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
+        I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE["kPig"]) + mc.nbt({"id": "minecraft:creeper", "NoAI": mc.Byte(1)})}))
+    hit((9, -61, 12))
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:pig"'
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.NoAI") == "1b"
 
 
 @test()
@@ -19366,6 +19618,52 @@ def experience_orbs(srv: Server):
     assert not orbs() and a.xp[1] == 31 and server_menu(a)[36][2].get("kDamage", 0) == 0, (a.xp, server_menu(a)[36])
 
 
+@test()
+def a_furnace_pays_whatever_it_owes(srv: Server):
+    """RecipesUsed is what a tag says it is: an int for each recipe there is. What that comes to lies there as orbs to
+    the last point, whether it is what a furnace may have earned or a million and a half of the largest - which are
+    made in lots: at one place there are some forty of a size, and each counts how many it stands for. Of one recipe that
+    is worth more than an int holds a vanilla server pays nothing, and so does this one."""
+    a = wet_start(srv)      # (nothing moves, and nobody picks up)
+
+    def paid(owes: dict) -> tuple:
+        """How many orbs lie where a furnace that owes this was broken, and what they are worth together."""
+        used = ",".join(f'"minecraft:{recipe}":{times}' for recipe, times in owes.items())
+        said_one(a, f"setblock 10 -60 10 furnace{{RecipesUsed:{{{used}}}}}")
+        said_one(a, "setblock 10 -60 10 air destroy")
+        settle(a, ticks=2)
+        orbs = list(of_type(a, "kExperienceOrb").values())
+        if not orbs:
+            return 0, 0
+        counts = [int(shown(said["with"][-1])) for said in _ask_all(a, [f"data get entity {_dashed(e)} Count" for e in orbs])]
+        worth = sum(e.data[mc.ORB_DATA["kValue"]][1] * n for e, n in zip(orbs, counts))
+        said_one(a, "kill @e[type=experience_orb]")
+        settle(a, ticks=2)
+        assert not of_type(a, "kExperienceOrb")
+        return len(orbs), worth
+
+    # Twenty pieces of glass: two points. Eighteen days of the best ore in a blast furnace: 256 of the largest orb, for which
+    # award_experience takes 191 steps; and one piece more, which is 86 lots and two points. (No more orbs than steps: how many they
+    # are is chance. One joins another whose number is a drawn one modulo forty, and numbers are given out as they are free.)
+    n, worth = paid({"glass": 20})
+    assert n in (1, 2) and worth == 2, (n, worth)
+    n, worth = paid({"netherite_scrap_from_blasting": 317_056})
+    assert n <= 191 and worth == 634_112, (n, worth)
+    n, worth = paid({"netherite_scrap_from_blasting": 317_057})
+    assert n <= 88 and worth == 634_114, (n, worth)
+    # As many as an int holds, of four recipes: a float's product each (0.7f is 11744051 * 2^-24, 0.1f 13421773 * 2^-27), of which
+    # a point for each is 2^31 and floored to the largest int. A hundred and twenty-eight lots, and eleven orbs of what is left.
+    most = 2**31 - 1
+    n, worth = paid({"diamond_from_smelting_diamond_ore": most, "iron_ingot_from_smelting_iron_ore": most, "stone": most, "glass": most})
+    assert n <= 139 and worth == most + 1503238528 + 214748368 + 214748368, (n, worth)
+    # Two points for each are 2^32: floored to the largest int as well, what is behind the point is 2^31 then, one is added for it
+    # by any chance, and the sum is the least int there is.
+    assert paid({"netherite_scrap": most}) == (0, 0)
+    n, worth = paid({"netherite_scrap": most, "stone": most})
+    assert n <= 139 and worth == 214748368, (n, worth)
+    assert paid({"glass": -5}) == (0, 0)
+
+
 @test(gamemode="survival")
 def experience_from_mobs_and_furnaces(srv: Server):
     """Where experience comes from besides ore (what_a_mined_block_gives): a mob a player killed leaves what its kind
@@ -22057,6 +22355,44 @@ def crafter_crafts_what_its_grid_makes(srv: Server):
     step_game(a, 4)
     settle(a)
     assert a.window["slots"][0] is None and a.window["slots"][45] is None, (a.window["slots"][0], a.window["slots"][45])
+
+
+@test()
+def a_crafter_is_watched_while_it_is_fed(srv: Server):
+    """The screen of a crafter shows what its nine make, and that is made anew whenever one of them changes - by a hopper,
+    by somebody else -, of all they hold. Whoever looks on pays for what that copies as it is copied: a stack of a
+    megabyte that is copied a hundred and forty times counts for seventeen mebibytes, an eighth of each; at a change a
+    tick that is what a tick forgives, and the clicks that follow are done. (Counted at one go it is more than may be had.)"""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    give(a, 36, I["kCrafter"])
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(1_040_000)})}))
+    give(b, 36, I["kStone"])
+    click(a, (8, -61, 10), 1, seq=1)
+    collect(a)
+    for cl in (a, b):
+        click(cl, (8, -60, 10), 1, seq=2)
+        collect(cl)
+        assert cl.window and cl.window["type"] == "kCrafter3x3", cl.window
+    hotbar = 9 + 27
+    menu_click(a, hotbar + 1, 0, QUICK_MOVE)        # the barrel into the first of the nine
+    settle(a, b)
+    assert b.window["slots"][0] and b.window["slots"][0][:2] == (I["kBarrel"], 1)
+    menu_click(b, hotbar, 0, PICKUP)
+    for _ in range(140):                            # a stone in, and out again
+        menu_click(b, 1, 0, PICKUP)
+        settle(b, ticks=1)
+    settle(a, b)
+    menu_click(a, hotbar, 0, PICKUP)
+    settle(a)
+    menu_click(a, 5, 0, PICKUP)
+    settle(a)
+    assert a.window["slots"][5] == plain("kCrafter") and a.window["slots"][hotbar] is None, (a.window["slots"][5], a.window["slots"][hotbar])
 
 
 @test()

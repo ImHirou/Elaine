@@ -949,7 +949,9 @@ cost is bounded where it is paid:
 
 | where | the bound | what happens beyond it |
 |---|---|---|
-| reading what a client sends | 4 MiB of heavy stacks in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
+| reading what a client sends | 4 MiB of stacks with components in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
+| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
+| telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
 | copying what is worn, and an item on the ground, to those who look | 8 MiB a tick (`Tracker::afford`) | the change, or the entity's appearing to one more viewer, waits for the next tick - the first of a tick always goes |
 | one frame (2 MiB - 1) | a menu that does not fit goes slot by slot under one state id; equipment a slot a packet | (a packet that fits no frame is dropped, and stops a `dev` build: nothing should write one) |
@@ -959,7 +961,9 @@ cost is bounded where it is paid:
 None of this is vanilla's - there the answer to too much is a disconnect, of the sender or of
 whoever is sent it. The numbers are first guesses, not measurements. What is not bounded: a
 chest somebody else filled can be emptied into an inventory that then carries more than eight
-megabytes (it is kept and written all the same: a stack is never lost to a limit).
+megabytes (it is kept and written all the same: a stack is never lost to a limit). Nor is how many
+block entities and mobs keep components they were made with - each a copy of its own, where a stack
+only counts a reference -, nor what a tick does with those unasked: a dispenser, a crafter, a save.
 
 Knowing differences from vanilla:
 
@@ -989,7 +993,9 @@ and what a text component carries of the item it shows.
   number of any type where it wants one, a field left out for its default, a potion as its
   name or as a record - and writes the value's wire bytes. Whether the value is one the
   component may have is not decided twice: the result goes through the decoder a client's bytes
-  go through (`check_value`: the Codec's ranges, vanilla's re-encoding).
+  go through (`check_value`: the Codec's ranges, vanilla's re-encoding). What that would read a
+  second time - a text, a tag that a codec has just written - it only measures (`item::Known`): a
+  value may hold values, and to read each twice is to read the innermost two to the power of its depth.
 - **Wire to tag** (`value_to_nbt`) writes a stored value as the Codec encodes it: a default
   left out, a list of colours as a list of ints.
 - Around them `ItemStack.CODEC` (`stack_from_nbt` / `stack_to_nbt`: id, count, components)
@@ -1001,6 +1007,9 @@ and what a text component carries of the item it shows.
   byte for byte, so its entries, and those of every compound in it, go out in the order of
   vanilla's `HashMap` (`nbt::write_map_order`). The components hold text components of their
   own: the text codec and the tag reader of the component decoders each work a level at a time.
+- **How deep** is counted for both forms in one place, so that what a client may send can be read
+  again from a file: eight patches in one another (`kMaxPatchDepth`), eight values that are kept as a
+  tag (a lock in a lock), four texts. Vanilla goes as deep as the packet lasts.
 
 Compared with a vanilla 26.3 server by `tools/vanilla/component_probe.py`: with the server's
 console it also asks `/data get entity <holder> SelectedItem.components` of every stack, and

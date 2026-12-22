@@ -165,6 +165,7 @@ BlockState damaged_anvil(BlockState state) {
 // AnvilMenu.createResult: what the two stacks make, and the levels that costs - at every change of either, and of
 // the name.
 void Menu::anvil_changed(const Ctx& cx) {
+    works(anvil_, 2);
     const ItemStack& input = anvil_[0];
     const auto nothing = [&] {
         anvil_result_ = {};
@@ -335,9 +336,12 @@ Game::Used Game::use_anvil(u32 pi, BlockPos pos, u32 hand) {
 void Game::on_rename_item(u32 pi, std::string_view name) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kAnvil || !menu_still_valid(pi)) return;
+    // Each name makes the result anew, with all its components. (Not this one: its client has made it for itself, AnvilMenu's
+    // setItemName, and is shown what there is.)
+    if (!may_work(p, -1)) return owe_menu(pi);
     if (!p.menu.rename(name, menu_ctx(pi))) return;
     apply_effects(pi);
-    p.menu.send_changes(out(pi), p.threshold, containers(p));
+    tell_menu(pi);
 }
 
 // AnvilMenu.onTake, of the player and of the block: the levels go - not a creative player's - and the anvil is
