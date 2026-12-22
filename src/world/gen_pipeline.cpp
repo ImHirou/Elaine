@@ -317,7 +317,8 @@ void GenPipeline::request(i32 cx, i32 cz, u64 seq) {
     out.asked |= static_cast<u16>(bit);
     out.touched = now_;
     if (out.have & bit) return settle(out);  // made before, with its area
-    want(out, seq);
+    // (Something was forgotten since what is wanted was last worked out: it is about to be, this chunk with the others.)
+    if (!stale_) want(out, seq);
     start();
 }
 
@@ -331,9 +332,10 @@ bool GenPipeline::forget(i32 cx, i32 cz) {
 }
 
 // What is wanted, from the requests that are left: the same as if they had just been made, in
-// their order.
+// their order. (All of them, and all that is kept: whoever forgets much forgets it at once - hold().)
 void GenPipeline::rebuild() {
     stale_ = false;
+    ++rebuilt_;
     heap_.clear();
     for (Node& n : nodes_) {
         if (n.state == Node::kFree) continue;
@@ -404,8 +406,8 @@ void GenPipeline::settle(Node& n) {
 }
 
 void GenPipeline::start() {
-    if (stale_) rebuild();
     if (held_ || stopped_) return;
+    if (stale_) rebuild();
     while (running_ < cap_ && !heap_.empty()) {
         std::pop_heap(heap_.begin(), heap_.end(), [](const Entry& a, const Entry& b) { return later(a, b); });
         const Entry e = heap_.back();

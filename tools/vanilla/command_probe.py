@@ -24,7 +24,7 @@ server suggests for the lines a client asks it about - and health (sections dama
 every way of writing `/damage`, what a hit sends to whom, the cooldown of hits, what is
 invulnerable, what each difficulty makes of a hit on a player, a mob's death, a player's with
 the message everyone reads, the death screen and all that comes back with it, and the falls a
-bot takes by its own packets - and the weather
+bot takes by its own packets - and how far one packet takes a player (section quick) - and the weather
 (section weather): /weather, each step of the rain and of the thunder everyone is told of, tick by
 tick, and what one who joins in the rain is told. For those two
 sections the world is one a player can be hurt in: the probe puts the difficulty up and the
@@ -145,7 +145,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
-            "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
+            "time", "tick", "quick", "glide", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
             "dimension", "bed_rule", "permissions")
 
 
@@ -1259,6 +1259,67 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                  "/tick sprint ", "/tick sprint 6", "/tick sprint 1", "/tick s"):
         step("A asks what could follow: " + line, lambda line=line: a.suggest(line), ticks=0)
     on_tick_console("tick freeze")
+
+    # ---- how far a packet takes a player (ServerGamePacketListenerImpl.handlePlayerPositionChange, "moved too quickly!"), which
+    # is asked only while the game runs: ten blocks from where its tick on the server began and no quarter more, thirteen in two
+    # packets, and any way at all where the game rule says so or the game stands still. B says where it is, is told where it is
+    # to be if that was too far, and A asks where it is. (It flies, high over what the other sections left there: how fast it goes
+    # by the server's own idea, which counts, is nought.)
+    section("quick")
+    qx, qy, qz = ox + 2.5, oy + 40.0, oz + 0.5
+
+    def b_says(what: str, *places: tuple) -> None:
+        packets = [p for dx, dz in places for p in (
+            ("move_player_pos_rot", struct.pack(">dddffB", qx + dx, qy, qz + dz, 90.0, 10.0, 0)), ("client_tick_end",))]
+        step(what, lambda: b.c.send_together(*packets), ticks=0, loops=4)
+        tick(f"data get entity {name_b} Pos")
+        tick(f"data get entity {name_b} Rotation")
+
+    on_tick_console("tick unfreeze")
+    step("B flies", lambda: b.c.send("player_abilities", b"\x02"), ticks=0, loops=2)
+    tick(f"tp {name_b} {qx} {qy} {qz} 0 0", loops=4)
+    b_says("B goes ten blocks", (8.0, 6.0))
+    tick(f"rotate {name_b} 0 0", loops=2)
+    b_says("...and ten and a quarter back: it is put where it was, turned as it was", (-0.25, 0.0))
+    b_says("...and ten", (0.0, 0.0))
+    b_says("B goes thirteen blocks in two packets", (5.2, 3.9), (10.4, 7.8))
+    b_says("...and back in one: it is put where it was", (0.0, 0.0))
+    tick("gamerule minecraft:player_movement_check false")
+    b_says("...and nobody asks", (0.0, 0.0))
+    tick("gamerule minecraft:player_movement_check true")
+    b_says("...and somebody does", (10.4, 7.8))
+    on_tick_console("tick freeze")
+    b_says("the game stands still, and nobody asks", (10.4, 7.8))
+    step("B flies no more", lambda: b.c.send("player_abilities", b"\x00"), ticks=0, loops=2)
+    run(f"tp {name_b} {ox + 2} {oy} {oz}")
+
+    # ---- who glides (Player.tryToStartFallFlying, startFallFlying; LivingEntity.updateFallFlying, stopFallFlying): a flag of it,
+    # by which its own client goes as anybody does who sees it. B puts on wings and asks for it in the air, lets go of the key it
+    # ran with, asks a second time - which ends it -, and a third, says that it stands, and asks for it on the ground.
+    section("glide")
+
+    def b_asks(what: str, action: int) -> None:
+        step(what, lambda: b.c.send("player_command", mc.varint(b.c.entity_id) + mc.varint(action) + mc.varint(0)), ticks=0, loops=4)
+
+    def b_is_up(what: str, high: float, ground: int) -> None:
+        step(what, lambda: b.c.send_together(("move_player_pos", struct.pack(">dddB", ox + 2.5, oy + high, oz + 0.5, ground)),
+                                             ("client_tick_end",)), ticks=0, loops=4)
+
+    START_SPRINTING, STOP_SPRINTING, START_FALL_FLYING = 1, 2, 6        # ServerboundPlayerCommandPacket.Action
+    step("B puts on an elytra", lambda: b.give(6, "kElytra"), ticks=0, loops=4)
+    run(f"tp {name_b} {ox + 2.5} {oy + 48} {oz + 0.5} 0 0")
+    b_is_up("B is in the air", 48.0, 0)
+    b_asks("B runs", START_SPRINTING)
+    b_asks("B asks for a glide", START_FALL_FLYING)
+    b_asks("B runs no more, and glides on", STOP_SPRINTING)
+    b_is_up("...and down by a block", 47.0, 0)
+    run(f"data get entity {name_b} FallFlying")
+    b_asks("B asks for it again, which ends it", START_FALL_FLYING)
+    b_asks("...and once more", START_FALL_FLYING)
+    b_is_up("B says that it stands", 46.0, 1)
+    b_asks("B asks for it there, and is told that it does not", START_FALL_FLYING)
+    step("B takes the elytra off", lambda: b.give(6, None), ticks=0, loops=4)
+    run(f"tp {name_b} {ox + 2} {oy} {oz}")
 
     # ---- game modes: /gamemode, /defaultgamemode, the switcher (F3 + F4)
     section("gamemode")
@@ -3432,6 +3493,19 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                         rows[at - 1], rows[at] = rows[at], rows[at - 1]
                         at -= 1
                 appeared.extend(made[1])
+                continue
+            if st.get("section") == "glide" and name in ("set_entity_data", "set_entity_motion", "block_update", "section_blocks_update"):
+                # Its flags and its pose, to itself and to who sees it, and that this one is told how fast it goes: how fast that is,
+                # and how often it is said in a step, goes by the loops each server has had - like when the blocks under who says
+                # that it stands are told again (forceSendPlayerSupportBlocks), which is no row.
+                if name in ("set_entity_data", "set_entity_motion"):
+                    eid = r.varint()
+                    data = mc.read_entity_data(r) if name == "set_entity_data" else {}
+                    made = [(name, f"{whose(eid)} {what} {data[mc.DATA[key]][1]}")
+                            for key, what in (("kSharedFlags", "flags"), ("kPose", "pose")) if mc.DATA[key] in data]
+                    if name == "set_entity_motion" and (told := (name, f"how fast {whose(eid)} goes")) not in rows:
+                        made = [told]
+                    rows.extend(made)
                 continue
             if name == "player_chat":
                 # The count of player_chat packets this client was sent (compared: both servers

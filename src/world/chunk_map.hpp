@@ -6,7 +6,8 @@
 // cache in front of it. Why not one hash of chunks: almost every access pattern here is 2D-local
 // (light crossing a chunk border, an entity's box, a player's view square), and in a grid the
 // neighbouring chunks are the neighbouring pointers, in the same cache lines, with no hashing.
-// Measured against std::unordered_map and a flat chunk hash in bench "chunk map".
+// Measured against std::unordered_map and a flat chunk hash in bench "chunk map". A region is made for
+// the first chunk of it that is asked for, and is given back when it has held none for a while (tidy).
 //
 // Not thread-safe: owned by the thread that owns the world.
 #pragma once
@@ -37,17 +38,15 @@ class ChunkMap {
         return LIKELY(r != nullptr) ? r->chunks[local(cx, cz)] : nullptr;
     }
 
-    // The slot for (cx, cz), creating its region if needed. Null on entry means "no chunk here".
-    Chunk*& slot(i32 cx, i32 cz) {
+    void insert(Chunk* c) { put(c->x, c->z, c); }
+    // `c` is the chunk at (cx, cz), where there is none.
+    void put(i32 cx, i32 cz, Chunk* c) {
         const i32 rx = cx >> kRegionShift, rz = cz >> kRegionShift;
         Region* r = const_cast<Region*>(region(rx, rz));
         if (!r) r = add_region(rx, rz);
-        return r->chunks[local(cx, cz)];
-    }
-    void insert(Chunk* c) {
-        Chunk*& s = slot(c->x, c->z);
-        DCHECK(s == nullptr);
-        s = c;
+        DCHECK(c && !r->chunks[local(cx, cz)]);
+        r->chunks[local(cx, cz)] = c;
+        ++r->held;
         ++size_;
     }
     Chunk* remove(i32 cx, i32 cz) {
@@ -56,6 +55,7 @@ class ChunkMap {
         Chunk* c = r->chunks[local(cx, cz)];
         if (c) {
             r->chunks[local(cx, cz)] = nullptr;
+            --r->held;
             --size_;
         }
         return c;
@@ -73,12 +73,18 @@ class ChunkMap {
     void set_loading(i32 cx, i32 cz, bool on) {
         const i32 rx = cx >> kRegionShift, rz = cz >> kRegionShift;
         Region* r = const_cast<Region*>(region(rx, rz));
-        if (!r) r = add_region(rx, rz);
+        if (!r) {
+            if (!on) return;
+            r = add_region(rx, rz);
+        }
         u64& w = r->loading[local(cx, cz) >> 6];
         const u64 bit = 1ull << (local(cx, cz) & 63);
-        loading_ += on && !(w & bit);
-        loading_ -= !on && (w & bit);
-        w = on ? w | bit : w & ~bit;
+        if (((w & bit) != 0) == on) return;
+        w ^= bit;
+        if (on)
+            ++r->held, ++loading_;
+        else
+            --r->held, --loading_;
     }
     usize loading_count() const { return loading_; }
 
@@ -120,6 +126,7 @@ class ChunkMap {
     struct Region {
         Chunk* chunks[kRegionSize * kRegionSize] = {};
         u64 loading[kRegionSize * kRegionSize / 64] = {};
+        u32 held = 0;  // chunks that are here, and chunks that are on their way
     };
     struct Slot {
         u64 key = 0;
@@ -145,12 +152,15 @@ class ChunkMap {
 
     ALWAYS_INLINE const Region* region(i32 rx, i32 rz) const {
         const u64 key = key_of(rx, rz);
-        // A region and its neighbours never share an entry, so walking back and forth across a
-        // region border does not evict.
-        const u32 m = (1u << kCacheBits) - 1;
-        Slot& c = cache_[(static_cast<u32>(rx) & m) | ((static_cast<u32>(rz) & m) << kCacheBits)];
+        Slot& c = cached(rx, rz);
         if (LIKELY(c.key == key)) return c.region;
         return lookup(key, c);
+    }
+    // A region and its neighbours never share an entry, so walking back and forth across a
+    // region border does not evict.
+    ALWAYS_INLINE Slot& cached(i32 rx, i32 rz) const {
+        const u32 m = (1u << kCacheBits) - 1;
+        return cache_[(static_cast<u32>(rx) & m) | ((static_cast<u32>(rz) & m) << kCacheBits)];
     }
     NOINLINE const Region* lookup(u64 key, Slot& cache) const {
         const u32 mask = static_cast<u32>(table_.size()) - 1;
@@ -164,11 +174,40 @@ class ChunkMap {
         }
     }
     Region* add_region(i32 rx, i32 rz) {
+        tidy();
         if ((regions_ + 1) * 2 > table_.size()) rehash(table_.size() * 2);
         Region* r = new Region();
         place(table_, key_of(rx, rz), r);
         ++regions_;
         return r;
+    }
+    // As entity::BasicGrid::tidy: a region that is made pays for a look at eight places of the table,
+    // round and round, and what holds nothing is given back - 8 KiB each, one for every 512 blocks that
+    // anybody has ever gone.
+    void tidy() {
+        const u32 mask = static_cast<u32>(table_.size()) - 1;
+        for (u32 k = 0; k < 8; ++k) {
+            const u32 i = look_ & mask;
+            if (table_[i].region && table_[i].region->held == 0)
+                give_back(i);  // (what moves up into its place is looked at next)
+            else
+                ++look_;
+        }
+    }
+    void give_back(u32 i) {
+        const u64 key = table_[i].key;
+        if (Slot& c = cached(static_cast<i32>(key >> 32), static_cast<i32>(key & 0xFFFFFFFFu)); c.key == key) c.key = kNoKey;
+        delete table_[i].region;
+        --regions_;
+        // Linear probing without tombstones: what stands behind the hole and belongs before it moves up.
+        const u32 mask = static_cast<u32>(table_.size()) - 1;
+        for (u32 j = (i + 1) & mask; table_[j].region; j = (j + 1) & mask) {
+            const u32 home = hash(table_[j].key) & mask;
+            if (((j - home) & mask) < ((j - i) & mask)) continue;
+            table_[i] = table_[j];
+            i = j;
+        }
+        table_[i] = {};
     }
     static void place(std::vector<Slot>& t, u64 key, Region* r) {
         const u32 mask = static_cast<u32>(t.size()) - 1;
@@ -183,8 +222,9 @@ class ChunkMap {
         table_.swap(t);
     }
 
-    std::vector<Slot> table_;  // power-of-two size, at most half full; regions are never removed
+    std::vector<Slot> table_;  // power-of-two size, at most half full
     mutable Slot cache_[kCacheSize];
+    u32 look_ = 0;  // the place of the table that tidy() looks at next
     usize size_ = 0;
     usize regions_ = 0;
     usize loading_ = 0;

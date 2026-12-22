@@ -1025,7 +1025,9 @@ HOT void Tracker::send_changes(u32 e) {
         } else if (rotated) {
             kind = kRot;
         }
-        if (f & (flag::kNeedsSync | flag::kTrackDeltas)) {
+        // "if (entity.needsSync || trackDelta || entity instanceof LivingEntity living && living.isFallFlying())": where one that
+        // glides leans to and how wide it spreads its wings a client makes out of how fast it goes.
+        if ((f & (flag::kNeedsSync | flag::kTrackDeltas)) || UNLIKELY((s_.shared_flags[e] >> shared_flag::kFallFlying) & 1)) {
             const double vx = s_.vx[e], vy = s_.vy[e], vz = s_.vz[e];
             const double ax = t.mx - vx, ay = t.my - vy, az = t.mz - vz;
             const double diff = ax * ax + ay * ay + az * az;

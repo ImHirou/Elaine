@@ -386,7 +386,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     item_type = mc.ENTITY_TYPE["kItem"]
     out = {}
     for st in rec["steps"]:
-        rows = []
+        rows, swung = [], set()
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
             if name in MENU:
@@ -433,7 +433,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name in ENTITY:
                 eid = r.varint()
                 if eid in ids:
-                    rows.append((name, f"{ids[eid]} {r.d[r.i:].hex()}"))
+                    row = (name, f"{ids[eid]} {r.d[r.i:].hex()}")
+                    # (Two things dropped in one tick: a vanilla server tells of the same swing twice, ours once -
+                    # swing_probe.py has more about it. No step here swings an arm in two ticks.)
+                    if name == "swing_animation":
+                        if row in swung:
+                            continue
+                        swung.add(row)
+                    rows.append(row)
         out[st["step"]] = rows
     return out
 

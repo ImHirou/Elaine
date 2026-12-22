@@ -180,6 +180,31 @@ Bytes on_disk(const std::string& path) {
 
 // ---------------------------------------------------------------------------- the file's bytes
 
+// LivingEntity's FallFlying is a flag beside the other two, and of no version before 14: a file of one of those that has it is
+// none, as one of today's with a flag that nobody knows.
+TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
+    PlayerData d;
+    d.glides = true;
+    Bytes file = written(d);
+    ASSERT_EQ(file[0], 14);
+    EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
+    PlayerData back;
+    ASSERT_TRUE(read_player(file, back));
+    EXPECT_TRUE(back.glides && !back.on_ground && !back.flying);
+    file[2] = 8;
+    EXPECT_FALSE(read_player(file, back));
+    file[2] = 3;
+    ASSERT_TRUE(read_player(file, back));
+    EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
+    // Version 13 ends where this one says who hurt it: nobody, a byte.
+    ASSERT_EQ(file.back(), 0);
+    file.pop_back();
+    file[0] = 13;
+    ASSERT_TRUE(read_player(file, back));
+    file[2] = 4;
+    EXPECT_FALSE(read_player(file, back));
+}
+
 TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     PlayerData d;
     d.x = -12.5;

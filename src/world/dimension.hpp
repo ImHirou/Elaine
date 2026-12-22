@@ -138,10 +138,15 @@ class Dimension {
         store_.load(cx, cz);
     }
     bool loading(i32 cx, i32 cz) const { return map_.loading(cx, cz); }
-    // Nobody needs the chunk that was asked for any more. If it is still waiting to be made it
-    // will not come, and can be asked for again; one that is being read comes all the same.
+    // Nobody needs the chunk that was asked for any more: it does not come, and can be asked for
+    // again. (Unless it is here already and only waits for pump() to take it in.)
     void forget(i32 cx, i32 cz) {
         if (map_.loading(cx, cz) && store_.forget(cx, cz)) map_.set_loading(cx, cz, false);
+    }
+    // Somebody does, but not where the chunk's turn is: if it waits to be made, it is as if it had not
+    // been asked for, and the caller asks for it anew. One that is only read is left where it is.
+    void give_up_turn(i32 cx, i32 cz) {
+        if (map_.loading(cx, cz) && store_.forget(cx, cz, true)) map_.set_loading(cx, cz, false);
     }
     // Once a tick: take what the workers have finished. Chunks are adopted - until `deadline_ns`
     // has passed (0: all of them), the rest wait for the next call - then lit and made ticking as

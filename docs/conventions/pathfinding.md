@@ -226,9 +226,10 @@ kind, a kind is a byte:
   last look (the speed squared, when under 1), and a node that takes more than three times `distance / speed * 20`
   ticks ends the path too.
 - **Asking**: `createPath(pos)` of the ground kind asks nothing where the target's chunk is not loaded, and first
-  moves the target to the surface (`findSurfacePosition`); `maxPathLength` is the greater of `FOLLOW_RANGE` and
-  `requiredPathLength` (16). The visited-node limit is the base `FOLLOW_RANGE` times 16 as the navigation is made,
-  and `maxPathLength` times 16 from the first time `FOLLOW_RANGE` or `TEMPT_RANGE` changes
+  moves the target to the surface (`findSurfacePosition`: a player may say it is twenty million blocks up, so this
+  loop, as any other down or up a column from where an entity is, begins inside the world); `maxPathLength` is the
+  greater of `FOLLOW_RANGE` and `requiredPathLength` (16). The visited-node limit is the base `FOLLOW_RANGE` times
+  16 as the navigation is made, and `maxPathLength` times 16 from the first time `FOLLOW_RANGE` or `TEMPT_RANGE` changes
   (`Mob.onAttributeUpdated` -> `updatePathfinderMaxVisitedNodes`: `Game::refresh_attributes`).
 - **A block that changes asks the paths near it** (`ServerLevel.sendBlockUpdated`): where the collision shape is
   another (`Shapes.joinIsNotEmpty(old, new, NOT_SAME)`: another shape of the tables, or one that is its block

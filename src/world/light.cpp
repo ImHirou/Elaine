@@ -786,7 +786,9 @@ u32 LightEngine::light(Kind k, i32 x, i32 y, i32 z) const {
     const i32 top = sky_top(*c), sy = y >> 4;
     if (top == sky_lowest_ || sy >= top) return 15;
     if (li < light_sections_ && c->sky[li].present()) return c->sky[li].get(nibble(x, y, z));
-    for (i32 s = sy + 1; s < top; ++s) {  // no storage here: the bottom layer of the first stored section above
+    // No storage here: the bottom layer of the first stored section above - which is no lower than the light goes, however
+    // far under the world it is asked for.
+    for (i32 s = std::max(sy + 1, min_light_section_); s < top; ++s) {
         const u32 ai = static_cast<u32>(s - min_light_section_);
         if (ai < light_sections_ && c->sky[ai].present()) return c->sky[ai].get(nibble(x, 0, z));
     }

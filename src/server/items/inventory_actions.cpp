@@ -476,6 +476,17 @@ void Game::on_punch(u32 pi) {
 // animation's own, less a tick a level of haste (or conduit power), or two more a level of mining
 // fatigue (getModifiedSwingDuration, in Java's int arithmetic) - for the server's count alone: the
 // packet names the animation.
+//
+// A player's client may ask for any number of them in one tick. One that is begun again in the tick it began in is
+// the same one to whoever sees it, if hand and animation are (SwingState.start: "ticks = 0", which it is, and nothing
+// else): the others are told of it once. (Vanilla tells them each time - of a block that is placed twice for one
+// click, handleUseItemOn having that branch twice.) One that is another takes the place of the one before: the first
+// kSwingsAtOnce of a tick are told as they come - a client's own tick holds four, a thing thrown away, a click's hit, a
+// use and the hit of a button that is held (Minecraft.handleKeybinds) - and of any more the last, when the player's
+// tick comes (kSwingOwed). So whoever watches ends up with the arm a vanilla server would show, and hears of it no
+// more than five times a tick.
+constexpr u8 kSwingsAtOnce = 4;
+
 bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
     i32 len = static_cast<i32>(how.ticks);
     if (const u32 slot = ents_.slot[row]; UNLIKELY(ents_.effects.any(slot))) {
@@ -486,10 +497,23 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
         else if (const i32 fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue); fatigue >= 0)
             len = java_add(len, (1 + fatigue) * 2);
     }
-    if (row < players_.size()) {
+    const bool player = row < players_.size();
+    bool to_others = true;
+    if (player) {
         Player& p = players_[row];
         const i64 since = static_cast<i64>(tick_ - p.swing_tick);
         if (p.swing_tick != kNever && since != 0 && since <= p.swing_len / 2) return false;
+        if (p.swing_tick != tick_) p.swings_told = 0;
+        if (p.swings_told != 0 && p.swing_hand == hand && p.swing_how == how) {
+            to_others = false;  // (they know, or will be told)
+        } else if (LIKELY(p.swings_told < kSwingsAtOnce)) {
+            ++p.swings_told;
+        } else {
+            to_others = false;
+            dirty_[row] |= kSwingOwed;
+        }
+        p.swing_hand = static_cast<u8>(hand);
+        p.swing_how = how;
         p.swing_tick = tick_;
         p.swing_len = len;
     } else {
@@ -502,11 +526,22 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
         if (s.who == who && ticks > 0 && ticks <= s.len / 2) return false;
         s = {who, now, len};
     }
+    to_self = to_self && player;
+    if (!to_others && !to_self) return true;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::SwingAnimation{ents_.net_id(row), hand, how});
-    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
-    if (to_self && row < players_.size()) out(row).append(scratch_.data, scratch_.len);
+    if (to_others) tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    if (to_self) out(row).append(scratch_.data, scratch_.len);
     return true;
+}
+
+// The last swing of a tick that held more of them than are told as they come.
+void Game::show_owed_swing(u32 pi) {
+    dirty_[pi] &= static_cast<u8>(~kSwingOwed);
+    const Player& p = players_[pi];
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::SwingAnimation{ents_.net_id(pi), p.swing_hand, p.swing_how});
+    tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
 }
 
 // ServerLevel.playSeededSound(null, x, y, z, sound, PLAYERS, 1, 1, seed) -> PlayerList.broadcast:

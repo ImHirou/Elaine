@@ -32,6 +32,7 @@ namespace swing_animation = gen::swing_animation;
 struct Swing {
     u8 type = swing_animation::kDefaultType;
     u32 ticks = swing_animation::kDefaultTicks;
+    bool operator==(const Swing&) const = default;
 };
 
 struct ProfileProperty {

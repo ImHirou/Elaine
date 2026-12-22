@@ -157,11 +157,12 @@ void scenario(const char* name, Sim& sim, u32 mob_every) {
 }
 
 // A crowd that goes about within hearing of one another: what Game::on_move and Game::tick_player_body ask of a player's body -
-// the move its packet tells of (phys::player_moved), and in its tick the travel that is its own (phys::player_tick) - and
-// what comes of that: each one's steps, written once and appended for the 499 others (Game::play_player_step, Game::sound_to),
-// who are found by the list of who is near a chunk (Game::players_near). They go about the corner of four chunks: a dozen of
-// them and more cross a border in every tick, and the lists are void again each time (Game::forget_near).
-// Not here, for there is no Game: the Kind made of a player's state, the effects it is under, and what else a border costs.
+// may it be there (phys::too_quick), the move its packet tells of (phys::player_moved), and in its tick the travel that is its
+// own (phys::player_tick) - and what comes of that: each one's steps, written once and appended for the 499 others
+// (Game::play_player_step, Game::sound_to), who are found by the list of who is near a chunk (Game::players_near). They go about
+// the corner of four chunks: a dozen of them and more cross a border in every tick, and the lists are void again each time
+// (Game::forget_near). Not here, for there is no Game: the Kind made of a player's state, the effects it is under, and what else
+// a border costs.
 enum class Goes : u8 {
     kStands,  // its client says so once a second (LocalPlayer.sendPosition), and its body has no velocity but a tick of gravity
     kWalks,   // on the flat, in a circle: its packets take the steps, and its own travel is nothing
@@ -310,6 +311,7 @@ struct Walkers : Sim {
                 const i32 to[2] = {floor_div16(store.x[e]), floor_div16(store.z[e])};
                 if (to[0] != w.chunk[0] || to[1] != w.chunk[1]) w.chunk[0] = to[0], w.chunk[1] = to[1], stale = true;
                 phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+                if (UNLIKELY(phys::too_quick(w.from, m.pos, m.vel, 1, w.own.glides))) continue;  // (nobody here is)
                 phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg);
                 if (w.body.needs_sync)
                     store.flags[e] |= flag::kNeedsSync, w.body.needs_sync = false;  // (how a jump goes is told)

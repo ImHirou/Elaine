@@ -998,7 +998,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
         b.heard = kHeardSwim;
         stroke();
     }
-    b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i32>(b.move_dist) + 1);
+    // ("(float) ((int) moveDist + 1)", with room: a client that goes to and fro for long enough has a way that no int holds.)
+    b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i64>(b.move_dist) + 1);
 }
 
 // checkFallDamage, of a move that went `dy` up or down and left it on the ground, or not - LivingEntity's first: one that is
@@ -1827,7 +1828,8 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
         if (const float power = jump_power(w, k, at, b); power > 1.0e-5f) {
             b.needs_sync = true;
             at.vel[1] = std::max(static_cast<double>(power), at.vel[1]);
-            if (k.sprints) {
+            if (k.sprints && LIKELY(own.pushes < kJumpPushes)) {
+                ++own.pushes;
                 const double angle = static_cast<double>(yaw * 0.017453292f);
                 at.vel[0] = at.vel[0] + static_cast<double>(-mth_sin(angle)) * 0.2;
                 at.vel[2] = at.vel[2] + static_cast<double>(mth_cos(angle)) * 0.2;
@@ -1994,6 +1996,7 @@ void player_base_tick(World& w, const Kind& k, Motion& m, Body& b) {
 
 void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
                    const double known[3], float yaw, float pitch) {
+    own.pushes = 0;
     if (!b.no_physics) {
         travel_by_itself(w, k, m, b, own, yaw, pitch);
         // Entity.applyEffectsFromBlocks: the legs, one more to where it is if the last did not end

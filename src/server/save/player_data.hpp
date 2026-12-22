@@ -6,7 +6,7 @@
 //
 //     u8      version (14)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
-//     u8      flags: 1 on the ground, 2 flying
+//     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
 //     f64 x3  position
@@ -74,6 +74,7 @@ struct PlayerData {
     float yaw = 0, pitch = 0;
     bool on_ground = false;
     bool flying = false;
+    bool glides = false;  // LivingEntity.isFallFlying; not in a file of a version before 14
     // playerGameType, previousPlayerGameType; -1: the file says none (of a version before 2, the
     // first: the player is given a mode as a new one is).
     i8 mode = -1, prev_mode = -1;
@@ -130,7 +131,7 @@ inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity 
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
-inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2;
+inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2, kPlayerGlides = 4;
 inline constexpr u8 kPlayerHurtByPlayer = 1, kPlayerHurtByMob = 2;
 }  // namespace record
 

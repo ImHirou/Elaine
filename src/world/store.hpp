@@ -10,7 +10,9 @@
 //
 //   load     the chunk's entry is looked up here; a worker reads, inflates and decodes (or runs
 //            the generator, when there is no entry). A region whose table has not been read yet
-//            is opened first, by a worker, and the loads wait for it.
+//            is opened first, by a worker, and the loads wait for it. So many are begun at a time
+//            (kLoadsAtOnce) and the others wait here for their turn: one that nobody wants any
+//            more by then is never begun.
 //   save     the chunk's bytes are kept here (`pending`) until its region is written: once it has
 //            been waiting five seconds, or holds 256 chunks, or flush() says so. One write per
 //            region at a time; the job owns the RegionFile (table and sector bitmap) while it
@@ -22,6 +24,7 @@
 //            whatever else was read of it, until they come.
 #pragma once
 
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -52,18 +55,36 @@ class ChunkStore {
     // world makes of them (the light engine's bookkeeping depends on which of two neighbours
     // came first) is then the same on every run, with any number of workers.
     void load(i32 cx, i32 cz);
-    // Nobody wants the chunk that was asked for any more. True: it will not arrive - it was still
-    // waiting to be made, and what was to be made for it alone is left. False: it is too far on
-    // its way (read, or being read), and arrives.
-    bool forget(i32 cx, i32 cz);
+    // Nobody wants the chunk that was asked for any more. True: it will not arrive, and can be asked
+    // for again - it was still waiting to be read or made, and what was to be made for it alone is
+    // left; or a worker reads it, and what comes back is thrown away. False: it is here or made, and arrives.
+    // `unmade_only`: nothing but a chunk that waits for its blocks is given up, for the caller to
+    // ask for it anew: its turn is then that of now.
+    bool forget(i32 cx, i32 cz, bool unmade_only = false);
     // The chunks that have arrived; the caller takes them out and deletes each when done with it.
     std::vector<LoadedChunk*>& loaded() { return loaded_; }
+    // Begin the loads that wait, as far as there is room: done by tick(), and by whatever comes back
+    // from a worker. For a caller that takes what is in loaded() and waits for more.
+    void begin_loads();
+    // How many loads are begun - with a worker, or waiting for the table of their region - or are in
+    // loaded() and were not taken yet, before the next has to wait: a quarter of what the way to one
+    // worker holds (base::Workers::submit: a thread that hands over more than all of it stands still),
+    // and more than a tick takes into the world. Chosen without a measurement.
+    //
+    // That is no bound on the chunks that are here. One that is done waits for those that were asked for
+    // before it (ring_), and is not counted: what the generator makes in stages never was in the queue, so
+    // a thousand of those could wait for one load that for their number was never begun. (Somebody wanted
+    // each of them, and they are what the world holds a moment later.)
+    static constexpr usize kLoadsAtOnce = 1024;
     // What makes the chunks of a generator that works in stages, or none.
     GenPipeline* generation() { return pipeline_.get(); }
-    // Nothing more is made from here on: the server stops. Chunks that wait to be made never arrive.
+    // Nothing more is made or begun to be read from here on: the server stops. Chunks that wait for
+    // that never arrive.
     void stop_generation() {
+        stopped_ = true;
         if (pipeline_) pipeline_->stop();
     }
+    bool stopped() const { return stopped_; }
 
     // Keep these bytes (encode_chunk's) as the chunk at (cx, cz); they replace what was waiting.
     void save(i32 cx, i32 cz, std::span<const u8> bytes);
@@ -79,6 +100,8 @@ class ChunkStore {
     usize waiting() const { return waiting_; }
     u64 chunks_written() const { return written_; }
     bool failed() const { return failed_; }  // a region could not be opened or written: see the log
+    // Regions something is known of: those that have a file, or are about to. (Tests.)
+    usize regions() const { return regions_.size(); }
 
   private:
     struct Blob {  // a chunk's bytes; counted on the tick thread, read by the jobs that hold it
@@ -90,6 +113,7 @@ class ChunkStore {
         u16 index;
         Blob* blob;
     };
+    struct LoadJob;
     struct Region {
         enum State : u8 { kNone, kClosed, kOpening, kOpen, kFailed };
         i32 rx = 0, rz = 0;
@@ -99,25 +123,24 @@ class ChunkStore {
         bool want_create = false;  // the open that is under way may make the file
         u32 readers = 0;           // load jobs that read its file
         RegionFile* file = nullptr;
-        RegionEntry index[kRegionChunks] = {};
+        std::unique_ptr<RegionEntry[]> index;  // the file's table, while it is open: kRegionChunks of them, 16 KiB
         std::vector<Item> pending, in_flight;
-        struct Waiting {
-            u16 index;
-            u64 seq;
-        };
-        std::vector<Waiting> waiting;  // loads that wait for the table
+        std::vector<LoadJob*> waiting;  // loads that wait for the table
         u64 first_pending = 0, last_used = 0, retry_at = 0;
     };
-    struct LoadJob;
     struct OpenJob;
     struct WriteJob;
 
     Region& region(i32 rx, i32 rz);
+    Region* find_region(i32 rx, i32 rz);
     std::string path_of(const Region& r) const;
-    void start_load(Region* r, i32 cx, i32 cz, const RegionEntry& entry, Blob* blob, u64 seq);
+    bool nothing_kept(i32 cx, i32 cz);
+    void begin(LoadJob* job);
+    void read_known(Region& r, LoadJob* job);
+    void hand_out(LoadJob* job);
+    void drop_queued(LoadJob* job);
     void start_open(Region& r, bool create);
     void start_write(Region& r);
-    void load_known(Region& r, u16 index, u64 seq);
     static Blob* find(std::vector<Item>& items, u16 index);
     void release(Blob* b);
     void arrive(u64 seq, LoadedChunk* chunk);
@@ -137,6 +160,7 @@ class ChunkStore {
     std::string dir_;
     bool sync_;
     bool flush_ = false, failed_ = false;
+    bool held_ = false, stopped_ = false;  // no load is begun: for the length of finish(); for good
     u64 now_ = 0;
     u32 jobs_ = 0;
     usize waiting_ = 0;
@@ -153,7 +177,12 @@ class ChunkStore {
     std::vector<Arrival> ring_;
     u64 asked_ = 0, handed_ = 0;  // requests so far; of them, how many are in loaded_ or were
     std::unique_ptr<GenPipeline> pipeline_;
-    std::unordered_map<u64, LoadJob*> unmade_;  // chunks that wait for their blocks, by place
+    // The chunks that were asked for and have not come, by place - looked at a few times a chunk, never
+    // per tick - and those of them that have yet to be begun, in the order they were asked for.
+    std::unordered_map<u64, LoadJob*> coming_;
+    std::deque<LoadJob*> queue_;
+    usize begun_ = 0;    // loads that are with a worker or wait for a table
+    usize dropped_ = 0;  // of those in queue_, the ones nobody wants any more
 };
 
 }  // namespace world

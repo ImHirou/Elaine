@@ -317,7 +317,8 @@ u32 walk_start(Search& q) {
     } else if (mob.on_ground) {
         start_y = floor_i(mob.y + 0.5);
     } else {
-        for (i32 y = floor_i(mob.y + 1.0); y > q.cells.min_y();) {
+        // (From the top of the world, if it is higher up: there is air over it.)
+        for (i32 y = std::min(floor_i(mob.y + 1.0), q.cells.max_y() + 1); y > q.cells.min_y();) {
             start_y = y;
             --y;
             const BlockState below = q.cells.block(bx, y, bz);

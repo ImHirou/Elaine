@@ -248,7 +248,7 @@ void Game::resend_position(u32 pi) {
     send(pi,
          cb::PlayerPosition{p.teleport_id, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, 0, 0, ents_.yaw[pi], ents_.pitch[pi], 0});
     move_in_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi]);
-    apply_view(pi, chunk_of(ents_.x[pi]), chunk_of(ents_.z[pi]), pview_[pi]);  // ChunkMap.move
+    view_follows(pi);  // ChunkMap.move
 }
 
 // ---------------------------------------------------------------------------- rising

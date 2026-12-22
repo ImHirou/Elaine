@@ -308,7 +308,11 @@ void Game::run() {
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        reading_ = false;
+        if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
+        if (UNLIKELY(views_behind_)) update_views();  // ...and the views follow whom they took into another chunk
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
@@ -320,6 +324,7 @@ void Game::run() {
         // packets, before the level ticks (PlayerList.respawn: what the tracker then says of the new player comes
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
+        if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -830,6 +835,7 @@ void Game::admit(Traveller& t) {
 }
 
 void Game::run_strays(ConnId conn, const Strays& strays) {
+    reading_ = true;
     strays.each([&](const u8* body, u32 n) {
         // (A packet may put its player out: what it sent behind that is nobody's.)
         const u32 pi = slot_to_player_[conn.reactor][conn.slot];
@@ -837,6 +843,7 @@ void Game::run_strays(ConnId conn, const Strays& strays) {
         take_packet(pi, body, n);  // (one of them may send it on to another dimension: the rest goes along)
         return true;
     });
+    reading_ = false;
 }
 
 // The hub wants these out: somebody logs in under the profile of one that is here. One that is not
@@ -981,7 +988,12 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     const u32 slot = ents_.slot[pi];
     if (saved.on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
     tracker_.created_on_ground(pi);
-    if (joining) p.flying = saved.flying;
+    if (joining) {
+        p.flying = saved.flying;
+        // "setSharedFlag(7, input.getBooleanOr("FallFlying", false))": its client, a new one, glides when it hears of that.
+        p.own.glides = saved.glides;
+        ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, saved.glides);
+    }
     for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
     p.menu.inv.selected = saved.selected;
@@ -1506,6 +1518,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.pitch = ents_.pitch[pi];
     d.on_ground = ents_.flags[pi] & entity::flag::kOnGround;
     d.flying = p.flying;
+    d.glides = p.own.glides;
     d.mode = static_cast<i8>(p.mode);
     d.prev_mode = p.prev_mode;
     d.selected = p.menu.inv.selected;
@@ -1795,6 +1808,8 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
         case Setting::kSpawnMonsters: spawn_monsters_ = on; break;
+        case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
+        case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));

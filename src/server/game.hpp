@@ -184,6 +184,10 @@ class Game {
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
     static constexpr u8 kLeaving = 16;    // it is marked to go to another dimension when this loop ends (departures_)
+    // Its view is not where it is, or not as wide as its client asks for (update_views).
+    static constexpr u8 kViewBehind = 32;
+    // Its arm swings in another way than those who see it were told last (Game::swing).
+    static constexpr u8 kSwingOwed = 64;
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
     static constexpr u32 kUpdateNeighbors = 1;  // the six neighbours hear neighborChanged
@@ -221,6 +225,8 @@ class Game {
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
+        // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
+        u8 view_asked = 0;
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;  // when it was last asked
@@ -266,6 +272,13 @@ class Game {
         // LivingEntity.swingState: the tick the arm last started to swing in, and for how long.
         u64 swing_tick = kNever;
         i32 swing_len = 0;
+        // ...how it swings, and how many swings of that tick have been told as they came (Game::swing).
+        proto::Swing swing_how{};
+        u8 swing_hand = 0, swings_told = 0;
+        // teleport_to_entity: the tick one was answered in, and whom another of that tick names (run_waiting_jumps).
+        bool jump_waits = false;
+        u64 jump_tick = kNever;
+        Uuid jump_to{};
         // ServerGamePacketListenerImpl.dropSpamThrottler, as of drop_spam_tick: +20 for each
         // stack thrown out of the creative inventory, -1 a tick.
         u32 drop_spam = 0;
@@ -378,6 +391,11 @@ class Game {
         std::array<double, 3> first_good{};
         bool goes_back = false;
         u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
+        // "receivedMovePacketCount - knownMovePacketCount": its movement packets since that tick, as far as a byte counts.
+        u8 moves = 0;
+        // It moved too quickly: when the log last said so, and how often it did since (Game::moved_too_quickly).
+        u64 quick_said = kNever;
+        u32 quick_unsaid = 0;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -686,6 +704,12 @@ class Game {
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
     void apply_view(u32 pi, i32 cx, i32 cz, i32 distance);
+    // What a packet does to a view is left to the end of the loop's packets, and done once.
+    void view_behind(u32 pi) { dirty_[pi] |= kViewBehind, views_behind_ = true; }
+    void view_follows(u32 pi);
+    void update_views();
+    bool views_behind_ = false;  // somebody's is (kViewBehind)
+    bool reading_ = false;       // packets are being acted on (drain, run_strays)
     void forget_view(i32 cx, i32 cz, i32 distance);
     void chunk_ready(world::Chunk& c);
     void send_chunks();
@@ -797,6 +821,9 @@ class Game {
     bool within_entity_reach(u32 pi, u32 row, double buffer) const;
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
     void on_teleport_to_entity(u32 pi, Uuid uuid);
+    void jump_to_entity(u32 pi, Uuid uuid);
+    void run_waiting_jumps();
+    bool jumps_wait_ = false;  // somebody's does (Player::jump_waits)
     // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
     void consume(u32 pi, u32 hand) {
         Player& p = players_[pi];
@@ -820,6 +847,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
@@ -3131,6 +3159,7 @@ class Game {
     bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
     void reset_position(u32 pi);
     void go_back(u32 pi);
+    bool moved_too_quickly(u32 pi, const double to[3]);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
@@ -3450,6 +3479,8 @@ class Game {
     // max_command_sequence_length.
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
     bool spawner_blocks_work_ = true;
+    // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
+    bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick, or was not shown (show_worn)
@@ -3560,8 +3591,8 @@ class Game {
     std::vector<u8> chat_visibility_;
     std::vector<u8> dirty_;            // k*Dirty bits: almost always 0, so a tick skips the inventories
     // (A bit each: two branches that take the same one for two things merge without a word.)
-    static_assert(kMenuDirty + kEquipDirty + kAttrDirty + kAttrFresh + kLeaving + kMenuTold ==
-                  (kMenuDirty | kEquipDirty | kAttrDirty | kAttrFresh | kLeaving | kMenuTold));
+    static_assert(kMenuDirty + kEquipDirty + kAttrDirty + kAttrFresh + kLeaving + kViewBehind + kSwingOwed + kMenuTold ==
+                  (kMenuDirty | kEquipDirty | kAttrDirty | kAttrFresh | kLeaving | kViewBehind | kSwingOwed | kMenuTold));
     std::vector<base::ByteBuf*> out_;  // this tick's output, never null
     // cold, same index
     std::vector<ChunkSender> senders_;

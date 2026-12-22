@@ -521,6 +521,32 @@ TEST(GenPipeline, NothingIsStartedWhileItIsHeld) {
     EXPECT_EQ(s.got.size(), 1u);
 }
 
+// Whoever has many chunks to forget and to ask for holds the pipeline meanwhile: what is wanted is worked out from
+// every request there is, and once for all of them - not with each step of a player who is given up a column of
+// chunks behind it and asks for one ahead.
+TEST(GenPipeline, ManySecondThoughtsAreWorkedOutOnce) {
+    const std::map<At, Numbers> want = the_long_way(4, -2, 9, 3);
+    for (const u32 threads : {0u, 4u}) {
+        Stand s(threads);
+        for (i32 x = -2; x <= 3; ++x)
+            for (i32 z = -2; z <= 3; ++z) s.request(x, z);
+        s.pipeline.hold(true);
+        for (i32 step = 0; step < 6; ++step) {
+            for (i32 z = -2; z <= 3; ++z) {
+                EXPECT_TRUE(s.pipeline.forget(step - 2, z));
+                s.request(step + 4, z);
+            }
+        }
+        EXPECT_EQ(s.pipeline.rebuilt(), 0u);
+        s.pipeline.hold(false);
+        EXPECT_EQ(s.pipeline.rebuilt(), 1u);
+        s.finish();
+        EXPECT_EQ(s.pipeline.rebuilt(), 1u);
+        EXPECT_FALSE(s.gen.bad.load());
+        EXPECT_EQ(s.got, want) << threads << " threads";
+    }
+}
+
 // Requests, second thoughts, polls and looks at what is kept in any order: every chunk that is
 // handed out is the chunk it is, and each request is answered once.
 TEST_P(GenPipelineOf, AnyOrderOfEventsMakesTheSameChunks) {

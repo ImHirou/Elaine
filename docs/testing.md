@@ -13,6 +13,10 @@ The whole of them; AGENTS.md has the gate.
   It has no ticks, and a client that says twice in one of its ticks where it is is put out: every place it sends is the last
   word of a tick (`Client.ends_ticks`: `client_tick_end` goes out behind it), and a scenario sends one by itself where a tick
   without a move matters (what a player is known to move by is nothing then). A probe's bot says itself when its tick ends (`Bot.tick_end`).
+  A packet takes a player ten blocks from where the server's tick began, five of them in one tick twenty-two, and one that names a
+  place further off is put back: `Client.go()` goes there in as many ticks as it takes, `sent_to_chunk()` in run.py has the console
+  send it, and a place that a tick may not take is a mistake that the client itself reports - unless the scenario means it
+  (`Client.leaps`), or the game stands still.
   And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
   told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
   `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).

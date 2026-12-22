@@ -390,7 +390,8 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
     }
-    acted(pi);  // tryHandleChat
+    acted(pi);                                       // tryHandleChat
+    if (UNLIKELY(jumps_wait_)) run_waiting_jumps();  // (teleport_to_entity: they were asked for before this)
     const entity::Handle who = ents_.handle(pi);
     // A copy: running it may send large packets, and the command is a view into the inflate buffer.
     const std::string line(c.command);
@@ -804,7 +805,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         Player& p = players_[row];
         await_answer(row);
         send(row, cb::PlayerPosition{p.teleport_id, rx, ry, rz, 0, 0, 0, ryaw, rpitch, relatives});
-        apply_view(row, chunk_of(ents_.x[row]), chunk_of(ents_.z[row]), pview_[row]);  // ChunkMap.move
+        view_follows(row);  // ChunkMap.move
     } else if (const u32 slot = ents_.slot[row]; slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) {
         move_item_cell(slot, old_x, old_z);  // an item lies in the grid cell of where it is
     } else if (slot < orbs_.size() && orbs_[slot].alive) {
@@ -2717,6 +2718,9 @@ struct Game::Commands {
         // asks both: server/mobs/spawning.cpp)?
         {"spawn_mobs", &Game::spawn_mobs_, Setting::kSpawnMobs},
         {"spawn_monsters", &Game::spawn_monsters_, Setting::kSpawnMonsters},
+        // Is a player put back that says it is further than it can have got (Game::moved_too_quickly)?
+        {"player_movement_check", &Game::player_movement_check_, Setting::kPlayerMovementCheck},
+        {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},
     };
     static constexpr IntRule kIntRules[] = {
         {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength}};

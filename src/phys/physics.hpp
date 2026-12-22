@@ -367,8 +367,8 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 
 // ---- a player's body
 //
-// A player is moved by its client: the server takes every position it is sent (no movement is
-// checked here), and what is left for it to do is ask what that did to the body - where it
+// A player is moved by its client: the server takes the positions it is sent (how far one may be off
+// is all it asks: too_quick), and what is left for it to do is ask what that did to the body - where it
 // landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
 //
 // Vanilla does more, and it is seen and heard. Every tick it lets the body travel by itself (LivingEntity.travel,
@@ -391,6 +391,7 @@ struct OwnWay {
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
     // travel - it is somewhere else by the time that is played.
     double heard_at[3] = {0, 0, 0};
+    u8 pushes = 0;  // the jumps that have pushed it on since its last travel (kJumpPushes)
     // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
     // (handleFallFlyingCollisions) and what wears of its wings are not here.
     bool glides = false;
@@ -400,16 +401,35 @@ struct OwnWay {
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
 bool glides_through(world::BlockState state);
 
-// As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
-// glides. No way is refused here, but one that is longer counts towards no step and is nobody's velocity (a teleport's,
-// that leaves its client's last move: Game::put_down): what a client says is any number, and a travel looks at every block
-// on its way.
-inline constexpr double kFarthestSquared = 300.0;
+// ServerGamePacketListenerImpl.handlePlayerPositionChange, "moved too quickly!": is that further from where the player's tick on
+// the server began (`first`: firstGoodX) than its client is believed? Squared, and less what the velocity the server knows of
+// takes it in a tick: a hundred - three hundred of who glides - for each of the `packets` since that tick, this one among them.
+// Of more than five only one counts.
+constexpr bool too_quick(const double first[3], const double to[3], const double vel[3], u32 packets, bool glides) {
+    const double x = to[0] - first[0], y = to[1] - first[1], z = to[2] - first[2];
+    const double moved = x * x + y * y + z * z;                                          // movedDist
+    const double expected = vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2];         // expectedDist
+    return moved - expected > (glides ? 300.0 : 100.0) * (packets > 5 ? 1.0 : packets);  // (metersPerTick * deltaPackets)
+}
 
-// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way, and there is
-// no other end to what a client makes of its own velocity (each jump of one that sprints is 0.2 more, and nothing comes
-// off between two packets). A blast may well throw it further than a packet may take it.
+// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way. A blast may
+// well throw it further than a packet may take it.
 inline constexpr double kFastest = 63.0;
+
+// No way is longer than this, squared, that a packet takes a player: no place of a tick is further from where that began than
+// the fifth packet of who glides may be, and what its velocity adds (too_quick), and two of them may lie on either side of it.
+// But a game rule may say that nobody is asked, and nobody is while the game stands still: a longer way counts towards no step
+// then, and is nobody's velocity (a teleport's, that leaves its client's last move: Game::put_down). What a client says is any
+// number.
+inline constexpr double kFarthestSquared = 4.0 * (5 * 300.0 + 3 * kFastest * kFastest);
+
+// So many jumps of one that sprints push it on in one tick of the server's, by 0.2 each (LivingEntity.jumpFromGround); any more
+// lift it, and cost what a jump costs, and push no further. Vanilla has no end to them, and nothing comes off a velocity between
+// two packets: a client that jumps forty-five times in every tick would be held at kFastest on both axes, and its travel would
+// read the 40,000 blocks of a box that wide each time. By sixteen it goes 36 blocks a tick at the most, all in all, which is a
+// sixth of that. An honest client leaves the ground and is back on it every other tick of its own, no sooner - under a low
+// ceiling, with a key pressed anew each time -: ten times in a second of its ticks that come at once.
+inline constexpr u8 kJumpPushes = 16;
 
 // The legs a body is asked about in one tick: more packets than this in a tick are one leg.
 inline constexpr u32 kPlayerLegs = 4;

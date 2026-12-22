@@ -419,6 +419,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.open_ender = false;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
+    p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
     t->session = std::move(c);
     return t;
@@ -523,6 +524,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.back_tick);
     if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     move(p.swing_tick);
+    move(p.jump_tick);
+    move(p.quick_said);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
     move(p.copied_tick);

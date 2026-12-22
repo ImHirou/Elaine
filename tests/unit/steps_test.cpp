@@ -955,16 +955,40 @@ TEST(PlayerThrow, WhomItsClientStandsOnHoldsIt) {
     EXPECT_LT(w.m.vel[1], -0.2);
 }
 
-// A client that goes up and down by a hair, as often as it likes in one tick, has jumped every time: 0.2 ahead each, of who
-// sprints. What its body is swept along is held to phys::kFastest an axis; and what is no number is no velocity.
-TEST(PlayerThrow, NoHeapOfJumpsTakesItAcrossTheWorld) {
+// A client that goes up and down by a hair, as often as it likes in one tick, has jumped every time - and is pushed 0.2 ahead,
+// if it sprints, by the first sixteen of them (phys::kJumpPushes).
+TEST(PlayerThrow, NoHeapOfJumpsHoldsItFast) {
     Goer w;
     w.kind.sprints = true;
     w.yaw = -90.0f;
     w.stand(2.5, -60.0, 5.5);
-    for (u32 i = 0; i < 5000; ++i) w.packet(0, 0.001, 0, false), w.packet(0, -0.001, 0, true);
+    const auto hop = [&](u32 times) {
+        for (; times; --times) w.packet(0, 0.001, 0, false), w.packet(0, -0.001, 0, true);
+    };
+    hop(10);  // (as many as a second of an honest client's ticks can bring: each counts)
+    EXPECT_NEAR(w.m.vel[0], 10 * 0.2, 1e-6);
+    hop(4990);
     EXPECT_EQ(w.jumps, 5000u);
-    EXPECT_NEAR(w.m.vel[0], 1000.0, 1.0);
+    EXPECT_NEAR(w.m.vel[0], phys::kJumpPushes * 0.2, 1e-6);
+    // Thirty of them in every tick, and in the air as each tick ends, so that nothing but the air slows it: 3.2 on, and 0.91 of
+    // it left, is 35.6 at the most. (Each a push would be 66: phys::kFastest.)
+    double furthest = 0;
+    for (u32 tick = 0; tick < 200; ++tick) {
+        w.packet(0, 0.001, 0, false);
+        w.tick();
+        furthest = std::max(furthest, w.own.at[0] - 2.5);
+        w.packet(0, -0.001, 0, true);
+        hop(29);
+    }
+    EXPECT_GT(furthest, 30.0);
+    EXPECT_LT(furthest, 35.7);
+}
+
+// What a player's body is swept along is held to phys::kFastest an axis; and what is no number is no velocity.
+TEST(PlayerThrow, NoThrowTakesItAcrossTheWorld) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.m.vel[0] = 1000.0, w.m.vel[1] = kJump;
     w.tick();
     EXPECT_NEAR(w.own.at[0], 2.5 + phys::kFastest, 1e-9);
     EXPECT_LE(w.m.vel[0], phys::kFastest);
@@ -1144,16 +1168,60 @@ TEST(PlayerThrow, WhoFliesComesToRest) {
     EXPECT_NEAR(w.m.vel[1], 0.3 * 0.36, 1e-12);
 }
 
-// What a client says is any number, and a travel looks at every block on its way: further than vanilla lets a packet take
-// anybody, a way is no step.
+// What a client says is any number. Every way that vanilla lets a packet take somebody counts towards the next step - a tick's
+// first, its fifth, from the fourth's place to the fifth's on the other side of where it began, and that of one that glides -,
+// and one across the world, where nobody is asked, does not.
 TEST(PlayerSteps, AWayWithoutEndIsNone) {
     Goer w;
     w.stand(2.5, -60.0, 5.5);
-    w.go(17.0, 0, 0);
-    EXPECT_NEAR(w.b.move_dist, 17.0 * 0.6, 1e-5);
+    double way = 0;
+    for (const double far : {10.0, -22.3, 42.3, -73.3}) {
+        w.go(far, 0, 0);
+        way += std::fabs(far);
+        EXPECT_NEAR(w.b.move_dist, way * 0.6, 1e-4) << far;
+    }
     const float dist = w.b.move_dist;
-    w.go(2.0e7, 0, 0);
-    EXPECT_EQ(w.b.move_dist, dist);
+    for (const double far : {240.0, 2.0e7}) {
+        w.go(far, 0, 0);
+        EXPECT_EQ(w.b.move_dist, dist) << far;
+    }
+    // The next step lies ahead of whatever way it has behind it.
+    w.stand(2.5, -60.0, 5.5);
+    w.b.move_dist = 3.0e9f;
+    w.go(0.5, 0, 0);
+    EXPECT_EQ(w.when(), Ticks{1});
+    EXPECT_GE(w.b.next_step, 3.0e9f);
+}
+
+// handlePlayerPositionChange, "moved too quickly!": squared, a hundred from where its tick on the server began - three hundred of
+// who glides - for each packet since, up to five, and for a sixth and all behind it one packet's; and as much more as the
+// velocity the server knows of takes it in a tick, whichever way that goes.
+TEST(PlayerSteps, HowFarAPacketMayTakeIt) {
+    const double first[3] = {100.5, -60.0, -8.5}, stands[3] = {0, kFalls, 0};
+    const auto refused = [&](double far, u32 packets, bool glides, const double (&vel)[3]) {
+        const double to[3] = {first[0] + far * 2 / 7, first[1] + far * 3 / 7, first[2] - far * 6 / 7};  // (2, 3 and 6 are 7)
+        return phys::too_quick(first, to, vel, packets, glides);
+    };
+    EXPECT_FALSE(refused(10.0, 1, false, stands));
+    for (u32 packets = 1; packets <= 5; ++packets) {
+        EXPECT_FALSE(refused(10.0 * std::sqrt(packets) - 0.01, packets, false, stands)) << packets;
+        EXPECT_TRUE(refused(10.0 * std::sqrt(packets) + 0.01, packets, false, stands)) << packets;
+        EXPECT_FALSE(refused(std::sqrt(300.0 * packets) - 0.01, packets, true, stands)) << packets;
+        EXPECT_TRUE(refused(std::sqrt(300.0 * packets) + 0.01, packets, true, stands)) << packets;
+    }
+    for (const u32 packets : {6u, 7u, 20u, 255u}) {
+        EXPECT_FALSE(refused(9.99, packets, false, stands)) << packets;
+        EXPECT_TRUE(refused(10.01, packets, false, stands)) << packets;
+        EXPECT_FALSE(refused(17.32, packets, true, stands)) << packets;
+        EXPECT_TRUE(refused(17.33, packets, true, stands)) << packets;
+    }
+    // Thrown by ten blocks a tick: another hundred.
+    const double thrown[3] = {8.0, 0.0, -6.0};
+    EXPECT_FALSE(refused(std::sqrt(200.0) - 0.01, 1, false, thrown));
+    EXPECT_TRUE(refused(std::sqrt(200.0) + 0.01, 1, false, thrown));
+    // As far as a place can be said to be (Game::on_move holds it to that), and nowhere else at all.
+    EXPECT_TRUE(refused(3.0e7, 5, true, thrown));
+    EXPECT_FALSE(refused(0.0, 255, false, stands));
 }
 
 // Game::player_kind asks a player's attributes for its travel only where one of them is its own: the rest is a Kind's.
