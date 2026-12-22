@@ -300,6 +300,9 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
+    if (const u32 kind = world::block_info_of(state).kind;
+        chest_kind(kind) && !bare_container(kind) && kind != block_kind::kShulkerBox)
+        loot_will_spill(pi, pos);
     if (world::block_info_of(state).kind == block_kind::kBeehive)
         hive_will_be_destroyed(pi, pos, state);  // server/blocks/hives.cpp
     if (world::block_info_of(state).kind == block_kind::kDecoratedPot) state = pot_will_be_destroyed(pi, pos, state);

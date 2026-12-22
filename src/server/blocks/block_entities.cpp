@@ -205,7 +205,7 @@ Game::Used Game::cannot_watch(u32 pi) {
 // A table that makes a map has to know where the map leads, and that is a search (server/items/maps.cpp):
 // which maps the table makes is found by running it dry, the searches go to a worker, and the chest
 // is filled when they are back - this answers false until then.
-bool Game::unpack_loot(u32 chest, bool spilling, u32 slots) {
+bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
     Chest& c = chests_[chest];
     if (c.keep == kNone) return true;
     nbt::Doc doc;
@@ -224,10 +224,21 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots) {
     // "if (!generateStructures) return null": in a world without structures a map leads nowhere, and is not asked about
     if (!work && table >= 0 && loot::makes_maps(static_cast<u32>(table)) && noise_generator_ && noise_generator_->has_starts() &&
         !locating_.stopped) {
-        std::vector<u32> rows;
-        ItemStack scratch[Chest::kSlots];
-        fill_loot(name, seed, pos, scratch, nullptr, &rows);
-        if (!rows.empty()) work = begin_map_work(pos, name, seed, std::move(rows));
+        // Each of its maps is a search, and there for good. Where too many were made of late it is as while one is looked
+        // for: the container keeps its table, and whoever asks again finds it as it was. (One that is on its way out is not
+        // asked again: what its maps lead to is not looked for.)
+        MapThrottle& made = by != kNone ? players_[by].maps_made : chest_maps_;
+        if (!made.spent(tick_)) {
+            std::vector<u32> rows;
+            ItemStack scratch[Chest::kSlots];
+            fill_loot(name, seed, pos, scratch, nullptr, &rows);
+            if (!rows.empty()) {
+                made.take(tick_, static_cast<u32>(rows.size()) * (by != kNone ? MapThrottle::kPlayer : MapThrottle::kWorld));
+                work = begin_map_work(pos, name, seed, std::move(rows));
+            }
+        } else if (!spilling) {
+            return false;
+        }
     }
     if (work && !map_work_done(*work)) {
         if (spilling) spill_map_work(*work);
@@ -254,6 +265,13 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots) {
     // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
     if (!spilling) container_changed(pos);
     return true;
+}
+
+// A player breaks a container that is still to be filled from its loot table. It is filled as it goes (Game::set_block,
+// which does not know whose doing that is), and the maps in it are this player's: it is asked for them here.
+void Game::loot_will_spill(u32 pi, BlockPos pos) {
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (ref && !(ref->data & kOpaqueBlockEntity) && has_loot_table(ref->data)) unpack_loot(ref->data, true, 0, pi);
 }
 
 // LootTable.fill, with ORIGIN the middle of the block.
@@ -631,7 +649,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                                                                                       : "container.dispenser"));
                 return Used::kSuccess;
             }
-            if (!unpack_loot(id)) {
+            if (!unpack_loot(id, false, 0, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -671,7 +689,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
             // still being looked for opens when it is found.
-            if (!unpack_loot(barrel)) {
+            if (!unpack_loot(barrel, false, 0, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -736,8 +754,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)" - and a
             // chest whose map is still being looked for opens when it is found.
             {
-                const bool first_filled = unpack_loot(first);
-                const bool second_filled = second == kNone || unpack_loot(second);
+                const bool first_filled = unpack_loot(first, false, 0, pi);
+                const bool second_filled = second == kNone || unpack_loot(second, false, 0, pi);
                 if (!first_filled) wait_for_loot({chests_[first].x, chests_[first].y, chests_[first].z}, pi, hand, face);
                 if (!second_filled) wait_for_loot({chests_[second].x, chests_[second].y, chests_[second].z}, pi, hand, face);
                 if (!first_filled || !second_filled) return Used::kSuccess;

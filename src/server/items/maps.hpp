@@ -106,9 +106,13 @@ struct MapData {
         u64 ticked = 0;          // the loop it carried the map in last (Game::tick_maps)
         bool dirty_data = true;  // (who begins to carry it is told all of it)
         i32 min_x = 0, min_y = 0, max_x = kSide - 1, max_y = kSide - 1;
-        bool dirty_decorations = true;
+        u64 marks = 0;  // MapData::marks when it was told them last: another by now is dirtyDecorations
         i32 tick = 0;
         i32 step = 0;
+        void all_of_it() {  // ...is what it has to be told
+            dirty_data = true, marks = 0;
+            min_x = min_y = 0, max_x = max_y = kSide - 1;
+        }
         // No player but another dimension's game, which has players that carry this map (Game::map_watched): what
         // changes on it is that game's to be told as a holder is (the same marks), and `away` are the names its
         // holders are on the map by - a mark of theirs stays as it was when they left this dimension
@@ -117,6 +121,7 @@ struct MapData {
         u8 game = kPlayer;
         std::vector<std::string> away;
     };
+    static constexpr char kGoneOn = 1;  // (word)
 
     i32 center_x = 0, center_z = 0;
     u8 scale = 0;  // 0..4: a point is 1 << scale blocks
@@ -127,23 +132,47 @@ struct MapData {
     // owns it sends (MapPart) for as long as somebody here carries it. `known`: something came.
     bool foreign = false, known = false;
     bool listed = false;  // on the list of the maps that somebody carries (Game::carried_maps_)
-    // The last look at everybody who carries it, if it found all of them there (Game::carry_map): in which loop, for a
-    // stack of which item, how many they were. Whoever ticks the map next finds the same - only the one that looked
-    // (`by`), where somebody among them is hidden from maps: that one is on the map in its own tick.
+    // The last look at everybody who carries it, if it found all of them there (Game::carry_map): in which loop - and who
+    // of them wears what hides one from maps, two of them at most, by their keys (0: there is no more). Such a one is on
+    // the map in its own turn and in nobody else's: `shown`, if it was its turn last.
     struct Look {
-        static constexpr u32 kAnybody = ~0u;
         u64 tick = ~0ull;
-        u32 item = 0, holders = 0, by = kAnybody;
+        u64 hidden[2] = {}, shown = 0;
+        void hide(u64 key) {
+            if (!hidden[0] || hidden[0] == key)
+                hidden[0] = key;
+            else
+                hidden[1] = key;
+        }
+        bool hides_another(u64 key) const { return (hidden[0] && hidden[0] != key) || (hidden[1] && hidden[1] != key); }
     };
     Look look;
-    std::string told;                     // a copy: the names of its holders as the other games were told them last
+    // A copy: whose the map is (its dimension; `known`), and what that game was told last of who carries it here (word).
+    u8 owner = 0;
+    std::string told;
+    std::string gone;                     // ...and of whom it has still to hear that they went on with it
+    u64 marks = 1;                        // how often its marks have changed: setDecorationsDirty
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
     std::vector<Holder> carried_by;
     MapColors colors;
 
-    Holder* find_holder(const Uuid& who);
-    Holder* watcher(u8 game);                   // the Holder that is that game
-    bool vouched(std::string_view name) const;  // a holder here, or one of a game that watches, is on the map by it
+    Holder* find_holder(const Uuid& who, u32 near = 0);  // (`near`: looked at first)
+    Holder* watcher(u8 game);                            // the Holder that is that game
+    bool watched() const;                                // there is one
+    bool vouched(std::string_view name) const;           // a holder here, or one of a game that watches, is on the map by it
+    bool marks_due(const Holder& h) const { return h.marks != marks; }  // HoldingPlayer.dirtyDecorations
+
+    // ---- a map that is carried in another dimension: what its game says of that to the map's (Note::kMapWatch)
+    // The copy's side: the names of its holders here, each ended by a nought - and behind kGoneOn one that has left for a
+    // third dimension with the map. Is there anything to say? What was said last is said again if nothing has come of it
+    // yet (`again`).
+    bool has_word(bool again) const;
+    std::string take_word();  // ...and that is said now
+    // The map's side: game `from` is a holder of the map for as long as it names anybody, and who is named is vouched for.
+    // Who is named no more has put the map away, and its mark is taken off (tickCarriedBy: "removeDecoration(
+    // otherPlayerName)"); who went on with it is a holder still wherever that is: `gone_on` are those whose mark waits to
+    // be vouched for by another game. `whole`: that game has nothing of the map.
+    void hear_word(u8 from, std::string_view word, bool whole, std::vector<std::string>& gone_on);
     // getHoldingPlayer: the one there is, or a new one, which is on the map by `name`.
     Holder& holder(const Uuid& who, std::string_view name = {});
     // updateColor / setColor: the point is that colour, and whoever carries the map is to be told.
@@ -151,16 +180,21 @@ struct MapData {
     // Where in `decorations` the mark of that key is (`near`: looked at first); their number: nowhere.
     u32 find_decoration(u64 key, u32 near = 0) const;
     bool has(u64 key) const { return find_decoration(key) < decorations.size(); }
-    // calculateDecorationLocationAndType: the mark of that kind for what stands at (x, z) in the world, turned `yrot`
-    // degrees; none, where the map has no room for it.
-    Mark place(u32 type, double x, double z, double yrot) const;
+    // calculateDecorationLocationAndType: the mark of that kind for what stands at (x, z) in the world, turned so
+    // (map_turn, map_spin); none, where the map has no room for it.
+    Mark place(u32 type, double x, double z, i8 rot) const;
     // addDecoration: that mark under that key, or no mark. `at`: where it was found last, and is now.
-    void add_decoration(u32 type, u64 key, double x, double z, double yrot, u32* at = nullptr);
+    void add_decoration(u32 type, u64 key, double x, double z, i8 rot, u32* at = nullptr);
     void remove_decoration(u64 key);
     // tickCarriedBy, of a mark of the stack's: put on where the map has none of that key. True: it is one more that
     // stacks brought (kMostBrought are taken: Game::bring_marks).
-    bool bring_decoration(u32 type, u64 key, double x, double z, double yrot);
+    bool bring_decoration(u32 type, u64 key, double x, double z, i8 rot);
 };
+
+// MapItemSavedData.calculateRotation, in sixteenths of a turn: of what is turned `yrot` degrees - and, whichever way it
+// is turned, on a map of the nether: there every mark spins with the game's time.
+i8 map_turn(double yrot);
+i8 map_spin(u64 game_time);
 
 // MapColor.getPackedId: a colour and one of its four shades, as a map holds a point.
 namespace map_color {
@@ -175,22 +209,31 @@ constexpr u8 packed(u32 color, u32 brightness) { return static_cast<u8>(color <<
 // step for each, one less a tick.
 struct MapThrottle {
     static constexpr u32 kLimit = 7400;
-    // What one player makes, of empty maps and on tables: 370 at once, and one a second from there on. A client uses an
-    // empty map every fourth tick while the key is held down (Minecraft.rightClickDelay): it would have to be held for a
-    // minute and a half, and make 460, before one is refused.
+    // What one player makes - of empty maps, on tables, out of the loot tables of what it opens and breaks: 370 at once,
+    // and one a second from there on. A client uses an empty map every fourth tick while the key is held down
+    // (Minecraft.rightClickDelay): it would have to be held for a minute and a half, and make 460, before one is refused.
     static constexpr u32 kPlayer = 20;
-    // What nobody makes in particular - the crafters of a dimension; the loot tables of its chests: 1850 at once, and five
-    // a second.
+    // What is no player's - what the crafters of a dimension make; the loot tables that its hoppers, comparators and
+    // explosions ask for: 1850 at once, and five a second.
     static constexpr u32 kWorld = 4;
+    // ...and how fast one player begins to carry maps: 128 at once, and one a tick from there on. With each it is told all
+    // of the map - 16 KiB, deflated and enciphered, and if it is another dimension's mailed twice - for a packet of a dozen
+    // bytes that says what is in a slot. An inventory holds 37, which is what comes at once with a player, and what a
+    // player moves by hand is a few a second. A map that it does not begin to carry yet, it does a tick later.
+    static constexpr u32 kCarry = 1, kCarryLimit = 128;
 
     u32 count = 0;
     u64 as_of = 0;
 
-    // One more is made in this tick; false: it is not to be.
-    bool take(u64 tick, u32 step) {
+    // So much was made of late that there is to be no more for now.
+    bool spent(u64 tick, u32 limit = kLimit) {
         count -= static_cast<u32>(std::min<u64>(count, tick - as_of));
         as_of = tick;
-        if (count >= kLimit) return false;
+        return count >= limit;
+    }
+    // One more is made in this tick - or as many as `step` says; false: it is not to be.
+    bool take(u64 tick, u32 step, u32 limit = kLimit) {
+        if (spent(tick, limit)) return false;
         count += step;
         return true;
     }
@@ -206,14 +249,15 @@ u32 map_dimension(std::span<const u8> head);
 bool read_map(std::span<const u8> file, MapData& map);  // false: it is not such a file, whole
 
 // Note::kMapPart begins with this (behind the Note): what a map is, the rectangle of its colours that follows
-// (`width` * `height` bytes; none: 0), and then - `has_marks` - its marks, `marks` of them (MapData::Mark).
+// (`width` * `height` bytes; none: 0) - or does not follow: `blank`, nothing is drawn there - and then - `has_marks` -
+// its marks, `marks` of them (MapData::Mark).
 struct MapPart {
     i32 center_x = 0, center_z = 0;
     u8 scale = 0, flags = 0;  // flags: 1 tracking, 2 unlimited, 4 locked
     u8 x = 0, y = 0;
     u16 width = 0, height = 0;
-    u8 has_marks = 0;
-    u8 pad[3] = {};
+    u8 blank = 0, has_marks = 0;
+    u8 pad[2] = {};
     u32 marks = 0;
 };
 
@@ -227,7 +271,10 @@ void map_preview(const u8* watery, MapData& map);
 
 // MapItem.update: what the world looks like from above around (x, z), drawn onto the map - a
 // sixteenth of its columns a call, more where the last column changed. A point whose chunk is not
-// loaded stays as it is (vanilla loads the chunk).
-void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, double x, double z);
+// loaded stays as it is (vanilla loads the chunk). `ceiling`: the world has one (DimensionType.hasCeiling) - half as far
+// is drawn, and what is drawn is not the world but ceiling_color.
+void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, bool ceiling, double x, double z);
+// ...what a map shows of the block at (x, z) where the sky is stone: dirt or stone, whatever is there.
+u32 ceiling_color(i32 x, i32 z);
 
 }  // namespace server

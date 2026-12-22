@@ -74,7 +74,7 @@ class Shared {
     };
 
     // The number of the map that was made last, -1: there is none - for whoever only wants to know whether a number was
-    // ever given out, as often as it likes (Game::carry_copy: a stack may name any). Written where a map is made, under
+    // ever given out, as often as it likes (Game::tick_maps: a stack may name any). Written where a map is made, under
     // the mutex; read by any thread at any time, as a game's count of loops is.
     i32 last_map() const { return last_map_.load(std::memory_order_relaxed); }
 
