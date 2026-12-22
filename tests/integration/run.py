@@ -23490,7 +23490,8 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
     b.send("player_loaded")
-    settle(a, b)
+    collect(a)
+    collect(b)
     run_command(a, "difficulty hard")
     run_command(a, "time set 1554000")
     x, y, z = SPAWN
