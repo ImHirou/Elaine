@@ -124,7 +124,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
-              tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.cpp, vehicles.* (what boats and carts share: hit, broken, what one
+              tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.*, vehicles.* (what boats and carts share: hit, broken, what one
               holds), boats.*, minecarts.*,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
@@ -222,6 +222,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what it does to what it hits, block or entity, and through how many it goes; thrown, picked up),
               fireworks.cpp (a firework rocket: set off, up, with whom it pulls along, and off with its stars; what who glides
               pays - its wings' wear, a wall),
+              fishing.* (a fishing rod and its hook: cast, afloat, in whom it hits, drawn in with what bit; as pure functions what
+              bites and when, and what open water is),
               ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
               chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;
