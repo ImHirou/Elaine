@@ -988,6 +988,8 @@ class Game {
         u8 attr_update = 0;
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
         bool effects_queued = false;
+        // ...and has no mind, and has not come to rest yet: is it to be put beside a block that smothers it (watch_room)?
+        bool asks_room = false;
         u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
         u64 retry = 0;  // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
@@ -1545,6 +1547,8 @@ class Game {
     // ...and who lives in a structure of it (server/mobs/structure_mobs.cpp).
     void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
     bool make_generated_entity(nbt::Tag tag);
+    void watch_room(u32 slot);
+    bool make_room(u32 row);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
     const proto::gen::spawning::List* spawns_at(const world::Chunk& c, u32 category, proto::BlockPos pos, u32 biome) const;
     void build_spawn_grid();

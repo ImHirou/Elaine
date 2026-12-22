@@ -108,6 +108,15 @@ put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its cla
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
 of stays in the chunk and is asked about again when it next begins to tick; a chunk that has nothing left costs nothing.
 
+**Who has no mind to walk out of a block by is put beside it** (`Game::watch_room`, `make_room`), which is not vanilla's. Some of a
+village's people come to stand on a bed that they are over by a fiftieth, with their eyes in the ceiling: in vanilla the first hurt
+sends them off, by their brain; here they would stand there and be dead in ten seconds. So a mob that has no mind here (nor `NoAI`), and
+that a block smothers when it has come to stand, is put once at the nearest place within a block where it has room; if there is none it
+stays. It is asked from when its structure makes it, or its chunk brings it back, until it first rests: whom a command puts into a wall
+stays in it, a mob with a mind is left to it, and `in_wall` hurts as ever. **Not as it is made**: a third of a snowy village's villagers
+have their box in a block then, most by a fiftieth of a side wall or under a ceiling that they fall out of, and stand where vanilla has
+them. **A type leaves this with its mind, and when none is left both functions go.**
+
 **Then its herds.** `ChunkStatus.SPAWN`: `spawnMobsForChunkGeneration` puts animals where the light lets them be, and a chunk is lit in
 the world - so a generated chunk is marked (`Chunk::spawn_pending`, kept in its file's flags) and the game makes its
 animals when it first ticks (`Dimension::to_spawn`, also in a game that stands still). Which, how many and where is
@@ -231,6 +240,8 @@ what a client is not told.
   peaceful game does not make. `who_a_chunk_came_with_is_made_by_the_rules`: tags written into a chunk's file by hand - a player's, of
   which nobody is made, a rider's and its mount's, in peace and not. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
   servers: `tools/vanilla/structure_probe.py people <exe>`.
+- `who_cannot_walk_out_of_a_block_is_put_beside_it`: a villager under a ceiling and over the edge of a slab, made and come back; and
+  who is left to it - one with `NoAI`, one that a command put there, one walled in on all sides.
 - `a_villager_is_of_its_biomes_kind`, in a flat desert: a villager and a zombie villager of an egg, of a bare `/summon`, of a tag that
   says nothing of it, killed and cured. `a_zombie_without_a_mind_is_made_as_any_other`: two hundred and forty of each body by eggs, on
   hard in an old world - what is drawn of them, and what the egg's tag says over it.

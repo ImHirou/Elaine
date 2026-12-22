@@ -1190,6 +1190,79 @@ def who_a_chunk_came_with_is_made_by_the_rules():
 
 
 @test()
+def who_cannot_walk_out_of_a_block_is_put_beside_it():
+    """Not vanilla's, and only for as long as they have no minds: there a villager that comes to stand on the edge of a bed with its
+    eyes in the ceiling is hurt, and walks away. Here one without a mind is shown where its structure made it, hurt once under the
+    ceiling, as there, and comes down on the slab that it is over by a fiftieth; that is a block that smothers it, and it is put at
+    the nearest place within a block where it has room (Game::make_room): beside the slab, on the floor, where it stays and is not
+    hurt again. One with NoAI is left to it, and one that a command puts there, and both die; so does one that is walled in on all
+    sides and has nowhere to go. A command's that comes back with its chunk before it is dead is put aside: so are those that an
+    earlier build made."""
+    world = tempfile.mkdtemp(prefix="world-room-")
+    srv = None
+    # Each cell has a ceiling two blocks over the floor, and on that a slab. Who is made there is a block over the floor.
+    CELLS = {"villager": (1, 1), "still": (1, 11), "told": (11, 1)}
+    made = {name: (x + 1.28, -59.0, z + 0.5) for name, (x, z) in CELLS.items()}
+    made.update(walled=(12.5, -59.0, 5.5), free=(12.5, -60.0, 12.5))
+    beside = {name: (x + 1.3, -60.0, z + 0.5) for name, (x, z) in CELLS.items()}
+    tag = lambda name, **more: {"id": "minecraft:villager", "Pos": [mc.Double(v) for v in made[name]], **more}       # noqa: E731
+
+    def opened() -> Client:
+        nonlocal srv
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        settle(c, ticks=6)
+        make_op(srv, c, "Alice")
+        return c
+
+    def closed() -> None:
+        nonlocal srv
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+
+    def at(c: Client, pos: tuple) -> list:
+        """The villagers that are shown there, to a thousandth of a block."""
+        return [e for e in of_type(c, "kVillager").values() if all(abs(u - v) < 1e-3 for u, v in zip(e.pos, pos))]
+
+    try:
+        a = opened()
+        for x, z in CELLS.values():
+            run_command(a, f"fill {x - 1} -58 {z - 1} {x + 3} -58 {z + 1} stone")
+            run_command(a, f"setblock {x} -60 {z} stone_slab")
+        run_command(a, "fill 11 -60 4 13 -56 6 stone")
+        closed()
+        rewrite_chunk(world, 0, 0, with_made_entities(tag("villager"), tag("still", NoAI=mc.Byte(1)), tag("walled"), tag("free")))
+
+        a = opened()
+        run_command(a, "summon villager {} {} {}".format(*made["told"]))
+        assert {name: len(at(a, pos)) for name, pos in made.items()} == dict.fromkeys(made, 1), of_type(a, "kVillager")
+        # (Who is in a wall loses a point every ten ticks: the last of twenty in the hundred and ninety-first, and lies for twenty.)
+        step_game(a, 220)
+        assert len(of_type(a, "kVillager")) == 2, of_type(a, "kVillager")
+        for pos, health in ((beside["villager"], "19.0f"), (made["free"], "20.0f")):
+            (one,) = at(a, pos)
+            assert _entity_tag(a, _dashed(one), "Health") == health, one.pos
+        run_command(a, "summon villager {} {} {}".format(*made["told"]))
+        closed()
+
+        a = opened()
+        (told,) = at(a, made["told"])
+        step_game(a, 220)
+        assert at(a, beside["told"]) == [told] and _entity_tag(a, _dashed(told), "Health") == "19.0f", told.pos
+        (one,) = at(a, beside["villager"])
+        assert _entity_tag(a, _dashed(one), "Health") == "19.0f"
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def join_offline_compressed(srv: Server):
     c = srv.client()
     j = join(c, "Alex", view=10)
