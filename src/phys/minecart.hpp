@@ -29,6 +29,16 @@ inline constexpr Kind kCartInWater = [] {
     k.gravity = 0.005;
     return k;
 }();
+inline constexpr Kind kCartOnRails[2] = {[] {
+                                             Kind k = kCart;
+                                             k.on_rails = true;
+                                             return k;
+                                         }(),
+                                         [] {
+                                             Kind k = kCartInWater;
+                                             k.on_rails = true;
+                                             return k;
+                                         }()};
 inline const Kind& cart_kind(const Body& b) { return b.in_water ? kCartInWater : kCart; }
 
 // What its class makes of its speed (applyNaturalSlowdown, getMaxSpeed).

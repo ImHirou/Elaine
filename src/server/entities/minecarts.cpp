@@ -19,7 +19,7 @@
 //   * PiglinAi.angerNearbyPiglins of who opens or breaks one that holds something: no piglin here minds a chest yet;
 //   * a cart of TNT whose fuse ends in the tick in which it runs into something explodes twice in vanilla: once here;
 //   * a `CustomName` its command block had, once the cart was renamed: the cart's name is what is saved;
-//   * game events, statistics; the smoke of a fuse and of a fire, which are the client's.
+//   * statistics; the smoke of a fuse and of a fire, which are the client's.
 #include "server/entities/minecarts.hpp"
 
 #include <algorithm>
@@ -118,12 +118,17 @@ void Game::tick_minecart(u32 slot, u32 row) {
     phys::World w = phys_world(slot);
     if (UNLIKELY(phys::cart_begin(w, m) == phys::Fate::kGone)) return remove_entity(slot);  // Entity.onBelowWorld
 
-    // Does it stand? Then what it was is kept, to see whether this tick changes any of it.
-    const bool still = m.vel[0] == 0 && m.vel[2] == 0 && !shaken;
+    // Does it stand, or as good as? Then what it was is kept, to see whether this tick changes any of it. (On a plain rail
+    // nothing ever stops a cart: it has 0.96 of its speed left a tick, for as long as a double can say so - long after that is
+    // too little to take it anywhere, which is some nine hundred ticks - eight times as many of an empty chest's. No place there
+    // is is told apart by less than kCrawl.)
+    constexpr double kCrawl = 1.0e-8;
+    const bool still = std::fabs(m.vel[0]) < kCrawl && std::fabs(m.vel[2]) < kCrawl && !shaken;
     const phys::Motion motion_before = m;
     phys::Body body_before;
     if (still) body_before = movers_[slot].body;
-    const float yaw_before = ents_.yaw[row];
+    float yaw_before = ents_.yaw[row];                // yRotO...
+    double from[3] = {m.pos[0], m.pos[1], m.pos[2]};  // ...xo, yo, zo
     const bool flipped_before = carts_.find(slot)->flipped;
 
     phys::CartRun run;
@@ -157,22 +162,30 @@ void Game::tick_minecart(u32 slot, u32 row) {
         if (!here()) return;
     }
     bool acted = false;  // an activator rail did something to it, or may at any time
+    if (UNLIKELY(movers_[slot].body.heard)) play_step(row, movers_[slot].body);  // (what listens hears it, and nobody else)
     if (run.on_rails && world::block_of(run.state) == world::block_of(static_cast<BlockState>(gen::block::kActivatorRail))) {
         const bool powered = rail::powered(run.state, world::block_info_of(run.state));
         activate_cart(slot, powered);
         if (!here()) return;
         acted = powered;
+        // One that its own command has put somewhere else is there as if it always had been, and is not turned the way it went
+        // (Entity.teleportSetPosition: "setOldPosAndRot()").
+        if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2] ||
+                     std::bit_cast<u32>(ents_.yaw[row]) != std::bit_cast<u32>(yaw_before))) {
+            from[0] = ents_.x[row], from[1] = ents_.y[row], from[2] = ents_.z[row];
+            yaw_before = ents_.yaw[row];
+        }
     }
     m = motion_of(row);
     {
         float yaw = ents_.yaw[row];
         Cart& cart = *carts_.find(slot);
-        phys::cart_settle(w, m, movers_[slot].body, run, motion_before.pos, yaw_before, yaw, cart.flipped);
+        phys::cart_settle(w, m, movers_[slot].body, run, from, yaw_before, yaw, cart.flipped);
         ents_.yaw[row] = yaw;
         ents_.pitch[row] = 0.0f;  // setXRot(0.0F)
     }
     store_motion(row, m, movers_[slot].body);
-    cart_takes_in(slot);
+    cart_takes_in(slot, m.pos[0] != motion_before.pos[0] || m.pos[2] != motion_before.pos[2]);
     if (!here()) return;
     m = motion_of(row);
     phys::cart_end(w, m, movers_[slot].body);
@@ -212,12 +225,21 @@ void Game::tick_minecart(u32 slot, u32 row) {
         default: break;
     }
     // A tick that left every bit of it as it was, and nothing of it to count down: the next will too. (A cart that comes near
-    // wakes it as it pushes it, a block as it changes, a player as it stands in it.)
-    if (!still || busy || !here() || UNLIKELY(ents_.mounted(row)) || w.walled) return;
+    // wakes it - cart_takes_in -, a hit does, a block as it changes, who stands in it as they push it.) But for its velocity,
+    // where that no longer takes it anywhere: less and less of it would be left for hours. It keeps what it has as it comes to
+    // rest - of all that is seen of it only `Motion` says so, in the place of a smaller number.
+    if (!still || busy || !here() || UNLIKELY(ents_.mounted(row))) return;
+    // (Somebody who is a wall to it may go, and nothing says so to who leans on them: on a slope, or on what is no rail. On a
+    // level rail it leans on nobody, and carts that have run up behind each other all rest.)
+    if (w.walled && !(run.on_rails && !rail::is_slope(rail::shape_of(run.state, world::block_info_of(run.state))))) return;
     if (movers_[slot].body.fire_ticks > 0 || std::bit_cast<u32>(ents_.yaw[row]) != std::bit_cast<u32>(yaw_before) ||
         carts_.find(slot)->flipped != flipped_before)
         return;
-    if (phys::same_state(motion_before, body_before, motion_of(row), movers_[slot].body)) sleep(slot);
+    m = motion_of(row);
+    phys::Motion slower = motion_before;
+    if (std::fabs(m.vel[0]) + std::fabs(m.vel[2]) <= std::fabs(slower.vel[0]) + std::fabs(slower.vel[2]))
+        slower.vel[0] = m.vel[0], slower.vel[2] = m.vel[2];
+    if (phys::same_state(slower, body_before, m, movers_[slot].body)) sleep(slot);
 }
 
 // What the blocks and the fluids it was in take of it: every look at a cactus is a prick, every block of fire burns it, and lava
@@ -250,8 +272,11 @@ bool Game::cart_took(u32 slot, const double before[3], u32 pricks) {
 
 // OldMinecartBehavior.pushAndPickupEntities: a plain cart that goes pushes whoever it is that it does not take in - a player, an
 // iron golem, another cart, one that sits on something, anybody once somebody sits in it -, and takes in the rest; any other
-// pushes the carts beside it.
-void Game::cart_takes_in(u32 slot) {
+// pushes the carts beside it. `moved`: it is not where it was as its tick began. Then a cart it has come near has its own tick
+// again, for it is that one's to push as well (AbstractMinecart.push does nothing to two that do not stand in the way the pushed
+// one looks: one at rest across the rails is pushed by nobody, but pushes). Else two that rest side by side would keep each other
+// awake.
+void Game::cart_takes_in(u32 slot, bool moved) {
     u32 row = ents_.by_slot(slot);
     const entity::Handle self = ents_.handle(row);
     constexpr double kBeside = 0.20000000298023224;
@@ -267,6 +292,7 @@ void Game::cart_takes_in(u32 slot) {
         const u32 who = ents_.by_slot(other);
         if (who == kNone || (row = ents_.resolve(self)) == kNone) continue;
         const u32 type = ents_.type[who];
+        if (moved && entity::is_cart(type)) wake(other);
         if (!takes) {
             if (entity::is_cart(type) && !same_vehicle(who, row)) push_by(who, row);
         } else if (type == entity_type::kPlayer || type == entity_type::kIronGolem || entity::is_cart(type) || is_vehicle(row) ||
@@ -357,7 +383,11 @@ Game::Used Game::cart_interact(u32 pi, u32 row, u32 hand) {
             // SUCCESS_SERVER : CONSUME"
             if (players_[pi].shift || is_vehicle(row)) return Used::kPass;
             return start_riding(pi, row) ? Used::kSuccess : Used::kConsume;
-        case entity_type::kChestMinecart:
+        case entity_type::kChestMinecart: {
+            const bool opened = open_hold(pi, row);
+            game_event_of(events::kContainerOpen, row, pi);  // (whether it opened or not: interactWithContainerVehicle)
+            return opened ? Used::kSuccess : Used::kConsume;
+        }
         case entity_type::kHopperMinecart: return open_hold(pi, row) ? Used::kSuccess : Used::kConsume;
         case entity_type::kFurnaceMinecart: {  // MinecartFurnace.interact, addFuel: away from who stokes it
             Cart& cart = *carts_.find(ents_.slot[row]);
@@ -485,7 +515,6 @@ bool Game::tnt_cart_fell(u32 row, double distance) {
 // MinecartHopper.tryConsumeItems, suckInItems: as a hopper that stands where it is - and else what lies beside it.
 void Game::cart_sucks(u32 slot, u32 row) {
     const Sucker self{slot, {}, ents_.x[row], ents_.y[row] + 0.5, ents_.z[row]};
-    unpack_hold(slot);
     if (!hopper_suck(self) && !hopper_suck_items(self, world::inflated(box_of(row), 0.25, 0.0, 0.25))) return;
     hold_changed(slot);
 }
@@ -571,7 +600,9 @@ Game::Used Game::use_minecart_on(u32 pi, const sb::UseItemOn& u, const ItemStack
     if (!may_use(pi, held)) return Used::kFail;  // (a name, its data: all of it becomes the cart's)
     const bool slope = rail::is_slope(rail::shape_of(state, world::block_info_of(state)));
     const double y = static_cast<double>(u.pos.y) + 0.0625 + (slope ? 0.5 : 0.0);
-    return put_cart(u.pos.x + 0.5, y, u.pos.z + 0.5, held, pi) ? Used::kSuccess : Used::kFail;
+    if (!put_cart(u.pos.x + 0.5, y, u.pos.z + 0.5, held, pi)) return Used::kFail;
+    game_event(events::kEntityPlace, u.pos, pi, world_.block(u.pos.x, u.pos.y - 1, u.pos.z));
+    return Used::kSuccess;
 }
 
 // MinecartDispenseItemBehavior.execute: onto the rail before it, or over an edge onto the one below that.

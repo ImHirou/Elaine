@@ -125,8 +125,8 @@ By event; the methods are `gen_events.POSTS`'s.
 | `block_open` | blocks/openables.cpp | - |
 | `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick) |
 | `bounce` | entities/steps.cpp | - |
-| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.stopOpen, MinecartChest.stopOpen) |
-| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen, MinecartChest.interact) |
+| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | no boat (AbstractChestBoat.stopOpen) |
+| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/minecarts.cpp | no boat (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen) |
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; items/eating.cpp; blocks/block_entities.cpp | it has no mind here (AbstractHorse.handleEating, Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
@@ -136,7 +136,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_dismount` | riding.cpp | - |
 | `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
 | `entity_mount` | riding.cpp | - |
-| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn) |
+| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/minecarts.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (MobBucketItem.checkExtraContent); no boat (BoatItem.use) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
 | `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |

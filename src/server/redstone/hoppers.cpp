@@ -361,6 +361,7 @@ bool Game::hopper_suck(const Sucker& by) {
                 have_self = true;
             }
             if (!can_take(from, slot, stack, world::kDown, self.part[0], self.size)) return false;
+            if (by.cart != kNone) unpack_hold(by.cart);  // (its own loot is rolled when one of its places is first asked for)
             ItemStack one = stack.with_count(1);
             add_item_to_container(kNone, self, one, kNoSide);
             if (!one.empty()) return false;
@@ -408,6 +409,7 @@ bool Game::hopper_take_item_entity(const Sucker& by, u32 item_slot) {
     const u32 row = ents_.by_slot(item_slot);
     if (row == kNone || ents_.item[row].empty()) return false;
     ContainerView self;
+    if (by.cart != kNone) unpack_hold(by.cart);
     if (!sucker_view(by, self)) return false;
     ItemStack rest = ents_.item[row];
     add_item_to_container(kNone, self, rest, kNoSide);

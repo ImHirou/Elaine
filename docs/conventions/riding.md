@@ -147,8 +147,10 @@ burns is not hurt for burning, only by each block of fire, lava and cactus it is
 
 - **The run is vanilla's own expressions**, held to a recording to the bit (`minecart_test.cpp`; `physics_probe.py`, the lot `^cart_`). What
   is not pure is asked before and handed in (`CartRun`): who sits in it and what that presses, how full it is, a furnace's push.
-- **It rests** when a tick left every bit of it as it was, with nobody in it and nothing of its class to count (a fuse, a fire, a hopper
-  that is open, a spawner). A cart that comes near pushes it and so wakes it, and so does a block that changes under it.
+- **It rests** when a tick left every bit of it as it was but a velocity too small to take it anywhere, with nobody in it and nothing of
+  its class to count (a fuse, a fire, a hopper that is open, a spawner). What it had left of that velocity it keeps, where vanilla's
+  goes on getting less: `Motion` alone says so. A cart that moved and has come near wakes it (`cart_takes_in`: it is the resting one's
+  to push, too), and so do a hit, whoever pushes it and a block that changes about it.
 - **What follows a run may remove it** - a rail that lights it, a command that kills it, a fall: ask by its handle (`here()`).
 - **A rail that asks** (`server/redstone/rails.cpp`): a detector rail looks at the carts in its box (`cart_on_rail`, by `CartKind`), when one
   runs over it and twenty ticks later; a comparator reads a cart's command block, or else how full what stands there is.

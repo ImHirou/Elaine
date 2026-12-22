@@ -103,6 +103,42 @@ TEST(Minecart, KeepsMostOfItsSpeedOnARail) {
     EXPECT_EQ(empty.m.vel[0], 0.2 * static_cast<double>(0.98f + 15.0f * 0.001f));
 }
 
+// What Game::tick_minecart lets one rest by: its speed is never nought, and takes it nowhere long before it is as small as it
+// gets.
+TEST(Minecart, ItsLastSpeedTakesItNowhere) {
+    Yard yard;
+    yard.line(0, 8, kEastWest);
+    Cart cart(0.5, kOnRail, 0.5, 0.2, 0);
+    cart.tick(yard, 1000);
+    const double at = cart.m.pos[0];
+    EXPECT_NEAR(at, 5.5, 1e-9);  // 0.5 + 0.2 / 0.04
+    EXPECT_GT(cart.m.vel[0], 0.0);
+    EXPECT_LT(cart.m.vel[0], 1e-15);
+    cart.tick(yard, 100);
+    EXPECT_EQ(cart.m.pos[0], at);
+    EXPECT_GT(cart.m.vel[0], 0.0);
+}
+
+// Entity.applyMovementEmissionAndPlaySound of a cart, which stands on nothing: a step whenever six tenths of its way are another
+// whole number. What is told of is the block the rail lies on: moveAlongTrack puts it at the very foot of its rail to move it.
+TEST(Minecart, TakesItsStepsOnTheRail) {
+    Yard yard;
+    yard.line(0, 8, kEastWest);
+    Cart cart(0.5, kOnRail, 0.5, 0.4, 0);
+    cart.run.sort = phys::CartSort::kHolds, cart.run.keep = 1.0f;  // (as fast all the way)
+    u32 steps = 0;
+    for (u32 i = 0; i < 17; ++i) {  // 6.8 blocks: 4.08 of moveDist
+        cart.tick(yard);
+        if (!cart.b.heard) continue;
+        ++steps;
+        EXPECT_EQ(cart.b.step_from, state_of("minecraft:grass_block"));
+        cart.b.heard = 0;
+    }
+    EXPECT_FALSE(cart.b.on_ground);
+    EXPECT_EQ(steps, 4u);
+    EXPECT_NEAR(cart.b.move_dist, 4.08f, 1e-4f);
+}
+
 TEST(Minecart, IsPutOnTheMiddleOfItsRail) {
     Yard yard;
     yard.line(0, 8, kEastWest);

@@ -2174,7 +2174,8 @@ class Game {
     bool open_hold(u32 pi, u32 row);
     void hold_changed(u32 slot);
     void drop_hold(u32 slot);
-    void hold_gone(u32 slot);  // its entity is removed (remove_entity): screens close, and its Hold is let go of
+    void hold_closed(u32 pi, u32 row);  // a player's screen of it closes (stopOpen)
+    void hold_gone(u32 slot);           // its entity is removed (remove_entity): screens close, and its Hold is let go of
     static void read_hold_tag(nbt::Tag tag, u8 size, HoldTag& out);
     void take_hold_tag(u32 slot, HoldTag&& tag);
     void write_hold_tag(u32 slot, nbt::Writer& w) const;
@@ -2217,7 +2218,7 @@ class Game {
     void write_cart_tag(u32 row, nbt::Writer& w, bool all) const;
     // ...and what only that file, a detector rail, a hit and a fall ask for.
     bool cart_took(u32 slot, const double before[3], u32 pricks);  // what cactus, fire and lava took of it this tick
-    void cart_takes_in(u32 slot);                                  // OldMinecartBehavior.pushAndPickupEntities
+    void cart_takes_in(u32 slot, bool moved);                      // OldMinecartBehavior.pushAndPickupEntities
     void activate_cart(u32 slot, bool powered);                    // activateMinecart, of its class
     void cart_sucks(u32 slot, u32 row);                            // MinecartHopper.tryConsumeItems
     void show_cart_command(u32 row);                               // MinecartCommandBase.onUpdated

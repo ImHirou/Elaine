@@ -163,12 +163,12 @@ Left out, and why:
   the count of its ticks: nothing here that does so flies;
 - who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
   nobody rides;
-- what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is
+- what does not live: most of it is `NONE`. A boat and a minecart are `EVENTS` (no sound): a cart's steps are told of (`Kind::steps`,
+  and on a rail it stands on nothing for it: `Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
   ocelot, a fox that stalks), `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
-- `isOnRails`: only a cart is, and a cart's steps are heard by nobody (`EVENTS`);
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.
 

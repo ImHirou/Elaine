@@ -309,7 +309,7 @@ void cart_run(World& w, Motion& m, Body& b, CartRun& run) {
     run.state = rail_or_block(w, m.pos[0], m.pos[1], m.pos[2], run.rail);
     run.on_rails = rail::is_rail(run.state);
     if (run.on_rails)
-        move_along_track(w, k, m, b, run);
+        move_along_track(w, kCartOnRails[b.in_water], m, b, run);
     else
         come_off_track(w, k, m, b, run);
 }

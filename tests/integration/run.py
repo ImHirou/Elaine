@@ -31921,6 +31921,12 @@ def an_activator_rail_does_to_each_cart_what_is_its_own(srv: Server):
     step_game(a, 5)
     settle(a)
     assert of_type(a, "kCommandBlockMinecart") == {}
+    # One that its command puts somewhere else looks the way it did.
+    put_cart(a, "command_block_minecart", 12.5, 11.5, 'Command:"tp @s ~1 ~ ~"')
+    step_game(a, 5)
+    assert cart_number(a, "command_block_minecart", "Pos[0]") == 13.5
+    assert cart_says(a, "command_block_minecart", "Rotation[0]") == "0.0f"
+    run_command(a, "kill @e[type=command_block_minecart]")
     run_command(a, "kill @e[type=hopper_minecart]")
 
     change_mode(a, "gamemode spectator")    # (nothing a blast throws)
@@ -31961,11 +31967,17 @@ def a_cart_of_tnt_is_set_off_by_what_burns_it(srv: Server):
     settle(a)
     assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 2
     run_command(a, "fill 6 -61 8 18 -61 20 stone")
+    setblock(a, (12, -61, 14), "slime_block")   # what throws everybody else up again unhurt
+    put(-56)
+    step_game(a, 20)
+    settle(a)
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 3
+    run_command(a, "fill 6 -61 8 18 -61 20 stone")
     put(-60)
     run_command(a, "summon arrow 9.5 -59.7 14.5 {Motion:[1.5d,0.0d,0.0d],Fire:200s}")
     step_game(a, 5)
     settle(a)
-    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 3
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 4
 
 
 @test()
@@ -31996,6 +32008,87 @@ def a_hoppers_cart_takes_and_a_hopper_takes_from_it(srv: Server):
     setblock(a, (11, -60, 11), 'hopper[facing=east]{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}')
     step_game(a, 9)
     assert "apple" in cart_says(a, "chest_minecart", "Items[0].id")
+    # One with a loot table is filled when it is first asked for a place, and not for being open.
+    run_command(a, "kill @e[type=hopper_minecart]")
+    run_command(a, "kill @e[type=item]")
+    put_cart(a, "hopper_minecart", 8.5, 11.5, 'LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:3L')
+    step_game(a, 5)
+    assert "simple_dungeon" in cart_says(a, "hopper_minecart", "LootTable")
+    run_command(a, 'summon item 9.2 -60 11.5 {Item:{id:"minecraft:gravel",count:5}}')
+    step_game(a, 2)
+    assert "minecraft:" in cart_says(a, "hopper_minecart", "Items")
+
+
+@test()
+def a_cart_is_broken_by_blows_that_come_fast(srv: Server):
+    """Each blow of a fist counts ten and is forgotten by one a tick - of a cart that has come to rest as well -, and over forty it
+    breaks into its item (VehicleEntity.hurtServer, AbstractMinecart.tick)."""
+    a = wet_start(srv)
+    setblock(a, (8, -60, 10), "rail[shape=east_west]")
+    cart = put_cart(a, "minecart", 8.5, 10.5)
+    change_mode(a, "gamemode survival")
+    step_game(a, 5)                         # (it has come to rest)
+    HURT, DAMAGE = mc.CART_DATA["kIdHurt"], mc.CART_DATA["kIdDamage"]
+
+    def blow() -> None:                     # (a fist is rested after five ticks of its player; the cart has none meanwhile)
+        a.send("attack", varint(cart))
+        collect(a, ticks=8)
+
+    for _ in range(3):
+        blow()
+    assert (a.entities[cart].data[HURT][1], a.entities[cart].data[DAMAGE][1]) == (10, 30.0), a.entities[cart].data
+    step_game(a, 4)
+    settle(a)
+    assert (a.entities[cart].data[HURT][1], a.entities[cart].data[DAMAGE][1]) == (6, 26.0), a.entities[cart].data
+    step_game(a, 30)
+    for _ in range(4):
+        blow()
+    assert a.entities[cart].data[DAMAGE][1] == 40.0 and items_of(a, "kMinecart") == [], a.entities[cart].data
+    blow()
+    assert cart not in a.entities and [e.data[D_ITEM][1][1] for e in items_of(a, "kMinecart")] == [1]
+
+
+@test()
+def a_cart_that_has_rolled_out_rests(srv: Server):
+    """A cart on a plain rail loses a twenty-fifth of its speed a tick and never all of it. Once that takes it nowhere any more its
+    ticks are left out: what it has of it stays as it is - and a push has it go again."""
+    a = wet_start(srv)
+    track(a, 4, 12, 11)
+    put_cart(a, "minecart", 8.5, 11.5, "Motion:[1.0E-13d,0.0d,0.0d]")
+    step_game(a, 150)                       # (at x = 8.5 half of the least there is between two places is 8.9E-16)
+    left, at = cart_says(a, "minecart", "Motion[0]"), cart_says(a, "minecart", "Pos[0]")
+    assert 0 < float(left.rstrip("d")) < 8.9e-16, left
+    step_game(a, 20)
+    assert (cart_says(a, "minecart", "Motion[0]"), cart_says(a, "minecart", "Pos[0]")) == (left, at)
+    put_cart(a, "chest_minecart", 6.5, 11.5, "Motion:[0.38d,0.0d,0.0d]")
+    step_game(a, 12)
+    assert cart_number(a, "minecart", "Pos[0]") > 8.7
+
+
+@test()
+def what_a_cart_does_is_heard_and_leaves_the_field(srv: Server):
+    """A sculk sensor hears a cart run by - each of its steps, though nobody else does -, and its chest opened; and farmland under a
+    cart that falls on it stays farmland: only what lives tramples it (GameEvent.STEP, CONTAINER_OPEN; FarmlandBlock.fallOn)."""
+    a = wet_start(srv)
+    sensor = (8, -60, 13)
+    setblock(a, sensor, "sculk_sensor")
+    track(a, 4, 12, 11)
+    assert sensor not in step_game(a, 10)
+    put_cart(a, "minecart", 4.5, 11.5, "Motion:[0.38d,0.0d,0.0d]")
+    assert sensor in step_game(a, 20)
+    run_command(a, "kill @e[type=minecart]")
+    step_game(a, 60)                        # (it is done with that)
+    cart = put_cart(a, "chest_minecart", 7.5, 11.5)
+    assert sensor not in step_game(a, 10)
+    a.send("interact", mc.interact(cart))
+    collect(a)
+    assert a.window and a.window["type"] == "kGeneric9x3"
+    assert sensor in step_game(a, 10)
+
+    field = (12, -61, 6)
+    setblock(a, field, "farmland[moisture=7]")
+    run_command(a, "summon minecart 12.5 -56.0 6.5")
+    assert field not in step_game(a, 25) and cart_number(a, "minecart", "Pos[1]") < -60
 
 
 @test()
@@ -32133,6 +32226,16 @@ def carts_push_each_other_and_take_in_who_is_in_their_way(srv: Server):
     step_game(a, 12)
     settle(a)
     assert a.entities[second].pos[0] > 7.7 and a.entities[first].pos[0] < a.entities[second].pos[0] - 0.5
+    # Along the other axis one that stands looks across its rails, and is pushed all the same: it pushes the one that has come.
+    for z in range(2, 7):
+        run_command(a, f"setblock 14 -60 {z} minecraft:rail[shape=north_south]", ticks=1)
+    collect(a)
+    second = put_cart(a, "chest_minecart", 14.5, 5.5)
+    step_game(a, 5)                         # (it has come to rest)
+    first = put_cart(a, "minecart", 14.5, 3.5, "Motion:[0.0d,0.0d,0.38d]")
+    step_game(a, 12)
+    settle(a)
+    assert a.entities[second].pos[2] > 5.7 and a.entities[first].pos[2] < a.entities[second].pos[2] - 0.5
     run_command(a, "kill @e[type=minecart]")
     run_command(a, "kill @e[type=chest_minecart]")
     settle(a)

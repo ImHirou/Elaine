@@ -41,7 +41,7 @@ bool Game::hurt_vehicle(u32 row, const entity::DamageSource& source, float damag
     const float taken = ents_.hull(row).damage + damage * 10.0f;
     ents_.set_hurt_dir(row, to_side);
     ents_.set_hurt_time(row, 10);
-    ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
+    mark_hurt(row);  // (...which wakes it: what a hit shows of it counts down)
     ents_.set_damage(row, taken);
     // gameEvent(ENTITY_DAMAGE, source.getEntity())
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
@@ -119,12 +119,18 @@ bool Game::open_hold(u32 pi, u32 row) {
     open_menu(pi, Menu::Kind::kChest, hopper ? gen::menu::kHopper : gen::menu::kGeneric9x3, {title.data, title.len},
               hopper ? 1 : 3, hopper ? 5 : 0);
     Player& p = players_[pi];
-    p.open_counted = false;  // (it has no lid: startOpen and stopOpen are nothing here)
+    p.open_counted = false;  // (it has no lid; stopOpen: hold_closed)
     p.open_entity = ents_.handle(row);
     send_menu(pi);
-    // gameEvent(CONTAINER_OPEN, player) - and PiglinAi.angerNearbyPiglins, which a chest does not ask here either: no piglin has
-    // a mind yet.
+    // (gameEvent(CONTAINER_OPEN, player) is its click's: a hopper's cart has none.) PiglinAi.angerNearbyPiglins, which a chest
+    // does not ask here either: no piglin has a mind yet.
     return true;
+}
+
+// Container.stopOpen of the entity whose screen a player has closed, or had closed: MinecartChest's. `row`: kNone, it is gone.
+void Game::hold_closed(u32 pi, u32 row) {
+    if (row == kNone || ents_.type[row] != entity_type::kChestMinecart) return;
+    game_event_of(events::kContainerClose, row, pi);
 }
 
 // ContainerEntity.setChanged is nothing. Who has it open is shown it every tick (sync_menus), a detector rail reads it when it

@@ -53,7 +53,7 @@ EMISSION = {
 PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "8f602ea2bc1e"}
 PLAYERS = {"Player"}
 # ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
-# EVENTS is a game event and no sound (and neither a boat nor a minecart is moved here).
+# EVENTS is a game event and no sound: a boat's and a cart's are asked for by their phys::Kind (Kind::steps), not by a row.
 LIFELESS = {
     "AbstractArrow": "NONE", "EndCrystal": "NONE", "ExperienceOrb": "NONE", "FallingBlockEntity": "NONE", "FishingHook": "NONE",
     "ItemEntity": "NONE", "PrimedTnt": "NONE",

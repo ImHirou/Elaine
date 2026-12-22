@@ -114,6 +114,7 @@ struct Kind {
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
     // AbstractMinecart.getBlockSpeedFactor: with a rail where it is, nothing slows it.
     bool on_wheels = false;
+    bool on_rails = false;  // AbstractMinecart.isOnRails(): it takes its steps there without standing on anything
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
     // ---- what is ridden and does not live
@@ -150,7 +151,7 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
 // EntityTypes.END_CRYSTAL, EndCrystal: it goes nowhere by itself; a piston or a lid moves it (Game::move_entity).
 inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
 // Every boat and raft, every cart (EntityTypes, AbstractBoat and AbstractMinecart.getDefaultGravity - of a cart in water it is
-// 0.005, which its tick sees to). Neither is heard as it moves (getMovementEmission: EVENTS).
+// 0.005, which its tick sees to). Neither is heard as it moves; what listens hears a step (getMovementEmission: EVENTS).
 inline constexpr Kind kBoat = [] {
     Kind k{1.375f, 0.5625f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.5625f;
@@ -160,6 +161,7 @@ inline constexpr Kind kMinecart = [] {
     Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.595f;
     k.air_drag = 0.95f;  // AbstractMinecart.getAirDrag
+    k.steps = true;      // (game events alone: gen::steps::kRows has nothing to hear of it)
     return k;
 }();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
