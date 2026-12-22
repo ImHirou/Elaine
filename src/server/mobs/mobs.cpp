@@ -17,7 +17,7 @@
 //   Mob.doHurtTarget, Mob.getMaxFallDistance, DifficultyInstance (a fight: the last part of this file)
 //
 // What is NOT here:
-//   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
+//   * a mob that rides or is ridden (Mob.updateControlFlags; what a lead does to a mind: server/entities/leashes.cpp);
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
 //   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
@@ -245,6 +245,11 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
         s.has_home = true;
         std::copy_n(ents_.cold(row)->home_pos, 3, s.home);
     }
+    if (UNLIKELY(!ents_.homes.none()))
+        if (const entity::Home* home = ents_.homes.find(slot)) {
+            s.home_radius = home->radius;
+            std::copy_n(home->at, 3, s.home_position);
+        }
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
     s.who.bottom = s.y;

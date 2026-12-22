@@ -20,9 +20,8 @@
 // fence, a wall, a pane, a gate, something that takes no arms), and for the block on top of a
 // wall state::kWallAbove (which of the wall's parts its underside covers).
 //
-// What is NOT here:
-//   * a lead: FenceBlock.useWithoutItem ties the mobs a player leads to the fence. Nothing is on
-//     a lead, so the click passes to the item in hand, as it does in vanilla then;
+// (A click on a fence is FenceBlock.useWithoutItem: whom the player leads is tied to it - Game::bind_led,
+// server/entities/leashes.cpp.)
 #include "server/game.hpp"
 #include "world/shapes.hpp"
 

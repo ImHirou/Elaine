@@ -12,6 +12,8 @@
 //               the meantime - hands the note back to the hub, which knows where it went.
 //   kOwnerDied  a player died: its pearls in the other dimensions are gone (ThrownEnderpearl.tick, the game rule
 //               ender_pearls_vanish_on_death - which asks whether the owner lives, wherever it is).
+//   kSeesCredits  a player is shown the credits: out of every level, and another ServerPlayer when it is back - whom it
+//               leads in the other dimensions is let go of (server/entities/leashes.cpp). Its pearls fly on.
 //   kMapWatch   the players of game `from` that carry map `map`, which is not that game's to draw: a MapData::Said
 //               (server/items/maps.hpp) for each follows (none: nobody there carries it any more), and for who has just
 //               taken it on to a third dimension. The game whose map it is sends all of it (`whole`: that game has nothing
@@ -27,7 +29,7 @@
 namespace server {
 
 struct Note {
-    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone };
+    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone, kSeesCredits };
     enum To : u8 { kEveryOther = 0xFF, kWhoHas = 0xFE };  // ...or a dimension's index
     u8 kind = 0;
     u8 from = 0;  // the dimension that wrote it

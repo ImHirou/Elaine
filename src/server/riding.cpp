@@ -95,7 +95,12 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         still_mounts_.push_back(on);
     if (entity::is_horse(ents_.type[vehicle])) horse_boarded(vehicle, row);
     if (event) game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
-    if (!player) return true;
+    if (!player) {
+        // Mob.startRiding: "if (result && isLeashed()) dropLeash()". (A knot may be gone of it, and a lead lie there: rows have
+        // moved.)
+        if (UNLIKELY(leashed(row))) let_go(slot, true);
+        return true;
+    }
     // ServerPlayer.startRiding: it is put where it sits, its client is told so - which goes on looking where it looks -, of the
     // effects its mount is under, and of who sits there.
     position_rider(vehicle, row);

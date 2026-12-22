@@ -15,7 +15,6 @@
 // (entity::is_camel) and are both's.
 //
 // What is NOT here:
-//   * leashes (RandomSitting, the move control and onElasticLeashPull ask for one);
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother,
 //     and nobody follows it; the owner, whom a camel's class never asks for;
 //   * a camel husk's mind, and of a horse's step all of it - without a mind it neither mends nor grazes (horse_step keeps its
@@ -155,7 +154,7 @@ bool Game::camel_can_change_pose(const MobTick& t) const {
 // down altogether ("operation == MOVE_TO && !isLeashed() && isCamelSitting() && !isInPoseTransition() &&
 // canCamelChangePose()").
 void Game::camel_gets_up_to_go(MobTick& t) {
-    if (t.mind.move_op != ai::kMoveTo || ents_.last_pose_tick(t.row) >= 0) return;
+    if (t.mind.move_op != ai::kMoveTo || ents_.last_pose_tick(t.row) >= 0 || leashed(t.row)) return;
     if (camel_in_transition(t.row) || !camel_can_change_pose(t)) return;
     camel_stand_up(t.row);
     camel_size_changed(t);
@@ -193,7 +192,7 @@ void Behaviors::camel_panic_start(T& t, const Row& row, void* state) {
 bool Behaviors::random_sitting_can_start(T& t, const Row& row, void*) {
     if (t.self.in_water || t.g.camel_pose_time(t.row) < static_cast<i64>(row.n[0]) * 20) return false;
     if (UNLIKELY(t.g.ents_.mounted(t.row)) && t.g.controlling_passenger(t.row) != entity::kNone) return false;
-    return t.self.on_ground && t.g.camel_can_change_pose(t);
+    return t.self.on_ground && !t.g.leashed(t.row) && t.g.camel_can_change_pose(t);
 }
 
 // ...start: "if (body.isCamelSitting()) body.standUp(); else if (!body.isPanicking()) body.sitDown();"

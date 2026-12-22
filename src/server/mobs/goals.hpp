@@ -361,6 +361,8 @@ struct Goals {
     static void tempt_tick(T& t, const Row& row, void* state);
     static bool stroll_can_use(T& t, const Row& row, void* state);
     static bool random_stroll_can_use(T& t, const Row& row, void* state);
+    static bool towards_home_can_use(T& t, const Row& row, void* state);
+    static bool towards_home_can_continue(T& t, const Row& row, void* state);
     static bool stroll_can_continue(T& t, const Row& row, void* state);
     static void stroll_start(T& t, const Row& row, void* state);
     static void stroll_stop(T& t, const Row& row, void* state);

@@ -16,7 +16,7 @@
 // CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
 // the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance); the village it would
 // keep (no points of interest, no villager's brain: of a player it hears what a villager made of the blows it took itself,
-// and of nobody whom one saw kill another), and a leash.
+// and of nobody whom one saw kill another).
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"

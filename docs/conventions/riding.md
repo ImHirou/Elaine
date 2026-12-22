@@ -191,7 +191,7 @@ one, a dispenser) and `physics_probe` (the run).
 
 ## Not here
 
-Leashes; the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
+A llama's caravan (`leashes.md`); the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
 
 ## A boat
 
@@ -239,7 +239,10 @@ stack's name and data on it.
 it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told, never heard). A hold's `CONTAINER_OPEN` is posted by whoever calls
 `open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`.
 
-Not here: leashes; `controlBoat`, the rocking and the splashes, which are its client's.
+**On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
+only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
+
+Not here: `controlBoat`, the rocking and the splashes, which are its client's.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,
 and once more with what is at rest left out); what is seen of one by `boat_probe.py` (`put`, `seats`, `chest`, `mobs`, `bubbles`, `hurt`,

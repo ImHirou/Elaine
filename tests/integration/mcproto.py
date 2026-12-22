@@ -1415,7 +1415,7 @@ class Client:
 # (ClientPacketListener.handleAddEntity / handleMoveEntity / handleEntityPositionSync / ...,
 # VecDeltaCodec, LpVec3) - not from the server's encoders.
 
-ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
+ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "set_entity_link", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
                   "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
                   "projectile_power", "set_passengers"}
@@ -2030,6 +2030,7 @@ class Entity:
         self.steps: list[int] = []   # tick counts of the path steps received, in order
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
+        self.leash_holder = 0    # set_entity_link: the id of who holds its lead, 0 for nobody
         self.power = None        # projectile_power: what a client speeds the fireball up by, as last told
         self.passengers: list[int] = []         # set_passengers: the ids of who sits on it, the first in front, as last told
 
@@ -2098,6 +2099,13 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
             if main is not None:
                 eq[1] = main
         log.append((name, eid, event))
+        return
+    if name == "set_entity_link":   # handleEntityLinkPacket: two plain ints; the holder may be nobody this client has (yet)
+        eid, holder = r.i32(), r.i32()
+        r.done()
+        assert eid in self.entities, f"set_entity_link for unknown entity {eid}"
+        self.entities[eid].leash_holder = holder
+        log.append((name, eid, holder))
         return
     eid = r.varint()
     if eid in self.vanished and name != "add_entity":

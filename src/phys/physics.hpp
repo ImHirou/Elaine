@@ -661,12 +661,21 @@ struct Steer {
 // LivingEntity.tick down to aiStep's "ai": Entity.baseTick and LivingEntity's (Body::hurts), and
 // the velocity cut off below 0.003. kGone: it fell out of the world.
 Fate living_begin(World& w, const Kind& k, Motion& m, Body& b);
+// ...which is two: the base tick, and aiStep's first look at the velocity. What a lead does to who is on it stands between them
+// (Leashable.tickLeash, the end of Entity.baseTick: Game::tick_leash).
+Fate living_base(World& w, const Kind& k, Motion& m, Body& b);
+void living_settle(World& w, const Kind& k, Motion& m, const Body& b);
+// What of the turning of one on a lead is left a tick later (Leashable.angularFriction): by what lies half a block under it, or
+// what it is in.
+float angular_friction(const World& w, const Motion& m, const Body& b);
 // ...and from aiStep's "jump" on: the jump (jumpFromGround, jumpInLiquid: Body::needs_sync),
 // travel(xxa, yya, zza) turned by `yaw` (Entity.yRot, degrees), applyEffectsFromBlocks.
 void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw);
 // ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not
 // moved, and the blocks it is in still do to it what they do.
 void living_stay(World& w, const Kind& k, Motion& m, Body& b);
+// ...of who has no mind: what living_tick does behind living_begin.
+void living_drift(World& w, const Kind& k, Motion& m, Body& b);
 
 // ---- what flies (Projectile)
 //

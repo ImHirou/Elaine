@@ -14,9 +14,6 @@
 // (CopperGolem.mobInteract: nothing keeps them); of a sulfur cube what the block in it makes of it (SulfurCubeArchetype: its
 // attributes, what hurts who touches it, whether it floats), that it is hurt by little while it has one, and its fuse - one
 // with TNT in it is lit by nothing, a dispenser's flint and steel included. A cube is of size one here (gen_attributes.py).
-//
-// What is NOT here: a leash that shears cut (Entity.shearOffAllLeashConnections, which a dispenser asks of each before
-// anything else: there is none).
 #include <algorithm>
 
 #include "base/among.hpp"
@@ -65,14 +62,18 @@ bool Game::shears_ready(u32 row) const {
     }
 }
 
-// ShearsDispenseItemBehavior.tryShearEntity: of those in the block the first that is alive and ready is shorn, and it is told of
-// where they stand. False: there is none.
+// ShearsDispenseItemBehavior.tryShearEntity: of those in the block the first that is on a lead, or holds one, is cut off
+// (shearOffAllLeashConnections(null): of whatever it is, whether it lives or not) - or, if that comes first, one that is alive
+// and ready is shorn, and it is told of where they stand. False: there is none.
 bool Game::shear_somebody(BlockPos at, const ItemStack& tool) {
     std::vector<u32> there;
-    living_in_block(at, there);
+    const bool leads = !ents_.leads.none();
+    living_in_block(at, there, leads);
     for (const u32 slot : there) {
         const u32 row = ents_.by_slot(slot);
-        if (row == kNone || dead_or_dying(row) || !shears_ready(row)) continue;
+        if (row == kNone || (row < players_.size() && players_[row].spectator())) continue;
+        if (UNLIKELY(leads) && shear_leads(row, kNone)) return true;
+        if (dead_or_dying(row) || !shears_ready(row)) continue;
         constexpr u32 kBlocks = cb::Sound::kSourceBlocks;
         switch (ents_.type[row]) {
             case entity_type::kSheep: shear_sheep(row, tool, kBlocks); break;

@@ -311,6 +311,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kEndCrystal) {
                 used = use_end_crystal(pi, u);  // server/end/crystals.cpp
+            } else if (held.info().kind == gen::item_kind::kLead) {
+                used = bind_led(pi, pos);  // server/entities/leashes.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
             } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
@@ -989,9 +991,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
 // its item, an end crystal its own, what hangs its own (Game::picked_hung), a boat the one it drops (AbstractBoat.getPickResult:
-// "new ItemStack(dropItem.get())" - without its name), a cart its own (cart_pick). The other class that answers - a leash knot -
-// gives nothing. (With ctrl an operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
-// not here.)
+// "new ItemStack(dropItem.get())" - without its name), a cart its own (cart_pick), a leash knot a lead. (With ctrl an operator
+// would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar: not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     // Level.getEntityOrPart. (EnderDragonPart.getPickResult: "parentMob.getPickResult()".)
     u32 part = kNone, row = named_by(pi, pk.id);
@@ -1004,6 +1005,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
+                     : type == entity_type::kLeashKnot  ? gen::item::kLead
                      : entity::is_boat(type)            ? vehicle_item(type)
                      : entity::is_cart(type)            ? cart_pick(type)
                                                         : 0;

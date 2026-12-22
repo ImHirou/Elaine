@@ -195,7 +195,7 @@ double Game::nearest_spawn_player(double x, double y, double z) const {
 void Game::tick_spawning() {
     if (!spawn_mobs_ || spawn_area_.size() == 0) return;
     // NaturalSpawner.createState: what there is of each category - of everything but a mob that is to stay
-    // (isPersistenceRequired; requiresCustomPersistence: nothing rides, nothing is leashed - an enderman that
+    // (isPersistenceRequired; requiresCustomPersistence: nothing rides - who is on a lead, an enderman that
     // carries a block). Counted, not
     // kept: a tag makes a mob persistent, and takes it back, wherever it likes.
     u32 counts[sp::kCategories] = {};

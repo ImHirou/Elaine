@@ -31,7 +31,7 @@
 //     swim, climb or hang (gen_physics.OWN_MOVEMENT) stay where they are put;
 //   * players: a player's own client moves it, and what the server's copy of its body does is phys::player_tick's. A player
 //     pushes what it walks into and is pushed by it, but not by another player (Game::push_entities says why);
-//   * cramming, vehicles, leashes, fluids, health (see phys/physics.hpp).
+//   * cramming, vehicles, fluids, health (see phys/physics.hpp).
 #include <algorithm>
 #include <cmath>
 
@@ -211,6 +211,8 @@ void Game::tick_entities() {
     tick_untickable_vitals();
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
+    if (UNLIKELY(!knots_.empty())) tick_knots();
+    if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
     if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
@@ -426,8 +428,8 @@ bool Game::stays_put(u32 row) const {
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
-    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.push: "xa * xa + ya * ya + za * za > 0.0"
-        if (x * x + y * y + z * z > 0.0) push_hung(row);
+    if (UNLIKELY(row >= players_.size() && attached(row))) {  // BlockAttachedEntity.push: "xa * xa + ya * ya + za * za > 0.0"
+        if (x * x + y * y + z * z > 0.0) knock_off(row);
         return;
     }
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
@@ -554,8 +556,26 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Body body_before;
     if (still) motion_before = m, body_before = mvp->body;
     const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
-    bool wants = false;                                                  // its mind steers it, or is about to: it does not rest
+    // Its mind steers it, or is about to, or it is on a lead: it does not rest.
+    const bool led = UNLIKELY(!ents_.leads.none()) && ents_.leads.find(slot) != nullptr;
+    bool wants = led;
     phys::Fate fate;
+    // phys::living_begin - and of who is on a lead what that does to it, where Entity.baseTick ends
+    // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.)
+    const auto begin = [&] {
+        if (LIKELY(!led)) return phys::living_begin(w, kind, m, mvp->body);
+        if (UNLIKELY(phys::living_base(w, kind, m, mvp->body) == phys::Fate::kGone)) return phys::Fate::kGone;
+        tick_leash(slot, w, kind, m);
+        mvp = &movers_[slot], row = ents_.by_slot(slot);
+        // (One that was found to be on a lead as it sat on something has got off, and is beside it: Leashable.setLeashedTo.)
+        if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
+            m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
+            m.pos[2] = before[2] = ents_.z[row];
+        }
+        if (camel) as_it_lies();
+        phys::living_settle(w, kind, m, mvp->body);
+        return phys::Fate::kStays;
+    };
     // LivingEntity.travelRidden, of what a player steers: tickRidden, of its class - and then "setDeltaMovement(Vec3.ZERO)", for
     // it is not the server's to move. What the blocks do to it on the way its client took it they do (on_move_vehicle).
     const auto steered = [&] {
@@ -578,7 +598,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
         }
-        fate = phys::living_begin(w, kind, m, mvp->body);
+        fate = begin();
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
             if (!thought) ambient_sound(row, *mind);
             steered();
@@ -605,7 +625,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                     phys::resize(own, size.width, size.height, size.eyes);
                 }
                 store_self(row, t.self);
-                wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
+                wants |= std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
                 if (camel) as_it_lies();
             }
@@ -619,11 +639,14 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             }
         }
     } else if (UNLIKELY(driver != kNone)) {
-        fate = phys::living_begin(w, kind, m, mvp->body);
+        fate = begin();
         if (LIKELY(fate == phys::Fate::kStays)) steered();
     } else if (put) {
-        fate = phys::living_begin(w, kind, m, mvp->body);
+        fate = begin();
         if (LIKELY(fate == phys::Fate::kStays)) phys::living_stay(w, kind, m, mvp->body);
+    } else if (UNLIKELY(led)) {
+        fate = begin();
+        if (LIKELY(fate == phys::Fate::kStays)) phys::living_drift(w, kind, m, mvp->body);
     } else {
         fate = phys::living_tick(w, kind, m, mvp->body);
     }
@@ -726,6 +749,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mount_step(slot, row);
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
+    }
+    // Mob.tick, behind LivingEntity's: updateControlFlags - the goals that a lead which snapped has stopped go on.
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(mind->disabled != 0)) {
+        if (tick_count_in_turn(slot) % leash::kFlagsEvery == 0) mind->disabled = 0;
+        wants = true;
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
     // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled. Nor in a portal:

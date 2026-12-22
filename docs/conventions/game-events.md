@@ -116,7 +116,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | Event | Posted in `src/server/` | Left out |
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
-| `block_attach` | redstone/detectors.cpp | no leash is here (LeashFenceKnotEntity.interact, LeadItem.bindPlayerMobs) |
+| `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
 | `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
@@ -130,11 +130,11 @@ By event; the methods are `gen_events.POSTS`'s.
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp | it has no mind here (Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp; entities/leashes.cpp | nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
-| `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact) |
+| `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp; entities/leashes.cpp | - |
 | `entity_mount` | riding.cpp | - |
 | `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
@@ -155,7 +155,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem) |
+| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | shears take nothing off what a mob wears here (Mob.shearItem) |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
 | `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |

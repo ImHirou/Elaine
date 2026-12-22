@@ -1330,6 +1330,9 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         // getPos())" - the corner of the block it is in, and where it is on that its client works out.
         corner_of(s_.hung_at(e), at[0], at[1], at[2]);
         data = s_.hung_dir(e);
+    } else if (UNLIKELY(s_.type[e] == entity_type::kLeashKnot)) {
+        // LeashFenceKnotEntity.getAddEntityPacket: "new ClientboundAddEntityPacket(this, 0, getPos())" - that corner too.
+        for (double& v : at) v = std::floor(v);
     }
     write_packet(
         bundles_, threshold_,
@@ -1350,6 +1353,11 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         if (!s_.riding.passengers(s_.slot[e]).empty()) write_passengers(e, bundles_);
         if (const u32 on = s_.riding.vehicle(s_.slot[e]); on != Riding::kNobody) write_passengers(s_.by_slot(on), bundles_);
     }
+    // "if (entity instanceof Leashable leashable && leashable.isLeashed()) new ClientboundSetEntityLinkPacket(entity,
+    // leashable.getLeashHolder())": the last of it. (Whoever holds it may be nobody this client sees: it waits for that one.)
+    if (UNLIKELY(!s_.leads.none()))
+        if (const Lead* lead = s_.leads.find(s_.slot[e]); lead && lead->held())
+            write_packet(bundles_, threshold_, cb::SetEntityLink{s_.net_id(e), lead->net_id});
     write_packet(bundles_, threshold_, cb::BundleDelimiter{});
 }
 

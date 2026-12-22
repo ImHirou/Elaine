@@ -98,14 +98,20 @@ void trim_path(Path& p, const world::Dimension& blocks) {
     }
 }
 
+// Who asks, as it is now.
+Walker asking(const Mind& m, const Self& self, const NavEnv& env) {
+    Walker who = walker_of(self, m.nav);
+    if (LIKELY(env.max_fall != nullptr)) who.max_fall = env.max_fall(env.ctx, m.slot);
+    return who;
+}
+
 // PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
 Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
     Nav& nav = m.nav;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
     if (!can_update_path(nav, self)) return nullptr;
     if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
-    Walker who = walker_of(self, nav);
-    if (LIKELY(env.max_fall != nullptr)) who.max_fall = env.max_fall(env.ctx, m.slot);
+    Walker who = asking(m, self, env);
     float swimming[path::kTypeCount];
     if (UNLIKELY(who.amphibious)) {
         swimming_malus(self.malus, swimming);
@@ -303,6 +309,58 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
 
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach, double speed_modifier) {
     return nav_move_to(m, self, env, nav_create_path(m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach), speed_modifier);
+}
+
+bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
+                       double speed_modifier) {
+    Nav& nav = m.nav;
+    const proto::BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
+    // (Of a navigation on the ground alone: the others remember more of what they were asked. And an operator who watches is told
+    // of every search.)
+    const bool plain = (nav.kind == mobs::kNavGround || nav.kind == mobs::kNavStrider) && !env.capture;
+    const auto stands = [&] { return nav.path && nav.path->count == 1 && nav.path->next >= 1; };
+    const PathAsk ask{max_path_length(nav, self), reach, nav.max_visited, nav.visited_multiplier};
+    if (plain && last.changes != 0 && stands() && last.at == at && last.ask == ask && can_update_path(nav, self)) {
+        const PathNode& node = nav.path->nodes()[0];
+        bool same = node.x == last.stands.x && node.y == last.stands.y && node.z == last.stands.z;  // Path.sameAs
+        for (i32 cx = last.cx0; same && cx <= last.cx1; ++cx) {
+            for (i32 cz = last.cz0; same && cz <= last.cz1; ++cz) {
+                const world::Chunk* c = env.blocks.find(cx, cz);
+                same = c && c->frame_version <= last.changes;
+            }
+        }
+        if (same && asking(m, self, env) == last.who) {
+            // createPath: "targetPos = path.getTarget(); this.reachRange = reachRange; resetStuckTimeout()" - and moveTo keeps
+            // the path it has, which is done: false.
+            nav.target = last.found, nav.has_target = true;
+            nav.reach = reach;
+            reset_stuck_timeout(nav);
+            return false;
+        }
+    }
+    last.changes = 0;
+    const u64 changes = env.blocks.changes(), shapes = env.blocks.shapes_asked();
+    if (nav_move_to(m, self, env, x, y, z, reach, speed_modifier)) return true;
+    // Nothing came of it and it has a path of one node, which is done: that is what was found (nav_move_to: any other would be
+    // its path now, and not done).
+    if (!plain || !stands() || env.blocks.shapes_asked() != shapes) return false;
+    // What a search reads is about its nodes - of which its target is one -: the cells the mob is wide, one further for a step,
+    // one for what is dangerous beside that, and one to spare.
+    i32 x0 = std::min(floor_i(self.x), at.x), x1 = std::max(floor_i(self.x), at.x);
+    i32 z0 = std::min(floor_i(self.z), at.z), z1 = std::max(floor_i(self.z), at.z);
+    for (const Node& n : env.scratch.nodes)
+        x0 = std::min(x0, n.x), x1 = std::max(x1, n.x), z0 = std::min(z0, n.z), z1 = std::max(z1, n.z);
+    const i32 wide = static_cast<i32>(self.width + 1.0f) + 2;
+    last.cx0 = (x0 - wide) >> 4, last.cx1 = (x1 + wide) >> 4, last.cz0 = (z0 - wide) >> 4, last.cz1 = (z1 + wide) >> 4;
+    for (i32 cx = last.cx0; cx <= last.cx1; ++cx)
+        for (i32 cz = last.cz0; cz <= last.cz1; ++cz)
+            if (!env.blocks.find(cx, cz)) return false;  // (what is not loaded was air to it, and may come)
+    last.at = at, last.found = nav.target;
+    last.stands = nav.path->nodes()[0];
+    last.ask = ask;
+    last.who = asking(m, self, env);
+    last.changes = changes;
+    return false;
 }
 
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier) {

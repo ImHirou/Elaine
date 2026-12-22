@@ -390,6 +390,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
         if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);  // (server/end/crystals.cpp)
         if (UNLIKELY(type == entity_type::kTntMinecart) && tnt_cart_shot(row, source)) return true;  // (.../minecarts.cpp)
         if (entity::is_hull(type)) return hurt_vehicle(row, source, damage);                // (server/entities/vehicles.cpp)
+        if (UNLIKELY(type == entity_type::kLeashKnot)) return hurt_knot(row, source);       // (server/entities/leashes.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
     }

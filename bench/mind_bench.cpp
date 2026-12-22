@@ -10,6 +10,11 @@
 //         every other tick (it hands back the path it has), a node passed now and then, the move control,
 //         and the body moved by what the mind wants (phys::living_begin, living_move). Millions of ticks a
 //         second - of which the body's own move is most.
+//   led   a mob on a lead asks for a way to its holder in every tick (Leashable.closeRangeLeashBehaviour), and once it stands
+//         where that way ends finds the node it is in: beside its holder in one look, in a pen with its holder outside after all
+//         it can reach. Each as vanilla does it, a search a tick, and as it is done here (ai::nav_move_to_again: what was asked
+//         is remembered). Two thousand of them a tick - five hundred players with four each. Millions of asks a second.
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -19,6 +24,7 @@
 #include "bench.hpp"
 #include "entity/attributes.hpp"
 #include "proto/frame.hpp"
+#include "world/block.hpp"
 #include "world/generator.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -48,7 +54,7 @@ struct Nothing {
 }  // namespace
 
 void mind_benchmarks() {
-    if (!selected("ai: idle") && !selected("ai: walk")) return;
+    if (!selected("ai: idle") && !selected("ai: walk") && !selected("ai: led")) return;
     world::FlatGenerator gen{-64, 24, world::FlatGenerator::default_layers(), 39};
     world::Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
     for (i32 cx = -1; cx <= 6; ++cx)
@@ -144,6 +150,51 @@ void mind_benchmarks() {
             g_sink = static_cast<u64>(m.pos[0]);
         });
         ai::nav_stop(mind.nav, pool);
+    }
+    {
+        // Pens of nine by nine all over the patch, walls of two about them; in each a mob, and who leads it eight blocks off.
+        const world::BlockState stone = world::block_info(world::find_block("minecraft:stone")).default_state;
+        for (i32 i = 0; i < 80; ++i)
+            for (i32 at = 0; at < 80; at += 10)
+                for (i32 y = -60; y <= -59; ++y) dim.set_block(at, y, i, stone), dim.set_block(i, y, at, stone);
+        dim.update_light();
+        dim.end_tick();
+        constexpr u32 kLed = 2000;
+        for (const bool pen : {false, true}) {
+            std::vector<ai::Mind> minds(kLed);
+            std::vector<ai::NavAsked> asked(kLed);
+            std::vector<ai::Self> selves;
+            std::vector<std::array<double, 3>> to;
+            ai::NavEnv env{dim, scratch, pool, 1};
+            for (u32 i = 0; i < kLed; ++i) {
+                ai::nav_init(minds[i].nav, 16.0);
+                const double x = 5.5 + 10 * (i % 7), z = 5.5 + 10 * (i / 7 % 7);
+                ai::Self self = self_at(x, z);
+                const std::array<double, 3> goal{pen ? x + 8.0 : x, -60.0, z};
+                for (u32 step = 0; step < 100; ++step) {  // (to where it is to stand)
+                    ai::nav_move_to_again(asked[i], minds[i], self, env, goal[0], goal[1], goal[2], 1, 1.0);
+                    if (const ai::Path* p = minds[i].nav.path; p && !p->done()) {
+                        const ai::PathNode& n = p->nodes()[p->count - 1];
+                        self.x = n.x + 0.5, self.z = n.z + 0.5;
+                    }
+                    ai::nav_tick(minds[i], self, env);
+                }
+                selves.push_back(self), to.push_back(goal);
+            }
+            const auto asks = [&](const char* name, bool remembers) {
+                bench(name, kLed, "M asks/s", [&] {
+                    u64 went = 0;
+                    for (u32 i = 0; i < kLed; ++i)
+                        went += remembers ? ai::nav_move_to_again(asked[i], minds[i], selves[i], env, to[i][0], to[i][1],
+                                                                  to[i][2], 1, 1.0)
+                                          : ai::nav_move_to(minds[i], selves[i], env, to[i][0], to[i][1], to[i][2], 1, 1.0);
+                    g_sink = went;
+                });
+            };
+            asks(pen ? "ai: led, in a pen, a search each" : "ai: led, beside its holder, a search each", false);
+            asks(pen ? "ai: led, in a pen" : "ai: led, beside its holder", true);
+            for (ai::Mind& m : minds) ai::nav_stop(m.nav, pool);
+        }
     }
 }
 

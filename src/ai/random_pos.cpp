@@ -14,15 +14,26 @@ namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// RandomPos.generateRandomDirection, then RandomPos.generateRandomPosTowardDirection of a mob with no home:
+// RandomPos.generateRandomPosTowardDirection: "if (mob.hasHome() && xzDist > 1.0)" the way that was drawn is bent towards the
+// home, by half of `most` at the most and two draws; then
 // "BlockPos.containing(xt + mob.getX(), direction.getY() + mob.getY(), zt + mob.getZ())".
+ALWAYS_INLINE proto::BlockPos toward_direction(const PosAsk& ask, double most, i32 dx, i32 dy, i32 dz) {
+    double xt = static_cast<double>(dx), zt = static_cast<double>(dz);
+    if (UNLIKELY(ask.self.home_radius != -1) && most > 1.0) {
+        const double x = ask.random.next_double(ask.random.rng) * most / 2.0;
+        xt = ask.self.x > static_cast<double>(ask.self.home_position[0]) ? xt - x : xt + x;
+        const double z = ask.random.next_double(ask.random.rng) * most / 2.0;
+        zt = ask.self.z > static_cast<double>(ask.self.home_position[2]) ? zt - z : zt + z;
+    }
+    return {floor_i(xt + ask.self.x), floor_i(static_cast<double>(dy) + ask.self.y), floor_i(zt + ask.self.z)};
+}
+// RandomPos.generateRandomDirection, then that.
 proto::BlockPos random_place(const PosAsk& ask, i32 horizontal, i32 vertical) {
     const u32 h = static_cast<u32>(2 * horizontal + 1), v = static_cast<u32>(2 * vertical + 1);
     const i32 xt = static_cast<i32>(ask.random.int_below(h)) - horizontal;
     const i32 yt = static_cast<i32>(ask.random.int_below(v)) - vertical;
     const i32 zt = static_cast<i32>(ask.random.int_below(h)) - horizontal;
-    return {floor_i(static_cast<double>(xt) + ask.self.x), floor_i(static_cast<double>(yt) + ask.self.y),
-            floor_i(static_cast<double>(zt) + ask.self.z)};
+    return toward_direction(ask, static_cast<double>(horizontal), xt, yt, zt);
 }
 // GoalUtils.isOutsideLimits: Level.isOutsideBuildHeight.
 ALWAYS_INLINE bool outside_limits(const world::Dimension& blocks, i32 y) {
@@ -55,10 +66,11 @@ bool best_of_ten(const PosAsk& ask, double out[3], Try&& attempt) {
 }  // namespace
 
 bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {
-    // (GoalUtils.mobRestricted: no mob that is built has a home - a leash, a village's golem.)
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         p = random_place(ask, horizontal, vertical);
-        return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
+        return !outside_limits(ask.blocks, p.y) && !(restrict && !ask.self.within_home(p)) &&
+               nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
     });
 }
 
@@ -67,7 +79,7 @@ namespace {
 // One place about a direction (dir_x, dir_z), as it is drawn: RandomPos.generateRandomDirectionWithinRadians(random,
 // 0.0, horizontalDist, verticalDist, 0, dir.x, dir.z, radians) - an angle about the direction, a distance drawn so that
 // places are spread evenly, and none that falls outside the square (no draw of a height for it: false) - and
-// "BlockPos.containing(xt, yt, zt)", then RandomPos.generateRandomPosTowardDirection of a mob with no home.
+// "BlockPos.containing(xt, yt, zt)", then RandomPos.generateRandomPosTowardDirection.
 ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
                                       proto::BlockPos& p) {
     const double most = static_cast<double>(horizontal);
@@ -77,24 +89,26 @@ ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, i32 horizontal, i32 ver
     const double xt = -dist * std::sin(angle), zt = dist * std::cos(angle);  // Math.sin, Math.cos: HotSpot's own
     if (std::fabs(xt) > most || std::fabs(zt) > most) return false;
     const i32 yt = static_cast<i32>(ask.random.int_below(static_cast<u32>(2 * vertical + 1))) - vertical;
-    p = {floor_i(static_cast<double>(floor_i(xt)) + ask.self.x), floor_i(static_cast<double>(yt) + ask.self.y),
-         floor_i(static_cast<double>(floor_i(zt)) + ask.self.z)};
+    p = toward_direction(ask, most, floor_i(xt), yt, floor_i(zt));
     return true;
 }
 // A place within a quarter turn - or `radians` - of a direction: DefaultRandomPos.getPosAway's and getPosTowards'
 // lambda, ten times.
 bool random_pos_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
                              double out[3]) {
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, radians, p) && !outside_limits(ask.blocks, p.y) &&
-               nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
+               !(restrict && !ask.self.within_home(p)) && nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
     });
 }
 // LandRandomPos' two steps behind a place that was drawn: generateRandomPosTowardDirection's refusals (outside the
-// world, no floor to stand on), then movePosUpOutOfSolid - RandomPos.moveUpOutOfSolid(pos, level.getMaxY(),
-// GoalUtils::isSolid), and none in water, nor where the mob would rather not be.
-bool on_land(const PosAsk& ask, proto::BlockPos& p) {
-    if (outside_limits(ask.blocks, p.y) || !nav_stable_destination(ask.nav, ask.blocks, p)) return false;
+// world, too far from its home, no floor to stand on), then movePosUpOutOfSolid - RandomPos.moveUpOutOfSolid(pos,
+// level.getMaxY(), GoalUtils::isSolid), and none in water, nor where the mob would rather not be.
+bool on_land(const PosAsk& ask, bool restrict, proto::BlockPos& p) {
+    if (outside_limits(ask.blocks, p.y) || (restrict && !ask.self.within_home(p)) ||
+        !nav_stable_destination(ask.nav, ask.blocks, p))
+        return false;
     if (world::is_solid(ask.blocks.block(p.x, p.y, p.z))) {
         const i32 max_y = ask.blocks.min_y() + static_cast<i32>(ask.blocks.sections()) * 16 - 1;
         do {
@@ -119,9 +133,10 @@ bool default_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical,
 }
 
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         p = random_place(ask, horizontal, vertical);
-        return on_land(ask, p);
+        return on_land(ask, restrict, p);
     });
 }
 
@@ -134,8 +149,9 @@ bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const
         dir_x = ask.random.next_double(ask.random.rng) - 0.5;
         dir_z = ask.random.next_double(ask.random.rng) - 0.5;
     }
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
-        return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, p);
+        return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
     });
 }
 

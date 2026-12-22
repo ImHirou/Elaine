@@ -240,12 +240,12 @@ GOALS = {
     "Silverfish$SilverfishMergeWithStoneGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                                 "digest": {ENTITY_ + "monster.Silverfish$SilverfishMergeWithStoneGoal": "dec2cb64d0b8",
                                                            "RandomStrollGoal": "b004d4c2b2a8"}},
-    # ---- a blaze's (server/mobs/mob_blaze.cpp), and a row it has that never runs: no mob has a home here (Mob.homeRadius
-    # is -1, so isWithinHome answers yes, and MoveTowardsRestrictionGoal.canUse no)
+    # ---- a blaze's (server/mobs/mob_blaze.cpp), and the way back to its home, where it has one (goals_idle.cpp)
     "Blaze$BlazeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                               "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                               "digest": {ENTITY_ + "monster.Blaze$BlazeAttackGoal": "04403e0722b7"}},
-    "MoveTowardsRestrictionGoal": {"left_out": "no mob has a home yet (isWithinHome answers yes, and canUse no)"},
+    "MoveTowardsRestrictionGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"},
+                                   "digest": {"MoveTowardsRestrictionGoal": "9c5122e67cea"}},
     # ---- a snow golem's (goals_attack.cpp; what it throws, server/mobs/mob_snow_golem.cpp)
     "RangedAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                          "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
@@ -336,7 +336,7 @@ GOALS = {
                                   "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
-    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "leashes: a wandering trader leads its llamas by them"},
+    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -364,6 +364,13 @@ PORTED_MIND = {
     "net.minecraft.world.entity.animal.sheep.SheepColorSpawnRules": "ea5f2163e11c",
     "net.minecraft.world.entity.variant.VariantUtils": "34787242b5c0",
     "net.minecraft.world.entity.variant.PriorityProvider": "b28dc73ad141",
+    # ...a lead, and the knot it makes on a fence (phys/leash.hpp, server/entities/leashes.cpp)
+    "net.minecraft.world.entity.Leashable": "c0b6a6dcd41a",
+    "net.minecraft.world.entity.Leashable$LeashData": "4c4ebd00829a",
+    "net.minecraft.world.entity.Leashable$Wrench": "7ce2018506c6",
+    "net.minecraft.world.entity.decoration.LeashFenceKnotEntity": "635067f57b8b",
+    "net.minecraft.world.entity.decoration.BlockAttachedEntity": "31942df149cd",
+    "net.minecraft.world.item.LeadItem": "e8e2222002a0",
     "net.minecraft.world.entity.ConversionType": "77717155b737",
     "net.minecraft.world.entity.ConversionType$1": "101788253ad3",
     GOAL + "GoalSelector": "9a1e7e9e20c4",
@@ -427,7 +434,6 @@ RAIDS = "left out: raids"
 PATROLS = "left out: patrols"
 NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
                   "that has another answer than Mob's has one")
-RIDES = "left out: riding"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -472,8 +478,8 @@ PORTED_MOBS = {
         "class": ENTITY + "PathfinderMob",
         "declares": {
             "getWalkTargetValue": "engine", "checkSpawnRules": "elsewhere", "isPathFinding": "engine", "isPanicking": "ported",
-            "shouldStayCloseToLeashHolder": "left out: leashes", "closeRangeLeashBehaviour": "left out: leashes",
-            "whenLeashedTo": "left out: leashes", "followLeashSpeed": "left out: leashes",
+            "shouldStayCloseToLeashHolder": "elsewhere", "closeRangeLeashBehaviour": "elsewhere",
+            "whenLeashedTo": "elsewhere", "followLeashSpeed": "elsewhere",
         },
     },
     "AgeableMob": {     # server/mobs/ageable.cpp
@@ -716,7 +722,7 @@ PORTED_MOBS = {
             "aiStep": "ported", "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "mobInteract": "ported",
             "shear": "ported",  # (by a dispenser: Game::shear_somebody, server/mobs/shearing.cpp)
             "readyForShearing": "ported", "hasPumpkin": "ported", "setPumpkin": "ported", "getAmbientSound": "engine",
-            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "left out: leashes",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "client",
         },
     },
     # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
@@ -763,7 +769,7 @@ PORTED_MOBS = {
             "getOfferFlowerTick": "client", "isPlayerCreated": "ported", "setPlayerCreated": "ported",
             "die": "engine",  # ("super.die(source)" and nothing more)
             "checkSpawnObstruction": "elsewhere",  # (gen_spawning: OBSTRUCTION_KINDS)
-            "getLeashOffset": "left out: leashes",
+            "getLeashOffset": "client",
         },
     },
     "Monster": {
@@ -1058,7 +1064,7 @@ PORTED_MOBS = {
         "ambient": "entity.blaze.ambient", "water_sensitive": True,
         "goals": [
             ("goal", 4, "Blaze$BlazeAttackGoal", "", {}),
-            ("goal", 5, "MoveTowardsRestrictionGoal", "1", {}),
+            ("goal", 5, "MoveTowardsRestrictionGoal", "1", {"speed": 1.0}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1, 0", {"speed": 1.0, "probability": 0.0}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
@@ -1106,7 +1112,7 @@ PORTED_MOBS = {
             "makeBrain": "ported", "getActivities": "ported", "initCoreActivity": "ported", "initIdleActivity": "ported",
             "initFightActivity": "ported", "findNearestValidAttackTarget": "ported", "getDefaultDimensions": "engine",
             "defineSynchedData": "ported", "onSyncedDataUpdated": "ported", "finalizeSpawn": "ported",
-            "createAttributes": "engine", "isAdult": "ported", "doHurtTarget": "ported", "canBeLeashed": "left out: leashes",
+            "createAttributes": "engine", "isAdult": "ported", "doHurtTarget": "ported", "canBeLeashed": "elsewhere",
             "blockedByItem": "ported", "hurtServer": "ported", "setAttackTarget": "ported", "getBrain": "engine",
             "updateActivity": "ported", "customServerAiStep": "ported", "setBaby": "ported", "isBaby": "ported",
             "aiStep": "client", "handleEntityEvent": "client", "getAttackAnimationRemainingTicks": "client",
@@ -1276,8 +1282,8 @@ PORTED_MOBS = {
         "declares": {
             "registerGoals": "ported", "addBehaviourGoals": "ported", "defineSynchedData": "ported", "getFlag": "ported",
             "setFlag": "ported", "isTamed": "ported", "getOwnerReference": "ported", "setOwner": "ported", "setTamed": "ported",
-            "onElasticLeashPull": "left out: leashes", "supportQuadLeash": "left out: leashes",
-            "getQuadLeashOffsets": "left out: leashes", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
+            "onElasticLeashPull": "elsewhere", "supportQuadLeash": "elsewhere",
+            "getQuadLeashOffsets": "client", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
             "setBred": "ported", "canUseSlot": "ported", "equipBodyArmor": "ported",
             "canDispenserEquipIntoSlot": "ported", "getTemper": "ported", "setTemper": "ported", "modifyTemper": "ported",
             "isPushable": "elsewhere",      # (gen_physics.PUSHED_ANYHOW, Game::pushable)
@@ -1329,12 +1335,12 @@ PORTED_MOBS = {
             "isDashing": "ported", "setDashing": "ported", "handleStartJump": "ported", "getDashingSound": "ported",
             "getDashReadySound": "ported", "handleStopJump": "ported", "getJumpCooldown": "client", "getAmbientSound": "engine",
             "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "engine",
-            "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "left out: leashes",
-            "getQuadLeashOffsets": "left out: leashes", "canCamelChangePose": "ported", "handleEating": "ported",
+            "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "elsewhere",
+            "getQuadLeashOffsets": "client", "canCamelChangePose": "ported", "handleEating": "ported",
             "canPerformRearing": "ported", "canMate": "ported", "getBreedOffspring": "ported", "getEatingSound": "ported",
             # (Where its riders sit and how many there is room for: gen_riding.py, phys/riding.hpp.)
             "actuallyHurt": "ported", "getPassengerAttachmentPoint": "elsewhere", "getAgeScale": "client",
-            "getBodyAnchorAnimationYOffset": "elsewhere", "getLeashOffset": "left out: leashes", "getMaxHeadYRot": "engine",
+            "getBodyAnchorAnimationYOffset": "elsewhere", "getLeashOffset": "client", "getMaxHeadYRot": "engine",
             "canAddPassenger": "elsewhere", "isCamelSitting": "ported", "isCamelVisuallySitting": "client",
             "isInPoseTransition": "ported", "isVisuallySittingDown": "client", "sitDown": "ported", "standUp": "ported",
             "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
@@ -1352,7 +1358,7 @@ PORTED_MOBS = {
         "ambient_lines": ["if (!this.level().isClientSide()) goto L12;", "return null;"],
         "food": "#hoglin_food", "offspring": "hoglin", "baby": (0.75, 0.85, 0.625), "stays": False, "walk_value": "hoglin",
         "declares": {
-            "setTimeInOverworld": "elsewhere", "canBeLeashed": "left out: leashes", "createAttributes": "engine",
+            "setTimeInOverworld": "elsewhere", "canBeLeashed": "elsewhere", "createAttributes": "engine",
             "doHurtTarget": "ported", "blockedByItem": "ported", "hurtServer": "ported", "makeBrain": "ported",
             "getBrain": "engine", "customServerAiStep": "ported", "aiStep": "client", "getDefaultDimensions": "engine",
             "ageBoundaryReached": "ported", "checkHoglinSpawnRules": "elsewhere", "finalizeSpawn": "ported",
@@ -1387,7 +1393,7 @@ PORTED_MOBS = {
             "playSearchingSound": "client", "playStepSound": "engine", "getAmbientSound": "ported",
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getMaxHeadYRot": "engine", "getBreedOffspring": "ported",
             "canMate": "ported", "isFood": "engine", "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
-            "supportQuadLeash": "left out: leashes", "getQuadLeashOffsets": "left out: leashes",
+            "supportQuadLeash": "elsewhere", "getQuadLeashOffsets": "client",
         },
     },
     # server/mobs/mob_goat.cpp: it jumps far, and runs at what stands (GoatAi's activities: gen_brains.BRAINS); a horn
@@ -1497,7 +1503,7 @@ PORTED_MOBS = {
             "hasChest": "ported", "setChest": "ported", "getDefaultDimensions": "engine", "dropEquipment": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getSlot": "left out: /item and /loot do not reach what an entity carries (a dispenser's chest does)",
-            "mobInteract": "ported", "equipChest": "ported", "getQuadLeashOffsets": "left out: leashes",
+            "mobInteract": "ported", "equipChest": "ported", "getQuadLeashOffsets": "client",
             "playChestEquipsSound": "ported", "getInventoryColumns": "ported",
         },
     },
@@ -1565,8 +1571,8 @@ PORTED_MOBS = {
             "randomizeAttributes": "ported", "generateZombieHorseJumpStrength": "ported", "generateZombieHorseSpeed": "ported",
             "getAmbientSound": "engine", "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "getAngrySound": "ported",
             "getEatingSound": "ported", "getBreedOffspring": "engine", "canFallInLove": "ported", "addBehaviourGoals": "ported",
-            "finalizeSpawn": "ported", "mobInteract": "ported", "canUseSlot": "ported", "canBeLeashed": "left out: leashes",
-            "isFood": "engine", "sunProtectionSlot": "ported", "getQuadLeashOffsets": "left out: leashes",
+            "finalizeSpawn": "ported", "mobInteract": "ported", "canUseSlot": "ported", "canBeLeashed": "elsewhere",
+            "isFood": "engine", "sunProtectionSlot": "ported", "getQuadLeashOffsets": "client",
             "getDefaultDimensions": "engine", "chargeSpeedModifier": "left out: no mob uses a spear yet", "canAgeUp": "ported",
         },
     },
@@ -1591,9 +1597,9 @@ PORTED_MOBS = {
             "getInventoryColumns": "ported", "canUseSlot": "ported", "getMaxTemper": "ported", "canMate": "ported",
             "getBreedOffspring": "ported", "makeNewLlama": "ported", "spit": "ported", "setDidSpit": "ported",
             "causeFallDamage": "ported", "leaveCaravan": "ported", "joinCaravan": "ported", "hasCaravanTail": "ported",
-            "inCaravan": "ported", "getCaravanHead": "ported", "followLeashSpeed": "left out: leashes",
-            "supportQuadLeash": "left out: leashes", "followMommy": "left out: as AbstractHorse's", "canEatGrass": "ported",
-            "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "getLeashOffset": "left out: leashes",
+            "inCaravan": "ported", "getCaravanHead": "ported", "followLeashSpeed": "elsewhere",
+            "supportQuadLeash": "elsewhere", "followMommy": "left out: as AbstractHorse's", "canEatGrass": "ported",
+            "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "getLeashOffset": "client",
             "getDefaultDimensions": "engine", "getPassengerAttachmentPoint": "elsewhere",
         },
     },
@@ -1614,8 +1620,8 @@ PORTED_MOBS = {
             "registerGoals": "ported",
             "setDespawnDelay": "left out: a wandering trader's (WanderingTraderSpawner), and none comes yet",
             "doPlayerRide": "ported", "aiStep": "ported", "maybeDespawn": "ported", "canDespawn": "ported",
-            "isLeashedToWanderingTrader": "left out: leashes",
-            "isLeashedToSomethingOtherThanTheWanderingTrader": "left out: leashes", "finalizeSpawn": "ported",
+            "isLeashedToWanderingTrader": "ported",
+            "isLeashedToSomethingOtherThanTheWanderingTrader": "ported", "finalizeSpawn": "ported",
         },
     },
     # server/mobs/mob_creaking.cpp: it stands still while a player looks at it, and is after whoever did. One that a creaking
@@ -2463,8 +2469,8 @@ inline constexpr unsigned char kFloor[] = {
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
-                   "GolemRandomStrollInVillageGoal", "RunAroundLikeCrazyGoal", "AbstractHorse$MountPanicGoal",
-                   "LlamaFollowCaravanGoal") or melee:
+                   "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal", "RunAroundLikeCrazyGoal",
+                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)

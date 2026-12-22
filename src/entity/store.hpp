@@ -50,8 +50,10 @@
 
 #include "base/types.hpp"
 #include "entity/attributes.hpp"
+#include "entity/by_slot.hpp"
 #include "entity/effects.hpp"
 #include "entity/identity.hpp"
+#include "entity/leads.hpp"
 #include "entity/riding.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
@@ -198,8 +200,8 @@ constexpr bool is_zombie_body(u32 type) {
 }
 
 // "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
-// BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A leash's knot
-// is one too, and is nothing here.)
+// BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A lead's
+// knot is one too, but is put to no side of a block and has nothing of a Hung's: Game::attached, server/entities/leashes.cpp.)
 constexpr bool is_frame(u32 type) {
     return type == proto::gen::entity_type::kItemFrame || type == proto::gen::entity_type::kGlowItemFrame;
 }
@@ -435,6 +437,10 @@ class Store {
     // ...and what few of them have at a time: mob effects, by slot. Read them freely; write
     // them through the game (server/entities/effects.cpp).
     Effects effects;
+    // ...and who is on a lead, and what a mob may not stray from (entity/leads.hpp), by slot. Read them freely; write them
+    // through the game (server/entities/leashes.cpp).
+    BySlot<Lead> leads;
+    BySlot<Home> homes;
 
     // ---- who sits on whom (entity/riding.hpp), by slot. Read it freely; the game alone writes it, by these two - of rows -,
     // which keep flag::kMounted and tell the tracker (kPassengersDirty). (server/riding.cpp: Game::start_riding, stop_riding.)

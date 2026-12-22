@@ -333,13 +333,16 @@ void Game::keep_equipped(u32 row, u32 slot) {
 // one with the lower x, then z. Here it is the one that has been in the world longest (Mover::order: the order they tick in),
 // and a player, who comes and goes, is behind them all. So what is still different: one that walked in after a younger one was
 // there already, a player who was there first, and two that stand on the two sides of a section's border.
-void Game::living_in_block(BlockPos at, std::vector<u32>& slots) {
+// `led_too`: and of what else a lead may be on, or be held by - a boat, a knot.
+void Game::living_in_block(BlockPos at, std::vector<u32>& slots, bool led_too) {
     slots.clear();
     const world::Aabb area{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)},
                            {at.x + 1.0, at.y + 1.0, at.z + 1.0}};
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if (row != kNone && living(row) && world::intersects(area, box_of(row))) slots.push_back(slot);
+        if (row == kNone || !world::intersects(area, box_of(row))) return;
+        if (living(row) || (led_too && (entity::is_boat(ents_.type[row]) || ents_.type[row] == entity_type::kLeashKnot)))
+            slots.push_back(slot);
     };
     const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
     const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);

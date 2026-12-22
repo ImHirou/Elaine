@@ -20,8 +20,7 @@
 // What is NOT here:
 //   * the particles and the sound of digging, and the sound of searching: a client's own, off the state it is shown
 //     (emitDiggingParticles, playSearchingSound) - as is what event 63 starts;
-//   * leashes, of which it takes four, and what it could sit in: canSniff asks isLeashed() and isPassenger(), canDig
-//     isPassenger() alone - nothing is led here, and nothing rides.
+//   * what it could sit in: canSniff and canDig ask isPassenger() - nothing rides here.
 #include <algorithm>
 #include <cmath>
 
@@ -132,7 +131,7 @@ bool Game::sniffer_before(u32 slot, u32& row) {
 // Sniffer.canSniff
 bool Behaviors::sniffer_can_sniff(T& t) {
     return !ai::has_memory(*t.brain, *t.def, mobs::kMemoryTemptingPlayer) && !t.g.panicking(t.row) && !t.self.in_water &&
-           !t.g.in_love(t.row) && t.self.on_ground;
+           !t.g.in_love(t.row) && t.self.on_ground && !t.g.leashed(t.row);
 }
 
 // Sniffer.canDig(): it stands undisturbed, is grown, and can dig in the block under its nose.

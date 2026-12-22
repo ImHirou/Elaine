@@ -146,6 +146,7 @@ void Game::run_notes() {
             case Note::kMapPart: map_part(note, tail); break;
             case Note::kMapBanner: map_banner(note, tail); break;
             case Note::kHookGone: on_hook_gone(note); break;
+            case Note::kSeesCredits: holder_is_lost({note.who_hi, note.who_lo}); break;
             default: break;
         }
     }
@@ -186,6 +187,7 @@ void Game::owner_died(Uuid who) {
         const Shot& s = shots_[shot_slots_[i]];
         if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == who) remove_shot(shot_slots_[i]);
     }
+    holder_is_lost(who);  // (and who it leads here is let go of: Leashable.tickLeash)
 }
 
 // ServerPlayer.teleport: "oldLevel.removePlayerImmediately(this, CHANGED_DIMENSION)", and stopUsingItem - of one
@@ -297,6 +299,9 @@ void Game::leave(u32 pi, Departure& d) {
     const u32 to_dimension = dimension_of(d.to);
     LOG_DEBUG("%s goes from %.*s to %.*s", players_[pi].name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data(),
               static_cast<int>(kDimensions[to_dimension].name.size()), kDimensions[to_dimension].name.data());
+    // (Whom it leads here waits for it - but one that died, or saw the credits, does not come back: server/entities/leashes.cpp.)
+    // (...nor does who watches: it held none a moment ago, and whom it led has only not had its tick since.)
+    holder_leaves(pi, !players_[pi].dead && !players_[pi].respawn_whole && !players_[pi].spectator());
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 
@@ -712,6 +717,7 @@ void Game::arrive(Traveller& t) {
         }
     } else if (a.kind == Arrival::kExact) {
         p.changing_dimension = true;
+        holder_is_back(pi);  // (server/entities/leashes.cpp)
         // "if (transition.missingRespawnBlock()) connection.send(new ClientboundGameEventPacket(NO_RESPAWN_BLOCK_AVAILABLE, 0))"
         if (t.placed.missing_respawn) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
         cb::Respawn packet{};
@@ -776,6 +782,7 @@ void Game::arrive(Traveller& t) {
         // way asks again.
         wait_to_respawn(pi);
         p.no_respawn_block = a.kind == Arrival::kSpawn;
+        holder_is_lost(p.uuid);  // (it is another ServerPlayer from here on)
     }
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
 }

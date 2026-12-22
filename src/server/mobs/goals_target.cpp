@@ -161,7 +161,9 @@ bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
     Game::Targeting how;
     how.combat = true, how.line_of_sight = false, how.test_invisible = false;
-    return g.can_target(t, by, how);
+    // (...and "this.mob.isWithinHome(target.blockPosition())".)
+    return g.can_target(t, by, how) &&
+           t.self.within_home({floor_int(g.ents_.x[by]), floor_int(g.ents_.y[by]), floor_int(g.ents_.z[by])});
 }
 
 void Goals::hurt_by_start(T& t, const Row& row, void* state) {

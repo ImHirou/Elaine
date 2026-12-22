@@ -5,11 +5,11 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
-//   * what is no mob, but a boat, a cart, a stand and what hangs - a villager's trades;
+//   * of Entity.interact (server/entities/leashes.cpp: leash_interact) what shears take of what a mob wears (shear_equipment);
+//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs - a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
-//     item does to something that lives (a saddle, a lead);
+//     item does to something that lives (a saddle);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/goals.hpp"
 
@@ -51,7 +51,13 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
         return Used::kPass;
     }
     const u32 slot = ents_.slot[row];
-    if (entity::is_boat(ents_.type[row])) return boat_interact(pi, row, hand);  // server/entities/boats.cpp
+    if (entity::is_boat(ents_.type[row])) {
+        // AbstractBoat.interact begins with "super.interact(player, hand, location)": it can be put on a lead, once
+        // Game::can_be_leashed lets it. (A cart's, a frame's, a cushion's do not ask Entity's.)
+        if (const Used used = leash_interact(pi, row, hand); used != Used::kPass) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        return boat_interact(pi, row, hand);  // server/entities/boats.cpp
+    }
     if (entity::is_cart(ents_.type[row])) return cart_interact(pi, row, hand);  // server/entities/minecarts.cpp
     if (UNLIKELY(row >= players_.size() && hangs(row)))                         // (server/entities/hanging.cpp; a painting: PASS)
         return entity::is_frame(ents_.type[row])                      ? use_frame(pi, row, hand)
@@ -78,7 +84,12 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
             if (const Used used = egg_on_mob(pi, row, hand); used != Used::kPass) return told(used);
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
-        if (const Used used = shear_equipment(pi, row, hand); used != Used::kPass) return used;  // (Entity.interact)
+        // "InteractionResult superReaction = super.interact(player, hand, location); if (superReaction != PASS) return
+        // superReaction": Entity's, which tells of itself - a lead (server/entities/leashes.cpp), and what shears take of what
+        // it wears: they cut the leads first, and where there are none nothing else of a lead's is asked of shears.
+        if (const Used used = leash_interact(pi, row, hand); used != Used::kPass) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        if (const Used used = shear_equipment(pi, row, hand); used != Used::kPass) return used;
         // Mob.interact: "if (interactionResult.consumesAction()) return interactionResult; return PASS" - and Player.interactOn
         // goes on to the stack of a click that its class let pass, whoever above that was not asked (kFail).
         if (const Used used = mob_interact(pi, row, hand); used != Used::kPass && used != Used::kFail) {
@@ -87,6 +98,11 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
                 ents_.make_cold(row).bits |= entity::cold::kPersistent;
             return told(used);
         }
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+    } else {
+        const bool knot = UNLIKELY(ents_.type[row] == entity_type::kLeashKnot);
+        if (const Used used = knot ? knot_interact(pi, row, hand) : leash_interact(pi, row, hand); used != Used::kPass)
+            return used;
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
     }
     // "if (!itemStack.isEmpty() && entity instanceof LivingEntity) itemStack.interactLivingEntity(this, entity, hand)"

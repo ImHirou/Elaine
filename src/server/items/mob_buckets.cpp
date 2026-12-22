@@ -15,7 +15,7 @@
 // keeps one from being removed far from everybody (nothing here removes them). An axolotl's HuntingCooldown, which is its
 // brain's, is lost in a bucket. That one of those that stand still has no gravity is not known of them (they all have the flag
 // here): no bucket says so. A sulfur cube is of size one (gen_attributes.py), so a grown one comes out as small as a young one.
-// Nor are here: statistics and advancements, a leash that is dropped.
+// Nor are here: statistics and advancements.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -368,6 +368,7 @@ Game::Used Game::take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& he
     }
     mob_play_sound(row, pickup_sound(type), 1.0f, 1.0f);
     game_event_of(events::kEntityInteract, row, pi);  // (Mob.interact's, of one that is gone by then: now)
+    let_go(slot, true);                               // "if (pickupEntity instanceof Leashable leashable) leashable.dropLeash()"
     remove_entity(slot);
     filled_result(pi, hand, std::move(full), false);
     return Used::kSuccess;

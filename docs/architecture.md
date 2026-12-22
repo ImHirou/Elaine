@@ -380,7 +380,7 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
-`current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+`current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
 a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
@@ -440,7 +440,7 @@ middle click - the same bytes. What differs, and why:
 - On a trial spawner it sets both its configs to the egg's mob, and the trial begins anew
   (`Game::use_egg_on_trial_spawner`: docs/conventions/spawning.md).
 - Not there: the pick of what this server
-  does not simulate (a leash knot) and,
+  does not simulate and,
   with ctrl, the profile of a player.
 
 ### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)

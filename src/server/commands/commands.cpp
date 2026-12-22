@@ -804,6 +804,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     }
     // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
     if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
+    if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kLeashKnot)) {  // (...and a knot in the middle of it)
+        double at[3];
+        leash::knot_place({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, at);
+        ents_.x[row] = at[0], ents_.y[row] = at[1], ents_.z[row] = at[2];
+    }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -940,6 +945,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     if (type == entity_type::kOminousItemSpawner)
         return add_item_spawner(uuid, x, y, z, yaw, 0);                               // (of nothing, and gone at once)
     if (type == entity_type::kLightningBolt) return add_bolt(uuid, x, y, z, yaw, 0);  // server/lightning.cpp
+    if (UNLIKELY(type == entity_type::kLeashKnot))  // (BlockAttachedEntity.setPos: in the block it is put in)
+        return ents_.slot[make_knot({floor_int(x), floor_int(y), floor_int(z)})];
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     // (Entity.load of a tag without a `Facing`: a frame faces down, a painting south.)
     if (UNLIKELY(type == entity_type::kCushion)) {
@@ -988,6 +995,9 @@ void Game::remove_entity(u32 slot, bool leaves) {
         if (!leaves && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
         hold_gone(slot);
     }
+    // AbstractBoat.remove, behind that: "if (reason.shouldDestroy() && isLeashed()) dropLeash()". (A mob has no such thing: its
+    // lead is gone with it, but where it dies - which is not at once.)
+    if (UNLIKELY(!ents_.leads.none()) && !leaves && entity::is_boat(ents_.type[ents_.by_slot(slot)])) let_go(slot, true);
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);

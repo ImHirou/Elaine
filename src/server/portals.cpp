@@ -88,7 +88,13 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     write_group(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
+    // removeAfterChangingDimensions: "setRemoved(...); leashable.removeLeash()" - nobody sees it any more who could be told, no
+    // lead is left behind, and what it was tied to hears of it. (The one that arrives has the lead in its tag, and looks there
+    // for who holds it.)
+    std::vector<entity::Handle> holders;
+    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
     take_group(slot);
+    for (const entity::Handle holder : holders) led_no_more(holder);
     return true;
 }
 
@@ -735,6 +741,10 @@ void Game::show_end_credits(u32 pi) {
     close_menus_to_leave(pi);
     if (p.camera != Player::kNoCamera) set_camera(pi, pi);
     update_sleeping_player_list();
+    Note note;
+    note.kind = Note::kSeesCredits;
+    note.who_hi = p.uuid.hi, note.who_lo = p.uuid.lo;
+    send_note(note, {});
     if (!p.won_game) {
         p.won_game = true;
         send(pi, cb::GameEvent{cb::GameEvent::kWinGame, 0});

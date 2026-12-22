@@ -41,6 +41,7 @@ namespace world {
 
 struct Aabb {
     double min[3], max[3];
+    bool operator==(const Aabb&) const = default;
 };
 
 // EntityDimensions.makeBoundingBox: the box of something `width` wide and `height` tall at (x, y, z).
@@ -130,6 +131,7 @@ struct Who {
     // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
     // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
     bool lava = false;
+    bool operator==(const Who&) const = default;
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold

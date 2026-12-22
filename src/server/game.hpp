@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -47,6 +48,7 @@
 #include "server/entities/experience.hpp"
 #include "server/entities/fishing.hpp"
 #include "server/entities/hanging.hpp"
+#include "server/entities/leashes.hpp"
 #include "server/entities/minecarts.hpp"
 #include "server/entities/vehicles.hpp"
 #include "server/everyone.hpp"
@@ -1829,6 +1831,58 @@ class Game {
         entity::Handle who;
     };
     std::vector<Due> laying_;  // the chickens that count towards an egg: a heap, the soonest first
+    // ---- leads (server/entities/leashes.cpp; docs/conventions/leashes.md)
+    bool leashed(u32 row) const {  // Leashable.isLeashed
+        if (LIKELY(ents_.leads.none())) return false;
+        const entity::Lead* lead = ents_.leads.find(ents_.slot[row]);
+        return lead && lead->held();
+    }
+    bool can_be_leashed(u32 row) const;
+    double leash_distance(u32 row, u32 holder) const;
+    bool can_lead(u32 row, u32 holder) const;
+    void led_in(const double centre[3], entity::Handle holder, std::vector<entity::Handle>& out);
+    void led_about(u32 row, entity::Handle holder, std::vector<entity::Handle>& out);
+    void tell_lead(u32 row, i32 holder_id);
+    void lead_sound(u32 row, u32 sound);
+    void lead_to(u32 slot, u32 holder);
+    bool let_go(u32 slot, bool item);
+    void led_no_more(entity::Handle holder);
+    bool hand_over(std::span<const entity::Handle> led, u32 holder);
+    bool holds_leads(u32 row) const;
+    void restore_lead(u32 slot);
+    void lead_snaps(u32 slot);
+    u32 lead_holder(u32 slot);
+    void home_at_holder(u32 slot, u32 holder, double elastic);
+    void tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m);
+    void tick_still_leads();
+    void still_turning(u32 slot) {  // Mob.stopInPlace: resetAngularLeashMomentum
+        if (entity::Lead* lead = ents_.leads.find(slot)) lead->angular_momentum = 0;
+    }
+    bool drop_all_leads(u32 row, u32 by);
+    bool shear_leads(u32 row, u32 by);
+    Used leash_interact(u32 pi, u32 row, u32 hand);
+    Used knot_interact(u32 pi, u32 row, u32 hand);
+    Used bind_led(u32 pi, proto::BlockPos pos);
+    u32 knot_at(proto::BlockPos pos) const;
+    u32 make_knot(proto::BlockPos pos);
+    void tick_knots();
+    bool hurt_knot(u32 row, const entity::DamageSource& source);
+    void take_knot(u32 row, bool killed, u32 by);
+    // BlockAttachedEntity, whichever it is: what hangs, or a knot - which has nothing of a Hung's, and is no entity::is_attached.
+    // And its push and move, of what would send it anywhere: it is down.
+    bool attached(u32 row) const { return hangs(row) || ents_.type[row] == proto::gen::entity_type::kLeashKnot; }
+    void knock_off(u32 row) { return hangs(row) ? push_hung(row) : take_knot(row, true, kNone); }
+    void known_movement(u32 row, const double own[3], double out[3]) const;  // Entity.getKnownMovement
+    void holders_of(u32 slot, std::vector<entity::Handle>& out);
+    void write_leash_tag(u32 row, nbt::Writer& w) const;
+    void holder_leaves(u32 pi, bool lives);
+    void holder_is_back(u32 pi);
+    void holder_is_lost(const Uuid& who);
+    std::deque<KnotCheck> knots_;   // by when each looks for its fence, the soonest first
+    std::vector<u32> still_leads_;  // (tick_still_leads)
+    // ...and what each of them was last looking for a way to. (Of one that is gone it stays until its slot leads another: what is
+    // remembered is a search, whosever it was.)
+    entity::BySlot<ai::NavAsked> led_asked_;
     // ---- a hand on an entity (server/mobs/interact.cpp)
     Used interact_on(u32 pi, u32 row, u32 hand, double y);
     Used name_with_tag(u32 pi, u32 row, u32 hand);
@@ -2057,7 +2111,7 @@ class Game {
     void equip_heard(u32 row, u32 slot, const ItemStack& stack);
     void keep_equipped(u32 row, u32 slot);
     bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
-    void living_in_block(proto::BlockPos at, std::vector<u32>& slots);
+    void living_in_block(proto::BlockPos at, std::vector<u32>& slots, bool led_too = false);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
     void snow_golem_throw(MobTick& t, u32 target);
     bool snow_golem_melts(u32 row) const;
@@ -2386,8 +2440,7 @@ class Game {
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
     void llama_spit(MobTick& t, u32 target);
-    bool led(u32 row) const;   // Leashable.isLeashed
-    bool anybody_led() const;  // ...of anybody at all
+    bool traders_own(u32 row) const;
     void trader_llama_step(u32 row, ai::Mind& mind);
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
@@ -3253,9 +3306,11 @@ class Game {
         i32 anger_time = 0;
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
-        i32 lifetime = 0;  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
-        RaiderTag raider;  // a vindicator's
-        DragonTag dragon;  // a dragon's: DragonPhase, DragonDeathTime, sitting_damage_received
+        i32 lifetime = 0;                  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
+        std::optional<entity::Lead> lead;  // Mob's `leash`: whose it is, not looked for yet
+        std::optional<entity::Home> home;  // ...its `home_radius` and `home_pos`
+        RaiderTag raider;                  // a vindicator's
+        DragonTag dragon;                  // a dragon's: DragonPhase, DragonDeathTime, sitting_damage_received
         // Hoglin's `TimeInOverworld` and `CannotBeHunted` (its IsImmuneToZombification is a bit of Cold::monster).
         i32 time_in_overworld = 0;
         bool cannot_be_hunted = false;

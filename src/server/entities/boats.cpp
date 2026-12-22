@@ -6,7 +6,6 @@
 // server/entities/vehicles.cpp's. docs/conventions/riding.md, "A boat".
 //
 // What is NOT here:
-//   * leashes (Leashable: a boat on a lead, and what is on a lead to it);
 //   * what is the client's alone: controlBoat, how the hull rocks over bubbles (getBubbleAngle), the splashes, animateHurt.
 #include "server/entities/boats.hpp"
 
@@ -115,6 +114,17 @@ void Game::tick_boat(u32 slot, u32 row) {
     if (!boat_burnt(slot, took_fire(row, movers_[slot].body, began, false))) return;
     row = ents_.by_slot(slot), boat = boats_.find(slot);
 
+    // Leashable.tickLeash, the end of Entity.baseTick (server/entities/leashes.cpp). A boat makes nothing of its own of it, and
+    // does not follow. Of one that a player rows a pull leaves nothing but that it is turned: its velocity is nought below, and
+    // where it is its client says - which knows of no pull.
+    const bool led = UNLIKELY(!ents_.leads.none()) && ents_.leads.find(slot) != nullptr;
+    if (led) {
+        tick_leash(slot, w, phys::kBoat, m);
+        row = ents_.by_slot(slot), boat = boats_.find(slot);
+        m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];  // (it got off what it sat on: lead_to)
+        phys::look_about(w, phys::kBoat, m, 0.0);                                   // (it may go further now)
+    }
+
     if (LIKELY(!rowed)) {
         ents_.set_paddles(row, false, false);  // "if (!(getFirstPassenger() instanceof Player)) setPaddleState(false, false)"
         // One that itself sits on something falls no distance ("if (isPassenger()) return", checkFallDamage) and takes no step
@@ -168,7 +178,7 @@ void Game::tick_boat(u32 slot, u32 row) {
     // At rest: a tick that left every bit of it as it was - on the ground, or on still water, where it takes its time -, with
     // nobody in it or about it. What may come to it is looked for all the same (boat_stirs). Not in a portal; nor on
     // what is told in every tick that it is stood on (Block.stepOn: a sensor hears it each time).
-    if (!alone || met || stepped || w.walled || (row = ents_.by_slot(slot)) == kNone || portal_counts(slot)) return;
+    if (!alone || met || stepped || led || w.walled || (row = ents_.by_slot(slot)) == kNone || portal_counts(slot)) return;
     boat = boats_.find(slot);
     const entity::Hull& hull = ents_.hull(row);
     if (ents_.mounted(row) || hull.hurt > 0 || hull.damage > 0.0f || hull.bubble_time != 0 ||

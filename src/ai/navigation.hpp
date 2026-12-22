@@ -70,6 +70,21 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
 // moveTo(x, y, z, reachRange, speedModifier): "moveTo(createPath(x, y, z, reachRange), speedModifier)" - no
 // path to there takes the one it has.
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach, double speed_modifier);
+// ...of one that asks so in every tick, wherever it is (Leashable.closeRangeLeashBehaviour: a mob on a lead). Once it stands
+// where the search would have it stand, each search finds that one node again, and nothing comes of it - but where it cannot get
+// to its holder, out of a pen, only after a look at all it can reach. So what is asked is remembered, and a search that would be
+// the same to the bit is not made: the same mob in the same place, the same block to go to, and no chunk changed that the last
+// one can have read. What a search leaves in the navigation is left there all the same. `last`: the mob's own, new as `{}`.
+struct NavAsked {
+    u64 changes = 0;            // Dimension::changes() when it was asked; 0: nothing is remembered
+    i32 cx0, cz0, cx1, cz1;     // the chunks it can have read
+    proto::BlockPos at, found;  // where to; and Path.getTarget()
+    PathNode stands;            // the one node there was
+    PathAsk ask;
+    Walker who;
+};
+bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
+                       double speed_modifier);
 // moveTo(entity, reachRange, speedModifier), of an entity in the block `at`: no path to it leaves the one it has.
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier);
 // recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.

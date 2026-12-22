@@ -47,6 +47,7 @@
 #define PROTO_GEN_GAME_EVENTS_HPP \
     "proto/gen/v777/game_events.hpp"  // how far each game event is told, and what muffles it (server/game_events.cpp,
                                       // vibrations.cpp)
+#define PROTO_GEN_LEASHES_HPP "proto/gen/v777/leashes.hpp"  // who can be put on a lead, and how it is led (server/entities/leashes.cpp)
 #define PROTO_GEN_RIDING_HPP "proto/gen/v777/riding.hpp"  // who can sit on whom, and where (through entity/riding.hpp, phys/riding.hpp)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"  // the loot tables of blocks (server/items/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \

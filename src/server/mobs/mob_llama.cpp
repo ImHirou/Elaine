@@ -8,9 +8,6 @@
 //   LlamaSpit.tick, onHitEntity, onHitBlock                                 what it spits (Game::kShotSpit)
 //
 // What is NOT here:
-//   * leashes. A caravan is a row of llamas behind one that is led: led() is where that is asked, and until it can say yes no
-//     llama follows another. (What else of the goal asks for a leash: one that hangs on a fence - "getLeashHolder() instanceof
-//     LeashFenceKnotEntity" - stays where it is.)
 //   * the wandering trader, who brings two of them, leads them, has them defend him (TraderLlamaDefendWanderingTraderGoal) and
 //     says how long they stay;
 //   * a tame wolf, which no llama is after: nothing tames one here yet (LlamaAttackWolfGoal: "!((Wolf) target).isTame()").
@@ -104,10 +101,6 @@ bool Goals::llama_hurt_by_can_continue(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- it follows the one before it
 
-// Leashable.isLeashed; and whether anybody is, which no caravan is without. (Leashes are not here yet: nobody.)
-bool Game::led(u32) const { return false; }
-bool Game::anybody_led() const { return false; }
-
 // LlamaFollowCaravanGoal.firstIsLeashed: whether the one at the head of the row before `row` is led - the ninth is not asked.
 bool Goals::caravan_is_led(Game& g, u32 row, i32 counter) {
     for (; counter <= kCaravanLimit; ++counter) {
@@ -115,7 +108,7 @@ bool Goals::caravan_is_led(Game& g, u32 row, i32 counter) {
         if (!l || !l->caravan_head) return false;
         row = g.ents_.resolve(l->caravan_head);
         if (row == kNone) return false;
-        if (g.led(row)) return true;
+        if (g.leashed(row)) return true;
     }
     return false;
 }
@@ -125,7 +118,7 @@ bool Goals::caravan_is_led(Game& g, u32 row, i32 counter) {
 bool Goals::caravan_can_use(T& t, const Row&, void*) {
     Game& g = t.g;
     LlamaOwn* const l = llama_of(&t.mind);
-    if (LIKELY(!g.anybody_led()) || g.led(t.row) || l->caravan_head) return false;
+    if (LIKELY(g.ents_.leads.none()) || g.leashed(t.row) || l->caravan_head) return false;  // (no caravan is without a lead)
     world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
     area = world::inflated(area, 9.0, 4.0, 9.0);
     u32 closest = kNone;
@@ -136,7 +129,7 @@ bool Goals::caravan_can_use(T& t, const Row&, void*) {
             const u32 row = g.ents_.resolve(who);
             if (row == t.row || !entity::is_llama(g.ents_.type[row])) continue;
             const LlamaOwn* other = llama_of(g.mind_of(g.ents_.slot[row]));
-            if (!other || other->caravan_tail || !(in_caravan ? other->caravan_head != 0 : g.led(row))) continue;
+            if (!other || other->caravan_tail || !(in_caravan ? other->caravan_head != 0 : g.leashed(row))) continue;
             const double dx = t.self.x - g.ents_.x[row], dy = t.self.y - g.ents_.y[row], dz = t.self.z - g.ents_.z[row];
             const double d = dx * dx + dy * dy + dz * dz;
             if (d > nearest) continue;
@@ -146,7 +139,7 @@ bool Goals::caravan_can_use(T& t, const Row&, void*) {
     among(true);
     if (closest == kNone) among(false);
     if (closest == kNone || nearest < 4.0) return false;
-    if (!g.led(closest) && !caravan_is_led(g, closest, 1)) return false;
+    if (!g.leashed(closest) && !caravan_is_led(g, closest, 1)) return false;
     // joinCaravan
     l->caravan_head = g.ents_.handle(closest);
     llama_of(g.mind_of(g.ents_.slot[closest]))->caravan_tail = g.ents_.handle(t.row);
@@ -184,10 +177,12 @@ void Goals::caravan_stop(T& t, const Row&, void* state) {
     static_cast<CaravanState*>(state)->speed = 2.1;
 }
 
-// To two blocks behind it.
+// To two blocks behind it. One that somebody has tied to a fence meanwhile stays where it is ("getLeashHolder() instanceof
+// LeashFenceKnotEntity").
 void Goals::caravan_tick(T& t, const Row& row, void* state) {
     Game& g = t.g;
     const LlamaOwn* const l = llama_of(&t.mind);
+    if (const entity::Lead* lead = g.ents_.leads.find(g.ents_.slot[t.row]); lead && lead->held() && lead->knot) return;
     const u32 head = l->caravan_head ? g.ents_.resolve(l->caravan_head) : kNone;
     if (head == kNone) return;
     double delta[3] = {g.ents_.x[head] - t.self.x, g.ents_.y[head] - t.self.y, g.ents_.z[head] - t.self.z};
@@ -204,16 +199,31 @@ void Goals::caravan_tick(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- a trader's
 
+// Who leads it is a wandering trader (TraderLlama.isLeashedToWanderingTrader).
+bool Game::traders_own(u32 row) const {
+    if (LIKELY(ents_.leads.none())) return false;
+    const entity::Lead* lead = ents_.leads.find(ents_.slot[row]);
+    const u32 holder = lead && lead->at == entity::Lead::kHeld ? ents_.resolve(lead->holder) : kNone;
+    return holder != kNone && ents_.type[holder] == entity_type::kWanderingTrader;
+}
+
 // TraderLlama.maybeDespawn, behind AbstractHorse's aiStep: a tick less of the time it stays, where nobody has made it theirs -
-// not tame, no player on it, its age not locked, not one that is to stay.
+// not tame, no player on it, its age not locked, not one that is to stay, led by nobody but a trader. One that is stays as long
+// as the trader does ("getLeashHolder().getDespawnDelay() - 1"): of one that an egg or a command made that is nought, and it is
+// gone at once.
 void Game::trader_llama_step(u32 row, ai::Mind& m) {
     const entity::Cold* c = ents_.cold(row);
     if (ents_.horse_flag(row, entity::horse::kTame) || (c && (c->bits & (entity::cold::kAgeLocked | entity::cold::kPersistent))))
         return;
     if (UNLIKELY(is_vehicle(row)) && first_passenger(row) < players_.size()) return;  // hasExactlyOnePlayerPassenger
+    const bool traders = traders_own(row);
+    if (leashed(row) && !traders) return;  // isLeashedToSomethingOtherThanTheWanderingTrader
     TraderLlamaOwn& o = own<TraderLlamaOwn>(m, mobs::kClassTraderLlama);
-    o.despawn_delay = java_sub(o.despawn_delay, 1);
-    if (UNLIKELY(o.despawn_delay <= 0)) remove_entity(ents_.slot[row]);
+    o.despawn_delay = java_sub(traders ? 0 : o.despawn_delay, 1);
+    if (LIKELY(o.despawn_delay > 0)) return;
+    const u32 slot = ents_.slot[row];
+    let_go(slot, false);  // removeLeash
+    remove_entity(slot);
 }
 
 // ---------------------------------------------------------------------------- what it spits

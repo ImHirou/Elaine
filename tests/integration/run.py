@@ -40580,6 +40580,841 @@ def a_polar_bear_minds_its_cubs(srv: Server):
         assert _entity_tag(a, f"@e[tag={tag},limit=1]", "anger_end_time") == "-1L" and angry_at(tag) is None, tag
 
 
+NEUTRAL, PLAYERS = 6, 7     # SoundSource
+
+
+def _uuid_shown(uuid: str) -> str:
+    """A UUID as `/data get` shows it: four ints."""
+    return "[I; " + ", ".join(str(struct.unpack(">i", bytes.fromhex(uuid[i:i + 8]))[0]) for i in range(0, 32, 8)) + "]"
+
+
+def _no_tag(a: Client, selector: str, path: str) -> bool:
+    """The entity's tag has no such entry."""
+    got = run_command(a, f"data get entity {selector} {path}")["said"]
+    assert len(got) == 1, got
+    return not got[0].get("translate", "").endswith("query")
+
+
+def _lead_start(srv: Server) -> tuple:
+    """Alice, an operator with nothing in her hands, and Bob, two blocks behind her, in a game that stands still."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    for c in (a, b):
+        c.ignore |= PASSED_BY | {"player_info_remove"}
+    b.send("move_player_pos", struct.pack(">dddB", SPAWN[0], SPAWN[1], SPAWN[2] - 2.0, 1))
+    settle(a, b)
+    return a, b
+
+
+def _goes(a: Client, b: Client, dimension: str, at: tuple) -> None:
+    """Alice sends Bob to a place in another dimension than he is in; it is over when he is there, and she has been answered."""
+    bob, mark = b.entity_id, len(a.chat)
+    minded, b.ignore, b.order = b.ignore, set(), []
+    a.send("chat_command", mc.mc_str("execute in minecraft:%s run tp Bob %s %s %s" % (dimension, *at)))
+    crossed(b, said=False)
+    b.ignore = minded
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda got: (bob in a.entities) == (dimension == "overworld") and len(a.chat) > mark)
+
+
+def _count_of(c: Client, slot: int) -> int:
+    stack = server_menu(c)[slot]
+    return stack[1] if stack else 0
+
+
+def _sounds_since(c: Client, mark: int, *names: str) -> list:
+    """Of what was heard since: these sounds, by name, with the source and where."""
+    ids = {mc.SOUND[n]: n for n in names}
+    return [(ids[s[0]], s[1], s[2]) for s in c.sounds[mark:] if s[0] in ids]
+
+
+@test()
+def a_cow_is_put_on_a_lead_and_let_go(srv: Server):
+    """Entity.interact with a lead: the cow is on it, everybody who sees it is told who holds it (set_entity_link) - and who comes
+    later as it is shown it -, a lead less is in a survivor's hand, and its tag says whose it is and, from its next tick on, what
+    it may not stray from (PathfinderMob.whenLeashedTo). A click of who holds it lets it go, and the lead lies where it stands; a
+    creative player's is used up by nothing and leaves nothing. Nobody takes one from another player's hand, and none holds a
+    monster, a villager or a bat."""
+    a, b = _lead_start(srv)
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},Tags:["c"]}}')
+    one = "@e[tag=c,limit=1]"
+    settle(b)
+    run_command(a, "gamemode survival")
+    run_command(a, "give Alice lead 3")
+    run_command(a, "give Bob lead 3")
+    hold(a, 0), hold(b, 0)
+    mark = len(b.sounds)
+    _use_on(a, cow, None)
+    settle(b)
+    alice = _uuid_shown(mc.offline_uuid("Alice"))
+    assert cow.leash_holder == a.entity_id and b.entities[cow.id].leash_holder == a.entity_id
+    assert _count_of(a, 36) == 2
+    assert [s[:2] for s in _sounds_since(b, mark, "kItemLeadTied")] == [("kItemLeadTied", NEUTRAL)], b.sounds[mark:]
+    assert _entity_tag(a, one, "leash") == "{UUID: %s}" % alice and _no_tag(a, one, "home_radius")
+    step_game(a, 1)
+    assert _entity_tag(a, one, "home_radius") == "5" and _entity_tag(a, one, "home_pos") == "[I; 8, -60, 8]"
+
+    # Who comes now is told with the cow itself.
+    c = srv.client()
+    join(c, "Carl")
+    c.send("player_loaded")
+    settle(a, b, c)
+    assert c.entities[cow.id].leash_holder == a.entity_id
+    # (The last of the bundle that shows it: ServerEntity.sendPairingData.)
+    names = [(name, eid) for name, eid, _ in c.entity_log]
+    shows_it = names.index(("add_entity", cow.id))
+    assert names[names.index(("bundle_delimiter", None), shows_it) - 1] == ("set_entity_link", cow.id), names[shows_it:]
+    c.close()
+    settle(a, b)
+
+    # Bob's lead is nothing to a cow that a player holds.
+    _use_on(b, b.entities[cow.id], None)
+    settle(a)
+    assert cow.leash_holder == a.entity_id and _count_of(b, 36) == 3
+
+    # Alice clicks it again, with the lead in her hand: it is let go, and the lead lies there.
+    mark = len(b.sounds)
+    _use_on(a, cow, None)
+    settle(b)
+    assert cow.leash_holder == 0 and b.entities[cow.id].leash_holder == 0 and _count_of(a, 36) == 2
+    (lead,) = items_of(a, "kLead")
+    assert near(lead.pos, cow.pos), (lead.pos, cow.pos)
+    assert [s[:2] for s in _sounds_since(b, mark, "kItemLeadUntied")] == [("kItemLeadUntied", NEUTRAL)]
+    assert _no_tag(a, one, "leash") and _no_tag(a, one, "home_radius")
+    run_command(a, "kill @e[type=item]")
+
+    # Creative: three leads stay three, and none falls.
+    run_command(a, "gamemode creative")
+    _use_on(a, cow, I["kLead"])
+    assert cow.leash_holder == a.entity_id and _count_of(a, 36) == 1
+    _use_on(a, cow, None)
+    assert cow.leash_holder == 0 and not items_of(a, "kLead")
+
+    # Who is never led (canBeLeashed).
+    for kind, name in (("kZombie", "zombie"), ("kVillager", "villager"), ("kBat", "bat"), ("kTurtle", "turtle")):
+        e = _mob(a, kind, f"summon {name} {x} {y} {z + 2} {{NoAI:1b,Silent:1b}}")
+        _use_on(a, e, None)
+        assert e.leash_holder == 0, name
+        run_command(a, f"kill @e[type={name}]")
+    # ...and an iron golem, which is no enemy.
+    golem = _mob(a, "kIronGolem", f"summon iron_golem {x} {y} {z + 3} {{NoAI:1b}}")
+    _use_on(a, golem, None)
+    assert golem.leash_holder == a.entity_id
+
+
+@test()
+def a_lead_pulls_and_snaps(srv: Server):
+    """Leashable.tickLeash: a cow that does not walk is left where it is while the lead is slack, drawn along where it is stretched,
+    and comes off where its holder is more than twelve blocks away - heard where the holder is -, with the lead lying at the
+    cow. One that walks follows to two blocks."""
+    a, b = _lead_start(srv)
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["c"]}}')
+    off = lambda: tag_numbers(_entity_tag(a, "@e[tag=c,limit=1]", "Pos[0]"))[0] - x
+    _use_on(a, cow, I["kLead"])
+    step_game(a, 10)
+    assert off() == 3.0, off()
+
+    # Nine and a half blocks off: three and a half too long, or three where it looks this way - eight tenths of that is its speed.
+    run_command(a, f"tp @e[tag=c] {x + 9.5} {y} {z}")
+    assert off() == 9.5
+    step_game(a, 1)
+    assert 2.4 < 9.5 - off() < 2.9, off()
+    step_game(a, 40)
+    settle(a)
+    assert off() < 7.0 and cow.leash_holder == a.entity_id, off()
+
+    mark = len(b.sounds)
+    run_command(a, f"tp @e[tag=c] {x + 12.5} {y} {z}")
+    step_game(a, 1)
+    settle(a, b)
+    assert cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1
+    assert _sounds_since(b, mark, "kItemLeadBreak") == [("kItemLeadBreak", NEUTRAL, (x, y, z))], b.sounds[mark:]
+    assert _no_tag(a, "@e[tag=c,limit=1]", "leash") and _no_tag(a, "@e[tag=c,limit=1]", "home_radius")
+    run_command(a, "kill @e[type=!player]")
+
+    walker = _mob(a, "kCow", f"summon cow {x + 5.5} {y} {z} {{OnGround:1b}}")
+    _use_on(a, walker, I["kLead"])
+    for _ in range(40):
+        step_game(a, 5)
+        settle(a)
+        if _flat_distance(walker, x, z) < 3.0:
+            break
+    assert _flat_distance(walker, x, z) < 3.0, walker.pos
+
+
+@test()
+def a_fence_holds_whom_one_leads(srv: Server):
+    """LeadItem.bindPlayerMobs, by a click on a fence with nothing in the hand: the two cows that Alice leads are tied to one knot (an
+    entity, shown at the corner of its block), and a click on that gives both back to her, and it is gone. Shears cut all it
+    holds; a blow takes it down, and what it held falls off its lead a tick later; and with its fence gone it goes, at its next
+    look - one tick in a hundred and one. Who leads nobody makes no knot, and a cow out of reach of it stays in the hand."""
+    a, b = _lead_start(srv)
+    x, y, z = SPAWN
+    fence = (8, -60, 12)
+    knot_of = lambda: list(of_type(a, "kLeashKnot").values())
+    seq = iter(range(1, 1000))
+    run_command(a, "setblock %d %d %d oak_fence" % fence)
+    hold(a, 1)
+    click(a, fence, 2, next(seq))
+    collect(a)
+    assert not knot_of()
+
+    cows = [_mob(a, "kCow", f"summon cow {x + dx} {y} {z + 1} {{{NO_SPEED},OnGround:1b,Tags:[\"{tag}\"]}}") for dx, tag in ((2, "c"), (-2, "d"))]
+
+    def lead_both() -> None:
+        for cow in cows:
+            _use_on(a, cow, I["kLead"])
+        hold(a, 1)
+        assert all(cow.leash_holder == a.entity_id for cow in cows)
+
+    def tie() -> object:
+        click(a, fence, 2, next(seq))
+        collect(a)
+        (knot,) = knot_of()
+        assert all(cow.leash_holder == knot.id for cow in cows), [cow.leash_holder for cow in cows]
+        return knot
+
+    lead_both()
+    mark = len(b.sounds)
+    knot = tie()
+    settle(b)
+    assert knot.spawned[0] == tuple(float(v) for v in fence) and knot.object_data == 0 and not knot.data, (knot.spawned, knot.data)
+    assert _sounds_since(b, mark, "kItemLeadTied") == [("kItemLeadTied", NEUTRAL, (8.5, -59.625, 12.5))], b.sounds[mark:]
+    assert _entity_tag(a, "@e[tag=c,limit=1]", "leash") == "[I; 8, -60, 12]"
+    assert len(of_type(b, "kLeashKnot")) == 1 and b.entities[cows[0].id].leash_holder == knot.id
+    # Taken off it: both are hers again, and nothing is left of it.
+    _use_on(a, knot, None)
+    assert not knot_of() and all(cow.leash_holder == a.entity_id for cow in cows)
+
+    # One that is too far from the fence for its lead stays in her hand; the other is tied.
+    run_command(a, f"tp @e[tag=d] {x - 11} {y} {z - 2}")
+    click(a, fence, 2, next(seq))
+    collect(a)
+    (knot,) = knot_of()
+    assert cows[0].leash_holder == knot.id and cows[1].leash_holder == a.entity_id
+    run_command(a, f"tp @e[tag=d] {x - 2} {y} {z + 1}")
+    # A click on the knot ties whom she leads before it gives anybody back.
+    _use_on(a, knot, None)
+    assert [cow.leash_holder for cow in cows] == [knot.id] * 2 and knot_of() == [knot]
+
+    # Shears, on the knot: both leads fall, once each, and the shears wear.
+    give(a, 38, I["kShears"])
+    hold(a, 2)
+    run_command(a, "gamemode survival")
+    mark = len(b.sounds)
+    _use_on(a, knot, None)
+    settle(b)
+    assert not knot_of() and all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
+    assert _sounds_since(b, mark, "kItemShearsSnip") == [("kItemShearsSnip", PLAYERS, (8.5, -59.5, 12.5))], b.sounds[mark:]
+    assert server_menu(a)[38][2].get("kDamage") == 1, server_menu(a)[38]
+    run_command(a, "kill @e[type=item]")
+    run_command(a, "gamemode creative")
+
+    # A blow: the knot is down, and with their next tick the cows are off their leads.
+    lead_both()
+    knot = tie()
+    a.send_together(("attack", varint(knot.id)), ("punch",))
+    settle(a)
+    assert not knot_of() and all(cow.leash_holder == knot.id for cow in cows)
+    step_game(a, 1)
+    settle(a)
+    assert all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
+    run_command(a, "kill @e[type=item]")
+
+    # The fence goes: the knot looks in its hundred and first tick, and not before.
+    lead_both()
+    knot = tie()
+    run_command(a, "setblock %d %d %d air" % fence)
+    step_game(a, 100)
+    settle(a)
+    assert knot_of() == [knot] and all(cow.leash_holder == knot.id for cow in cows)
+    step_game(a, 2)
+    settle(a)
+    assert not knot_of() and all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
+
+
+@test()
+def leads_are_cut_and_handed_on(srv: Server):
+    """What else Entity.interact makes of a lead. Shears cut the lead of a sheep before they take its wool, and all the leads of a
+    player they are used on. Who sneaks gives whom it leads to the mob it clicks - a cow leads a cow then -, but not to a calf.
+    And a hoglin that becomes a zoglin is on the lead still."""
+    a, b = _lead_start(srv)
+    x, y, z = SPAWN
+    WOOL = mc.SHEEP_DATA["kWool"]
+    sheep = _mob(a, "kSheep", f"summon sheep {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b}}")
+    cow = _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 2} {{{NO_SPEED},OnGround:1b}}")
+    calf = _mob(a, "kCow", f"summon cow {x - 2} {y} {z + 2} {{{NO_SPEED},OnGround:1b,Age:-24000}}")
+    _use_on(a, sheep, I["kLead"])
+    _use_on(a, sheep, I["kShears"])
+    assert sheep.leash_holder == 0 and sheep.data.get(WOOL, (0, 0))[1] & 16 == 0 and len(items_of(a, "kLead")) == 1
+    _use_on(a, sheep, None)
+    assert sheep.data[WOOL][1] & 16, "the second click shears it"
+    run_command(a, "kill @e[type=item]")
+
+    # Bob's shears on Alice.
+    for e in (sheep, cow):
+        _use_on(a, e, I["kLead"])
+    _use_on(b, b.entities[a.entity_id], I["kShears"])
+    settle(a)
+    assert sheep.leash_holder == 0 and cow.leash_holder == 0 and len(items_of(a, "kLead")) == 2
+    run_command(a, "kill @e[type=item]")
+
+    # Sneaking.
+    _use_on(a, sheep, I["kLead"])
+    hold(a, 1)
+    a.send("interact", mc.interact(calf.id, 0, True))
+    settle(a)
+    assert sheep.leash_holder == a.entity_id
+    a.send("interact", mc.interact(cow.id, 0, True))
+    settle(a)
+    assert sheep.leash_holder == cow.id and not items_of(a, "kLead")
+    # (The cow dies: nobody holds the sheep.)
+    run_command(a, f"kill {_by_uuid(cow)}")
+    step_game(a, 1)
+    settle(a)
+    assert sheep.leash_holder == 0 and len(items_of(a, "kLead")) == 1
+
+    hoglin = _mob(a, "kHoglin", f"summon hoglin {x + 3} {y} {z - 3} {{{NO_SPEED},OnGround:1b,TimeInOverworld:298}}")
+    _use_on(a, hoglin, I["kLead"])
+    assert hoglin.leash_holder == a.entity_id
+    for _ in range(10):
+        step_game(a, 1)
+        settle(a)
+        if of_type(a, "kZoglin"):
+            break
+    (zoglin,) = of_type(a, "kZoglin").values()
+    assert zoglin.leash_holder == a.entity_id
+
+
+@test()
+def a_lead_falls_when_its_holder_is_gone(srv: Server):
+    """A lead has hold of the player: one who watches, dies or leaves lets go (Entity.canInteractWithLevel), and the lead falls with
+    the cow's next tick. One who goes to another dimension does not - nothing happens to the cow until Bob is back, and it is his
+    then -, unless he leaves the server there."""
+    a, b = _lead_start(srv)
+    b.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["c"]}}')
+    settle(a, b)
+    bob = b.entity_id
+
+    def bob_leads() -> None:
+        _use_on(b, b.entities[cow.id], I["kLead"])
+        settle(a)
+        assert cow.leash_holder == bob, cow.leash_holder
+
+    def falls() -> None:
+        """...with the next tick, and no sooner."""
+        assert cow.leash_holder == bob and not items_of(a, "kLead")
+        step_game(a, 1)
+        settle(a)
+        assert cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1, cow.leash_holder
+        run_command(a, "kill @e[type=item]")
+
+    bob_leads()
+    run_command(a, "gamemode spectator Bob")
+    settle(a, b)
+    falls()
+    run_command(a, "gamemode creative Bob")
+    settle(a, b)
+
+    # To the nether and back.
+    bob_leads()
+    _goes(a, b, "the_nether", (x, 100.0, z))
+    step_game(a, 20)
+    settle(a)
+    assert cow.leash_holder == bob and not items_of(a, "kLead")
+    assert _entity_tag(a, "@e[tag=c,limit=1]", "leash") == "{UUID: %s}" % _uuid_shown(mc.offline_uuid("Bob"))
+    _goes(a, b, "overworld", (x, y, z))
+    step_game(a, 3)
+    settle(a)
+    assert cow.leash_holder == bob and not items_of(a, "kLead")
+    # (It is his: he lets it go, and has it again.)
+    _use_on(b, b.entities[cow.id], None)
+    settle(a)
+    assert cow.leash_holder == 0
+    bob_leads()
+
+    run_command(a, "clear Bob")         # (what he carries would lie there too)
+    run_command(a, "kill Bob")
+    settle(a)
+    falls()
+    minded, b.ignore = b.ignore, set()
+    come_back(b)
+    b.ignore = minded
+    b.send("player_loaded")
+    b.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    settle(a, b)
+
+    bob_leads()
+    _goes(a, b, "the_nether", (x, 100.0, z))
+    a.ignore.discard("player_info_remove")
+    b.close()
+    a.expect("player_info_remove")
+    falls()
+
+
+@test()
+def who_is_led_changes_dimension_alone(srv: Server):
+    """Entity.removeAfterChangingDimensions: a cow that is tied to a fence and sent to the nether is on no lead here any more - its knot,
+    which holds nobody else, is gone, and no lead lies about - and arrives with what its tag says: a knot at that place is
+    twelve blocks from it or more, and the lead falls there, where Bob sees it, with the cow's first tick."""
+    a, b = _lead_start(srv)
+    x, y, z = SPAWN
+    _goes(a, b, "the_nether", (x, 90.0, z + 3.0))
+    # (Room for a cow, whatever is there, and a floor.)
+    run_command(a, "execute in minecraft:the_nether run fill 4 89 4 13 94 13 stone")
+    run_command(a, "execute in minecraft:the_nether run fill 5 90 5 12 93 12 air")
+    run_command(a, "setblock 8 -60 12 oak_fence")
+    cow = _mob(a, "kCow", f'summon cow {x + 2} {y} {z + 1} {{{NO_SPEED},OnGround:1b,Tags:["c"]}}')
+    _use_on(a, cow, I["kLead"])
+    hold(a, 1)
+    click(a, (8, -60, 12), 2, 1)
+    collect(a)
+    assert len(of_type(a, "kLeashKnot")) == 1
+    a.send("chat_command", mc.mc_str(f"execute in minecraft:the_nether run tp @e[tag=c] {x} 90 {z}"))
+    pass_ticks((a, b), lambda got: cow.id not in a.entities)
+    settle(a)
+    assert not of_type(a, "kLeashKnot") and not items_of(a, "kLead")
+    pass_ticks((a, b), lambda got: bool(of_type(b, "kCow")))
+    step_game(a, 2)
+    pass_ticks((a, b), lambda got: bool(items_of(b, "kLead")))
+    (there,) = of_type(b, "kCow").values()
+    (lead,) = items_of(b, "kLead")
+    assert there.leash_holder == 0 and not of_type(b, "kLeashKnot") and near(lead.pos, there.pos), (lead.pos, there.pos)
+    settle(a)
+    assert not items_of(a, "kLead")
+
+
+@test()
+def a_lead_falls_where_its_holder_watches_or_has_won_elsewhere(srv: Server):
+    """The player who holds a lead from another dimension is asked there what who holds one here is asked (Entity.canInteractWithLevel):
+    one who begins to watch in the nether lets go. So does one who is shown the credits: out of every level from then on, and
+    somebody else when it is back. Until then nothing happens to the cow, however long he is away."""
+    a, b = _lead_start(srv)
+    b.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b}}')
+    settle(a, b)
+    bob = b.entity_id
+    run_command(a, "tick unfreeze")
+
+    def bob_leads_from(dimension: str, at: tuple) -> None:
+        _use_on(b, b.entities[cow.id], I["kLead"])
+        settle(a)
+        assert cow.leash_holder == bob, cow.leash_holder
+        _goes(a, b, dimension, at)
+        waits(20)
+        assert cow.leash_holder == bob and not items_of(a, "kLead")
+
+    def waits(ticks: int) -> None:
+        left = iter(range(ticks))
+        pass_ticks((a, b), lambda got: next(left, None) is None)
+
+    fell = lambda: cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1
+
+    bob_leads_from("the_nether", (x, 100.0, z))
+    a.send("chat_command", mc.mc_str("gamemode spectator Bob"))
+    pass_ticks((a, b), lambda got: fell())
+    run_command(a, "kill @e[type=item]")
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    _goes(a, b, "overworld", SPAWN)
+
+    bob_leads_from("the_end", (100.5, 49.0, 0.5))
+    run_command(a, "execute in minecraft:the_end run setblock 100 49 2 minecraft:end_portal")
+    waits(4)
+    assert cow.leash_holder == bob and not items_of(a, "kLead")
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 49 2.5"))
+    events = []
+
+    def won(got) -> bool:
+        for cl, name, r in got:
+            if cl is b and name == "game_event":
+                events.append((r.u8(), r.f32()))
+            elif cl is b and name == "player_position":
+                accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+        got.clear()
+        return (4, 0.0) in events and fell()
+    b.ignore = b.ignore - {"game_event"}
+    pass_ticks((a, b), won)
+
+
+@test()
+def a_lead_that_snaps_stops_who_was_on_it(srv: Server):
+    """Mob.leashTooFarBehaviour: a mob whose lead has snapped goes nowhere of its own accord until its next fifth tick
+    (goalSelector.disableControlFlag(MOVE), updateControlFlags) - so what it was about is over: a cow that was after Bob's wheat is
+    after it no more, and TemptGoal waits its hundred ticks. One that was on no lead, sent the same way in the same tick, is."""
+    a, b = _lead_start(srv)
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    x, y, z = SPAWN
+    b.send("move_player_pos", struct.pack(">dddB", x + 9, y, z, 1))
+    give(b, 36, I["kWheat"])
+    hold(b, 0)
+    settle(a, b)
+    led, free = (_mob(a, "kCow", f'summon cow {x + 5} {y} {z + dz} {{{NO_SPEED},OnGround:1b,Tags:["{tag}"]}}') for dz, tag in ((0, "led"), (3, "free")))
+    _use_on(a, led, I["kLead"])
+    hold(a, 1)
+    # (Its goals are looked at in the ticks that are even with its id: in one of those it snaps, and not in a fifth, which would
+    # give it its goals back at once.)
+    waits = next(n for n in range(20, 40) if (n + 1 + led.id) % 2 == 0 and (n + 1) % 5)
+    step_game(a, waits)
+    settle(a)
+    assert "TemptGoal" in _running(a, led) and "TemptGoal" in _running(a, free), (_running(a, led), _running(a, free))
+    run_command(a, f"tp @e[tag=led] {x + 12.5} {y} {z}")
+    run_command(a, f"tp @e[tag=free] {x + 12.5} {y} {z + 3}")
+    step_game(a, 1)
+    settle(a)
+    assert led.leash_holder == 0 and "TemptGoal" not in _running(a, led), (led.leash_holder, _running(a, led))
+    step_game(a, 1)
+    settle(a)
+    assert "TemptGoal" in _running(a, free), _running(a, free)
+    step_game(a, 120)
+    settle(a)
+    assert "TemptGoal" in _running(a, led), _running(a, led)
+
+
+@test()
+def who_has_a_home_stays_about_it(srv: Server):
+    """Mob.isWithinHome, of a home out of a tag. A blaze that is outside its own walks back into it (MoveTowardsRestrictionGoal). And a
+    golem that a player has hurt goes for it (HurtByTargetGoal) - but not where that player stands outside its home
+    (TargetGoal.canAttack)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    blaze = _mob(a, "kBlaze", f"summon blaze {x + 14} {y} {z} {{OnGround:1b,home_radius:4,home_pos:[I;8,-60,8]}}")
+    walked = False
+    for _ in range(200):
+        step_game(a, 5)
+        settle(a)
+        walked |= "MoveTowardsRestrictionGoal" in _running(a, blaze)
+        if _flat_distance(blaze, x, z) < 4.0:
+            break
+    assert walked and _flat_distance(blaze, x, z) < 4.0, (walked, blaze.pos)
+    run_command(a, "kill @e[type=blaze]")
+    step_game(a, 22)
+
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    settle(a)
+    for more, goes in (("", True), (",home_radius:9,home_pos:[I;14,-60,8]", True), (",home_radius:4,home_pos:[I;14,-60,8]", False)):
+        golem = _mob(a, "kIronGolem", f'summon iron_golem {x + 6} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")}{more}}}')
+        step_game(a, 4)
+        settle(a)
+        assert ("HurtByTargetGoal" in _running(a, golem)) == goes, (more, _running(a, golem))
+        run_command(a, "kill @e[type=iron_golem]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def a_camel_is_pulled_up(srv: Server):
+    """Camel.onElasticLeashPull: one that lies gets up when its lead pulls it, and not while that is slack - and by itself it neither lies
+    down nor gets up on a lead (CamelAi.RandomSitting)."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    SITTING, STANDING = mc.POSE["kSitting"], mc.POSE["kStanding"]
+    camel = _mob(a, "kCamel", f'summon camel {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,LastPoseTick:{50 - _game_time(a)}L,Tags:["c"]}}')
+    _use_on(a, camel, I["kLead"])
+    hold(a, 1)
+    step_game(a, 60)
+    settle(a)
+    assert camel.leash_holder == a.entity_id and _posed(camel)[0] == SITTING, (camel.leash_holder, _posed(camel))
+    run_command(a, f"tp @e[tag=c] {x + 11} {y} {z}")
+    step_game(a, 1)
+    settle(a)
+    pose, since = _posed(camel)
+    assert camel.leash_holder == a.entity_id and pose == STANDING and since == _game_time(a), (camel.leash_holder, pose, since, _game_time(a))
+
+
+@test()
+def what_moves_a_knot_takes_it_down(srv: Server):
+    """BlockAttachedEntity, of a lead's knot: a blast takes it down wherever it reaches, seen or not - but what hurts nobody, the wind that
+    bursts out of who dies wind charged, only one that it sees, and so TNT one that is invulnerable: it is pushed then. A spear's
+    stab takes it down, and a piston that moves something into it."""
+    a = monster_start(srv)
+    y = -60
+    KNOT = (8, y, 11)
+    knots = lambda: list(of_type(a, "kLeashKnot"))
+    run_command(a, f"fill 2 {y - 1} 2 14 {y - 1} 16 obsidian")
+
+    def tied(more: str = "", wall: bool = False) -> None:
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, f"fill 2 {y} 9 14 {y + 3} 12 air")
+        if wall:
+            run_command(a, f"fill 2 {y} 10 14 {y + 3} 10 obsidian")
+        step_game(a, 22)
+        run_command(a, "summon leash_knot %d %d %d %s" % (*KNOT, "{%s}" % more))
+        assert len(knots()) == 1, knots()
+
+    def tnt() -> None:
+        run_command(a, f"summon tnt 8.5 {y + 0.5} 9.5 {{fuse:1}}")
+        step_game(a, 1)
+
+    def wind() -> None:
+        run_command(a, f'summon pig 8.5 {y} 9.4 {{NoAI:1b,Tags:["doomed"]}}')
+        run_command(a, "effect give @e[tag=doomed] minecraft:wind_charged 60")
+        run_command(a, "kill @e[tag=doomed]")
+        bursts = len(a.explosions)
+        step_game(a, 25)
+        assert len(a.explosions) == bursts + 1
+
+    for blast, more, wall, stays in ((tnt, "", False, False), (tnt, "", True, False), (tnt, "Invulnerable:1b", False, False),
+                                     (tnt, "Invulnerable:1b", True, True), (wind, "", False, False), (wind, "", True, True)):
+        tied(more, wall)
+        blast()
+        settle(a)
+        assert bool(knots()) == stays, (blast.__name__, more, wall)
+
+    tied()
+    setblock(a, (8, y, 10), "piston[facing=south]")
+    setblock(a, (8, y, 9), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    assert not knots()
+
+    tied()
+    run_command(a, "tp @s 8.5 %d 8.5 0 18" % y)     # (south, and down: from the eyes, 1.62 up, to its middle three blocks off)
+    give(a, 36, I["kIronSpear"], 1)
+    hold(a, 0)
+    collect(a, ticks=30)                            # (the arm rests all that a spear asks)
+    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    collect(a, ticks=4)
+    assert not knots()
+
+
+@test()
+def who_is_ridden_is_on_a_lead_too(srv: Server):
+    """A pig and a camel that Alice leads and Bob rides. Her lead stays on when he gets on - it is he that rides, and he is on none -; it
+    pulls at them, and that leaves nothing, for they are his client's to move (LivingEntity.travelRidden: no velocity on the server);
+    and it snaps where he has gone too far, and he sits on."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    step_game(a, 120)
+    run_command(a, "give Bob carrot_on_a_stick")
+    for kind, line in (("kPig", f"summon pig {x + 2} {y} {z} {{{SADDLED},OnGround:1b}}"),
+                       ("kCamel", f"summon camel {x + 2} {y} {z} {{{SADDLED},OnGround:1b,LastPoseTick:{_game_time(a) - 60}L}}")):
+        mount = _mob(a, kind, line)
+        settle(b)
+        _use_on(a, mount, I["kLead"])
+        hold(a, 1)
+        assert mount.leash_holder == a.entity_id and a.rides() is None, (kind, mount.leash_holder)
+        hold(b, 0)
+        assert gets_on(b, b.entities[mount.id]), kind
+        settle(a)
+        assert mount.leash_holder == a.entity_id and mount.passengers == [b.entity_id], (kind, mount.leash_holder, mount.passengers)
+        for i in range(1, 9):
+            b.send("move_vehicle", mc.move_vehicle(x + 2 + i, y, z, -90.0, 0.0, True))
+            collect(b, 1, teleports=[])
+        collect(b, 10, teleports=[])
+        settle(a)
+        assert b.vehicle_moves == [] and math.dist(mount.pos, (x + 10, y, z)) < 0.01, (kind, b.vehicle_moves, mount.pos)
+        assert mount.leash_holder == a.entity_id and not items_of(a, "kLead"), kind
+        for far in (11.0, 12.0, 12.7):
+            b.send("move_vehicle", mc.move_vehicle(x + far, y, z, -90.0, 0.0, True))
+            collect(b, 1, teleports=[])
+        collect(b, 3, teleports=[])
+        settle(a)
+        assert mount.leash_holder == 0 and len(items_of(a, "kLead")) == 1 and b.rides() == mount.id, (kind, mount.leash_holder)
+        gets_off(b)
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, f"tp Bob {x} {y} {z}")
+        collect(b, 4, teleports=[])
+        step_game(a, 22)
+
+
+@test()
+def a_boat_is_on_a_lead(srv: Server):
+    """AbstractBoat is a Leashable: a lead is put on it before anybody gets in (Entity.interact comes first), and pulls it over the grass;
+    who sneaks gives it whom they lead. When it is broken its lead lies there at once (AbstractBoat.remove), and who was led by it is
+    off a tick later. A cow that gets in is let go of (Mob.startRiding). One that Bob rows is turned by the lead and not moved, and
+    comes off it where he has rowed too far; and one whose tag names a fence is tied to it."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+
+    def puts(dx: float, dz: float) -> object:
+        return _mob(a, "kOakBoat", f'summon oak_boat {x + dx} {y} {z + dz} {{OnGround:1b,Tags:["b"]}}')
+
+    def leads(e) -> None:
+        _use_on(a, e, I["kLead"])
+        hold(a, 1)
+        assert e.leash_holder == a.entity_id and a.rides() is None, (e.leash_holder, a.rides())
+
+    boat = puts(3, 0)
+    leads(boat)
+    assert _entity_tag(a, "@e[tag=b,limit=1]", "leash") == "{UUID: %s}" % _uuid_shown(mc.offline_uuid("Alice"))
+    step_game(a, 5)
+    settle(a)
+    assert _flat_distance(boat, x + 3, z) < 0.01, boat.pos
+    run_command(a, f"tp @e[tag=b] {x + 9.5} {y} {z}")
+    step_game(a, 1)
+    assert 6.5 < tag_numbers(_entity_tag(a, "@e[tag=b,limit=1]", "Pos[0]"))[0] - x < 9.0
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "kill @e[type=item]")
+
+    boat = puts(3, 0)
+    leads(boat)
+    cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z + 3} {{{NO_SPEED},OnGround:1b}}")
+    leads(cow)
+    a.send("interact", mc.interact(boat.id, 0, True))
+    settle(a, b)
+    assert cow.leash_holder == boat.id and boat.leash_holder == a.entity_id and boat.passengers == [], (cow.leash_holder, boat.leash_holder)
+    b.send_together(("attack", varint(boat.id)), ("punch",))
+    settle(b)
+    settle(a)
+    assert boat.id not in a.entities and len(items_of(a, "kLead")) == 1 and cow.leash_holder == boat.id, (items_of(a, "kLead"), cow.leash_holder)
+    step_game(a, 1)
+    settle(a)
+    assert cow.leash_holder == 0 and len(items_of(a, "kLead")) == 2
+    run_command(a, "kill @e[type=item]")
+
+    # (A boat takes in who is within a fifth of a block of its side.)
+    boat = puts(3, -3)
+    leads(cow)
+    run_command(a, f"tp @e[type=cow] {x + 4.2} {y} {z - 3}")
+    step_game(a, 2)
+    settle(a)
+    assert boat.passengers == [cow.id] and cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1, (boat.passengers, cow.leash_holder)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "kill @e[type=item]")
+
+    boat = puts(2, 0)
+    settle(b)
+    leads(boat)
+    hold(b, 1)
+    assert gets_on(b, b.entities[boat.id])
+    for i in range(1, 8):
+        b.send("move_vehicle", mc.move_vehicle(x + 2 + i, y, z, 0.0, 0.0, True))
+        collect(b, 1, teleports=[])
+    collect(b, 6, teleports=[])
+    settle(a)
+    assert _flat_distance(boat, x + 9, z) < 0.01 and boat.leash_holder == a.entity_id, (boat.pos, boat.leash_holder)
+    assert abs(boat.yaw) > 1.5, boat.yaw                # (its bow is where the lead holds it, and looked south)
+    for far in (11.0, 12.0, 12.7):
+        b.send("move_vehicle", mc.move_vehicle(x + far, y, z, 0.0, 0.0, True))
+        collect(b, 1, teleports=[])
+    collect(b, 3, teleports=[])
+    settle(a)
+    assert boat.leash_holder == 0 and len(items_of(a, "kLead")) == 1 and b.rides() == boat.id, boat.leash_holder
+    gets_off(b)
+    run_command(a, "kill @e[type=!player]")
+
+    setblock(a, (8, -60, 12), "oak_fence")
+    boat = _mob(a, "kOakBoat", "summon oak_boat 10.5 -60 12.5 {OnGround:1b,leash:[I;8,-60,12]}")
+    assert boat.leash_holder == 0
+    step_game(a, 1)
+    settle(a)
+    (knot,) = of_type(a, "kLeashKnot")
+    assert boat.leash_holder == knot, boat.leash_holder
+
+
+@test()
+def shears_and_buckets_part_who_is_led(srv: Server):
+    """A dispenser's shears cut the lead of whoever stands before it - of a boat too, that lives not - before they take any wool
+    (ShearsDispenseItemBehavior.tryShearEntity: shearOffAllLeashConnections), and are worn by it. And who goes into a bucket leaves its
+    lead (Bucketable.bucketMobPickup) - into Bob's: whoever holds the lead lets go with that click."""
+    a, b = _lead_start(srv)
+    WOOL = mc.SHEEP_DATA["kWool"]
+    x, y, z = SPAWN
+    gun = Gun(a)
+    run_command(a, "tp @s 14.5 -60 12.5")
+    for kind in ("kSheep", "kOakBoat"):
+        one = _mob(a, kind, f"summon {_item_id(kind)} {gun.middle} {{{'NoAI:1b' if kind == 'kSheep' else 'OnGround:1b'}}}")
+        _use_on(a, one, I["kLead"])
+        hold(a, 1)
+        assert one.leash_holder == a.entity_id, kind
+        events, holds, _ = gun.fire("shears")
+        assert one.leash_holder == 0 and len(items_of(a, "kLead")) == 1, (kind, one.leash_holder)
+        assert events == [DISPENSED, SMOKE] and "minecraft:damage" in holds, (kind, events, holds)
+        assert gun.heard("kItemShearsSnip") == [NEUTRAL], (kind, a.sounds[gun.sounds:])
+        if kind == "kSheep":
+            assert one.data.get(WOOL, (0, 0))[1] & 16 == 0
+            gun.fire("shears")
+            settle(a)
+            assert one.data[WOOL][1] & 16, "the second time it is shorn"
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+    run_command(a, "tp @s %s %s %s" % SPAWN)
+    run_command(a, "gamemode survival Bob")
+    run_command(a, "give Bob water_bucket")
+    hold(b, 0)
+    one = _mob(a, "kAxolotl", f"summon axolotl {x + 1} {y} {z} {{NoAI:1b}}")
+    settle(b)
+    _use_on(a, one, I["kLead"])
+    hold(a, 1)
+    assert one.leash_holder == a.entity_id
+    _use_on(b, b.entities[one.id], None)
+    settle(a)
+    assert one.id not in a.entities and len(items_of(a, "kLead")) == 1
+    assert server_menu(b)[36][0] == I["kAxolotlBucket"], server_menu(b)[36]
+
+
+@test()
+def leads_are_kept():
+    """A cow that is tied to a fence is tied to it when the world is loaded again: the knot is made anew, for it is not saved. One that
+    Alice leads is looked for by her UUID, and is on her lead when she is there; one whose holder does not come in its first
+    hundred ticks drops the lead - and keeps, as in vanilla, the home the lead gave it."""
+    world = tempfile.mkdtemp(prefix="world-leads-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a, b = _lead_start(srv)
+        x, y, z = SPAWN
+        b.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+        run_command(a, "setblock 8 -60 12 oak_fence")
+        tags = {}
+        for tag, dx in (("tied", 2), ("hers", 3), ("his", -3)):
+            tags[tag] = _mob(a, "kCow", f'summon cow {x + dx} {y} {z + 1} {{{NO_SPEED},OnGround:1b,Tags:["{tag}"]}}')
+        settle(b)
+        _use_on(a, tags["tied"], I["kLead"])
+        hold(a, 1)
+        click(a, (8, -60, 12), 2, 1)
+        collect(a)
+        _use_on(a, tags["hers"], I["kLead"])
+        _use_on(b, b.entities[tags["his"].id], I["kLead"])
+        step_game(a, 1)
+        settle(a, b)
+        (knot,) = of_type(a, "kLeashKnot")
+        assert tags["tied"].leash_holder == knot and tags["hers"].leash_holder == a.entity_id and tags["his"].leash_holder == b.entity_id
+        uuids = {tag: e.uuid for tag, e in tags.items()}
+        assert srv.stop() == 0, srv.read_log()
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore |= PASSED_BY
+
+        def now(tag: str):
+            return next((e for e in a.entities.values() if e.uuid == uuids[tag]), None)
+
+        def back() -> bool:
+            knots = list(of_type(a, "kLeashKnot"))
+            return len(knots) == 1 and all(now(tag) for tag in uuids) and now("tied").leash_holder == knots[0] and \
+                now("hers").leash_holder == a.entity_id and len(items_of(a, "kLead")) == 1
+
+        pass_ticks((a,), lambda got: back(), ticks=2000)
+        assert now("his").leash_holder == 0
+        make_op(srv, a, "Alice")
+        (lead,) = items_of(a, "kLead")
+        assert _flat_distance(lead, *now("his").pos[::2]) < 1.5, (lead.pos, now("his").pos)
+        his = "@e[tag=his,limit=1]"
+        assert _no_tag(a, his, "leash") and _entity_tag(a, his, "home_radius") == "5"
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def a_mob_remembers_who_hurt_it_for_a_hundred_ticks(srv: Server):
     """Who hurt a mob is remembered with the mob's own count of its ticks (LivingEntity.setLastHurtByMob: tickCount), and an
@@ -44681,9 +45516,10 @@ ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
+    # - and Mob's lead, by who holds it and by the fence, and its home
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
-            "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"'},
-    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"'},
+            "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"', "leash": "{UUID: [I; 1, 2, 3, 4]}"},
+    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7"},
     "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},

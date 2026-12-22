@@ -305,6 +305,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     // spawn protection's (ArmorStand), of which there is none, and what hangs, which is taken down by it.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return;
+    // (BlockAttachedEntity.skipAttackInteraction: "hurtOrSimulate(damageSources().playerAttack(player), 0.0f)", and that is all.)
+    if (UNLIKELY(type == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, weapon_item(pi)))) return;
     // "isAutoSpinAttack() ? autoSpinAttackDmg : (float) getAttributeValue(Attributes.ATTACK_DAMAGE)"
     const bool spins = UNLIKELY(spinning(pi));
     float base = spins ? p.spin.damage : static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
@@ -682,10 +684,10 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     }
     std::vector<entity::Handle>& near = stab_near_;
     living_in(area, near);
-    // (What hangs can be hit too: it is taken down.)
-    if (UNLIKELY(!hung_.empty()))
+    // (What hangs can be hit too, and a lead's knot: it is taken down.)
+    if (UNLIKELY(!hung_.empty() || !knots_.empty()))
         for (const u32 slot : push_scratch_)  // (living_in has gathered who is there)
-            if (const u32 row = ents_.by_slot(slot); row != kNone && hangs(row) && world::intersects(area, box_of(row)))
+            if (const u32 row = ents_.by_slot(slot); row != kNone && attached(row) && world::intersects(area, box_of(row)))
                 near.push_back(ents_.handle(row));
     // (And primed TNT - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
     // thing can.)
@@ -747,6 +749,8 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     u32 row = ents_.resolve(target);
     if (row == kNone || (combat::kAttackable[ents_.type[row]] & combat::kNotAttackable)) return false;  // cannotAttack
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;  // (...skipAttackInteraction)
+    if (UNLIKELY(ents_.type[row] == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, equipment(pi, slot))))
+        return false;
     const DamageSource source = attack_source(pi, equipment(pi, slot));
     const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
     // getEnchantedDamage: "EnchantmentHelper.modifyDamage(level, getWeaponItem(), ...)" - of the main hand's, whichever hand hit

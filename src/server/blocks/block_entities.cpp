@@ -791,8 +791,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             return Used::kSuccess;
         }
         // FenceBlock.useWithoutItem -> LeadItem.bindPlayerMobs: the mobs the player leads are tied
-        // to the fence. PASS when it leads none - and nothing is on a lead here.
-        case block_kind::kFence: return Used::kPass;
+        // to the fence (server/entities/leashes.cpp). PASS when it leads none.
+        case block_kind::kFence: return hand == 0 ? bind_led(pi, pos) : Used::kPass;
         case block_kind::kGate:
         case block_kind::kTrapdoor:
         case block_kind::kDoor: return use_openable(pi, pos, state, hand);

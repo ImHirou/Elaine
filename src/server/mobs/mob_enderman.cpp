@@ -217,12 +217,12 @@ void Game::forgive_dead_player(u32 pi) {
 
 // ---------------------------------------------------------------------------- what every mob may ask
 
-// Mob.isPersistenceRequired or requiresCustomPersistence: an enderman that carries a block is not taken for being
-// far from everybody, and is none of those a place has enough of.
+// Mob.isPersistenceRequired or requiresCustomPersistence: who is on a lead, and an enderman that carries a block, is not taken
+// for being far from everybody, and is none of those a place has enough of.
 bool Game::persistent(u32 row) const {
     if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) return true;
     const entity::Cold* c = ents_.cold(row);
-    return c && ((c->bits & cold::kPersistent) || c->carried != 0);
+    return (c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row);
 }
 
 // Entity.teleportTo(x, y, z), of a mob: "snapTo(x, y, z, getYRot(), getXRot())" - there at once, turned and moving as

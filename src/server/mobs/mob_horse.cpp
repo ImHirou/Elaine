@@ -21,7 +21,6 @@
 // "effective AI" here (Mob.isEffectiveAi), so that a jump and a blow do not have it rear for those who watch.
 //
 // What is NOT here:
-//   * leashes, all of it (onElasticLeashPull, supportQuadLeash, getQuadLeashOffsets);
 //   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): who comes on whom is another's;
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
@@ -600,7 +599,9 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
             return Used::kSuccess;
         }
     }
-    // doPlayerRide: it stops what it is at, the player looks where it does, and gets on.
+    // doPlayerRide: it stops what it is at, the player looks where it does, and gets on. (TraderLlama's: not on one that a
+    // wandering trader leads - and the click has done something all the same.)
+    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_own(row)) return Used::kSuccess;
     ents_.set_horse_flag(row, entity::horse::kEating, false);
     clear_standing(row);
     ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];

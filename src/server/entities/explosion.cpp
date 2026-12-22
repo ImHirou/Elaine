@@ -345,11 +345,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
-            // What hangs is taken down wherever the blast reaches it: whether or not the centre can see it, and however little
-            // is left of the blast there (BlockAttachedEntity.hurtServer asks no number). Not by one that begins in water, or
-            // that leaves the like of blocks alone (ignoreExplosion). And what is hurt or not - by a burst of wind nobody is, and
-            // what is invulnerable never - is pushed (pushFromExplosion), which takes it down too, if the centre sees any of it.
-            if (UNLIKELY(row >= np && hangs(row))) {
+            // What hangs - and a lead's knot - is taken down wherever the blast reaches it: whether or not the centre can see it,
+            // and however little is left of the blast there (BlockAttachedEntity.hurtServer asks no number). Not by one that
+            // begins in water, or that leaves the like of blocks alone (ignoreExplosion). And what is hurt or not - by a burst of
+            // wind nobody is, and what is invulnerable never - is pushed (pushFromExplosion), which takes it down too, if the
+            // centre sees any of it.
+            if (UNLIKELY(row >= np && attached(row))) {
                 if (!blocklike || (source != kNone && source < movers_.size() && movers_[source].body.in_water)) continue;
                 const float eyes = entity_type::kInfo[ents_.type[row]].eye_height;
                 const Hit h =
@@ -411,7 +412,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (const u32 row = ents_.resolve(struck[i].first); row != kNone)
             hurt_part(row, i < whole ? kNone : parts[i - whole], blast, struck[i].second);
     for (const entity::Handle h : swept)
-        if (const u32 row = ents_.resolve(h); row != kNone) push_hung(row);
+        if (const u32 row = ents_.resolve(h); row != kNone) knock_off(row);
     // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
     // leaves it no velocity. It is in its velocity as well as in the packet below - or what it is told next, for it was hurt,
     // would take the packet's push off it again.

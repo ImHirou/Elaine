@@ -686,11 +686,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
         arrow_grid_.for_each(item_cell_of(box.min[0] - 0.25), item_cell_of(box.min[2] - 0.25), item_cell_of(box.max[0] + 0.25),
                              item_cell_of(box.max[2] + 0.25), [&](u32 slot) { take(ents_.by_slot(slot)); });
     }
-    if (UNLIKELY(!hung_.empty())) {  // (of what nothing moves, what hangs: it is taken down)
+    if (UNLIKELY(!hung_.empty() ||
+                 !knots_.empty())) {  // (of what nothing moves, what hangs, a lead's knot too: it is taken down)
         const double wide = static_cast<double>(still_half_width_);
         still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
                              push_cell_of(box.max[2] + wide), [&](u32 slot) {
-                                 if (const u32 row = ents_.by_slot(slot); hangs(row)) take(row);
+                                 if (const u32 row = ents_.by_slot(slot); attached(row)) take(row);
                              });
     }
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
@@ -708,11 +709,11 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
 // the blocks it is in then are told.
 void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta) {
     const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size()) return;
-    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0"
-        if (delta != 0.0) push_hung(row);
+    if (UNLIKELY(row >= players_.size() && attached(row))) {  // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0"
+        if (delta != 0.0) knock_off(row);
         return;
     }
+    if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];
     double d[3] = {delta * world::kStepX[movement], delta * world::kStepY[movement], delta * world::kStepZ[movement]};
     // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51. (Not of what goes
@@ -742,8 +743,8 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
 // counts towards its next step, which may be due with it.
 void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0" takes it down - a lid, a shulker that opens. (Its row is gone then.)
-    if (UNLIKELY(row >= players_.size() && hangs(row))) {
-        if (dx * dx + dy * dy + dz * dz > 0.0) push_hung(row);
+    if (UNLIKELY(row >= players_.size() && attached(row))) {
+        if (dx * dx + dy * dy + dz * dz > 0.0) knock_off(row);
         return;
     }
     const u32 slot = ents_.slot[row];

@@ -52,6 +52,7 @@ struct Walker {
     bool bound = false;
     i32 home[3] = {0, 0, 0};
     double home_sqr = 0;
+    bool operator==(const Walker&) const = default;  // (the malus by its row: what is in one does not change)
 };
 // AmphibiousNodeEvaluator.prepare: what a path type costs such a mob for the length of a search - water nothing, a
 // place to walk six, one beside water four - and else what it costs it anyway. (done() gives back the last two:
@@ -67,6 +68,7 @@ struct PathAsk {
     i32 reach;                        // reachRange: a node this near a target (distanceManhattan) reaches it
     i32 max_visited;                  // PathFinder.maxVisitedNodes
     float visited_multiplier = 1.0f;  // maxVisitedNodesMultiplier
+    bool operator==(const PathAsk&) const = default;
 };
 
 // ---------------------------------------------------------------------------------------- what is answered

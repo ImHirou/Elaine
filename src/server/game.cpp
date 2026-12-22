@@ -1329,7 +1329,8 @@ void Game::respawn(u32 pi) {
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
     // Who comes back from the credits comes back whole (PlayerList.respawn(player, keepAllPlayerData = true, ...):
     // restoreFrom(old, true)) - its health, what it ate, its effects, what it carries, its experience.
-    let_go_of_rockets(pi);  // (what it glided with is attached to the ServerPlayer it was)
+    let_go_of_rockets(pi);     // (what it glided with is attached to the ServerPlayer it was)
+    holder_leaves(pi, false);  // (...and so is whom it led)
     const bool whole = players_[pi].respawn_whole;
     players_[pi].respawn_whole = false;
     if (!whole) effects_of_the_dead(pi, false);  // (remove(DISCARDED), then: no effect makes anything of that)
@@ -1816,8 +1817,15 @@ void Game::hear_roster(std::span<const u8> record) {
             broadcast(cb::PlayerInfoAdd{{&entry, 1}});
             break;
         }
-        case RosterWord::kGone: broadcast(cb::PlayerInfoRemove{row->uuid}); break;
-        case RosterWord::kMode: broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode}); break;
+        case RosterWord::kGone:
+            broadcast(cb::PlayerInfoRemove{row->uuid});
+            holder_is_lost(row->uuid);  // (whom it led here is let go of: server/entities/leashes.cpp)
+            break;
+        case RosterWord::kMode:
+            broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode});
+            // (Entity.canInteractWithLevel, which a lead asks of who holds it wherever that is: who watches holds none.)
+            if (static_cast<GameType>(row->mode) == GameType::kSpectator) holder_is_lost(row->uuid);
+            break;
         default: break;  // (a latency: tell_latencies)
     }
 }

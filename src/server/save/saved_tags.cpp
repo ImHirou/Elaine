@@ -1579,6 +1579,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_byte("CanPickUpLoot", (c.bits & cold::kPickUpLoot) != 0);
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
+        write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }
@@ -1620,8 +1621,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     write_raider_tag(row, w, true);      // ---- PatrollingMonster, Raider, Vindicator
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     if (entity::is_horse(type)) write_horse_tag(row, w, true);  // ---- AbstractHorse and the classes below it
-    if (entity::is_boat(type)) write_boat_tag(row, w, true);    // ---- AbstractBoat, AbstractChestBoat
-    if (entity::is_cart(type)) write_cart_tag(row, w, true);    // ---- AbstractMinecart and the classes below it
+    if (entity::is_boat(type)) write_leash_tag(row, w), write_boat_tag(row, w, true);  // ---- AbstractBoat, AbstractChestBoat
+    if (entity::is_cart(type)) write_cart_tag(row, w, true);  // ---- AbstractMinecart and the classes below it
     write_hoglin_tag(row, w, true);   // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);     // ---- Goat: whether it screams, its horns
     write_dragon_tag(row, w);         // ---- EnderDragon: what it is about, how long it has been dying
