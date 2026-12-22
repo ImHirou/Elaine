@@ -2930,6 +2930,29 @@ def bed_rule_bits(where: str, rule: dict) -> int:
     return bits | (64 if message else 0)
 
 
+# The attributes the server reads off a timeline, by that timeline. Nothing else sets one of them - but a dimension type says
+# its own gameplay/sky_light_level -, so that in a dimension the timeline does not run in (dimension::Type::has_day, has_moon)
+# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0; 0, the full moon.)
+SKY_LIGHT_LEVEL = "minecraft:gameplay/sky_light_level"
+TIMELINE_ATTRIBUTES = {
+    "minecraft:day": (SKY_LIGHT_LEVEL, "minecraft:gameplay/monsters_burn", "minecraft:gameplay/turtle_egg_hatch_chance",
+                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle"),
+    "minecraft:moon": ("minecraft:gameplay/surface_slime_spawn_chance", "minecraft:visual/moon_phase"),
+}
+
+
+def timelines_of(dimension: dict, vanilla: "VanillaData") -> list[str]:
+    """The timelines that run in a dimension type (DimensionType.timelines: a name, a list of them, or a tag)."""
+    def named(value: str) -> list[str]:
+        if not value.startswith("#"):
+            return [with_ns(value)]
+        tag = vanilla.zip.read(f"data/minecraft/tags/timeline/{with_ns(value[1:]).split(':', 1)[1]}.json")
+        return [name for entry in json.loads(tag)["values"] for name in named(entry)]
+
+    which = dimension.get("timelines", [])
+    return [name for value in ([which] if isinstance(which, str) else which) for name in named(value)]
+
+
 def emit_dimension_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     entries = dict(regs)["dimension_type"]
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
@@ -2962,6 +2985,15 @@ struct Type {
     // EnvironmentAttributes.PIGLINS_ZOMBIFY of the dimension: a hoglin becomes a zoglin here (Hoglin.isConverting) - true
     // where a dimension type says nothing (the attribute's default), and no biome or timeline says anything
     bool piglins_zombify;
+    // DimensionType.ambientLight: how bright a place without any light is to who asks LevelReader
+    // .getLightLevelDependentMagicValue ("Mth.lerp(dimensionType().ambientLight(), curvedV, 1)")
+    float ambient_light;
+    // EnvironmentAttributes.SKY_LIGHT_LEVEL as the dimension type has it, before the day's timeline and the weather: the
+    // attribute's default where it says nothing (Level.updateSkyBrightness: server/clock.cpp)
+    float sky_light_level;
+    // Whether the timelines `day` and `moon` run here (DimensionType.timelines). Where one does not, every attribute it
+    // says something of is its default, whatever the overworld's clock is at: gen.TIMELINE_ATTRIBUTES names those the server reads
+    bool has_day, has_moon;
 };
 
 """]
@@ -2974,6 +3006,14 @@ struct Type {
         # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
             die(f"{path} changes a bed rule: a bed's rule is its dimension's here (dimension::Type::bed_rules)")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/", "data/minecraft/dimension_type/")):
+            text = vanilla.zip.read(path).decode()
+            for timeline, attributes in TIMELINE_ATTRIBUTES.items():
+                for attribute in attributes:
+                    if f'"{attribute}"' in text and path != f"data/minecraft/timeline/{timeline.split(':', 1)[1]}.json" and not (
+                            attribute == SKY_LIGHT_LEVEL and path.startswith("data/minecraft/dimension_type/")):
+                        die(f"{path} says something of {attribute}, which the server reads off the timeline {timeline} alone "
+                            "(dimension::Type::has_day, has_moon)")
     out.append(f"inline constexpr Type kTypes[{len(entries)}] = {{\n")
     for name in entries:
         j = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{name.split(':', 1)[1]}.json"))
@@ -3003,9 +3043,17 @@ struct Type {
         fixed = j.get("has_fixed_time", False)
         if not isinstance(fixed, bool):
             die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
+        # (EnvironmentAttributes.SKY_LIGHT_LEVEL: 15 where nothing says otherwise, and never out of 0 to 15.)
+        ambient, sky_light = j["ambient_light"], attributes.get(SKY_LIGHT_LEVEL, 15.0)
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (ambient, sky_light)):
+            die(f"{name}: ambient_light is {ambient!r} and {SKY_LIGHT_LEVEL} {sky_light!r}: no plain numbers - read DimensionType again")
+        if not 0 <= ambient <= 1 or not 0 <= sky_light <= 15:
+            die(f"{name}: ambient_light is {ambient!r} and {SKY_LIGHT_LEVEL} {sky_light!r}, out of what server/clock.cpp expects")
+        runs = [str(timeline in timelines_of(j, vanilla)).lower() for timeline in TIMELINE_ATTRIBUTES]
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
-                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}}},  // {name}\n")
+                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}, "
+                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3113,12 +3161,7 @@ struct Keyframe {
     if attribute in overworld.get("attributes", {}):
         die(f"the overworld sets {attribute} itself now: teach emit_timelines and server/clock.cpp")
 
-    def tagged(tag: str) -> list[str]:
-        values = json.loads(vanilla.zip.read(f"data/minecraft/tags/timeline/{tag.split(':', 1)[1]}.json"))["values"]
-        return [n for v_ in values for n in (tagged(with_ns(v_[1:])) if v_.startswith("#") else [with_ns(v_)])]
-
-    which = overworld["timelines"]
-    in_overworld = tagged(with_ns(which[1:])) if which.startswith("#") else [with_ns(which)]
+    in_overworld = timelines_of(overworld, vanilla)
     having = [n for n in in_overworld if attribute in read("timeline", n).get("tracks", {})]
     if len(having) != 1:
         die(f"{attribute}: tracks in {having}, expected exactly one timeline of the overworld's")

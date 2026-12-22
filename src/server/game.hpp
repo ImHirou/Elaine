@@ -2094,7 +2094,7 @@ class Game {
     void dripleaf_entity_inside(u32 row, world::BlockState state, proto::BlockPos pos);
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    bool eyeblossoms_open() const;
+    bool eyeblossom_opens(bool open) const;
     // ---- the anvil (server/blocks/anvil.cpp; what falls of it: server/blocks/falling.cpp)
     world::BlockState anvil_for_placement(u32 pi, const world::BlockInfo& block) const;
     Used use_anvil(u32 pi, proto::BlockPos pos, u32 hand);
@@ -3502,8 +3502,8 @@ class Game {
     };
     std::vector<TorchToggle> torch_toggles_;
     u64 time_ = 0;  // Level.getGameTime: what scheduled ticks are due by
-    // ServerClockManager: the world's clocks, and what the overworld's makes of the sky's light
-    // (Level.skyDarken, brought up to date once a tick).
+    // ServerClockManager: the world's clocks, and what is missing of the light of this dimension's
+    // sky (Level.skyDarken, brought up to date once a tick: by the overworld's clock where the day runs).
     Clock clocks_[kClocks];
     i32 sky_darken_ = 0;
     // WeatherData, and how far the sky has come towards it (Level.rainLevel, thunderLevel: a

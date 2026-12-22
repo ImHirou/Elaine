@@ -656,10 +656,12 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
 }
 
 // LevelReader.getLightLevelDependentMagicValue(pos): "v = getMaxLocalRawBrightness(pos) / 15f; curved = v / (4 - 3 *
-// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought.
+// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought, the nether's a
+// tenth, the end's a quarter: so much is left of the brightness of a place without any light.
 float Game::light_magic(BlockPos pos) const {
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
-    return v / (4.0f - 3.0f * v);
+    const float curved = v / (4.0f - 3.0f * v);
+    return curved + type_of(kDimensions[dimension_]).ambient_light * (1.0f - curved);
 }
 
 // ---------------------------------------------------------------------------- what the game tells a mind
@@ -1103,8 +1105,10 @@ bool Game::sees_sky(BlockPos pos) const {
 // the clock they share with the overworld says.
 bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
 
-// EnvironmentAttributes.MONSTERS_BURN where there is a day: what its timeline says (gen::mobs::kBurnFrom).
+// EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so
+// (gen::mobs::kBurnFrom) - never in the end, under whose sky it is as bright as on any day.
 bool Game::monsters_burn() const {
+    if (!type_of(kDimensions[dimension_]).has_day) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
@@ -1121,9 +1125,11 @@ float Game::effective_difficulty(BlockPos) const {
     scale = scale + global;
     float local = 0.0f;
     local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first.
+    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
+    // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    const float moon = kMoon[((total % 192000) + 192000) % 192000 / 24000];
+    const bool phases = type_of(kDimensions[dimension_]).has_moon;
+    const float moon = kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0];
     local = local + hit::clamp(moon * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;

@@ -313,10 +313,12 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`Raider.class`: `kOptIgnoreRaiders`).
 - **Whether it sees its target** is asked once a tick of each target (`Game::sees`: `Sensing.hasLineOfSight` - the
   one last asked about is kept for the tick, in the `MobTick`).
-- **The light, the sky, how hard a place is**: `brightness_of` (`getLightLevelDependentMagicValue` at its eyes),
-  `sees_sky`, `bright_outside`, `monsters_burn` (the day's timeline: `gen::mobs::kBurnFrom`),
+- **The light, the sky, how hard a place is**: `brightness_of` (`getLightLevelDependentMagicValue` at its eyes: with
+  the dimension's ambient light in it, so that the end is a quarter bright where there is no light at all),
+  `sees_sky`, `bright_outside`, `monsters_burn` (the day's timeline: `gen::mobs::kBurnFrom` - in the overworld alone),
   `effective_difficulty` / `special_multiplier` (`DifficultyInstance` - with a chunk's inhabited time nought: it
-  is not counted).
+  is not counted; by the overworld's clock everywhere, and by a full moon where there is no other). What of these is
+  the dimension's own: `dimensions.md`, "What of a dimension is its type's".
 - **Line of sight** is `LivingEntity.hasLineOfSight`: `world::clip` from eye to eye, collision shapes, no fluid, not
   beyond 128. **Whose eyes**: each one's own, `size_of(row).eyes` over its feet, and so of every look at somebody - by
   its type's a calf behind a wall one block high is seen. (`Sensing` remembers the answer for the tick, per target: not

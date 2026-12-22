@@ -22205,8 +22205,10 @@ def mobs_spawn_by_themselves(srv: Server):
 def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
     """Monster.isDarkEnoughToSpawn asks the dimension type: in the nether a block's light may be seven (the_nether.json:
     monster_spawn_block_light_limit 15, monster_spawn_light_level 7), in the end the sky's may be all there is, and a
-    block's none (the_end.json: 0 and 15) - where the overworld has none of a block's, and a draw below eight. Spawners
-    say where (Pos): each tries every tick until it has made one."""
+    block's none (the_end.json: 0 and 15) - where the overworld has none of a block's, and a draw below eight. And a monster
+    other than an enderman takes no place whose light is worth more than a half (PathfinderMob.checkSpawnRules), which the
+    dimension's ambient light adds to: a zombie not the end's open sky, at whatever hour, nor eleven of it, but nine.
+    Spawners say where (Pos): each tries every tick until it has made one."""
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
@@ -22248,6 +22250,74 @@ def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
     pass_ticks((a,), lambda _: made("kEnderman"), ticks=60)
     collect(a, ticks=20)
     assert made("kEnderman") == [(16.5, 70.0, 4.5)], made("kEnderman")
+
+    # An enderman has no word about where it is put; any other monster wants it darker than that, by half a point of light
+    # (Monster.getWalkTargetValue: "-(getLightLevelDependentMagicValue(pos) - 0.5f)", not under nought) - and the end's sky
+    # is as bright at the overworld's midnight as at its noon. Nor will eleven do, three columns in from the edge of a
+    # roof eleven wide: v = 11 / 15 is worth v / (4 - 3 v) = 0.407, and with the end's ambient light, a quarter of what is
+    # missing, 0.556. In the middle of it, at nine, that is 0.455.
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "setblock 2 70 4 air")
+    run_command(a, "fill 4 73 3 14 73 13 stone")
+    run_command(a, "time of minecraft:overworld set 18000")
+    collect(a, ticks=24)
+    spawner((16, 69, 2), "zombie", (17.5, 70.0, 6.5))
+    spawner((3, 69, 8), "zombie", (7.5, 70.0, 8.5))
+    collect(a, ticks=40)                    # (a draw of 32 against the sky's light lets fifteen by in 17 of them, eleven in 21)
+    assert not made("kZombie"), made("kZombie")
+    spawner((15, 69, 8), "zombie", (9.5, 70.0, 8.5))
+    pass_ticks((a,), lambda _: made("kZombie"), ticks=60)
+    collect(a, ticks=20)
+    assert made("kZombie") == [(9.5, 70.0, 8.5)], made("kZombie")
+
+
+@test()
+def the_end_is_as_bright_at_any_hour(srv: Server):
+    """The overworld's clock makes day and night of the overworld alone: the timeline `day` does not run in the end
+    (dimension_type/the_end.json: "#minecraft:in_end"). Nothing is ever missing of the light of its sky (Level.skyDarken) and
+    the sun stands at noon (SUN_ANGLE), whatever that clock says: a daylight detector gives fifteen, and none turned
+    over. No undead burns there (MONSTERS_BURN), and an eyeblossom stays as it is, open or shut (EYEBLOSSOM_OPEN)."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 2 69 2 14 69 14 stone")
+    run_command(a, "fill 10 69 10 12 69 12 dirt")
+    first = mc.BLOCK["kDaylightDetector"] - 16            # inverted (16; true, false), power (1)
+    plain_at, turned_at, open_at, shut_at = (4, 70, 4), (6, 70, 4), (10, 70, 10), (12, 70, 12)
+
+    def hour(ticks: int) -> None:
+        said = run_command(a, f"time of minecraft:overworld set {ticks}")["said"]
+        assert said == [tr("commands.time.set.absolute", "minecraft:overworld", ticks)], said
+
+    # Midnight. (A detector looks every twentieth tick.)
+    hour(18000)
+    after(a, ["setblock %d %d %d daylight_detector" % plain_at,
+              "setblock %d %d %d daylight_detector[inverted=true,power=9]" % turned_at],
+          lambda ch: ch.get(plain_at) == first + 16 + 15 and ch.get(turned_at) == first, ticks=25)
+    run_command(a, "setblock %d %d %d open_eyeblossom" % open_at)
+    run_command(a, "setblock %d %d %d closed_eyeblossom" % shut_at)
+    # A thousand draws a tick among a section's 4096 cells: a flower is asked in one tick of five.
+    run_command(a, "gamerule minecraft:random_tick_speed 1000")
+    watched = (plain_at, turned_at, open_at, shut_at)
+    changed = collect(a, ticks=80)
+    assert not any(at in changed for at in watched), changed
+
+    # Noon: the same - and the zombie in the open is no warmer for it. (By day in the overworld one in the light is set alight in
+    # one tick of 25: "random.nextFloat() * 30.0f < (br - 0.4f) * 2.0f".)
+    hour(6000)
+    zombie = _mob(a, "kZombie", f"summon zombie 4.5 70 12.5 {{{NO_SPEED}}}")
+    changed = collect(a, ticks=250)
+    assert not any(at in changed for at in watched), changed
+    assert not zombie.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1, zombie.data
+    assert _entity_tag(a, "@e[type=zombie,limit=1]", "Health") == "20.0f"
+    # Dusk and dawn, in which the light of the overworld's sky moves: the same.
+    for ticks in (12500, 23000):
+        hour(ticks)
+        changed = collect(a, ticks=60)
+        assert not any(at in changed for at in watched), (ticks, changed)
 
 
 @test()

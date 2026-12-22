@@ -46,7 +46,7 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
 void Game::tick_pot(BlockState, const BlockInfo& info, BlockPos pos) {
     if (!info.alt[1]) return;
     const bool open = info.alt[2] != 0;
-    const bool should = eyeblossoms_open();  // server/blocks/dripleaf.cpp
+    const bool should = eyeblossom_opens(open);  // server/blocks/dripleaf.cpp
     if (open == should) return;
     set_block(pos, static_cast<BlockState>(info.alt[1]));
     // (EyeblossomBlock.Type.fromBoolean(isOpen).transform(): the kind it is now.)
