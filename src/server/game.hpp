@@ -2460,6 +2460,8 @@ class Game {
     void tick_compass(u32 pi, ItemStack& stack);
     void look_for_lodestone(u32 pi, item::PatchId compass, proto::BlockPos pos);
     static void forget_lodestones(Player& p);
+    // ---- the debug stick (server/items/debug_stick.cpp)
+    bool use_debug_stick(u32 pi, u32 hand, proto::BlockPos pos, bool cycle);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,

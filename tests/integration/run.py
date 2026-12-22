@@ -4088,6 +4088,94 @@ def a_compass_across_dimensions(srv: Server):
     assert a.slots[37] == (I["kCompass"], 1, {"kLodestoneTracker": (None, True)}), a.slots[37]
 
 
+@test()
+def the_debug_stick(srv: Server):
+    """DebugStickItem.handleInteraction: an operator in creative mode chooses a block's properties one after another with the left
+    button - which breaks nothing - and gives the chosen one its next value with the right one, the sneak key either way round; told
+    over the hotbar, and remembered in the stick, a block each. Its neighbours are not told: a fence it joins to nothing stays so. A
+    block without properties has none, one that no hand places stays as it is, and of anybody else - an operator in survival, a
+    creative player that is none - nothing comes."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "light_update", "player_abilities", "game_event", "player_info_update", "entity_event"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    stairs, fence = mc.BLOCK["kOakStairs"] - 11, mc.BLOCK["kOakFence"] - 31      # (the first states: a boolean is true, then false)
+    stair, post = (x, y, z), (x + 1, y, z)
+
+    def lays(block: str, pos: tuple) -> int:
+        """The console sets it, and says which state it is."""
+        srv.console("setblock {} {} {} {}".format(*pos, block))
+        got = collect(a, 3)
+        collect(b, 3)
+        return got[pos]
+
+    at = {"stair": lays("oak_stairs", stair), "post": lays("oak_fence", post)}
+    give(b, 36, I["kDebugStick"])
+    settle(a, b)
+    key = "item.minecraft.debug_stick."
+
+    def sneak(on: bool) -> None:
+        b.send("player_input", bytes([INPUT_SHIFT if on else 0]))
+
+    def does(left: bool, pos: tuple = stair, back: bool = False) -> tuple:
+        """A button on a block: what is said over the hotbar, the state it is then (None: as it was), whether an arm swung."""
+        mark, shown = len(b.chat), len(a.entity_log)
+        sneak(back)
+        dig(b, pos, 1) if left else click(b, pos, 1, seq=1)
+        sneak(False)
+        changed = collect(a, 4)
+        collect(b, 4)
+        said = b.chat[mark:]
+        assert all(m[0] == "system" and m[2] is True for m in said) and len(said) <= 1, said
+        return said[0][1] if said else None, changed.get(pos), "swing_animation" in [e[0] for e in a.entity_log[shown:]]
+
+    # Bob is creative and no operator; then an operator, and a survivor.
+    assert does(True) == (None, None, False) and does(False) == (None, None, False)
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert does(True) == (None, None, False) and does(False) == (None, None, False)
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    del b.chat[:]
+
+    # facing (4 values: a stride of 20), half (2: 10), shape (5: 2), waterlogged (2: 1): in the order of their names.
+    state = at["stair"]
+    facing = ["north", "south", "west", "east"]
+    now = facing[(state - stairs) // 20]
+    after = facing[(facing.index(now) + 1) % 4]
+    said, changed, swung = does(False)
+    assert said == tr(key + "update", "facing", after) and changed == stairs + facing.index(after) * 20 + (state - stairs) % 20 and swung
+    said, changed, swung = does(False, back=True)
+    assert said == tr(key + "update", "facing", now) and changed == state and swung
+    assert does(True) == (tr(key + "select", "facing", now), None, False)
+    assert does(True) == (tr(key + "select", "half", "bottom"), None, False)
+    assert server_menu(b)[36] == (I["kDebugStick"], 1, {"kDebugStickState": {"minecraft:oak_stairs": "half"}}), b.slots[36]
+    assert does(False)[0] == tr(key + "update", "half", "top") and does(False) == (tr(key + "update", "half", "bottom"), state, True)
+    assert does(True, back=True) == (tr(key + "select", "facing", now), None, False)
+    assert does(True, back=True) == (tr(key + "select", "waterlogged", "false"), None, False)
+    # Another block has its own; with the sneak key the last comes first. The fence stands alone, and stays joined to what is not there.
+    assert does(True, post, back=True)[0] == tr(key + "select", "west", "false")
+    assert does(False, post)[0] == tr(key + "update", "west", "true")
+    assert server_menu(b)[36][2] == {"kDebugStickState": {"minecraft:oak_stairs": "waterlogged", "minecraft:oak_fence": "west"}}, b.slots[36]
+    assert does(False)[0] == tr(key + "update", "waterlogged", "true")
+    ground = (x, y - 1, z + 1)
+    srv.console("setblock {} {} {} stone".format(*ground))
+    collect(a, 3), collect(b, 3)
+    assert does(True, ground) == (tr(key + "empty", "minecraft:stone"), None, False)
+    assert does(False, ground) == (tr(key + "empty", "minecraft:stone"), None, False)
+    # Nothing was broken all the while.
+    assert fence <= collect_state(srv, a, post) < fence + 32 and stairs <= collect_state(srv, a, stair) < stairs + 80
+
+
+def collect_state(srv: Server, c: Client, pos: tuple) -> int:
+    """The state of a block as the server has it: a click that does nothing tells of the block it was on."""
+    give(c, 44, I["kStick"])
+    hold(c, 8)
+    click(c, pos, 1, seq=1)
+    return collect(c, 3)[pos]
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

@@ -117,7 +117,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp,
-              transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
+              debug_stick.cpp, transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp),
               end/ (the end's own: end.hpp, dragon.cpp, crystals.cpp, fight.cpp; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
@@ -198,7 +198,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               food.hpp (hunger: FoodData as pure functions), eating.cpp (an item that is used over time: begun, shown, eaten;
               the random teleport of a chorus fruit), bundles.cpp (a bundle: a click with one or on one in any menu, the wheel,
               what falls out of it in a hand and where it burns), books.cpp (written, signed, opened),
-              held_up.cpp (a horn that is blown, a spyglass that is raised), compasses.cpp (bound to a lodestone, and lost with it),
+              held_up.cpp (a horn that is blown, a spyglass that is raised), compasses.cpp (bound to a lodestone, and lost with it), debug_stick.cpp (a block's properties, by hand),
               experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),
               experience.cpp (who is told of a player's experience; the orbs - awarded, merged, drawn to a player, taken,
               mending - and where experience comes from: a block, a mob, a furnace),

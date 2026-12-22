@@ -52,8 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
-  * What else is used in a hand has a section each (`--only=book`, `horn`, `compass`): books that are written,
-    signed and opened, a goat's horn, a compass on a lodestone.
+  * What else is used in a hand has a section each (`--only=book`, `horn`, `compass`, `stick`): books that are written,
+    signed and opened, a goat's horn, a compass on a lodestone, the debug stick.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -83,7 +83,7 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat"}
-USED = {"book", "horn", "compass"}
+USED = {"book", "horn", "compass", "stick"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
@@ -923,6 +923,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("compass: one that points where nobody is", lambda: b.give(26, "kCompass", 1, tracker(stone[0] + 4000, 64, stone[2] + 4000)), ticks=200)
     step("compass: they are put away", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
 
+    section[0] = "stick"
+    stair, plain, post = above(ground(1, -2)), ground(1, -1), above(ground(2, -1))
+    sneak = lambda on: b.c.send("player_input", bytes([0x20 if on else 0]))      # noqa: E731
+    step("stick: a stair, a fence, and a stick for them", lambda: (
+        lock.console("setblock {} {} {} minecraft:oak_stairs".format(*stair)), lock.console("setblock {} {} {} minecraft:oak_fence".format(*post)),
+        lock.console("setblock {} {} {} minecraft:stone".format(*plain)), b.give(36, "kDebugStick"), b.select(0)))
+    step("stick: of no operator nothing comes", lambda: (b.destroy(stair), b.use_on(stair)))
+    step("stick: B is one", lambda: lock.console(f"op {name_b}"))
+    step("stick: the right button, before anything was chosen: the first of its properties", lambda: b.use_on(stair))
+    step("stick: again", lambda: b.use_on(stair))
+    step("stick: with the sneak key, back", lambda: (sneak(True), b.use_on(stair), sneak(False)))
+    step("stick: the left button: the first is chosen", lambda: b.destroy(stair))
+    step("stick: the second", lambda: b.destroy(stair))
+    step("stick: its next value, and the next, round the end", lambda: (b.use_on(stair), b.use_on(stair)))
+    step("stick: back to the first, and round to the last", lambda: (sneak(True), b.destroy(stair), b.destroy(stair), sneak(False)))
+    step("stick: of the fence the last is chosen first, with the sneak key", lambda: (sneak(True), b.destroy(post), sneak(False)))
+    step("stick: the fence joins nothing that is there", lambda: (b.use_on(post), b.destroy(post), b.use_on(post)))
+    step("stick: the stair's is remembered", lambda: b.use_on(stair))
+    step("stick: a stone has none", lambda: (b.destroy(plain), b.use_on(plain)))
+    step("stick: one with no state of its own", lambda: (without(36, "kDebugStick", "kDebugStickState"), b.destroy(stair), b.use_on(stair)))
+    step("stick: a survivor's does nothing", lambda: (b.give(36, "kDebugStick"), survivor(True), lock.sync(), b.start_destroy(stair), b.abort_destroy(stair),
+                                                      b.use_on(stair)))
+    step("stick: all is as it was", lambda: (
+        survivor(False), lock.console(f"deop {name_b}"), [lock.console("setblock {} {} {} minecraft:air".format(*p)) for p in (stair, post)],
+        lock.console("setblock {} {} {} minecraft:grass_block".format(*plain)), b.give(36, None)))
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 

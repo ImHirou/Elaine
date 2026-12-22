@@ -45,3 +45,6 @@ and how long is generated (`gen_food.py`: `item::instrument_of`), by its id in `
 has, `Game::tick_maps`, which passes over every stack without a patch first; another such item is a case there, and no walk of its own.
 A compass (`server/items/compasses.cpp`) reads the one block it points at and nothing else; where no chunk is, one is asked for, once a
 second and once for each compass, for as long as it is carried.
+
+**The debug stick** (`server/items/debug_stick.cpp`) sets a block to a state its neighbours were not asked about, through `Game::set_block` with
+vanilla's flags (18), and only a block that `/setblock` would set; what it has chosen of each block is its own component.
