@@ -329,6 +329,8 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                 static constexpr double kSnowFalling[6] = {0.0, 1.0, 0.0, 0.8999999761581421, 0.0, 1.0};
                 // ScaffoldingBlock.SHAPE_UNSTABLE_BOTTOM: Block.column(16, 0, 2).
                 static constexpr double kScaffoldFloor[6] = {0.0, 1.0, 0.0, 0.125, 0.0, 1.0};
+                // Strider.getLiquidCollisionShape: Block.column(16, 0, 8).
+                static constexpr double kLavaFloor[6] = {0.0, 1.0, 0.0, 0.5, 0.0, 1.0};
                 const double* own_box = nullptr;
                 // A shape that is its block entity's (kMovingShape: only such a block is "large" with no shape, or
                 // as a whole block): what a piston is moving, wherever on the faces and edges of the range it is
@@ -362,14 +364,24 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     if (type == 2) continue;
                 }
                 if (kind == physics::kShapeNone) {
-                    // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
-                    if (LIKELY(who.snow == Who::kSnowNone) ||
-                        physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow)
+                    if (UNLIKELY(who.lava) && s == static_cast<BlockState>(proto::gen::block::kLava)) {
+                        // Lava, to a strider (LiquidBlock.getCollisionShape): "state.getValue(LEVEL) == 0",
+                        // "context.isAbove(shape, pos, true)" and "context.canStandOnFluid(level.getFluidState(pos.above()),
+                        // state.getFluidState())" - which is no if the one above is lava too.
+                        if (!(who.bottom > static_cast<double>(y) + 0.5 - 9.999999747378752e-6) ||
+                            holds_lava(cells.at(x, y + 1, z)))
+                            continue;
+                        own_box = kLavaFloor;
+                    } else if (LIKELY(who.snow == Who::kSnowNone) ||
+                               physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow) {
+                        // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
                         continue;
-                    if (who.snow == Who::kSnowFalling) own_box = kSnowFalling;
-                    // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
-                    else if (who.snow == Who::kSnowAbove && !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6))
-                        continue;
+                    } else if (who.snow == Who::kSnowFalling) {
+                        own_box = kSnowFalling;
+                    } else if (who.snow == Who::kSnowAbove &&
+                               !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
+                        continue;  // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
+                    }
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {

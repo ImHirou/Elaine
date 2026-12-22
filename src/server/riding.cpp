@@ -59,7 +59,7 @@ bool Game::can_add_passenger(u32 vehicle, u32) const {
     const gr::Row& v = rides_as(ents_.type[vehicle]);
     if (passenger_count(vehicle) >= v.room) return false;
     if (v.eyes == gr::kEyesWater) return !boat_eyes_in_water(vehicle);
-    // (kEyesLava: Strider.canAddPassenger, "!isEyeInFluid(FluidTags.LAVA)" - server/mobs/mounts.cpp is to say it.)
+    if (v.eyes == gr::kEyesLava) return !mount_eyes_in_lava(vehicle);  // Strider: "!isEyeInFluid(FluidTags.LAVA)"
     return true;
 }
 

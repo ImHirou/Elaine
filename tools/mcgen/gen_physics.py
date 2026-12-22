@@ -251,7 +251,8 @@ LIVING_DECLARES = {
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
 # LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
-# Strider walks on lava - canStandOnFluid, and a collision shape of lava that depends on who asks: OWN_MOVEMENT.
+# Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
+# LAVA_WALKERS.
 # Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -
 # of a sniffer's mind alone (phys::Steer::pushes_off, which server/mobs/mob_sniffer.cpp sets): no OWN_MOVEMENT.
 # Turtle: its MoveControl gives it a speed that is not its attribute's, in water and out of it - a turtle on a
@@ -289,7 +290,7 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
-                "Strider", "Turtle", "Player"}
+                "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
 # Spider.onClimbable answers by a flag of its own - "setClimbing(horizontalCollision)" at the end of its tick - where
 # LivingEntity's asks the block it is in; and its makeStuckInBlock lets a cobweb be. phys::Body::climbs is that
@@ -314,6 +315,14 @@ FALL_KEPT_FIRST = {"Blaze": 0.6}
 # how far it is open (Game::box_of) and its push does nothing (nobody pushes it). It stays where it is, as a mob whose
 # tag says NoAI does (phys::living_stay), and thinks.
 NEVER_MOVES = {"Shulker"}
+# ...and the one to whom lava is a floor, which is ported with its mind (gen_mobs.PORTED_MOBS: Strider): a source of lava with no
+# lava over it is half a block high to one that is above that (LiquidBlock.getCollisionShape asks "getLiquidCollisionShape()",
+# Block.column(16.0, 0.0, 8.0), and "canStandOnFluid(fluid)": fluid.is(FluidTags.LAVA) - world::Who::lava), where the cell it
+# stands in holds lava it travels as in the air (LivingEntity.shouldTravelInFluid), and in lava it does not fall
+# (Strider.checkFallDamage: "if (isInLava()) resetFallDistance(); else super.checkFallDamage(...)"). phys::Kind::lava_walker. What
+# keeps it up in lava that is deeper is the tail of its tick (Strider.floatStrider: server/mobs/mob_strider.cpp). Its walks on
+# lava and off it are compared tick by tick (mob_probe.py, the part `strider`).
+LAVA_WALKERS = {"Strider"}
 # ...and the one whose own way is a line at the head of its travel, which is ported with its mind (gen_mobs.PORTED_MOBS:
 # Camel). Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0.0, 1.0, 0.0));
 # input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
@@ -734,7 +743,7 @@ struct Shape {
             for c in chain:
                 if declared.get(c, set()) & fluid_methods and c not in (
                         NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
-                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY):
+                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS):
                     die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
@@ -752,7 +761,8 @@ struct Shape {
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW))
+                                                   control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
+                                                   bool(set(chain) & LAVA_WALKERS))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -783,6 +793,7 @@ struct Shape {
     bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
     bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
     bool pushed_anyhow;    // an AbstractHorse: its isPushable asks neither whether it lives nor whether its chunk ticks
+    bool lava_walker;      // a Strider: lava is a floor to it (canStandOnFluid), and no fall
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -790,10 +801,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow, on_lava = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

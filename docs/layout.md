@@ -181,7 +181,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               the engine's host, the sensors, position trackers, what `brains` tells an operator, a brain in a tag),
               mob_armadillo.cpp (Armadillo and the behaviours of ArmadilloAi: rolling up, the scute, the brush),
               mob_hoglins.cpp (Zoglin; Hoglin - its step, its sensor, whom it is after and flees from, becoming a zoglin;
-              HoglinBase's blow and throw), mounts.* (what is ridden and is no horse: a pig, a strider, a camel's dash), mob_horse.cpp +
+              HoglinBase's blow and throw), mounts.* (what is ridden and is no horse: a pig and a strider and what is on a stick for them, a camel's dash), mob_strider.cpp (Strider:
+              it shivers, lava bears it, who comes on it), mob_horse.cpp +
               horses.hpp (AbstractHorse and its classes, but a camel's own), mob_camel.cpp (Camel, and what it is for being an AbstractHorse: lying down and
               getting up, the size of its pose, CamelAi's panic and sitting, a hand, its step, its fall, its tag; the body
               of a camel husk), mob_sniffer.cpp (Sniffer - its seven states and two sizes, where it can dig, the seed, the
@@ -337,7 +338,8 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; boat_probe.py, which puts boats down, sits in them, has mobs get in, breaks and
               dispenses them; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
-              writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
+              writes their flights as the vectors of tests/unit/dragon_test.cpp; mount_probe.py, which rides a pig, a strider and a camel and lets a
+              strider fall into lava; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server
               what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures, the

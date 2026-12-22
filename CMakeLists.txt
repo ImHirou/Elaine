@@ -320,6 +320,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/goals_doors.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
+  src/server/mobs/mob_strider.cpp
   src/server/mobs/mob_horse.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
@@ -599,6 +600,7 @@ if(MC_TESTS)
       tests/unit/fishing_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
+      tests/unit/mount_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/pickup_test.cpp

@@ -19,9 +19,14 @@ what it ran into: `Body::climbs` is its `onClimbable` - a flag the game sets beh
 collision (`Spider.tick`) - and `travel` does with it what `LivingEntity` does on a ladder (`handleOnClimbable`: no fall, no
 faster than 0.15 sideways or down; 0.2 up where it runs into something, in water too), a cobweb does not hold it, and
 nothing pushes it while it climbs. It is held by the probe (`mob_probe.py`, part `fight`: how fast it rises on both servers)
-and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are not ported. What else
+and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are not ported. A strider (`gen_physics.LAVA_WALKERS`: `Kind::lava_walker`) has lava for a floor: a
+source of it with no lava over it is half a block to who is above that (`world::Who::lava`, asked as powder snow asks who it is), on lava it
+travels as on the ground (`shouldTravelInFluid`), in lava no fall counts - by what its last tick found, so the tick it comes down in may
+hurt it, as vanilla's does -, and behind the rest of its tick lava bears it (`phys::float_on_lava`: `floatStrider`, which the game calls in
+`mob_after`). It is held by `mount_probe.py -k lava`, tick by tick, and by `tests/unit/mount_test.cpp`. What else
 the state of a class says of its body the game tells it in the same way: a camel that lies, or is on its way down or up,
-holds still on the ground whatever pushes it (`Body::holds_still`), who is in the middle of a long jump is slowed by nothing
+holds still on the ground whatever pushes it (`Body::holds_still`), a horse and a camel that carry somebody are borne by water
+(`Kind::floats_ridden`: `floatInLiquidWhileRidden`, of `#can_float_while_ridden` - `gen::riding::kFloatsRidden`), who is in the middle of a long jump is slowed by nothing
 (`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`). A body of another
 size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
 (`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in). How a type

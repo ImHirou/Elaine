@@ -38493,6 +38493,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
+                 "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
                  "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
@@ -38502,7 +38503,7 @@ def _as_made(kind: str, entries: dict) -> dict:
     """What `/data get` shows of a mob - of its attributes the base of each -, to be compared with what it shows of another of its
     type: of what is a mob's own, or is drawn, that it is there; and nothing of what only some of them have."""
     drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
-    told = {key: value for key, value in entries.items() if key != "attributes"}
+    told = {key: value for key, value in entries.items() if key not in ("attributes", "Passengers")}    # (nor who came on it)
     told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
     return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
 
@@ -38523,7 +38524,10 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         hold(a, 0)
         click(a, (x + 2 + i % 4, y - 1, z - 2 + i // 4 % 5), 1, seq=12000 + i)
     collect(a)
-    hatched = {egg: list(of_type(a, egg[:-len("SpawnEgg")]).values()) for egg in eggs}
+    # (Some come with somebody on them, a strider one time in eight: those are none that an egg names.)
+    riders = lambda: {rider for e in a.entities.values() for rider in e.passengers}      # noqa: E731
+    came = riders()
+    hatched = {egg: [e for i, e in of_type(a, egg[:-len("SpawnEgg")]).items() if i not in came] for egg in eggs}
     assert {len(made) for made in hatched.values()} == {1}, {egg: len(made) for egg, made in hatched.items() if len(made) != 1}
 
     kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", egg[1:-len("SpawnEgg")]).lower() for egg in eggs]
@@ -38531,7 +38535,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     said = _ask_all(a, [f"summon {kind} {x + 2.5 + i % 4} {y} {z + 4.5 + i // 4 % 5}" for i, kind in enumerate(kinds)])
     assert all(m["translate"] == "commands.summon.success" for m in said), said
     settle(a)
-    summoned = {e.type: e for eid, e in a.entities.items() if eid not in known}
+    came = riders()
+    summoned = {e.type: e for eid, e in a.entities.items() if eid not in known and eid not in came}
     said = _ask_all(a, [f"data get entity {_dashed(e)}" for (one,) in hatched.values() for e in (one, summoned[one.type])])
     told = [_entries(shown(m["with"][-1])) for m in said]
     if datetime.date.today().strftime("%m-%d") == "10-31":      # (SpecialDates.isHalloween: a pumpkin on one head in four)
@@ -40747,9 +40752,12 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     assert heard(mc.SOUND["kEntityPigSaddle"], 6), a.sounds                      # (neutral: an animal's)
     pig = stand("kPig", "pig", "NoAI:1b,Age:-24000")
     assert fire("saddle") == 1 and pig.equipment == {}
-    # ...so does a camel (AbstractHorse.canDispenserEquipIntoSlot: "isTamed()", which each is), and a camel husk, each heard by
-    # a sound of its own (getSaddleSound) - and a young one does not, nor is a grown one given a helmet.
-    for kind, name, sound in (("kCamel", "camel", "kEntityCamelSaddle"), ("kCamelHusk", "camel_husk", "kEntityCamelHuskSaddle")):
+    # ...so does a strider, and a camel (AbstractHorse.canDispenserEquipIntoSlot: "isTamed()", which each is), and a camel husk,
+    # each heard by a sound of its own (getEquipSound, getSaddleSound) - and a young one does not, nor is a grown one given a helmet.
+    strider = stand("kStrider", "strider", "NoAI:1b,Age:-24000")
+    assert fire("saddle") == 1 and strider.equipment == {}
+    for kind, name, sound in (("kStrider", "strider", "kEntityStriderSaddle"), ("kCamel", "camel", "kEntityCamelSaddle"),
+                              ("kCamelHusk", "camel_husk", "kEntityCamelHuskSaddle")):
         camel = stand(kind, name, "NoAI:1b")
         assert fire("saddle") == 0 and camel.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")}, (name, camel.equipment)
         assert heard(mc.SOUND[sound], 6), (name, a.sounds)
@@ -44092,7 +44100,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
-    said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")
+    # (With a tag, if an empty one: without it a strider, a spider, a zombie may have somebody come with it - Mob.finalizeSpawn.)
+    said = _ask_all(a, [f"summon {kind} {x} {y} {z} {{" + (f"{key}:{value}" if key else "") + "}"
                         for (kind, key, value), (x, y, z) in zip(made, places)])
     assert all(m["translate"] == "commands.summon.success" for m in said), said
     settle(a)
@@ -45325,9 +45334,9 @@ def a_camel_is_got_up(srv: Server):
 @test()
 def a_hand_and_a_camel(srv: Server):
     """What a camel does with its food (Camel.handleEating, #camel_food: a cactus): it mends by two points, falls in love,
-    grows by ten seconds - and where none of the three is to be had it takes nothing. Who sneaks would see its
-    inventory, and feeds nobody - and feeds the same camel standing up. Any other hand would have who it is get on: here
-    it only has it graze no more; a young one does not mind it."""
+    grows by ten seconds - and where none of the three is to be had it takes nothing. Who sneaks sees its inventory, and
+    feeds nobody - and feeds the same camel standing up. Any other hand has who it is get on, and the camel graze no more; a
+    young one does not mind it."""
     a = camel_start(srv)
     x, y, z = SPAWN
     EAT = mc.SOUND["kEntityCamelEat"]
@@ -45362,10 +45371,14 @@ def a_hand_and_a_camel(srv: Server):
     assert fed(grazes, crouched=True) == ("2", 0, False) and (of("grazes", "Health"), of("grazes", "InLove")) == ("20.0f", "0")
     assert fed(grazes) == ("1", 1, True) and (of("grazes", "Health"), of("grazes", "InLove")) == ("22.0f", "600")
     assert grazes.data[D_HORSE] == (BYTE, 16)       # (what it eats out of a hand does not stop it)
+    a.send("container_close", varint(0))        # (the inventory of the one it sneaked at)
     hold(a, 1)
-    _use_on(a, grazes, None)
-    _use_on(a, baby, None)
-    settle(a)
+    a.send("interact", mc.interact(baby.id))
+    collect(a, 4, teleports=[])
+    assert a.rides() is None
+    a.send("interact", mc.interact(grazes.id))
+    collect(a, 4, teleports=[])
+    assert a.rides() == grazes.id
     assert grazes.data[D_HORSE] == (BYTE, 0) and baby.data[D_HORSE] == (BYTE, 16), (grazes.data, baby.data)
 
 
@@ -45496,6 +45509,504 @@ def a_camel_crosses_to_another_clock():
                                    f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"])
     finally:
         if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+# ---- what is ridden and is no horse: a pig, a strider, a camel (server/mobs/mounts.cpp, mob_strider.cpp; compared by
+# tools/vanilla/mount_probe.py)
+
+SADDLED = 'equipment:{saddle:{id:"minecraft:saddle",count:1}}'
+SADDLE = mc.EQUIPMENT_SLOT["kSaddle"]
+D_BOOST, D_SHIVERS, D_DASH = mc.PIG_DATA["kBoostTime"], mc.STRIDER_DATA["kSuffocating"], mc.CAMEL_DATA["kDash"]
+DAMAGE = 'SelectedItem.components."minecraft:damage"'
+
+
+def riding_start(srv: Server, *names: str) -> tuple:
+    """`wet_start`, and as many more players who watch, or ride too. (What carries a player is ticked with every loop, frozen game
+    or not - TickRateManager.isEntityFrozen -: what is counted of it is counted in loops, `collect`; of anything else in steps.)"""
+    a = wet_start(srv)
+    others = []
+    for name in names:
+        others.append(srv.client())
+        join(others[-1], name)
+        for c in (a, *others[:-1]):
+            c.expect("player_info_update")
+        others[-1].send("player_loaded")
+        settle(others[-1])
+    return a, *others
+
+
+def gets_on(c: Client, e, crouched: bool = False) -> bool:
+    """The right button on it, and whether that has them on it. (Who gets on is told where that is, and answers.)"""
+    c.send("interact", mc.interact(e.id, 0, crouched))
+    collect(c, 4, teleports=[])
+    return c.rides() == e.id
+
+
+def gets_off(c: Client) -> None:
+    c.send("player_input", bytes([INPUT_SHIFT]))
+    collect(c, 4, teleports=[])
+    c.send("player_input", bytes([0]))
+    collect(c, 2, teleports=[])
+    assert c.rides() is None
+
+
+def loops_until(c: Client, what, most: int) -> int | None:
+    """The loop of the server, of at most so many, behind which `what` is so."""
+    for loop in range(1, most + 1):
+        collect(c, 1, teleports=[])
+        if what():
+            return loop
+    return None
+
+
+def boosted(c: Client, e) -> int | None:
+    kind, ticks = e.data.get(D_BOOST, (None, None))
+    assert kind in (None, mc.SERIALIZER["kInt"]), e.data
+    return ticks
+
+
+@test()
+def a_pig_is_ridden_by_its_carrot(srv: Server):
+    """A saddled pig is got on by a hand that holds none of its food and does not sneak (Pig.mobInteract) - a bare one is not -,
+    and is steered by who holds a carrot on a stick: it looks where its rider looks, half as far up or down, and is where its
+    rider's client says. Used, the stick has it run for 140 to 980 ticks (ItemBasedSteering), which everybody is told, and wears
+    by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
+    Sneaking gets one off; and a pig that dies lets its rider go."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    me = a.entity_id
+    bare = _mob(a, "kPig", f"summon pig {x - 2} {y} {z} {{NoAI:1b}}")
+    pig = _mob(a, "kPig", f'summon pig {x + 2} {y} {z} {{{SADDLED},OnGround:1b,Tags:["one"]}}')
+    settle(b)
+    seen = b.entities[pig.id]
+    assert pig.equipment == seen.equipment == {SADDLE: plain("kSaddle")}, (pig.equipment, seen.equipment)
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s carrot_on_a_stick")
+    run_command(a, 'give @s carrot_on_a_stick[damage=20,custom_name="Rosie"]')
+    run_command(a, "give @s carrot 2")
+    hold(a, 3)
+    assert not gets_on(a, bare) and bare.passengers == []
+    assert not gets_on(a, pig, crouched=True)
+    hold(a, 2)
+    assert not gets_on(a, pig) and _entity_tag(a, "@s", "SelectedItem.count") == "1"      # it ate
+    hold(a, 0)
+    assert gets_on(a, pig) and pig.passengers == [me]
+    settle(b)
+    assert seen.passengers == [me]
+
+    # Steered: turned as its rider, and moved by its rider's client.
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 1))
+    collect(a, 3, teleports=[])
+    settle(b)
+    assert abs(seen.yaw - 90.0) < 1.5 and abs(seen.pitch - 20.0) < 1.5 and seen.head == 64, (seen.yaw, seen.pitch, seen.head)
+    for i in range(1, 6):
+        a.send("move_vehicle", mc.move_vehicle(x + 2 + 0.1 * i, y, z, 90.0, 20.0, True))
+        collect(a, 1, teleports=[])
+    assert a.vehicle_moves == [], a.vehicle_moves
+    settle(b)
+    assert math.dist(seen.pos, (x + 2.5, y, z)) < 0.001, seen.pos
+    # (There is nothing of a mind in it: it does not go anywhere by itself, nor turn its head.)
+    collect(a, 60, teleports=[])
+    settle(b)
+    assert math.dist(seen.pos, (x + 2.5, y, z)) < 0.001 and seen.head == 64, (seen.pos, seen.head)
+
+    # It runs.
+    mark = len(a.entity_log)
+    use(a, 1, 90.0, 40.0)
+    collect(a, 3, teleports=[])
+    settle(b)
+    runs = boosted(a, pig)
+    assert runs == boosted(b, seen) and 140 <= runs <= 980, (runs, seen.data)
+    assert _entity_tag(a, "@s", DAMAGE) == "7"
+    # (SUCCESS_SERVER: its arm is shown to itself too.)
+    assert [what[0] for name, who, what in a.entity_log[mark:] if (name, who) == ("swing_animation", me)] == [0], a.entity_log[mark:]
+    mark = len(a.entity_log)
+    use(a, 2, 90.0, 40.0)
+    collect(a, 3, teleports=[])
+    assert _entity_tag(a, "@s", DAMAGE) == "7" and boosted(a, pig) == runs
+    assert not [what for name, *what in a.entity_log[mark:] if name == "swing_animation"]
+    # (That it stops, and when: tests/unit/mount_test.cpp - it may be ten seconds until then.)
+
+    # Who gets off is beside it; and nobody is on it any more.
+    gets_off(a)
+    settle(b)
+    assert pig.passengers == seen.passengers == []
+
+    # Another pig, and a stick that is nearly worn out.
+    run_command(a, "kill @e[tag=one]")
+    step_game(a, 22)
+    two = _mob(a, "kPig", f'summon pig {x + 2} {y} {z} {{{SADDLED},OnGround:1b,Tags:["two"]}}')
+    hold(a, 1)
+    assert gets_on(a, two)
+    mark = len(a.entity_log)
+    use(a, 4, 90.0, 40.0)
+    collect(a, 3, teleports=[])
+    assert ("entity_event", me, 47) in a.entity_log[mark:]                      # its main hand's broke
+    slot = server_menu(a)[37]
+    assert slot[:2] == (I["kFishingRod"], 1) and "kDamage" not in slot[2] and "kCustomName" in slot[2], slot
+    # It has nothing to be steered by now, and goes its own way again; its rider sits on.
+    assert a.rides() == two.id and 140 <= boosted(a, two) <= 980
+    run_command(a, "kill @e[tag=two]")
+    assert loops_until(a, lambda: a.rides() is None, 40) is not None, two.passengers
+    assert _entity_tag(a, "@s", "Health") == "20.0f"
+
+
+@test()
+def a_strider_goes_to_lava_and_stands_on_it(srv: Server):
+    """A strider that is out of lava shivers (Strider.setSuffocating) and is a third slower for it, looks for lava within eight
+    blocks (StriderGoToLavaGoal) and goes there; it stands on it, half a block over the bottom of the cell - warm, and as fast as it
+    is, unhurt - and stays: nothing but lava is anywhere to go. A pig in the same lava sinks."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 5} {y - 2} {z - 2} {x + 9} {y - 1} {z + 2} lava")
+    one = _mob(a, "kStrider", f'summon strider {x + 1.5} {y} {z + 0.5} {{OnGround:1b,Tags:["one"]}}')
+    WARM, COLD = 0.17499999701976776, 0.17499999701976776 * (1 - 0.3400000035762787)
+
+    def has_speed(value: float) -> bool:
+        said = run_command(a, "attribute @e[tag=one,limit=1] minecraft:movement_speed get")["said"]
+        return abs(float(said[0]["with"][-1]) - value) < 1e-6
+
+    assert D_SHIVERS not in one.data and has_speed(WARM), one.data
+    step_game(a, 1)
+    assert one.data[D_SHIVERS] == (BOOL, True) and has_speed(COLD), one.data
+    went = _until(a, lambda: one.pos[0] >= x + 5 and one.pos[1] < y, 200)
+    assert went is not None, one.pos
+    step_game(a, 20)
+    assert abs(one.pos[1] - (y - 0.5)) < 0.001, one.pos
+    assert one.data[D_SHIVERS] == (BOOL, False) and has_speed(WARM), one.data
+    lowest = one.pos[1]
+    for _ in range(30):
+        step_game(a, 10)
+        lowest = min(lowest, one.pos[1])
+        assert x + 4.5 <= one.pos[0] <= x + 10.5 and z - 2.5 <= one.pos[2] <= z + 3.5, one.pos
+    assert abs(lowest - (y - 0.5)) < 0.001, lowest
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "Health") == "20.0f"
+    # (Deep in it, one rises to its top: floatStrider.)
+    deep = _mob(a, "kStrider", f'summon strider {x + 7.5} {y - 1.8} {z + 0.5} {{Tags:["deep"]}}')
+    step_game(a, 100)
+    assert abs(deep.pos[1] - (y - 0.5)) < 0.001, deep.pos
+    pig = _mob(a, "kPig", f"summon pig {x + 7.5} {y - 0.5} {z + 0.5}")
+    step_game(a, 10)
+    assert pig.pos[1] < y - 0.6, pig.pos
+
+
+@test()
+def a_strider_is_ridden_over_lava(srv: Server):
+    """A saddled strider, steered by a warped fungus on a stick: over lava, on which it stands; the stick has it run and wears by one.
+    A hand that feeds it does not get on, and it is heard to eat; and nobody gets on one whose eyes are under lava
+    (Strider.canAddPassenger)."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 1} {y - 2} {z - 1} {x + 9} {y - 1} {z + 1} lava")
+    under = _mob(a, "kStrider", f'summon strider {x + 2.5} {y - 2} {z + 0.5} {{{SADDLED},NoAI:1b,Tags:["under"]}}')
+    assert not gets_on(a, under) and under.passengers == [], under.passengers
+    run_command(a, "kill @e[tag=under]")
+    step_game(a, 22)
+    one = _mob(a, "kStrider", f'summon strider {x + 2.5} {y - 0.5} {z + 0.5} {{{SADDLED},OnGround:1b}}')
+    settle(b)
+    seen = b.entities[one.id]
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s warped_fungus_on_a_stick")
+    run_command(a, "give @s warped_fungus 1")
+    run_command(a, "give @s carrot_on_a_stick")
+    hold(a, 1)
+    del a.sounds[:]
+    assert not gets_on(a, one) and mc.SOUND["kEntityStriderEat"] in [s[0] for s in a.sounds], a.sounds
+    hold(a, 0)
+    assert gets_on(a, one)
+    a.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    collect(a, 3, teleports=[])
+    for i in range(1, 21):
+        a.send("move_vehicle", mc.move_vehicle(x + 2.5 + 0.2 * i, y - 0.5, z + 0.5, -90.0, 0.0, True))
+        collect(a, 1, teleports=[])
+    settle(b)
+    assert a.vehicle_moves == [] and math.dist(seen.pos, (x + 6.5, y - 0.5, z + 0.5)) < 0.001, (a.vehicle_moves, seen.pos)
+    collect(a, 20, teleports=[])
+    settle(b)
+    assert math.dist(seen.pos, (x + 6.5, y - 0.5, z + 0.5)) < 0.001, seen.pos                 # (lava bears it)
+    assert seen.data.get(D_SHIVERS, (BOOL, False)) == (BOOL, False), seen.data
+    # What steers a pig steers it not, and it does not run for that; for the other it does.
+    hold(a, 2)
+    use(a, 1, -90.0, 0.0)
+    collect(a, 3, teleports=[])
+    assert D_BOOST not in one.data and "damage" not in _entity_tag(a, "@s", "SelectedItem"), one.data
+    hold(a, 0)
+    use(a, 2, -90.0, 0.0)
+    collect(a, 3, teleports=[])
+    settle(b)
+    assert 140 <= boosted(b, seen) <= 980 and _entity_tag(a, "@s", DAMAGE) == "1"
+
+
+@test()
+def a_strider_comes_with_a_rider(srv: Server):
+    """Strider.finalizeSpawn: one in thirty has a zombified piglin on it, which holds a warped fungus on a stick, and a saddle that it
+    always drops; one in ten of the others a young strider. (Four hundred and eighty of them, if it takes so many: without
+    a piglin once in ten million runs.)"""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    for i in range(40):
+        srv.console(f"summon armor_stand {x - 6 + i % 8} {y} {z + 3 + i // 8} {{Marker:1b}}")
+    let(a, lambda: len(of_type(a, "kArmorStand")) == 40)
+    piglins = young = None
+    for _ in range(12):
+        run_command(a, "execute at @e[type=armor_stand] run summon strider ~ ~ ~", ticks=6)
+        carrying = {i: e for i, e in of_type(a, "kStrider").items() if e.passengers}
+        kinds = lambda kind: [e for e in carrying.values() if a.entities[e.passengers[0]].type == mc.ENTITY_TYPE[kind]]     # noqa: E731
+        piglins, young = piglins or kinds("kZombifiedPiglin")[:1], young or kinds("kStrider")[:1]
+        if piglins and young:
+            break
+        run_command(a, "kill @e[type=strider]")
+        run_command(a, "kill @e[type=zombified_piglin]")
+        step_game(a, 22)
+    (one,), (other,) = piglins, young
+    (rider,), (child,) = one.passengers, other.passengers
+    assert one.equipment == {SADDLE: plain("kSaddle")} and other.equipment == {}, (one.equipment, other.equipment)
+    assert a.entities[rider].equipment == {MAINHAND: plain("kWarpedFungusOnAStick")}, a.entities[rider].equipment
+    assert _entity_tag(a, _by_uuid(one), "drop_chances.saddle") == "2.0f"
+    baby = mc.AGEABLE_DATA["kBaby"]
+    assert a.entities[child].data[baby] == (BOOL, True) and baby not in one.data and baby not in other.data
+    assert _entity_tag(a, _by_uuid(a.entities[child]), "Age") == "-24000"
+
+
+@test()
+def a_camel_carries_two_and_dashes(srv: Server):
+    """Two players sit on a camel, and no third (Camel.mobInteract); the one in front steers it. Its dash (START_RIDING_JUMP) is heard
+    and seen, lasts for five ticks at the least and ends where it stands on something, and it says when it may dash again,
+    fifty-five ticks on (Camel.tick). A camel that lies dashes nowhere and does not turn with its rider (refuseToMove). A camel
+    husk is ridden as a camel is, in sounds of its own, and stays with who has touched it (CamelHusk.interact)."""
+    a, b, c = riding_start(srv, "Bob", "Carol")
+    x, y, z = SPAWN
+    S = mc.SOUND
+    step_game(a, 120)
+    now = _game_time(a)
+    camel = _mob(a, "kCamel", f'summon camel {x + 2} {y} {z} {{{SADDLED},OnGround:1b,LastPoseTick:{now - 60}L,Tags:["one"]}}')
+    for other in (b, c):
+        settle(other)
+    for who in (a, b, c):
+        hold(who, 1)
+    assert gets_on(a, camel) and camel.passengers == [a.entity_id]
+    assert gets_on(b, camel)
+    collect(a, 2, teleports=[])
+    assert camel.passengers == [a.entity_id, b.entity_id], camel.passengers
+    assert not gets_on(c, camel) and c.entities[camel.id].passengers == [a.entity_id, b.entity_id]
+    seen = c.entities[camel.id]
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 1))
+    b.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    collect(a, 3, teleports=[])
+    settle(c)
+    assert abs(seen.yaw - 90.0) < 1.5 and abs(seen.pitch - 20.0) < 1.5, (seen.yaw, seen.pitch)
+
+    def dash(who: Client, power: int = 50) -> None:
+        who.send("player_command", varint(who.entity_id) + varint(3) + varint(power))
+
+    del c.sounds[:]
+    dash(b)                                 # (it is not Bob's to have it leap)
+    collect(b, 3, teleports=[])
+    assert D_DASH not in camel.data, camel.data
+    dash(a)
+    assert loops_until(a, lambda: camel.data.get(D_DASH) == (BOOL, True), 3) is not None, camel.data
+    ends = loops_until(a, lambda: camel.data[D_DASH] == (BOOL, False), 20)
+    assert ends is not None and 5 <= ends <= 8, ends
+    settle(c)
+    assert [s[0] for s in c.sounds if s[0] in (S["kEntityCamelDash"], S["kEntityCamelDashReady"])] == [S["kEntityCamelDash"]], c.sounds
+    ready = loops_until(c, lambda: S["kEntityCamelDashReady"] in [s[0] for s in c.sounds], 80)
+    assert ready is not None and 38 <= ready <= 50, ready
+    (sound,) = [s for s in c.sounds if s[0] == S["kEntityCamelDashReady"]]
+    assert sound[1:] == (6, (math.floor(x + 2) + 0.5, y + 0.5, math.floor(z) + 0.5), 1.0, 1.0), sound
+
+    # The one in front gets off: the other steers it now.
+    gets_off(a)
+    settle(c)
+    assert seen.passengers == [b.entity_id]
+    b.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    collect(b, 3, teleports=[])
+    settle(c)
+    assert abs(seen.yaw + 90.0) < 1.5, seen.yaw
+    gets_off(b)
+    run_command(a, "kill @e[tag=one]")
+    step_game(a, 22)
+
+    # One that lies.
+    now = _game_time(a)
+    lies = _mob(a, "kCamel", f"summon camel {x + 2} {y} {z} {{{SADDLED},OnGround:1b,LastPoseTick:{50 - now}L,Rotation:[0f,0f]}}")
+    assert gets_on(a, lies)
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 1))
+    dash(a)
+    a.send("player_input", bytes([1]))      # (forward: nothing of a player's `zza` is known to a server, and it lies on)
+    collect(a, 5, teleports=[])
+    a.send("player_input", bytes([0]))
+    settle(c)
+    assert D_DASH not in lies.data and abs(c.entities[lies.id].yaw) < 1.5, (lies.data, c.entities[lies.id].yaw)
+    assert _posed(lies) == (mc.POSE["kSitting"], 50 - now), lies.data
+    gets_off(a)
+    run_command(a, "kill @e[type=camel]")
+    step_game(a, 22)
+
+    husk = _mob(a, "kCamelHusk", f'summon camel_husk {x + 2} {y} {z} {{{SADDLED},OnGround:1b,LastPoseTick:{_game_time(a) - 60}L}}')
+    assert _entity_tag(a, "@e[type=camel_husk,limit=1]", "PersistenceRequired") == "0b"
+    assert gets_on(a, husk)
+    assert _entity_tag(a, "@e[type=camel_husk,limit=1]", "PersistenceRequired") == "1b"
+    settle(c)
+    del c.sounds[:]
+    dash(a)
+    collect(a, 70, teleports=[])
+    settle(c)
+    assert [s[0] for s in c.sounds] == [S["kEntityCamelHuskDash"], S["kEntityCamelHuskDashReady"]], c.sounds
+
+
+@test()
+def water_bears_who_carries_somebody(srv: Server):
+    """A camel husk has no mind to swim by, and sinks in water; with somebody on it who does not steer it - it has no saddle - it
+    stays up (LivingEntity.floatInLiquidWhileRidden, #can_float_while_ridden), and sinks when they get off."""
+    a = wet_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 1} {y - 3} {z - 3} {x + 7} {y - 1} {z + 3} water")
+    step_game(a, 120)
+    husk = _mob(a, "kCamelHusk", f"summon camel_husk {x + 4.5} {y - 0.9} {z + 0.5} {{LastPoseTick:{_game_time(a) - 60}L}}")
+    hold(a, 1)
+    assert gets_on(a, husk)
+    lowest = y
+    for _ in range(100):
+        collect(a, 1, teleports=[])
+        lowest = min(lowest, husk.pos[1])
+    assert lowest > y - 1.2 and a.rides() == husk.id, lowest
+    gets_off(a)
+    step_game(a, 100)
+    assert abs(husk.pos[1] - (y - 3)) < 0.01, husk.pos
+
+
+@test()
+def a_mount_that_runs_leaves_with_its_rider(srv: Server):
+    """A mount that carries one player and nobody else leaves with that player and is there again with it, under it and saddled
+    (ServerPlayer.saveParentVehicle); what it was about is over - a pig runs no more, a camel's dash has ended: no file keeps
+    either -, and it is made to run anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
+    take no saddle off under a rider (Mob.canShearEquipment: "!isVehicle()")."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    step_game(a, 120)
+
+    def runs(c: Client, e, kind: str) -> bool:
+        """Whoever steers it has it run, or dash; whether it does - where it did not until now."""
+        if kind == "pig":
+            assert boosted(c, e) is None, e.data
+            use(c, 1, 0.0, 0.0)
+            collect(c, 3, teleports=[])
+            return 140 <= (boosted(c, e) or 0) <= 980
+        assert e.data.get(D_DASH, (BOOL, False)) == (BOOL, False), e.data
+        c.send("player_command", varint(c.entity_id) + varint(3) + varint(50))
+        return loops_until(c, lambda: e.data.get(D_DASH) == (BOOL, True), 3) is not None
+
+    def made(kind: str):
+        more = f",LastPoseTick:{_game_time(a) - 60}L" if kind == "camel" else ""
+        return _mob(a, "k" + kind.capitalize(), f"summon {kind} {x + 2} {y} {z} {{{SADDLED},OnGround:1b,PersistenceRequired:1b{more}}}")
+
+    for c in (a, b):
+        give(c, 37, I["kCarrotOnAStick"])
+    give(a, 36, I["kShears"])
+    for kind in ("pig", "camel"):
+        slot = 1 if kind == "pig" else 2
+        one = made(kind)
+        hold(b, slot)
+        settle(b)
+        assert gets_on(b, b.entities[one.id])
+        assert runs(b, b.entities[one.id], kind), (kind, one.data)
+        hold(a, 0)
+        a.send("interact", mc.interact(one.id))
+        collect(a, 2, teleports=[])
+        assert one.equipment == {SADDLE: plain("kSaddle")} and one.passengers == [b.entity_id], (kind, one.equipment)
+        b.close()
+        let(a, lambda: one.id not in a.entities)
+        other = made(kind)
+        hold(a, slot)
+        assert gets_on(a, other) and runs(a, other, kind), (kind, other.data)
+        gets_off(a)
+        run_command(a, f"kill @e[type={kind}]")
+        step_game(a, 22)
+        b = srv.client()
+        join(b, "Bob")
+        a.expect("player_info_update")
+        b.send("player_loaded")
+        collect(b, 6, teleports=[])
+        assert b.rides() is not None, (kind, of_type(b, "k" + kind.capitalize()))
+        back = b.entities[b.rides()]
+        assert back.type == mc.ENTITY_TYPE["k" + kind.capitalize()] and back.equipment == {SADDLE: plain("kSaddle")}, (kind, back.equipment)
+        assert runs(b, back, kind), (kind, back.data)
+        gets_off(b)
+        run_command(a, f"kill @e[type={kind}]")
+        step_game(a, 22)
+        collect(b, 2, teleports=[])
+
+
+@test(heavy=True, generate_nether_and_end="true", level_seed=20261123, generate_structures="false", spawn_mobs="true")
+def new_chunks_of_the_nether_have_their_striders(srv: Server):
+    """Where a dimension has a roof, what a chunk is made with is looked for under it (NaturalSpawner.getTopNonCollidingPos): down through
+    the roof to the first air, and through that to the first block - which has to be lava, for a strider, with air over it
+    (checkStriderSpawnRules). They are there in a game that stands, in which nothing spawns by itself: some of three
+    hundred chunks, each of which has a herd one time in nine and four tries for each of it. (Which chunks, a vanilla server of this seed
+    would say; this holds where in them.)"""
+    a = wet_start(srv)
+    a.ignore = {"light_update"}
+    LAVA, STRIDER = mc.BLOCK["kLava"], mc.ENTITY_TYPE["kStrider"]
+    found = {}
+    for i in range(12):
+        at = 8.5 + 96 * i
+        if i == 0:
+            cross_over(a, f"execute in minecraft:the_nether run tp @s {at} 70 8.5")
+        else:
+            run_command(a, f"tp @s {at} 70 8.5")
+            a.sync_chunks(2, (math.floor(at) >> 4, 0))
+        collect(a, 6)
+        up = {eid for e in a.entities.values() for eid in e.passengers}         # (who sits on one is higher)
+        for eid, e in a.entities.items():
+            if e.type == STRIDER and eid not in up:
+                px, py, pz = (math.floor(v) for v in e.pos)
+                found[e.uuid] = (e.pos, a.block_at((px, py, pz)), a.block_at((px, py + 1, pz)))
+    assert len(found) >= 3, found
+    airs = (AIR, mc.BLOCK["kCaveAir"])
+    assert all(pos[1] == math.floor(pos[1]) and lava == LAVA and over in airs for pos, lava, over in found.values()), found
+
+
+@test()
+def what_was_ridden_is_kept_with_its_saddle():
+    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick, and
+    how long a camel has to wait, no file keeps."""
+    world = tempfile.mkdtemp(prefix="world-mounts-")
+    srv = None
+    kinds = ("pig", "strider", "camel")
+    x, y, z = SPAWN
+    try:
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        for i, kind in enumerate(kinds):
+            run_command(a, f'summon {kind} {x + 2} {y} {z - 2.5 + 2.5 * i} {{{SADDLED},OnGround:1b,PersistenceRequired:1b,Tags:["{kind}"]}}')
+        give(a, 36, I["kCarrotOnAStick"])
+        hold(a, 0)
+        (pig,) = of_type(a, "kPig").values()
+        assert gets_on(a, pig)
+        use(a, 1, 0.0, 0.0)
+        collect(a, 3, teleports=[])
+        assert boosted(a, pig) is not None
+        gets_off(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        for kind in kinds:
+            (one,) = of_type(a, "k" + kind.capitalize()).values()
+            assert one.equipment == {SADDLE: plain("kSaddle")}, (kind, one.equipment)
+            assert D_BOOST not in one.data or kind == "camel", one.data
+            hold(a, 1)
+            run_command(a, f"tp @s @e[tag={kind},limit=1]")
+            assert gets_on(a, one), kind
+            gets_off(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
 

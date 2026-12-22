@@ -85,14 +85,25 @@ bool Game::spawn_position_ok(u32 type, BlockPos pos) const {
     }
 }
 
-// NaturalSpawner.getTopNonCollidingPos, of a world without a ceiling: the first free cell of the column by the
-// heightmap the type spawns on - and one lower where what is under it can be walked through
-// (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
+// "do { pos.move(DOWN) } while (!level.getBlockState(pos).isAir()); do { pos.move(DOWN) } while (level.getBlockState(pos).isAir()
+// && pos.getY() > level.getMinY())". (Below the world all is air: the first of the two ends there.)
+i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z) {
+    do --y;
+    while (!world::is_air(blocks.block(x, y, z)));
+    do --y;
+    while (world::is_air(blocks.block(x, y, z)) && y > blocks.min_y());
+    return y;
+}
+
+// NaturalSpawner.getTopNonCollidingPos: the first free cell of the column by the heightmap the type spawns on - of a
+// dimension with a ceiling, whose top is the roof's, the first block under the first air there is: the lava a strider spawns
+// in, and for what spawns on the ground the ground itself, where it finds no room - and one lower where what is under
+// it can be walked through (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
 BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const {
     const sp::Type& t = sp::kTypes[type];
     const world::ColumnMap& map = t.heightmap == sp::kMotionBlocking ? c.motion_blocking : c.motion_blocking_no_leaves;
-    const BlockPos top{
-        x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    BlockPos top{x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    if (type_of(dim_).has_ceiling) top.y = under_the_roof(world_, x, top.y, z);
     if (t.placement == sp::kOnGround && (sp::kState[world_.block(x, top.y - 1, z)] & sp::kLandPath)) return {x, top.y - 1, z};
     return top;
 }

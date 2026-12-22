@@ -523,14 +523,18 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     // Who rides is not heard to walk (Entity.move: "emission.emitsAnything() && !isPassenger()"), and what a player steers is
     // moved by that player's client, not here (Entity.isClientAuthoritative): it has no thought, and no velocity.
-    const bool rides = UNLIKELY(ents_.mounted(row)) && is_passenger(row);
-    const u32 driver = UNLIKELY(ents_.mounted(row)) ? driver_of(row) : kNone;
-    if (rides) {
+    const bool mounted = UNLIKELY(ents_.mounted(row));
+    const bool rides = mounted && is_passenger(row);
+    const u32 driver = mounted ? driver_of(row) : kNone;
+    // LivingEntity.floatInLiquidWhileRidden: "isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN)" - a horse, a camel.
+    const bool floats = mounted && is_vehicle(row) && (gen::riding::kRows[ents_.type[row]].flags & gen::riding::kFloatsRidden);
+    if (rides || floats) {
         if (!mvp->own_physics && !small && !shulker && !camel) own = phys::living_kind(ents_.type[row]);
-        own.steps = false;
+        if (rides) own.steps = false;
+        own.floats_ridden = floats;
     }
     const phys::Kind& kind =
-        UNLIKELY(mvp->own_physics || small || shulker || camel || rides) ? own : phys::living_kind(ents_.type[row]);
+        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
@@ -569,8 +573,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     };
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
-        if (!thought &&
-            UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & (mobs::kClassMonster | mobs::kClassSniffer))) {
+        if (!thought && UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
+                                 (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider))) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
         }
@@ -692,11 +696,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
     // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone; a
-    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out; a camel mends and grazes).
+    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out; a camel mends and grazes; lava
+    // bears a strider).
     // And of any mob that may: it takes up what lies by it.
-    if (UNLIKELY(mind != nullptr) &&
-        UNLIKELY(picks || (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
-                           (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)))) {
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(picks || (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                                                        (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
+                                                         mobs::kClassAbstractHorse | mobs::kClassStrider)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
@@ -715,9 +720,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= shulker_step(slot, row, *mind);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of Camel.tick: "if (isCamelSitting() && isInWater()) standUpInstantly()".
+    // ...and of Camel.tick: its dash and what it waits for the next (mounts.cpp), then "if (isCamelSitting() && isInWater())
+    // standUpInstantly()".
     if (camel) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
+        wants |= mount_step(slot, row);
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next

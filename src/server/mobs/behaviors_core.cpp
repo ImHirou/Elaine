@@ -452,12 +452,13 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
 // ---------------------------------------------------------------------------- SetEntityLookTarget
 
 // SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
-// "new EntityTracker(mob, true)". (Whoever rides it is not looked at: nothing rides here.)
+// "new EntityTracker(mob, true)". Whoever sits on it is not looked at ("&& !body.hasPassenger(mob)").
 bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far;
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far &&
+               !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));

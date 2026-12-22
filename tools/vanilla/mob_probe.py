@@ -23,7 +23,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             one; MeleeAttackGoal: of nought; MoveTowardsTargetGoal: of one, to a place it drew) - a path of
             another goal is no recording, and the scenario is played again.
 
-  walk      the same plot and the same lure: a cow (a pig, a camel) that is led over a fixture, for as long as it takes it to
+  walk      the same plot and the same lure: a cow (a pig, a camel, a strider over lava) that is led over a fixture, for as long as it takes it to
             come and stand - where it is, how fast, how turned, tick by tick, as `/data get entity` shows it (the
             shortest decimals that name the doubles: the state bit for bit). Which of two ticks a mob thinks in is
             the parity of its id: a mob that was given an odd one is put away and summoned again, so a walk is
@@ -244,6 +244,8 @@ MOBS = {
     "horse": {"lure": "kGoldenCarrot", "floats": True},           # #horse_tempt_items (AbstractHorse.addBehaviourGoals)
     # (Its Brain leads it: `follows`, the behaviour that does. What of that is drawn - `walk` waits until it is over.)
     "camel": {"lure": "kCactus", "floats": True, "follows": "FollowTemptation"},    # #camel_food
+    # (#strider_food. It has no FloatGoal: lava is a floor to it, and water nothing it goes into.)
+    "strider": {"lure": "kWarpedFungus", "floats": False},
     "iron_golem": {"prey": "husk", "floats": False},              # NearestAttackableTargetGoal: an Enemy that is no creeper
     # #frog_food; AmphibiousPathNavigation never floats. (One that remembers no leap is about one at once, and does not follow. And
     # with no speed it is where it was put when it is tempted, wherever it set off for before.)
@@ -579,6 +581,14 @@ def scenarios() -> list[dict]:
     # the ones right over and under it; beside a solid block it is dearer; on land every step costs six; over a lily
     # pad and a big dripleaf there is nothing to stand on. `pool`: three deep, from edge to edge.
     pool = lambda x0, x1: ((x0, -3, -1), (x1, -1, SIZE), "water")       # noqa: E731
+    # A strider: lava costs it nothing (PathType.LAVA), a cell in it is a place to stop at, and what stands in lava begins its
+    # search at the top of that (WalkNodeEvaluator.getStart: canStandOnFluid). `melt`: two deep, from edge to edge.
+    melt = lambda x0, x1: ((x0, -2, -1), (x1, -1, SIZE), "lava")        # noqa: E731
+    add("a strider, flat", mob="strider")
+    add("a strider and lava between", melt(5, 8), mob="strider")
+    add("a strider in lava comes ashore", melt(0, 6), mob="strider", start=(2, -0.5, 8))
+    add("a strider and a pond of lava to go straight over", ((5, -2, 5), (8, -1, 11), "lava"), mob="strider")
+    add("a strider and a brook of water", ((6, -1, -1), (6, -1, SIZE), "water"), mob="strider")
     add("a frog, flat", mob="frog")
     add("a frog on land and a pond between", ((5, -2, -1), (8, -1, SIZE), "water"), mob="frog")
     add("a frog and a pond it may go round", ((5, -2, 6), (7, -1, 10), "water"), mob="frog")
@@ -660,6 +670,12 @@ def walks() -> list[dict]:
     add("walk: a camel off a drop of three", floor, ((1, 0, 6), (4, 2, 11), "stone"), start=(2, 3, 8), mob="camel")
     add("walk: a camel and a gap of one, a gap of two", floor, across(6, 0, 2, "stone"), ((6, 0, 8), (6, 2, 8), air), ((6, 0, 10), (6, 2, 11), air),
         mob="camel")
+    # A strider: over the grass, shivering; onto lava, over it and off it again. (Not among what emit-walks takes: its speed is
+    # another off lava than on it, which is the game's to set.)
+    add("walk: a strider, flat", mob="strider")
+    add("walk: a strider over lava", ((5, -2, -1), (9, -1, SIZE), "lava"), mob="strider")
+    add("walk: a strider over lava, askew", ((4, -2, -1), (8, -1, SIZE), "lava"), start=(2, 0, 3), goal=(10, 0, 10), mob="strider")
+    add("walk: a strider and a step out of lava", ((3, -2, -1), (8, -1, SIZE), "lava"), across(9, 0, 0, "stone"), start=(1, 0, 8), mob="strider")
     return out
 
 
@@ -8943,7 +8959,7 @@ def emit_walks(path_ref: str, out_path: str) -> None:
         raw = text.encode()
         return struct.pack("<H", len(raw)) + raw
 
-    kept = rec.get("walks", [])
+    kept = [sc for sc in rec.get("walks", []) if sc["mob"] != "minecraft:strider"]
     short = [sc["name"] for sc in kept if len(sc["states"]) < 20]
     if short or not kept:
         raise SystemExit(f"no walk was recorded of: {short or 'anything'}")

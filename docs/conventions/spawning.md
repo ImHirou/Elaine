@@ -135,7 +135,9 @@ animals when it first ticks (`Dimension::to_spawn`, also in a game that stands s
 drawn from the seed and the chunk's place (`WorldgenRandom.setDecorationSeed`): **they are vanilla's own herds**, as
 long as every creature of the biome has its rules entered - a type that has not is drawn as one that found no place,
 and what follows it in that chunk is another draw than vanilla's. A type whose rules are entered and that has no mind
-(a horse) is drawn exactly and not made. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty).
+(a horse) is drawn exactly and not made. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty). In a dimension with a
+roof a place is looked for under it (`under_the_roof`): the first block below the first air, itself - lava, in which a strider spawns,
+and ground, in which what spawns on the ground has no room.
 
 ## What a nether portal lets out (`Game::random_tick_portal`)
 
@@ -158,7 +160,9 @@ guardian's water at its feet, an endermite's and a silverfish's player near, and
 and `Animal.checkAnimalSpawnRules` - a rabbit's rule and its like, which look at the light themselves, ask it whoever makes one.
 
 Some things a rule asks are of the game a mob is new in: a strider is in no lava on its first tick (`isInLava`), a
-hoglin remembers no repellent, a turtle is not going home. Natural spawning still makes only what has a mind - a rule
+hoglin remembers no repellent, a turtle is not going home. A strider's `finalizeSpawn` makes another mob to sit on it
+(`Game::finalize_strider`): whoever finalizes one asks for its row again, and a mob that is a jockey itself gets none
+(`SpawnGroup::can_spawn_jockey`); in peace the piglin is not made, and the herd's group stays as it was. Natural spawning still makes only what has a mind - a rule
 entered is not a type that spawns (`mob-ai.md`).
 
 ## The spawner (`server/blocks/spawners.cpp`)

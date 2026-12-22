@@ -9,9 +9,11 @@
 #include <map>
 #include <utility>
 
+#include "proto/frame.hpp"
 #include "server/mobs/spawning.hpp"
 #include "world/block.hpp"
 #include "world/chunk.hpp"
+#include "world/dimension.hpp"
 #include "worldgen/structure.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -400,6 +402,31 @@ TEST(Spawning, ABiomeSpawnsWhatItsFileSays) {
     EXPECT_EQ(light(proto::reg::dimension_type::kOverworld), (std::array<int, 3>{0, 0, 7}));
     EXPECT_EQ(light(proto::reg::dimension_type::kTheNether), (std::array<int, 3>{15, 7, 7}));
     EXPECT_EQ(light(proto::reg::dimension_type::kTheEnd), (std::array<int, 3>{0, 15, 15}));
+}
+
+// NaturalSpawner.getTopNonCollidingPos where there is a ceiling: down through the roof to the first air, and through that to the
+// first block that is none.
+TEST(Spawning, UnderARoofTheFirstBlockIsLookedFor) {
+    world::FlatGenerator gen{-64, 24, world::FlatGenerator::default_layers(), 39};
+    world::Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
+    dim.ticking(0, 0);
+    const auto fill = [&](i32 y0, i32 y1, world::BlockState s) {
+        for (i32 y = y0; y <= y1; ++y) dim.set_block(3, y, 5, s);
+    };
+    // A roof of three, a cave of four over lava, and a second one under that: the lava's top.
+    fill(-40, -38, block::kBedrock);
+    fill(-46, -45, block::kLava);
+    fill(-49, -47, block::kNetherrack);
+    EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -45);
+    // One that is a block thick, and a cave of one block: neither of the two steps past what it looks for.
+    fill(-44, -39, block::kNetherrack);
+    fill(-42, -42, world::kAir);
+    EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -43);
+    // Cave air is air; and with nothing but air under the roof it is the bottom of the world.
+    fill(-42, -42, block::kCaveAir);
+    EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -43);
+    fill(-64, -41, world::kAir);
+    EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -64);
 }
 
 }  // namespace

@@ -69,7 +69,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Armadillo.rollUp": ("ENTITY_ACTION", "server/mobs/mob_armadillo.cpp"),
     "Armadillo.rollOut": ("ENTITY_ACTION", "server/mobs/mob_armadillo.cpp"),
     "Armadillo.brushOffScute": ("ENTITY_INTERACT", "server/mobs/mob_armadillo.cpp"),
-    "Camel.handleStartJump": ("ENTITY_ACTION", "left out: nothing rides"),
+    "Camel.handleStartJump": ("ENTITY_ACTION", "server/mobs/mounts.cpp"),
     "Camel.handleEating": ("EAT", "server/mobs/mob_camel.cpp"),
     "Camel.sitDown": ("ENTITY_ACTION", "server/mobs/mob_camel.cpp"),
     "Camel.standUp": ("ENTITY_ACTION", "server/mobs/mob_camel.cpp"),

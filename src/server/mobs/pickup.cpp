@@ -6,8 +6,8 @@
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
-//   getPreferredWeaponType), Pig and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig and Camel (getEquipSound,
-//   getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
+//   getPreferredWeaponType), Pig, Strider and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig, Strider and Camel
+//   (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -18,7 +18,7 @@
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
+//     several of them say otherwise than Mob does of their slots (a horse, a fox...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
@@ -139,18 +139,21 @@ namespace {
 constexpr u32 kNone = entity::kNone;
 constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: withGuaranteedDrop
 
-// Whose classes have a word of their own on a saddle: a pig and, by AbstractHorse, a camel and a camel husk. Each has it
-// on while it lives and is no baby (canUseSlot: Pig's "isAlive() && !isBaby()"; AbstractHorse's "&& isTamed()" beside that,
-// which a camel always is), and takes it from a dispenser though it picks nothing up (canDispenserEquipIntoSlot: Pig's
-// "slot == SADDLE || super..."; AbstractHorse's "(slot == BODY || slot == SADDLE) && isTamed() || super..." - nothing that is
-// worn on a body is made for a camel).
-constexpr bool wears_saddle(u32 type) { return type == entity_type::kPig || entity::is_camel(type); }
+// Whose classes have a word of their own on a saddle: a pig, a strider and, by AbstractHorse, a camel and a camel husk. Each has
+// it on while it lives and is no baby (canUseSlot: Pig's and Strider's "isAlive() && !isBaby()"; AbstractHorse's "&& isTamed()"
+// beside that, which a camel always is), and takes it from a dispenser though it picks nothing up (canDispenserEquipIntoSlot:
+// Pig's and Strider's "slot == SADDLE || super..."; AbstractHorse's "(slot == BODY || slot == SADDLE) && isTamed() || super..." -
+// nothing that is worn on a body is made for a camel).
+constexpr bool wears_saddle(u32 type) {
+    return type == entity_type::kPig || type == entity_type::kStrider || entity::is_camel(type);
+}
 
-// LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE, and
-// Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
+// LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
+// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
 u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
     if (slot == eq::kSaddle) {
         if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;
+        if (type == entity_type::kStrider) return gen::sound::kEntityStriderSaddle;
         if (type == entity_type::kCamel) return gen::sound::kEntityCamelSaddle;
         if (type == entity_type::kCamelHusk) return gen::sound::kEntityCamelHuskSaddle;
     }
@@ -337,7 +340,7 @@ void Game::living_in_block(BlockPos at, std::vector<u32>& slots) {
 
 // EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed): one of `stack` - which has a slot it is worn in - is
 // put on whoever stands in the block `at` with that slot empty, may wear it and lets a dispenser: a player and an
-// armour stand do, a mob that may pick things up does, and a pig and a camel their saddle. False: nobody there.
+// armour stand do, a mob that may pick things up does, and a pig, a strider and a camel their saddle. False: nobody there.
 bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
     const u32 where = stack.equip_slot();
     // LivingEntity.canEquipWithDispenser. (Its `dispensable` is true of every item: gen_mobs looks.)
