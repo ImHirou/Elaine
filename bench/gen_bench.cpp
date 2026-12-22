@@ -8,6 +8,8 @@
 //   bench "gen view"      one player joins a new world with a view of 12, or of 10: the pipeline, the light and the frames
 //                         behind a tick of 50 ms, with 1, 2, 3 ... worker threads
 //   bench "gen flight"    players who fly apart, as fast as their chunks come
+//   bench "gen hash"      no speed: a number of all that is in some thousand chunks, to hold a change to the code before it
+//                         (GEN_THREADS=n, GEN_WIDE=chunks a side); run only when it is asked for
 //
 // Time is the CPU's (CLOCK_THREAD_CPUTIME_ID, or the process's), not the clock's, and where the kernel lets a process count
 // them, cycles and instructions of its user space stand beside it: these say the same on a machine that is busy with
@@ -532,7 +534,7 @@ std::vector<u32> thread_counts() {
     if (const char* only = std::getenv("GEN_THREADS")) return {static_cast<u32>(std::atoi(only))};
     const u32 hw = std::max(1u, std::thread::hardware_concurrency());
     std::vector<u32> out = {1, 2, 3};
-    if (hw - 1 > 3) out.push_back(hw - 1);
+    if (hw > 3) out.push_back(hw);  // (as many as a server takes)
     return out;
 }
 
@@ -665,6 +667,7 @@ u64 hash_of(const GenChunk& g) {
 
 void hashes() {
     static constexpr const char* kNames[] = {"gen hash: overworld", "gen hash: nether", "gen hash: end"};
+    if (*g_filter == 0) return;
     const char* const wide = std::getenv("GEN_WIDE");
     const i32 side = wide ? std::atoi(wide) : 12;
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {

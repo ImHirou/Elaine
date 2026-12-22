@@ -557,8 +557,9 @@ bool lay_ore(Region& region, const ft::Ore& ore, const Spheres& spheres, Region:
 // spheres, each a random size, the middle ones larger - laid into whatever its targets say it may
 // replace. It reads and writes the sections themselves (BulkSectionAccess): no heightmap moves.
 //
-// (A chunk has two hundred of these, and they were half of what decorating it costs: four blocks along z, and four spheres,
-// are looked at at a time. What is drawn is drawn block by block - x, then y, then z -, as before.)
+// (A chunk has two hundred of these, and they were two fifths of what decorating it costs: an ore for which nothing more is
+// drawn is laid by rows (lay_ore); of the others four blocks along z are looked at at a time, and of all of them four
+// spheres. What is drawn is drawn block by block - x, then y, then z -, as vanilla has it.)
 bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     const i32 size = ore.size;

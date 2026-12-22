@@ -81,9 +81,10 @@ bool file_missing() { return errno == ENOENT; }
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
 
 void set_thread_background() {
-    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Ten is a tenth of what the others weigh. Not
-    // SCHED_IDLE, which weighs nothing: beside any other busy program a world would not be made at all.)
-    setpriority(PRIO_PROCESS, 0, std::min(getpriority(PRIO_PROCESS, 0) + 10, 19));
+    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Five is a third of what the others weigh. Ten, a tenth,
+    // was tried: beside other busy programs - a compiler, the game itself - a view of a new world took 7 s where it takes 3.6
+    // with five, and the ticks meanwhile were no quicker for it.)
+    setpriority(PRIO_PROCESS, 0, std::min(getpriority(PRIO_PROCESS, 0) + 5, 19));
 }
 
 namespace {
