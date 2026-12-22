@@ -496,10 +496,10 @@ TEST(Light, AStateLetsLightThroughOrStopsIt) {
 namespace {
 
 // Blocks no terrain has so many of: caves, lamps of every brightness, stairs and slabs, layers of snow. Where it floats, half the
-// chunks have islands with nothing for a while under them.
+// chunks have islands with nothing for a while under them. No block is over the lowest `most` sections.
 class ScatterGenerator final : public ChunkGenerator {
   public:
-    ScatterGenerator(u32 seed, bool floats) : seed_(seed), floats_(floats) {}
+    ScatterGenerator(u32 seed, bool floats, u32 most = kMaxSections) : seed_(seed), most_(most), floats_(floats) {}
     void generate(Chunk& c, SectionAllocator& a) override {
         std::mt19937 random(seed_ ^ static_cast<u32>(c.x * 7919 + c.z * 104729));
         std::vector<BlockState> pool = {S(blk::kStone), S(blk::kStone), S(blk::kStone), kAir, kAir, kAir, kAir};
@@ -511,7 +511,7 @@ class ScatterGenerator final : public ChunkGenerator {
             pool.push_back(s);
         }
         const bool floats = floats_ && some(2);
-        const u32 top = 4 + some(c.sections_count - 4);
+        const u32 top = 4 + some(std::min<u32>(c.sections_count, most_) - 4);
         u32 airy =
             floats ? 0 : 2;  // sections of air one over the other: the light sections beside two are three, and leave no gap
         BlockState states[Section::kVolume];
@@ -543,7 +543,7 @@ class ScatterGenerator final : public ChunkGenerator {
     bool is_flat() const override { return false; }
 
   private:
-    u32 seed_;
+    u32 seed_, most_;
     bool floats_;
 };
 
@@ -696,10 +696,11 @@ TEST(Light, TheLightOfTerrainIsTheSameEitherWay) {
 
 namespace {
 
-// Those blocks, and now and then a chunk without any: it stores light for the sake of the chunks beside it alone.
+// Those blocks, low over the bottom of the world for the time it takes to put them there, and now and then a chunk without any:
+// it stores light for the sake of the chunks beside it alone.
 class PatchyGenerator final : public ChunkGenerator {
   public:
-    explicit PatchyGenerator(u32 seed) : blocks_(seed, false) {}
+    explicit PatchyGenerator(u32 seed) : blocks_(seed, false, 8) {}
     static bool bare(i32 x, i32 z) { return ((x * 5 + z * 3) % 7 + 7) % 7 == 0; }
     void generate(Chunk& c, SectionAllocator& a) override {
         if (!bare(c.x, c.z)) return blocks_.generate(c, a);
