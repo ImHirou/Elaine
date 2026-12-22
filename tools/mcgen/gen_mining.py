@@ -464,7 +464,7 @@ READ_DYNAMIC = {"minecraft:sherds"}
 COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
               "kRandomChance", "kLocationCheck", "kEntity",
               # ...and what the tables of entities ask: of the one that died, of who killed it and with what
-              "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
+              "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityVehicle", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
               "kFrogVariant", "kVariant", "kMainhandEnchanted", "kDamageTag",
               # ...and a container's: of the place it stands at
               "kBiome"]
@@ -746,21 +746,22 @@ class LootCompiler:
 
         def term(kind: str, a: int = 0, b: int = 0, c: int = 0) -> None:
             terms.append(self.intern(self.conds, (kind, who, a, b, c)))
-        if "minecraft:entity_type" in p:
-            spec = p["minecraft:entity_type"]
+
+        def types(spec) -> int:
             if isinstance(spec, str) and spec.startswith("#"):
                 if spec[1:] not in self.entity_tags:
                     die(f"{self.where}: {spec} is no entity type tag")
-                members = self.entity_tags[spec[1:]]
-            else:
-                members = [self.entity_ids[n] for n in ([spec] if isinstance(spec, str) else spec)]
-            term("kEntityType", self.set_of(members))
+                return self.set_of(self.entity_tags[spec[1:]])
+            return self.set_of([self.entity_ids[n] for n in ([spec] if isinstance(spec, str) else spec)])
+        if "minecraft:entity_type" in p:
+            term("kEntityType", types(p["minecraft:entity_type"]))
         for flag, expected in p.get("minecraft:flags", {}).items():
             if flag not in ENTITY_FLAGS or not isinstance(expected, bool):
                 die(f"{self.where}: the flag {flag} of an entity (ENTITY_FLAGS)")
             term("kEntityFlag", ENTITY_FLAGS.index(flag), int(expected))
-        if "minecraft:vehicle" in p:      # nothing rides anything here
-            term("kEntityNever")
+        if "minecraft:vehicle" in p:      # what it sits on, by its type: a zombie's horse, a husk's camel
+            self.keys(p["minecraft:vehicle"], {"minecraft:entity_type"}, "the predicate of a vehicle")
+            term("kEntityVehicle", types(p["minecraft:vehicle"]["minecraft:entity_type"]))
         if "minecraft:type_specific/raider" in p:
             # (Raider.isCaptain: one that leads, with the ominous banner on its head. A vindicator may be one; the table that
             # asks is a pillager's, the only one that does, and no pillager thinks, nor leads: never.)
@@ -1310,8 +1311,8 @@ inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of
 // hit (getDirectEntity); none of them holds of nobody. kKilledByPlayer: a player's hit is remembered.
 // kChanceEnchanted: a draw below kFloats[`b`], or - with the killer's main hand at a level of enchantment `a` -
 // kFloats[`b` + 1] + kFloats[`b` + 2] for each level past the first. kEntityType: its type is in set `a`
-// (kItemSets, of entity types). kEntityFlag: flag `a` (0 on fire, 1 a baby) is `b`. kEntityNever: what nothing
-// here is (a rider, a pillager that is a captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
+// (kItemSets, of entity types). kEntityVehicle: it sits on something whose type is. kEntityFlag: flag `a` (0 on fire, 1 a baby)
+// is `b`. kEntityNever: what nothing here is (a pillager that is a captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
 // (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold). kVariant: its own variant is `a` (a chicken's registry id, a mooshroom's id).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
 // (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by

@@ -164,7 +164,7 @@ void Game::refresh_pending_attributes() {
 // `group`: what the mobs that spawn together share (SpawnGroupData) - null for one that is made alone; `reason`:
 // why it is made (EntitySpawnReason), where a class asks.
 void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
-    const u32 row = ents_.by_slot(slot);
+    u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
     // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
     if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
@@ -172,6 +172,10 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) camel_finalized(row);  // Camel.finalizeSpawn (a camel husk's too)
+    if (UNLIKELY(ents_.type[row] == entity_type::kZombieHorse) && reason == SpawnReason::kNatural) {
+        carry_zombie(slot);  // ZombieHorse.finalizeSpawn, ahead of AbstractHorse's (server/mobs/jockeys.cpp)
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)

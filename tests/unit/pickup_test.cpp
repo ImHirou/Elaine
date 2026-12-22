@@ -172,6 +172,15 @@ TEST(MobPickup, WhatAMobLeavesLying) {
     EXPECT_FALSE(can_hold(classes_of(et::kWitherSkeleton), bow) || can_hold(classes_of(et::kWitherSkeleton), crossbow));
     EXPECT_FALSE(wants(classes_of(et::kWitherSkeleton), bow) || wants(classes_of(et::kWitherSkeleton), crossbow));
     for (const ItemStack* s : {&ink, &spear, &bow, &crossbow, &egg, &dirt}) EXPECT_TRUE(wants(classes_of(et::kCow), *s));
+    // Zombie.canHoldItem: "itemStack.is(ItemTags.EGGS) && isBaby() && isPassenger()" - what its chicken lays, of any colour.
+    for (const u32 type : {et::kZombie, et::kHusk, et::kZombifiedPiglin}) {
+        for (const u32 laid : {it::kEgg, it::kBlueEgg, it::kBrownEgg}) {
+            EXPECT_FALSE(wants(classes_of(type), ItemStack(laid, 1), true)) << type;
+            EXPECT_TRUE(wants(classes_of(type), ItemStack(laid, 1), false)) << type;
+        }
+        EXPECT_TRUE(wants(classes_of(type), dirt, true)) << type;
+    }
+    EXPECT_TRUE(wants(classes_of(et::kSkeleton), egg, true));
 }
 
 // Equippable.canBeEquippedBy, and how many of a stack a slot takes (EquipmentSlot.limit).

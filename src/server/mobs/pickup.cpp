@@ -16,7 +16,6 @@
 //   * the game rule mob_griefing: as it is made, on ("&& serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)");
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
-//   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
 //   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
 //     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
@@ -85,19 +84,22 @@ bool fits(const ItemStack& stack, u32 type) {
     return std::find(first, first + row->count, static_cast<unsigned short>(type)) != first + row->count;
 }
 
-bool can_hold(mobs::ClassMask classes, const ItemStack& stack) {
+bool can_hold(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
+    // Zombie.canHoldItem: "itemStack.is(ItemTags.EGGS) && isBaby() && isPassenger() ? false : super.canHoldItem(itemStack)": what
+    // the chicken it sits on lays it leaves lying.
+    if (UNLIKELY(young_rider) && (classes & mobs::kClassZombie) && among(mobs::kEggs, stack)) return false;
     // WitherSkeleton.canHoldItem: "!itemStack.is(ItemTags.WITHER_SKELETON_DISLIKED_WEAPONS) && super.canHoldItem(itemStack)"
     return !(classes & mobs::kClassWitherSkeleton) || !among(mobs::kWitherSkeletonDislikedWeapons, stack);
 }
 
-bool wants(mobs::ClassMask classes, const ItemStack& stack) {
+bool wants(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
     // Zombie.wantsToPickUp: "itemStack.is(Items.GLOW_INK_SAC) ? false : super.wantsToPickUp(level, itemStack)" - but a
     // zombified piglin's, "return canHoldItem(itemStack)": that one takes a glow ink sac as well.
     if ((classes & mobs::kClassZombie) && !(classes & mobs::kClassZombifiedPiglin) && stack.item() == gen::item::kGlowInkSac)
         return false;
     // AbstractSkeleton.wantsToPickUp: "itemStack.is(ItemTags.SPEARS) ? false : super.wantsToPickUp(level, itemStack)"
     if ((classes & mobs::kClassAbstractSkeleton) && among(mobs::kSpears, stack)) return false;
-    return can_hold(classes, stack);
+    return can_hold(classes, stack, young_rider);
 }
 
 std::span<const unsigned short> preferred_weapons(mobs::ClassMask classes) {
@@ -241,6 +243,7 @@ bool Game::pick_up_loot(u32 slot) {
     const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
     const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
                               base(gen::attribute::kAttackDamage)};
+    const bool young_rider = UNLIKELY(is_passenger(row)) && baby_zombie(row);
     bool took = false;
     for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
         const u32 lies = item_scratch_[i], k = item_of_slot_[lies];
@@ -251,7 +254,7 @@ bool Game::pick_up_loot(u32 slot) {
         const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
         if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) continue;
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
-        if (found.empty() || !pickup::wants(type.classes, found)) continue;
+        if (found.empty() || !pickup::wants(type.classes, found, young_rider)) continue;
         // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
         const u32 count = equip_if_possible(slot, found, bases);
         if (count == 0) continue;
@@ -290,7 +293,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         where = eq::kMainhand;
         replaces = equipment(row, where).empty();
     }
-    if (!replaces || !pickup::can_hold(classes, found)) return 0;
+    if (!replaces || !pickup::can_hold(classes, found, UNLIKELY(is_passenger(row)) && baby_zombie(row))) return 0;
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
         if (std::max(random_float() - 0.1f, 0.0f) < chance) {

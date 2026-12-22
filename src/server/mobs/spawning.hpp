@@ -44,8 +44,11 @@ struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
     u8 size = 0;                // AgeableMobGroupData.groupSize
     float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
-    bool baby = false;          // ZombieGroupData.isBaby (canSpawnJockey is true of every one finalizeSpawn makes)
-    i16 effect = -1;            // SpiderEffectsGroupData.effect: a mob effect's id, or none
+    bool baby = false;          // ZombieGroupData.isBaby
+    // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
+    // (mob_strider.cpp)
+    bool can_spawn_jockey = true;
+    i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

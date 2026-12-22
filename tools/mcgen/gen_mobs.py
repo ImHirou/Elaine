@@ -573,11 +573,11 @@ PORTED_MOBS = {
             "getAmbientSound": "engine", "getHurtSound": "engine",
             "getDeathSound": "engine", "playStepSound": "engine", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
-            "getBaseExperienceReward": "left out: a jockey", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",
+            "getBaseExperienceReward": "ported", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",
             "addAdditionalSaveData": "ported", "setVariant": "ported", "getVariant": "ported", "get": TO_STACK,
             "applyImplicitComponents": "ported", "applyImplicitComponent": "ported",
-            "removeWhenFarAway": "left out: a jockey", "positionRider": "left out: a jockey", "isChickenJockey": "left out: a jockey",
-            "setChickenJockey": "left out: a jockey",
+            "removeWhenFarAway": "ported", "positionRider": "ported", "isChickenJockey": "ported",
+            "setChickenJockey": "ported",
         },
     },
     # ---- monsters (server/mobs/mob_monsters.cpp; their goals: goals_target.cpp, goals_attack.cpp)
@@ -749,8 +749,8 @@ PORTED_MOBS = {
             "playStepSound": "engine", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "ported", "getDefaultDimensions": "engine",
-            "canHoldItem": "left out: no egg for a young one that rides (nothing rides)", "wantsToPickUp": "ported",
-            "finalizeSpawn": "left out: a jockey",
+            "canHoldItem": "ported", "wantsToPickUp": "ported",
+            "finalizeSpawn": "ported",
             "onOffspringSpawnedFromEgg": "ported", "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
         },
@@ -764,8 +764,7 @@ PORTED_MOBS = {
             "isSunSensitive": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "engine", "doHurtTarget": "ported", "convertsInWater": "ported",
             "getConversionSound": "ported", "convertsToWhenDrowning": "ported", "getDefaultDimensions": "engine",
-            "finalizeSpawn": "left out: the camel husk a natural one may ride, with a parched on it and a spear in its hand "
-                             "(a jockey: what decides it is drawn, and nothing is made)",
+            "finalizeSpawn": "ported",
         },
     },
     "Creeper": {
@@ -851,7 +850,7 @@ PORTED_MOBS = {
             "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "playStepSound": "engine", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
             "isClimbing": "ported", "setClimbing": "ported",
-            "finalizeSpawn": "left out: a jockey",
+            "finalizeSpawn": "ported",
             "getVehicleAttachmentPoint": "ported",
         },
     },
@@ -2059,11 +2058,12 @@ inline constexpr unsigned char kFloor[] = {
         die("no saddle among the items that say whom they fit: read Equippable.canBeEquippedBy again")
     wearers.sort()
     # What a class makes of an item it finds (server/mobs/pickup.cpp): the tag an AbstractSkeleton would rather hold
-    # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem).
+    # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem) - and the
+    # one a young zombie does that rides (Zombie.canHoldItem).
     picks = {}
-    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons"):
+    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons", "eggs"):
         if not item_tags.get("minecraft:" + tag):
-            die(f"the item tag #{tag} is gone: a skeleton asked it of what it picks up - read AbstractSkeleton and WitherSkeleton again")
+            die(f"the item tag #{tag} is gone: a mob asked it of what it picks up - read AbstractSkeleton, WitherSkeleton and Zombie again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
 
     # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
@@ -2434,10 +2434,11 @@ inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i 
 inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for i in sorted(igniters)) + """};
 // What a mob makes of an item that lies by it (server/mobs/pickup.cpp), by item id, sorted: ItemTags.
 // SKELETON_PREFERRED_WEAPONS (AbstractSkeleton.getPreferredWeaponType), SPEARS (what its wantsToPickUp leaves lie) and
-// WITHER_SKELETON_DISLIKED_WEAPONS (what WitherSkeleton.canHoldItem does).
+// WITHER_SKELETON_DISLIKED_WEAPONS (what WitherSkeleton.canHoldItem does), EGGS (what Zombie.canHoldItem does of a young one that rides).
 inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skeleton_preferred_weapons"] + """};
 inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
 inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
+inline constexpr unsigned short kEggs[] = {""" + picks["eggs"] + """};
 // Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
 // everybody): the entity types kTypes[first .. first + count), by item id.
 struct Wearers {

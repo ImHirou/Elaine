@@ -26,8 +26,8 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's jockey - and a husk's, a
-//     camel husk with a parched on it (what decides it is drawn);
+//   * a zombie under water that becomes a drowned (the drowned does not think);
+//   * who comes on whom (server/mobs/jockeys.cpp);
 //   * the villager a zombie turns (server/mobs/mob_zombie_villager.cpp);
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
@@ -35,7 +35,6 @@
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
-//   * a spider's jockey (the effect a group is made with on hard is here: Game::finalize_monster);
 //   * the game rules mob_griefing and universal_anger: as they are made.
 #include <algorithm>
 #include <cmath>
@@ -382,14 +381,16 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
     const float special = special_multiplier(at);
     if (is_a(*m, mobs::kClassZombie)) {
         // Zombie.finalizeSpawn: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"; one in twenty
-        // is a baby (getSpawnAsBabyOdds) - and one in twenty of those would ride a chicken that is near, or else
-        // one in twenty a chicken of its own; "setCanBreakDoors(random.nextFloat() < difficultyModifier * 0.1f)".
+        // is a baby (getSpawnAsBabyOdds) - and one in twenty of those rides a chicken that is near, or else
+        // one in twenty a chicken of its own (come_on_chicken); "setCanBreakDoors(random.nextFloat() < difficultyModifier *
+        // 0.1f)".
         if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
         // (ZombieGroupData: the first of a group draws whether they are young, all of them.)
         if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
         if (group.kind == SpawnGroup::kZombie && group.baby) {
             set_baby_zombie(row, true);
-            if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+            if (group.can_spawn_jockey) come_on_chicken(slot);
+            if ((row = ents_.by_slot(slot)) == kNone) return;
         }
         if (random_float() < special * 0.1f) set_can_break_doors(row, true);
         // "if (spawnReason != CONVERSION) { populateDefaultEquipmentSlots(random, difficulty);
@@ -405,13 +406,12 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
             // once more; and one that spawns naturally (HuskGroupData.triedToSpawnCamelHusk) where a camel husk would
             // have room - "level.noCollision(EntityTypes.CAMEL_HUSK.getSpawnAABB(...))", at the middle of its block -
             // rides one, "random.nextFloat() < 0.1f": an iron spear in its hand, and a parched on the camel behind it.
-            // (Drawn, and not made: nothing rides.)
             entity::Cold& c = ents_.make_cold(row);
             c.bits =
                 static_cast<u16>(random_float() < 0.55f * special ? c.bits | cold::kPickUpLoot : c.bits & ~cold::kPickUpLoot);
             if (reason == SpawnReason::kNatural &&
                 spawn_box_free(entity_type::kCamelHusk, reason, at.x + 0.5, static_cast<double>(at.y), at.z + 0.5))
-                (void)random_float();
+                come_on_camel_husk(slot, reason);
         }
     } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {
         // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - Mob's armour and a bow; a wither skeleton's
@@ -436,9 +436,10 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         // Zoglin.finalizeSpawn: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)" (PROBABILITY_OF_SPAWNING_AS_BABY)
         if (random_float() < 0.2f) set_baby_zoglin(row, true);
     } else if (is_a(*m, mobs::kClassSpider)) {
-        // Spider.finalizeSpawn: one in a hundred carries a skeleton (not made: nothing rides); and where the game
+        // Spider.finalizeSpawn: one in a hundred carries a skeleton (carry_skeleton); and where the game
         // is hard the first of a group may draw an effect that all of them have, for good (SpiderEffectsGroupData).
-        (void)random_int(100);
+        carry_skeleton(slot, reason);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
         if (group.kind == SpawnGroup::kNone) {
             group.kind = SpawnGroup::kSpider;
             if (difficulty_ == Difficulty::kHard && random_float() < 0.1f * special) {

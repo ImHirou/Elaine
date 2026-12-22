@@ -109,12 +109,19 @@ Drawn draw_mob(WorldRandom& r) {
 }
 // Zombie.finalizeSpawn, of a baby: on 0.05 it rides a chicken that is near - and none is -, else on 0.05 a new one, whose
 // Chicken.finalizeSpawn draws from the same source: its variant, among one, its sound, among two, and Mob's. Whether it did.
-bool draw_chicken(WorldRandom& r) {
-    if (r.next_float() < 0.05 || !(r.next_float() < 0.05)) return false;
+struct Chicken {
+    bool came = false;
+    i32 sound = 0;
+    Drawn mob{};
+};
+Chicken draw_chicken(WorldRandom& r) {
+    Chicken c;
+    if (r.next_float() < 0.05 || !(r.next_float() < 0.05)) return c;
     r.next_int(1);
-    r.next_int(2);
-    draw_mob(r);
-    return true;
+    c.sound = r.next_int(2);
+    c.mob = draw_mob(r);
+    c.came = true;
+    return c;
 }
 void expect_mob(nbt::Tag mob, const Drawn& drawn, double base) {
     const nbt::Tag range = attribute(mob, "minecraft:follow_range");
@@ -122,6 +129,21 @@ void expect_mob(nbt::Tag mob, const Drawn& drawn, double base) {
     EXPECT_EQ(range.get("base").as_double(), base);
     EXPECT_EQ(modifier(range, kBonus, "add_multiplied_base"), drawn.bonus);
     EXPECT_EQ(number(mob.get("LeftHanded")), drawn.left_handed);
+}
+
+// The mob the chunk was given last - or, of one that came on a chicken, the chicken - and who sits on it.
+nbt::Tag off_chicken(nbt::Tag last, const Chicken& c) {
+    if (!c.came) return last;
+    EXPECT_EQ(text(last.get("id")), "minecraft:chicken");
+    EXPECT_EQ(number(last.get("IsChickenJockey")), 1);
+    EXPECT_EQ(text(last.get("sound_variant")), reg::chicken_sound_variant::kNames[c.sound]);
+    EXPECT_FALSE(last.get("PersistenceRequired"));
+    EXPECT_EQ(last.get("Pos").size(), 3u);
+    expect_mob(last, c.mob, 16.0);
+    EXPECT_EQ(last.get("Passengers").size(), 1u);
+    nbt::Tag rider;
+    for (const nbt::Tag on : last.get("Passengers").elements()) rider = on;
+    return rider;
 }
 
 // A tag written out by hand: its root, then the entries a test adds, then its end.
@@ -320,7 +342,8 @@ TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
         const Drawn mob = draw_mob(source);
         source.next_float();
         const bool baby = source.next_float() < 0.05f;
-        if (baby) jockeys += draw_chicken(source);
+        const Chicken chicken = baby ? draw_chicken(source) : Chicken{};
+        jockeys += chicken.came;
         source.next_float();
         source.next_float();
         std::string weapon = "(none)";
@@ -329,7 +352,8 @@ TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
             weapon = which == 0 ? "minecraft:iron_sword" : which == 1 ? "minecraft:iron_spear" : "minecraft:iron_shovel";
             source.next_float();
         }
-        const nbt::Tag made = n.last();
+        const nbt::Tag made = off_chicken(n.last(), chicken);
+        ASSERT_EQ(text(made.get("id")), "minecraft:zombie_villager");
         expect_mob(made, mob, 35.0);
         ASSERT_EQ(number(made.get("CanPickUpLoot")), 0);
         ASSERT_EQ(number(made.get("CanBreakDoors")), 0);
@@ -346,7 +370,7 @@ TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
     EXPECT_GT(young, 0u);
     EXPECT_GT(armed, 0u);
     EXPECT_GT(jockeys, 0u);
-    EXPECT_EQ(n.region->counts().unported_shapes, jockeys);  // (the chicken itself is not made)
+    EXPECT_EQ(n.region->counts().unported_shapes, 0u);
 }
 
 // Who is put into a chunk in the making is saved there and then (ProtoChunk.addEntity: entity.save), and AbstractHorse
@@ -501,7 +525,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
     for (const u32 biome : {reg::worldgen_biome::kColdOcean, reg::worldgen_biome::kWarmOcean, reg::worldgen_biome::kRiver}) {
         Nine n(biome);
         WorldRandom source = n.region->random();
-        u32 ridden = 0, shells = 0, tridents = 0, jockeys = 0;
+        u32 ridden = 0, shells = 0, tridents = 0;
         for (int i = 0; i < 1500; ++i) {
             add_mob(*n.region, et::kDrowned, {kX, kY, kZ});
             // Zombie's, with Drowned.populateDefaultEquipmentSlots in the middle of it: "(double) nextFloat() > 0.9", ten of
@@ -509,7 +533,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             const Drawn mob = draw_mob(source);
             source.next_float();
             const bool baby = source.next_float() < 0.05f;
-            if (baby) jockeys += draw_chicken(source);
+            const Chicken chicken = baby ? draw_chicken(source) : Chicken{};
             source.next_float();
             std::string holds = "(none)";
             if (source.next_float() > 0.9) {
@@ -519,7 +543,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             const bool shell = source.next_float() < 0.03f;
             const bool trident = holds == "minecraft:trident";
             const bool rides = trident && source.next_float() < 0.5f && !baby && biome != reg::worldgen_biome::kRiver;
-            nbt::Tag drowned = n.last();
+            nbt::Tag drowned = off_chicken(n.last(), chicken);
             if (rides) {
                 // ZombieNautilus.finalizeSpawn: its variant, among one; NautilusAi.initMemories, 2400 to 3600; Mob's.
                 source.next_int(1);
@@ -545,7 +569,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             ridden += rides, shells += shell, tridents += trident;
         }
         EXPECT_EQ(n.region->random().next_long(), source.next_long());
-        EXPECT_EQ(n.region->counts().unported_shapes, jockeys);  // (the chicken itself is not made)
+        EXPECT_EQ(n.region->counts().unported_shapes, 0u);
         EXPECT_GT(shells, 0u);
         EXPECT_GT(tridents, 0u);
         EXPECT_EQ(ridden > 0, biome != reg::worldgen_biome::kRiver);

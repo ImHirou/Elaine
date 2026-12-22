@@ -307,7 +307,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
         c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
-    } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
+    } else if (type == entity_type::kChicken) {  // Chicken's: "IsChickenJockey" (getBooleanOr), "EggLayTime"
+        out.chicken_jockey = bool_or(tag, "IsChickenJockey", false);
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.int_value(), out.has_egg_time = true;
     } else if (type == entity_type::kArmadillo) {  // Armadillo's: "state" (ArmadilloState.CODEC: a name), "scute_time"
         if (const nbt::Tag state = tag.get("state"); state.type == nbt::kString)
@@ -651,6 +652,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
     if (t.in_love != 0 || t.has_love_cause)
         set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr, t.cold.age != 0);
+    if (UNLIKELY(ents_.type[row] == entity_type::kChicken)) set_chicken_jockey(row, t.chicken_jockey);
     if (t.has_egg_time) set_egg_time(row, t.egg_time);
     if (t.has_brain) load_brain(row, t.memories);
     const bool has_scute_time = t.has_scute_time;
@@ -969,8 +971,10 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     // "EggLayTime", which one that is read without it draws).
     if (const i32 love = love_time(row); love != 0) w.put_int("InLove", love);
     if (Uuid cause; love_cause(row, cause)) put_uuid(w, "LoveCause", cause);
-    if (const ai::Mind* m = mind_of(ents_.slot[row]); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassChicken))
+    if (const ai::Mind* m = mind_of(ents_.slot[row]); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassChicken)) {
+        if (chicken_jockey(row)) w.put_byte("IsChickenJockey", 1);
         w.put_int("EggLayTime", egg_time(row));
+    }
     write_armadillo_tag(row, w, false);
     write_shulker_tag(row, w, false);
     write_snow_golem_tag(row, w, false);

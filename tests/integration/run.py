@@ -1164,7 +1164,8 @@ def who_a_chunk_came_with_is_made_by_the_rules():
     """The tags generation left in a chunk, which are made into who lives there as it first ticks, are read as any file is: no
     player comes of one, whatever it says (EntityTypes.PLAYER: Builder.createNothing). In peace a drowned is not made
     (EntityType.create: isAllowedInPeaceful) - nor the zombie nautilus that it came riding on, though nothing forbids that one:
-    its rider makes it (Drowned.finalizeSpawn), and there is none. Both are gone for good; where it is not peace both are there."""
+    its rider makes it (Drowned.finalizeSpawn), and there is none. Both are gone for good; where it is not peace both are there, the
+    one on the other (EntityType.loadEntitiesRecursive), and still are when they come out of the chunk's own bytes."""
     world = tempfile.mkdtemp(prefix="world-records-")
     srv = None
     at = lambda x: [mc.Double(x), mc.Double(-60.0), mc.Double(8.5)]
@@ -1182,7 +1183,7 @@ def who_a_chunk_came_with_is_made_by_the_rules():
             c.send("player_loaded")
             settle(c, ticks=6)
             names = {v: k for k, v in mc.ENTITY_TYPE.items()}
-            shown = sorted(names[e.type] for e in c.entities.values())
+            shown = sorted(" on ".join([names[c.entities[i].type] for i in e.passengers] + [names[e.type]]) for e in c.entities.values())
             assert srv.stop() == 0, srv.read_log()
             os.unlink(srv.log.name)
             srv = None
@@ -1193,8 +1194,8 @@ def who_a_chunk_came_with_is_made_by_the_rules():
         assert there("peaceful") == ["kCow"]
         assert there("easy") == ["kCow"]
         rewrite_chunk(world, 1, 0, with_made_entities(rider(20.5)))
-        assert there("easy") == ["kCow", "kDrowned", "kZombieNautilus"]
-        assert there("easy") == ["kCow", "kDrowned", "kZombieNautilus"]
+        assert there("easy") == ["kCow", "kDrowned", "kDrowned on kZombieNautilus"]
+        assert there("easy") == ["kCow", "kDrowned", "kDrowned on kZombieNautilus"]
     finally:
         if srv:
             srv.stop()
@@ -31003,7 +31004,8 @@ def mobs_spawn_by_themselves(srv: Server):
     assert run_command(a, rule)["said"] == [tr("commands.gamerule.query", "spawn_mobs", "true")]
 
     def count(kinds: tuple) -> int:
-        return sum(len(of_type(a, kind)) for kind in kinds)
+        """(Not the chicken that a young zombie came on.)"""
+        return sum(not (kind == "kChicken" and e.passengers) for kind in kinds for e in of_type(a, kind).values())
 
     def clear() -> None:
         """Nothing spawns, and what did is gone - its death played out."""
@@ -31028,6 +31030,8 @@ def mobs_spawn_by_themselves(srv: Server):
             break
     first = [e for kind in MONSTERS_THAT_SPAWN for e in of_type(a, kind).values()]
     assert first, "no monster in forty ticks of a night"
+    sit = {i for e in a.entities.values() for i in e.passengers}
+    first = [e for e in first if e.id not in sit]       # (a spider may have come with a skeleton)
     for e in first:
         # (Made this tick, and ticked once since: it may have taken a step.)
         assert math.dist(e.pos, (x, y, z)) > 23.0 and abs(e.pos[1] - -60.0) < 0.01, e.pos
@@ -32670,7 +32674,7 @@ def _many(a: Client, kind: str, tag: str) -> int:
 
 # What of a mob is drawn as it is made, by the constructor of its class or its finalizeSpawn - on normal, in a new world, where the
 # special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
-DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime"}, "sheep": {"Color"},
+DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
@@ -32688,9 +32692,18 @@ def _as_made(kind: str, entries: dict) -> dict:
     """What `/data get` shows of a mob - of its attributes the base of each -, to be compared with what it shows of another of its
     type: of what is a mob's own, or is drawn, that it is there; and nothing of what only some of them have."""
     drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
-    told = {key: value for key, value in entries.items() if key != "attributes"}
+    told = {key: value for key, value in entries.items() if key not in ("attributes", "Passengers")}    # (nor who came on it)
     told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
     return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
+
+
+def by_themselves(c: Client, made: list) -> list:
+    """Of these, those that came for themselves: a spider's skeleton did not, nor the chicken a young zombie brought with it
+    (Mob.finalizeSpawn: one draw in some hundreds). Unless that leaves nobody: the only chicken there was may have been got on."""
+    chicken, came = mc.ENTITY_TYPE["kChicken"], set()
+    for i, e in c.entities.items():
+        came |= {i} if e.type == chicken and e.passengers else set(e.passengers)
+    return [e for e in made if e.id not in came] or made
 
 
 @test()
@@ -32709,7 +32722,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         hold(a, 0)
         click(a, (x + 2 + i % 4, y - 1, z - 2 + i // 4 % 5), 1, seq=12000 + i)
     collect(a)
-    hatched = {egg: list(of_type(a, egg[:-len("SpawnEgg")]).values()) for egg in eggs}
+    hatched = {egg: by_themselves(a, list(of_type(a, egg[:-len("SpawnEgg")]).values())) for egg in eggs}
     assert {len(made) for made in hatched.values()} == {1}, {egg: len(made) for egg, made in hatched.items() if len(made) != 1}
 
     kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", egg[1:-len("SpawnEgg")]).lower() for egg in eggs]
@@ -32717,7 +32730,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     said = _ask_all(a, [f"summon {kind} {x + 2.5 + i % 4} {y} {z + 4.5 + i // 4 % 5}" for i, kind in enumerate(kinds)])
     assert all(m["translate"] == "commands.summon.success" for m in said), said
     settle(a)
-    summoned = {e.type: e for eid, e in a.entities.items() if eid not in known}
+    new = [e for eid, e in a.entities.items() if eid not in known]
+    summoned = {kind: by_themselves(a, [e for e in new if e.type == kind])[0] for kind in {e.type for e in new}}
     said = _ask_all(a, [f"data get entity {_dashed(e)}" for (one,) in hatched.values() for e in (one, summoned[one.type])])
     told = [_entries(shown(m["with"][-1])) for m in said]
     if datetime.date.today().strftime("%m-%d") == "10-31":      # (SpecialDates.isHalloween: a pumpkin on one head in four)
@@ -34612,6 +34626,142 @@ def who_rides_reaches_as_far_as_what_it_sits_on(srv: Server):
     (enderman,) = of_type(a, "kEnderman")
     assert run_command(a, f"damage {RIDER} 4 minecraft:arrow")["said"][0]["translate"] == "commands.damage.success"
     assert _entity_tag(a, RIDER, "Health") == "36.0f" and pig.passengers == [enderman], pig.passengers
+
+
+@test()
+def some_monsters_come_on_others(srv: Server):
+    """One spider in a hundred carries a skeleton with its bow (Spider.finalizeSpawn), and of the young zombies - one in twenty - one in
+    twenty gets on a chicken that is near and walks on its own feet, and one in twenty of the rest brings a chicken with it (Zombie.
+    finalizeSpawn): that is one zombie in two hundred. (As many as it takes, in a game that stands still: fourteen hundred spiders,
+    of whom none carries anybody once in a million runs, and three thousand zombies.)"""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    # (Each summons where a stand is: forty of either a command. And hens about, for some to get on.)
+    for i in range(40):
+        srv.console(f"summon armor_stand {x - 6 + i % 8} {y} {z + 3 + i // 8} {{Marker:1b,Tags:[\"here\"]}}")
+    for i in range(3):
+        srv.console(f'summon chicken {x - 4 + 3 * i} {y} {z + 5} {{EggLayTime:4000,Tags:["hen"]}}')
+    let(a, lambda: len(of_type(a, "kArmorStand")) == 40 and len(of_type(a, "kChicken")) == 3)
+
+    def carrying(kind: str, most: int) -> list:
+        for _ in range(most // 40):
+            run_command(a, f"execute at @e[tag=here] run summon {'spider' if kind == 'kSpider' else 'zombie'} ~ ~ ~", ticks=4)
+            if found := [e for e in of_type(a, kind).values() if e.passengers]:
+                return found
+        raise AssertionError(f"no {kind} carries anybody")
+
+    skeleton = [a.entities[i] for i in carrying("kSpider", 1400)[0].passengers]
+    assert [e.type for e in skeleton] == [mc.ENTITY_TYPE["kSkeleton"]] and skeleton[0].equipment[MAINHAND] == plain("kBow"), skeleton
+    chicken = carrying("kChicken", 3000)[0]
+    (zombie,) = [a.entities[i] for i in chicken.passengers]
+    assert zombie.type == mc.ENTITY_TYPE["kZombie"] and zombie.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+    assert _entity_tag(a, _by_uuid(chicken), "IsChickenJockey") == "1b"
+    # (Where it stands, and turned as it is: a hen that was there is where it was.)
+    assert chicken.pos == zombie.pos or "hen" in _entity_tag(a, _by_uuid(chicken), "Tags"), (chicken.pos, zombie.pos)
+
+
+@test()
+def a_chicken_that_is_ridden_is_no_hen(srv: Server):
+    """A chicken that a young zombie came on (IsChickenJockey) lays nothing and counts towards nothing (Chicken.aiStep) - until a tag says it is
+    a hen again -, is worth ten points to who kills it, and is gone where nobody is near (removeWhenFarAway), as no other is. The young
+    zombie on it leaves an egg where it lies (Zombie.canHoldItem), and takes it once it is on its feet."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 18000")
+    x, y, z = SPAWN
+    for tag, more, dx in (("hen", "", 4), ("mount", ",IsChickenJockey:1b", -4)):
+        run_command(a, f'summon chicken {x + dx} {y} {z} {{{NO_SPEED},EggLayTime:6,Tags:["{tag}"]{more}}}')
+    time_left = lambda tag: _entity_tag(a, f"@e[tag={tag},limit=1]", "EggLayTime")        # noqa: E731
+    step_game(a, 12)
+    (egg,) = of_type(a, "kItem").values()
+    assert egg.pos[0] > x and time_left("mount") == "6" and int(time_left("hen")) > 5900, (egg.pos, time_left("mount"), time_left("hen"))
+    assert _entity_tag(a, "@e[tag=hen,limit=1]", "IsChickenJockey") == "0b" and _entity_tag(a, MOUNT, "IsChickenJockey") == "1b"
+    run_command(a, f"data merge entity {MOUNT} {{IsChickenJockey:0b}}")
+    step_game(a, 8)
+    assert len(of_type(a, "kItem")) == 2 and int(time_left("mount")) > 5900
+    run_command(a, f"data merge entity {MOUNT} {{IsChickenJockey:1b}}")
+
+    # Nobody within a hundred and twenty-eight blocks: up there is as far as over there.
+    run_command(a, f"tp @s {x} {y + 140} {z}")
+    step_game(a, 2)
+    assert "entity.notfound" in str(run_command(a, f"data get entity {MOUNT} UUID")["said"])
+    assert time_left("hen")
+    run_command(a, f"tp @s {x} {y} {z}")
+    settle(a)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+    run_command(a, "kill @e[type=!player]")
+
+    run_command(a, f'summon chicken {x + 6} {y} {z} {{{NO_SPEED},IsChickenJockey:1b,Tags:["mount"]}}')
+    run_command(a, f"damage {MOUNT} 100 minecraft:player_attack by @s")
+    step_game(a, 24)
+    assert orbs_worth(a) == 10
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 2)
+
+    # (On whatever it sits: on what leaves nothing else to pick up. The egg hangs where the zombie reaches it from there and from the ground.)
+    under = _mob(a, "kSilverfish", f"summon silverfish {x + 6} {y} {z} " + _on("NoAI:1b,", "zombie", f"IsBaby:1b,CanPickUpLoot:1b,{NO_SPEED}"))
+    (zombie,) = under.passengers
+    run_command(a, f'summon item {x + 6} {y + 0.6} {z} {{Item:{{id:"minecraft:brown_egg",count:1}},PickupDelay:0s,NoGravity:1b}}')
+    step_game(a, 20)
+    assert len(of_type(a, "kItem")) == 1 and MAINHAND not in a.entities[zombie].equipment, a.entities[zombie].equipment
+    run_command(a, f"kill {MOUNT}")
+    step_game(a, 30)
+    assert not of_type(a, "kItem") and a.entities[zombie].equipment[MAINHAND] == plain("kBrownEgg"), a.entities[zombie].equipment
+
+
+@test()
+def who_is_turned_on_a_mount_stays_on_it(srv: Server):
+    """A villager that a zombie kills on a pig is a zombie villager on the pig (ConversionType.SINGLE: the new one gets on what the old one sat
+    on), and what sat on the villager sits on the zombie villager."""
+    a = wet_start(srv)
+    run_command(a, "difficulty hard")
+    x, y, z = SPAWN
+    run_command(a, f'summon zombie {x + 12} {y} {z} {{NoAI:1b,Tags:["biter"]}}')
+    pig = _mob(a, "kPig", f'summon pig {x + 5} {y} {z} {{NoAI:1b,Tags:["mount"],Passengers:[{{id:"minecraft:villager",NoAI:1b,Tags:["rider"],'
+                          'Passengers:[{id:"minecraft:silverfish",NoAI:1b,Tags:["top"]}]}]}')
+    (villager,), (top,) = pig.passengers, of_type(a, "kSilverfish")
+    assert a.entities[villager].passengers == [top]
+    run_command(a, f"damage {RIDER} 100 minecraft:mob_attack by @e[tag=biter,limit=1]")
+    settle(a)
+    (turned,) = of_type(a, "kZombieVillager").values()
+    assert not of_type(a, "kVillager") and pig.passengers == [turned.id] and turned.passengers == [top], (pig.passengers, turned.passengers)
+
+
+@test()
+def a_husk_comes_on_a_camel_husk():
+    """Of the husks that come up in a desert by themselves one in ten has a spear in its hand and sits on a camel husk, a parched with
+    its bow behind it (Husk.finalizeSpawn). A vanilla world is imported, a flat desert by night: seventy monsters at a time, a
+    fifth of them husks, until there is one - twelve times at the most, which none comes in once in a hundred million runs."""
+    world = tempfile.mkdtemp(prefix="world-husks-")
+    srv = None
+    try:
+        anvil_world(world)
+        srv = Server(EXE, world=world, start_timeout=30, spawn_mobs="true", difficulty="normal")
+        a = srv.client()
+        join(a, "Alice", view=10)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "time set 18000")
+        for _ in range(12):
+            run_command(a, "kill @e[type=!player]")
+            step_game(a, 80)
+            if ridden := [e for e in of_type(a, "kCamelHusk").values() if len(e.passengers) == 2]:
+                break
+        assert ridden, "no husk of twelve nights came on a camel husk"
+        husk, parched = (a.entities[i] for i in ridden[0].passengers)
+        assert (husk.type, parched.type) == (mc.ENTITY_TYPE["kHusk"], mc.ENTITY_TYPE["kParched"]), (husk.type, parched.type)
+        assert husk.equipment[MAINHAND][0] == I["kIronSpear"] and parched.equipment[MAINHAND][0] == I["kBow"], (husk.equipment, parched.equipment)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -37028,7 +37178,7 @@ OWN_KEYS = {
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
             "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"'},
     "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"'},
-    "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000"},
+    "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000", "IsChickenJockey": "1b"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
@@ -37083,9 +37233,9 @@ OWN_KEYS = {
                "SpellTicks": "5"},
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
-# ...and what is shown of them that no tag changes here: a chicken's jockey there is none of, a camel is always tame, a
-# zombie's own tracker counts nothing, and how long one has been under water, or in powder snow, is -1 of one that is not.
-SAME_WHATEVER = {"IsChickenJockey", "Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
+# ...and what is shown of them that no tag changes here: a camel is always tame, a zombie's own tracker counts nothing, and how
+# long one has been under water, or in powder snow, is -1 of one that is not.
+SAME_WHATEVER = {"Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
 
 
 @test(chunk_unload_seconds=1)
@@ -37112,7 +37262,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
-    said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")
+    # (With a tag, if an empty one: without it a strider, a spider, a zombie may have somebody come with it - Mob.finalizeSpawn.)
+    said = _ask_all(a, [f"summon {kind} {x} {y} {z} {{" + (f"{key}:{value}" if key else "") + "}"
                         for (kind, key, value), (x, y, z) in zip(made, places)])
     assert all(m["translate"] == "commands.summon.success" for m in said), said
     settle(a)

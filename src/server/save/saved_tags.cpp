@@ -1525,7 +1525,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("Sheared", (c.wool & 16) != 0);
         w.put_byte("Color", static_cast<i8>(c.wool & 15));
     } else if (type == gen::entity_type::kChicken) {
-        w.put_byte("IsChickenJockey", 0);
+        w.put_byte("IsChickenJockey", chicken_jockey(row));
         w.put_int("EggLayTime", egg_time(row));
     }
     write_armadillo_tag(row, w, true);   // ---- Armadillo: its state, its scute

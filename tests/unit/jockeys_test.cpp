@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Which chicken a young zombie gets on, of several (server/mobs/jockeys.hpp).
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "server/mobs/jockeys.hpp"
+
+using server::jockeys::before;
+using server::jockeys::Section;
+
+namespace {
+
+// SectionPos.asLong(x, y, z), by its definition: "(x & 0x3FFFFF) << 42 | (z & 0x3FFFFF) << 20 | y & 0xFFFFF".
+long long packed(const Section& s) {
+    return static_cast<long long>((static_cast<unsigned long long>(s.x) & 0x3FFFFF) << 42 |
+                                  (static_cast<unsigned long long>(s.z) & 0x3FFFFF) << 20 |
+                                  (static_cast<unsigned long long>(s.y) & 0xFFFFF));
+}
+
+}  // namespace
+
+// EntitySectionStorage.forEachAccessibleNonEmptySection: "for (int x = minX; x <= maxX; ++x)", and of one x its sections in the
+// order of a LongAVLTreeSet of their packed positions: signed longs, of which z and y are the lower bits - so what is below
+// nought comes last.
+TEST(Jockeys, SectionsAreLookedThroughByTheirPackedPosition) {
+    std::vector<Section> all;
+    for (int x = -2; x <= 2; ++x)
+        for (int z = -2; z <= 2; ++z)
+            for (int y = -4; y <= 4; ++y) all.push_back({x, y, z});
+    std::vector<Section> ours = all, theirs = all;
+    std::reverse(ours.begin(), ours.end());
+    std::sort(ours.begin(), ours.end(), before);
+    std::sort(theirs.begin(), theirs.end(),
+              [](const Section& a, const Section& b) { return a.x != b.x ? a.x < b.x : packed(a) < packed(b); });
+    for (std::size_t i = 0; i < all.size(); ++i)
+        ASSERT_TRUE(ours[i].x == theirs[i].x && ours[i].y == theirs[i].y && ours[i].z == theirs[i].z) << i;
+    EXPECT_TRUE(before({0, 3, 0}, {0, -4, 0})) << "under the world's nought behind what is over it";
+    EXPECT_TRUE(before({0, 0, 1}, {0, 0, -1}));
+    EXPECT_TRUE(before({-1, 0, 0}, {0, 0, 0}));
+    EXPECT_FALSE(before({1, 2, 3}, {1, 2, 3}));
+}

@@ -152,7 +152,9 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             spider, a skeleton on a spider, each after B - where it sits, the way what it sits on brings it, tick by tick from the
             one it sets out in, and what that does of its own meanwhile; a chicken and its seeds with a zombie on it and without; a
             spider that is after B with somebody on it; how far a zombie reaches on its feet, on a spider, on a chicken; whom
-            water puts off; an enderman on a pig that is hit by an arrow.
+            water puts off; an enderman on a pig that is hit by an arrow. Spiders and zombies until one comes with another: who that
+            is, what it holds. A chicken that somebody came on: that it lays nothing, is gone where nobody is near, what it is worth.
+            A villager on a pig, with somebody on it, that a zombie kills.
 
   placing   who is in whose way: a stone that B puts where each kind of body is - or its edge, or where it is dying -, what B is
             told of the two blocks it clicked and what stands there then; a slab that would become a block under a pig, a door
@@ -214,6 +216,8 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           "rotate_head",
           # (...and what a mob is made holding and wearing)
           "set_equipment", "take_item_entity",
+          # (...and who sits on whom)
+          "set_passengers",
           # (...and the cracks of a door it breaks, and how a blow throws)
           "block_destruction", "set_entity_motion",
           # (...and whether a block that is clicked opened)
@@ -346,6 +350,7 @@ class Watcher(Actor):
         self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
         self.takes: list = []       # (the item's id, the entity that took it, how many): take_item_entity
         self.thrown: list = []      # (entity id, how fast): set_entity_motion
+        self.sat: list = []         # (entity id, the ids of who sits on it now): set_passengers
         self.voices: list = []      # (the sound's id, the entity it goes with, how loud, at which pitch): sound_entity
 
     def absorb(self) -> None:
@@ -432,6 +437,9 @@ class Watcher(Actor):
                 self.cracks.append((eid, mc.unpack_block_pos(r.u64()), r.u8()))
             elif name == "set_entity_motion":
                 self.thrown.append((r.varint(), mc.read_lp_vec3(r)))
+            elif name == "set_passengers":
+                eid = r.varint()
+                self.sat.append((eid, tuple(r.varint() for _ in range(r.varint()))))
             elif name == "rotate_head":         # the entity, and its head's yaw as a byte
                 eid = r.varint()
                 self.heads[eid] = r.u8()
@@ -6986,6 +6994,80 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f"damage {who} 4 minecraft:arrow")
         lock.run(2)
         out.append(("an enderman on a pig, and an arrow", {"health": query(who, "Health"), "sits": seat(tag, who)}))
+        # ---- who comes on whom: as many as it takes until one does - forty at a time, where a stand is, in a game that stands still
+        for name, mount, comes, most in (("a spider that carries somebody", "kSpider", "spider", 1400),
+                                         ("a chicken that somebody came on", "kChicken", "zombie", 6000)):
+            begin()
+            known, carried = len(a.added), None
+            for i in range(40):
+                lock.console(f'summon minecraft:armor_stand {w((i % 8, 0, 3 + i // 8))[0]!r} {FLOOR} {w((0, 0, 3 + i // 8))[2]!r} '
+                             '{Marker:1b,Tags:["mp","here"]}')
+            lock.sync()
+            for _ in range(most // 40):
+                mark = len(a.sat)
+                lock.console(f"execute at @e[tag=here] run summon minecraft:{comes} ~ ~ ~")
+                lock.sync()
+                lock.sync()
+                a.absorb()
+                carried = next(((on, who) for on, who in a.sat[mark:] if who and a.mobs.get(on, (None,))[0] == TYPE[mount]), None)
+                if carried:
+                    break
+            facts = {"somebody does": carried is not None}
+            if carried:
+                on, (who,) = carried
+                its, theirs = (str(uuid.UUID(bytes=a.uuids[eid])) for eid in (on, who))
+                facts.update({"who": next(name for name, eid in TYPE.items() if eid == a.mobs[who][0]), "holds": query(theirs, "equipment.mainhand.id"),
+                              "is young": query(theirs, "IsBaby"), "IsChickenJockey": query(its, "IsChickenJockey"),
+                              "is kept": [query(of, "PersistenceRequired") for of in (its, theirs)],
+                              "where": [p - q for p, q in zip(a.mobs[who][1], a.mobs[on][1])]})
+            out.append((name, facts))
+        # ---- a chicken that somebody came on: its eggs, who is near, what it is worth
+        begin()
+        _, hen = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",EggLayTime:6")
+        _, tag = summon_even("chicken", w(GOAL)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",EggLayTime:6,IsChickenJockey:1b")
+        known = len(a.added)
+        lock.run(12)
+        a.absorb()
+        facts = {"laid": items_of(known), "is a jockey": [of_tag(of, "IsChickenJockey") for of in (hen, tag)], "counts": of_tag(tag, "EggLayTime")}
+        lock.console(f"data merge entity @e[tag={tag},limit=1] {{IsChickenJockey:0b}}")
+        lock.sync()
+        lock.run(8)
+        a.absorb()
+        facts["laid as a hen"] = items_of(known)
+        lock.console(f"data merge entity @e[tag={tag},limit=1] {{IsChickenJockey:1b,PersistenceRequired:0b}}")
+        lock.console(f"data merge entity @e[tag={hen},limit=1] {{PersistenceRequired:0b}}")
+        for name in (name_a, name_b):
+            lock.console(f"execute as {name} at @s run tp @s ~ ~140 ~")
+        lock.sync()
+        lock.run(3)
+        facts["with nobody near"] = [of_tag(of, "IsChickenJockey") is not None for of in (hen, tag)]
+        for name in (name_a, name_b):
+            lock.console(f"execute as {name} at @s run tp @s ~ ~-140 ~")
+        lock.sync()
+        out.append(("a chicken that is no hen", facts))
+        begin()
+        _, tag = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",IsChickenJockey:1b")
+        known = len(a.added)
+        lock.console(f"damage @e[tag={tag},limit=1] 100 minecraft:player_attack by {name_b}")
+        lock.run(21)
+        a.absorb()
+        out.append(("what a chicken's jockey is worth", {"orbs": sorted(
+            query(str(uuid.UUID(bytes=a.uuids[eid])), "Value") or "" for eid in new_of("kExperienceOrb", known))}))
+        # ---- one that becomes another on what it sits on, with who sits on it
+        begin()
+        lock.console("difficulty hard")
+        eid, tag, on, who = pair("pig", ",NoAI:1b", "villager", ',NoAI:1b,Passengers:[{id:"minecraft:silverfish",NoAI:1b,Tags:["mp"]}]')
+        _, biter = summon_even("zombie", w(GOAL)[0] + 0.5, float(FLOOR), w(GOAL)[2] + 0.5, ",NoAI:1b")
+        mark = len(a.sat)
+        lock.console(f"damage {who} 100 minecraft:mob_attack by @e[tag={biter},limit=1]")
+        lock.sync()
+        lock.run(2)
+        a.absorb()
+        name_of = lambda eid: next((name for name, kind in TYPE.items() if kind == a.mobs.get(eid, (None,))[0]), None)     # noqa: E731
+        last = {vehicle: [name_of(rider) for rider in riders] for vehicle, riders in a.sat[mark:]}
+        out.append(("a villager that is bitten on a pig", {"on the pig": last.get(eid), "all": sorted(
+            (str(name_of(vehicle)), riders) for vehicle, riders in last.items())}))
+        lock.console("difficulty normal")
         begin()
         lock.console("gamerule minecraft:natural_health_regeneration true")
         lock.console("time set 1000")

@@ -133,9 +133,10 @@ struct AnimalOwn {    // Animal
     i32 love_below;  // inLove where a tag said it below nought, which is none and is not counted (the mind's kInLove is off)
 };
 struct ChickenOwn {  // Chicken
-    u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)
+    u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby, a jockey)
     u64 entered;     // ...and as it was when this was entered in laying_: it has waited since, if it is another (passed_by)
     i32 egg_time;    // ...and what was left of it when the count stopped
+    bool jockey;     // isChickenJockey: a young zombie came on it (server/mobs/jockeys.cpp)
 };
 struct CreeperOwn {       // Creeper
     i32 swell;            // swell: how far its fuse has burnt (any int: a fall adds to it)

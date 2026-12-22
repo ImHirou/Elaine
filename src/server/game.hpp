@@ -1549,6 +1549,19 @@ class Game {
     void list_walker(ai::Mind& mind);
     bool carries_mob(u32 row) const;  // "getFirstPassenger() instanceof Mob"
     void update_control_flags(u32 row, ai::Mind& mind);
+    // ---- who comes on whom (server/mobs/jockeys.cpp; docs/conventions/riding.md): what a finalizeSpawn makes beside its mob,
+    // all by slot, for each of them makes entities; a chicken that is ridden; and who sits where when one mob becomes another
+    u32 make_beside(u32 slot, u32 type, SpawnReason reason, bool turned = true);
+    void seat_beside(u32 slot, u32 vehicle, bool force = false);
+    u32 chicken_near(u32 row) const;
+    void come_on_chicken(u32 slot);
+    void carry_skeleton(u32 slot, SpawnReason reason);
+    void come_on_camel_husk(u32 slot, SpawnReason reason);
+    void carry_zombie(u32 slot);
+    void come_on_nautilus(u32 slot, SpawnReason reason);
+    void set_chicken_jockey(u32 row, bool on);
+    bool chicken_jockey(u32 row) const;  // Chicken.isChickenJockey
+    void hand_over_seats(u32 from, u32 to);
     u32 target_of(u32 row, const ai::Mind& mind) const;
     void set_target(u32 row, ai::Mind& mind, u32 target);
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
@@ -2277,7 +2290,7 @@ class Game {
     void spawn_generation_mobs(world::Chunk& c);
     // ...and who lives in a structure of it (server/mobs/structure_mobs.cpp).
     void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
-    bool make_generated_entity(nbt::Tag tag);
+    bool make_generated_entity(nbt::Tag tag, u32* made = nullptr);
     void watch_room(u32 slot);
     bool make_room(u32 row);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
@@ -2796,6 +2809,7 @@ class Game {
         i32 time_in_overworld = 0;
         bool cannot_be_hunted = false;
         bool has_love_cause = false, has_egg_time = false;
+        bool chicken_jockey = false;                // Chicken's `IsChickenJockey`
         bool no_variant = false, no_sound = false;  // its registry has none of what the tag names: what the entity is, it stays
         bool no_trade = false;                      // a zombie villager, and not said what one: its trade stays too
         Uuid love_cause{};

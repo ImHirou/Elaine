@@ -19,10 +19,10 @@ namespace server::pickup {
 bool fits(const item::ItemStack& stack, u32 type);
 
 // Mob.wantsToPickUp of a type of these classes ("return canHoldItem(itemStack)", and what its classes say instead):
-// asked before anything else of a stack that lies by it.
-bool wants(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack);
+// asked before anything else of a stack that lies by it. `young_rider`: isBaby() && isPassenger().
+bool wants(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack, bool young_rider = false);
 // Mob.canHoldItem ("return true", and what its classes say): asked again of what it would take.
-bool can_hold(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack);
+bool can_hold(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack, bool young_rider = false);
 // Mob.getPreferredWeaponType: the items of the tag, by id; none where it is null.
 std::span<const unsigned short> preferred_weapons(proto::gen::mobs::ClassMask classes);
 

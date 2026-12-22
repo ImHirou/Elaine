@@ -19,6 +19,7 @@ struct Who {
     u32 type = 0;                        // entity type id
     bool living = false;                 // a LivingEntity: its main hand can be enchanted
     bool on_fire = false, baby = false;  // EntityFlagsPredicate
+    u32 vehicle = ~0u;                   // the type of what it sits on (EntityPredicate.VehiclePredicate); ~0: nothing
     i32 slime_size = 1;                  // AbstractCubeMob.getSize, of what has one
     u8 sheep_color = 0;                  // DyeColor, by id
     bool sheared = false;

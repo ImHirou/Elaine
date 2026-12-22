@@ -621,7 +621,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
     };
     for (const u32 pi : near.players) look(pi);
-    const bool may_go = !persistent && !type.stays;
+    const bool stays = type.stays && LIKELY(!chicken_jockey(row));  // "!removeWhenFarAway(distSqr)"
+    const bool may_go = !persistent && !stays;
     const double safe = static_cast<double>(type.no_despawn_distance * type.no_despawn_distance);
     if (UNLIKELY(may_go) && !(nearest < safe) && near.within8) {
         const u32 np = static_cast<u32>(players_.size());
@@ -632,7 +633,7 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         return false;
     }
     // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
-    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !type.stays &&
+    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
         remove_entity(slot);

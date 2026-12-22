@@ -398,7 +398,7 @@ void Game::finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason)
     if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
     if (group.kind == SpawnGroup::kZombie && group.baby) {
         set_baby_zombie(row(), true);
-        if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+        if (group.can_spawn_jockey) come_on_chicken(slot);
     }
     if (random_float() < special * 0.1f) set_can_break_doors(row(), true);
     if (!becomes &&
@@ -407,13 +407,14 @@ void Game::finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason)
     if (!halloween_head(slot)) return;
     zombie_attributes(row(), special, reason);
     // Drowned.finalizeSpawn, behind Zombie's: "if (getItemBySlot(OFFHAND).isEmpty() && random.nextFloat() < 0.03f)" a nautilus
-    // shell in its other hand, which it is sure to leave (setGuaranteedDrop). (That it comes riding is for one that comes by
-    // itself, which none does yet, and for a ruin's: worldgen/mobs.cpp.)
-    if (ents_.type[row()] != entity_type::kDrowned || !equipment(row(), item::equip::kOffhand).empty() ||
-        !(random_float() < 0.03f))
-        return;
-    set_mob_item(row(), item::equip::kOffhand, ItemStack(gen::item::kNautilusShell, 1));
-    if (row() != kNone) ents_.make_cold(row()).drop_chance[item::equip::kOffhand] = 2.0f;
+    // shell in its other hand, which it is sure to leave (setGuaranteedDrop); then whether it comes riding.
+    if (ents_.type[row()] != entity_type::kDrowned) return;
+    if (equipment(row(), item::equip::kOffhand).empty() && random_float() < 0.03f) {
+        set_mob_item(row(), item::equip::kOffhand, ItemStack(gen::item::kNautilusShell, 1));
+        if (row() == kNone) return;
+        ents_.make_cold(row()).drop_chance[item::equip::kOffhand] = 2.0f;
+    }
+    come_on_nautilus(slot, reason);
 }
 
 // Zombie.setCanBreakDoors, of a body: it goes through none, and that it would is kept for the day it does.

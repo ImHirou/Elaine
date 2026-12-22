@@ -214,8 +214,8 @@ what a client is not told.
 - **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
   biome of another kind does.
 - **The custom spawners** (`ServerLevel.tickCustomSpawners`: phantoms, patrols, cats, sieges, the trader).
-- **Jockeys** (`gen_mobs.PORTED_MOBS` says so class by class). What a mob holds and wears is put on as it is made
-  (`server/mobs/equipment.cpp`); what a spawner's entry says it wears (`SpawnData.equipment`) is kept, not put on.
+- **What a spawner's entry says its mob wears** (`SpawnData.equipment`): kept, not put on. (What a mob holds and wears by its own
+  draws is put on as it is made: `server/mobs/equipment.cpp`; who comes on whom: `riding.md`.)
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and

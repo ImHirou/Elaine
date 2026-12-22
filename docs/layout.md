@@ -156,7 +156,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
               its slots in a tag), pickup.* (what a mob takes of what lies by it, and what a dispenser puts on whom; which of
               two weapons or two helmets is the better one, as pure functions), reinforcements.cpp (the zombie a hurt zombie
-              calls: where it may stand, what both pay), goals.hpp
+              calls: where it may stand, what both pay), jockeys.* (who comes on whom: a young zombie's chicken, a spider's skeleton,
+              a husk's camel; a chicken that is ridden; who sits where when one mob becomes another), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
               table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_blocks.cpp (a mob that

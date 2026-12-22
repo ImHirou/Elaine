@@ -25,7 +25,7 @@
 // What is NOT here:
 //   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
 //     that becomes a zombified piglin);
-//   * a pig's saddle and whoever rides it; a chicken's jockey; leashes and what shears cut of them;
+//   * leashes and what shears cut of them;
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
 //   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
 //   * the game rules mob_drops and mob_griefing: as they are made, on.
@@ -100,6 +100,7 @@ void Game::loot_who(u32 row, loot::Who& who) const {
     const entity::Cold* c = ents_.cold(row);
     who.sheep_color = c ? c->wool & kWoolColor : 0;
     who.sheared = c && (c->wool & kWoolSheared);
+    if (const u32 on = vehicle_of(row); UNLIKELY(on != kNone)) who.vehicle = ents_.type[on];
     const entity::Variants v = entity::variants_of(ents_.type[row]);
     who.variant = v.data == entity::kNoData ? 0 : c && c->variant ? static_cast<u8>(c->variant - 1) : v.standard;
     // (Of a frog a table asks by another count than its registry's ids: loot::Who.)
@@ -353,6 +354,7 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     c.egg_time = ticks;
     c.egg_at = kNever;
     if (cold && cold->age < 0) return;  // (a young one: counted from the tick it is grown - age_changed)
+    if (UNLIKELY(c.jockey)) return;
     // (The least int, which a tag may say, is the largest once one is taken off it: that is no egg, but one in 2^31 ticks.)
     const u64 left = ticks == INT32_MIN ? u64{1} << 31 : static_cast<u64>(std::max(ticks, 1));
     c.egg_at = c.entered = next_pass() + left - 1;
@@ -540,7 +542,8 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 
 // Mob.convertTo(type, ConversionParams.single(this, keep, keep), ...): a new mob of `type` where this one is,
 // turned and moving as it does, with what ConversionType.SINGLE.convert and convertCommon carry over - how far it
-// fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still),
+// fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still), who sits
+// on it and what it sits on (hand_over_seats),
 // its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears and the chance it drops each
 // (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
 // keeps the one and not the other) - and this one is gone.
@@ -570,6 +573,10 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     if (on_ground) ents_.flags[made] |= entity::flag::kOnGround;
     if (no_gravity) ents_.set_no_gravity(made, true);
     if (ai::Mind* m = mind_of(slot)) m->body_yaw = body_yaw;
+    if (UNLIKELY(ents_.mounted(row))) {
+        hand_over_seats(old_slot, slot);
+        if ((row = ents_.by_slot(old_slot)) == kNone || (made = ents_.by_slot(slot)) == kNone) return kNone;
+    }
     // keepEquipment: "to.setItemSlot(slot, itemStack.copyAndClear()); to.setDropChance(slot,
     // from.getDropChances().byEquipment(slot))" in EquipmentSlot's order, of a slot that holds something - what it
     // holds is a weapon for a skeleton to choose its goal by (onEquipItem).

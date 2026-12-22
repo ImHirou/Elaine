@@ -296,6 +296,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_frog.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
+  src/server/mobs/jockeys.cpp
   src/server/mobs/reinforcements.cpp
   src/server/mobs/mob_shulker.cpp
   src/server/mobs/mob_sniffer.cpp
@@ -563,6 +564,7 @@ if(MC_TESTS)
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/pickup_test.cpp
+      tests/unit/jockeys_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
       tests/unit/bundle_test.cpp
