@@ -27,8 +27,9 @@
 
 namespace server {
 
-// A record of what everyone hears is at most this long: what a mail record holds, less the few bytes that say
-// whom it is for when the hub says it again to one player (For, server/mail.hpp).
+// A record of what everyone hears is at most this long: what a ring of the mail carries itself (Mail::kMaxBytes), less
+// the few bytes that say whom it is for when the hub says it again to one player (For, server/mail.hpp). The mail would
+// take a longer one; but the last of these are kept, by the hub and by every game, for whoever is between two games.
 inline constexpr u32 kMaxSaid = (64u << 10) - 64;
 
 // MailKind::kTell begins with this; the framed packet follows.
@@ -148,6 +149,13 @@ class Roster {
         --count_;
     }
     const Row* row(u32 seat) const { return seat < rows_.size() && rows_[seat].here ? &rows_[seat] : nullptr; }
+    // ...and the row of who has this UUID: a walk over the seats, for what asks seldom.
+    const Row* who(const Uuid& id) const {
+        if (count_ == 0) return nullptr;
+        for (const Row& row : rows_)
+            if (row.here && row.uuid == id) return &row;
+        return nullptr;
+    }
 
     // fn(seat, const Row&), of everyone who is elsewhere, by seat.
     template <class F>

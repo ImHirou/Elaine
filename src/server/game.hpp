@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -198,7 +199,7 @@ class Game {
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
-    static constexpr u32 kRelAll = 255;
+    static constexpr u32 kRelAll = 511;                       // Relative.ALL
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventExtinguishFire = 1009;    // LevelEvent.SOUND_EXTINGUISH_FIRE: a fire is put out
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
@@ -213,6 +214,7 @@ class Game {
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
+        std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;
@@ -264,6 +266,7 @@ class Game {
         // Bytes of heavy stacks this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
+        MapThrottle maps_made;  // the maps it made of late, of empty ones and on tables
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
         u64 command_spam_tick = 0;
@@ -332,10 +335,10 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
-        // ItemCooldowns: the items it may not use until its tick `end` (a group is its item here).
+        // ItemCooldowns: the items it may not use for so many more of its ticks (a group is its item here).
         struct Cooldown {
             u16 item;
-            u32 end;
+            u32 left;
         };
         std::vector<Cooldown> cooldowns;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
@@ -356,16 +359,25 @@ class Game {
         // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
+        u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
-        bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        // ServerGamePacketListenerImpl.firstGoodX: where its last tick began - or where it was put since by what says so
+        // (Game::reset_position). There its tick ends as well, wherever that took it (`goes_back`: Game::go_back).
+        std::array<double, 3> first_good{};
+        bool goes_back = false;
+        u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
+        // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
+        // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
+        phys::OwnWay own;
+        bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's
         // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
         // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
         u8 sleep_counter = 0;
-        u64 woke_tick = kNever;  // the loop it last rose in: it has had no tick of its own on its feet since
         // ServerPlayer.respawnConfig: where it comes back to - the bed it last lay down in, or
         // where a command said (`forced`: whatever stands there).
         struct Respawn {
@@ -388,6 +400,10 @@ class Game {
         // ServerPlayer.isChangingDimension: it came from another dimension and its client has not confirmed where
         // it was put - nothing hurts it until then (isInvulnerableTo; handleAcceptTeleportPacket ends it).
         bool changing_dimension = false;
+        // When it last came back from death, by the loops and by the passes over the entities (kNever: not in this visit).
+        // Whoever it had hurt has forgotten it by then: LivingEntity.baseTick drops an attacker that it finds dead, and a
+        // player is that for some ticks first (Game::last_hurt_by_mob).
+        u64 back_tick = kNever, back_pass = kNever;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
@@ -422,6 +438,12 @@ class Game {
         };
         std::vector<Transient> transients;
         u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
+        // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
+        // walking where it left off.
+        float move_dist = 0, next_step = 1;
+        bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
+        i32 chimed = 0;
+        float chime = 0;
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
@@ -742,7 +764,7 @@ class Game {
     void owe_tag(world::BlockEntityTag& t, proto::BlockPos at, u32 seat = kNone);
     void owe_cut_tags(u32 pi, world::Chunk& c);
     void tag_goes(proto::BlockPos at);
-    void write_tag(proto::BlockPos at, std::span<const u8> tag);
+    void write_shown(const proto::cb::BlockEntityData& shows);
     i64 tell_owed_tag(entity::Purses::Debt& d, i64 most);
     void settle_debts();
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
@@ -791,6 +813,7 @@ class Game {
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
+        menu_world_.player = pi;
         return {p.instabuild(), effects_,     containers(p),
                 p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
     }
@@ -821,8 +844,8 @@ class Game {
         bool alive = false;
     };
     void award_experience(double x, double y, double z, i32 amount);
-    bool merge_into_orb(double x, double y, double z, i32 value);
-    void spawn_orb(double x, double y, double z, i32 value);
+    bool merge_into_orb(double x, double y, double z, i32 value, i32 alike);
+    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1);
     u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
                 i32 age, i32 health);
     void remove_orb(u32 slot);
@@ -848,6 +871,7 @@ class Game {
     enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet, kShotSmallFireball };
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
+    static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
     // What a Projectile has beyond its row of the entity table - where the stack it is shown as (a snowball) or
     // picked up as (an arrow) is, and who shot it, as a handle: by entity slot.
     struct Shot {
@@ -862,14 +886,13 @@ class Game {
         entity::Handle deflected_by = 0;  // lastDeflectedBy
         phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
         double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
+        i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
         double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
         ItemStack weapon;                 // AbstractArrow.firedFromWeapon
-        // ShulkerBullet: whom it is after (finalTarget, an EntityReference: the entity it has, else by the UUID), the
-        // way it goes now (currentMoveDirection, a Direction; kNoBulletDir: none) and for how many ticks more
-        // (flightSteps), and what its velocity is drawn towards (targetDeltaX, Y, Z).
-        entity::Handle target = 0;
-        Uuid target_uuid{};
-        bool has_target = false;
+        // ShulkerBullet: whom it is after (finalTarget), the way it goes now (currentMoveDirection, a Direction;
+        // kNoBulletDir: none) and for how many ticks more (flightSteps), and what its velocity is drawn towards
+        // (targetDeltaX, Y, Z).
+        entity::Ref target;
         u8 dir = kNoBulletDir;
         i32 steps = 0;
         double steer[3] = {0, 0, 0};
@@ -885,8 +908,7 @@ class Game {
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
                  ItemStack stack, u32 owner);
     void remove_shot(u32 slot);
-    u32 shot_owner(u32 slot);
-    void set_shot_owner(u32 slot, u32 owner);
+    u32 shot_owner(u32 slot, bool though_dead = false);
     void tick_shot(u32 slot, u32 row);
     void tick_thrown(u32 slot, u32 row);
     void tick_arrow(u32 slot, u32 row);
@@ -898,13 +920,15 @@ class Game {
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                    double at[3]);
     bool shot_deflected(u32 slot, u32 target);
-    void deflect_shot(u32 slot, double power, u32 new_owner);
+    bool shot_may_break(u32 slot);
+    void deflect_shot(u32 slot, double power);
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
     void thrown_hit(u32 slot);
     void egg_hit(u32 slot);
     void pearl_hit(u32 slot);
     void pearl_takes(u32 pi, const double to[3], bool mite, bool cooldown);
+    void pearl_takes_other(u32 owner, const double to[3]);
     void pearl_lands_with(u32 pi, const double at[3]);
     void pull_owner(u32 slot, const double to[3]);
     u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
@@ -918,6 +942,7 @@ class Game {
     void release_using(u32 pi);
     void release_bow(u32 pi, u32 hand, i32 held_for);
     u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
+    bool name_after_stack(u32 row, const ItemStack& stack);
     void arrow_hurt(u32 slot, entity::Handle victim);
     void sync_arrow_grid(u32 slot);
     void pick_up_arrows(u32 pi);
@@ -932,6 +957,8 @@ class Game {
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
     PoseSize size_by_age(u32 row) const;
+    static PoseSize young_size(u32 type);
+    static PoseSize size_to_be(u32 type, const entity::Cold& cold);
     PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
     // (...as it is now: a camel that lies, a shulker as far as it is open. How large an entity is, is asked of this and of
     // box_of, never of its type.)
@@ -946,16 +973,19 @@ class Game {
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
+    void count_apart(u32 row);
+    void ages_apart_wait();
     struct GrowingUp {
-        u64 at;  // entity::Cold::grows_at, as it was when this was entered
+        u64 at;  // entity::Cold::grows_at, as it was when this was entered (it may have waited since: grow_up_due)
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
+    // Who has an age or a love that counts and no mind: a turtle, a happy ghast, a camel husk (ages_apart_wait).
+    std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
-    void spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay,
-                    u64 age = 0);
+    u32 spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age = 0);
     u32 add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, double z, double vx, double vy, double vz,
                  u64 pickup_delay, u64 age, i8 health);
     void remove_item(u32 slot);
@@ -965,6 +995,12 @@ class Game {
     void merge_item(u32 k);
     void pick_up_items(u32 pi);
     void move_item_cell(u32 slot, double old_x, double old_z);
+    // ItemEntity's `PickupDelay`, `Age` and `Health`, three shorts that a tag or a chunk's bytes may say anything in; and
+    // the first two of the item at `k` as they are between two ticks.
+    void set_item_state(u32 slot, i32 pickup_delay, i32 age, i32 health);
+    i32 item_pickup_delay(u32 k) const;
+    i32 item_age(u32 k) const;
+    u32 item_expires(u32 k) const;
 
     // ---- what moves by itself (server/entities/physics.cpp)
     // An entity's place among those that tick, and what Entity keeps about how it moves
@@ -987,7 +1023,8 @@ class Game {
         u8 attr_update = 0;
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
         bool effects_queued = false;
-        u64 retry = 0;  // ...not before this tick
+        u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
+        u64 retry = 0;     // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
         double piston_delta[3] = {0, 0, 0};
@@ -998,9 +1035,10 @@ class Game {
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
-        // The (entity) tick it was made in, and as many later as went by where its chunk did not tick: Entity.tickCount
-        // is tick - born + 1 as it ticks.
+        // The pass over the entities its first tick is in, and as many later as went by where its chunk did not tick: what
+        // Entity.tickCount is counted from (tick_count). (Of a player nothing reads it: Player::ticks.)
         u64 born = 0;
+        bool ages_apart = false;  // it is in ages_apart_
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1020,7 +1058,13 @@ class Game {
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
     void start_ticking(u32 slot, u8 mover);
-    phys::World phys_world();
+    phys::World phys_world(u32 mover = kNone);
+    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat.
+    bool walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes = nullptr) const;
+    bool no_collision(const world::Aabb& box, u32 but = kNone, world::Who who = {}) const;
+    void enter_wall_grid(u32 slot);
+    void leave_wall_grid(u32 slot);
+    void wake_at_wall(u32 row);
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
         u32 lava;     // Entity.lavaHurt: once for each cell of lava it was in
@@ -1030,8 +1074,13 @@ class Game {
         float fire_damage(u32 i) const { return (soul >> i & 1) ? 2.0f : 1.0f; }  // BaseFireBlock.fireDamage
     };
     Burnt took_fire(u32 row, phys::Body& b, const double before[3], bool living);
-    // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp).
+    // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp). A player's own client
+    // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
+    void play_player_step(u32 pi, phys::Body& b);
+    bool may_be_heard(u32 pi);
+    void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
+    void splash(u32 row, double x, double y, double z, float volume);
     void hiss(u32 row, phys::Body& b);
     // play_sound, of what many make in a tick and few hear: asked are the players near its chunk (players_near), not
     // all there are. A volume over kNearVolume carries further than that list goes: of one it is play_sound.
@@ -1050,7 +1099,13 @@ class Game {
     void wake_at_players();
     void push(u32 row, double x, double y, double z);
     void add_delta_movement(u32 row, double x, double y, double z);
+    bool stays_put(u32 row) const;
     phys::Motion motion_of(u32 row) const;
+    // What moved a player on the server - its client's packet, its own travel (phys::player_tick), a piston - leaves it a
+    // velocity and no place: that is its client's to say. And what a teleport gives it: none, as a rule.
+    void keep_velocity(u32 pi, const phys::Motion& m);
+    void put_down(u32 pi, double vx = 0, double vy = 0, double vz = 0);
+    void moving_effects(u32 slot, phys::Body& b, bool ticked = false) const;
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
@@ -1100,7 +1155,7 @@ class Game {
     bool armadillo_can_stay_rolled_up(u32 row) const;
     void armadillo_roll_up(u32 row);
     void armadillo_roll_out(u32 row);
-    bool armadillo_scared_by(u32 row, u32 who) const;
+    bool armadillo_scared_by(u32 row, u32 who);
     bool armadillo_tail(u32 row, ai::Mind& mind, ai::Self& self);
     float armadillo_damage(u32 row, float damage) const;
     void armadillo_hurt(u32 row, const entity::DamageSource& source);
@@ -1158,6 +1213,7 @@ class Game {
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
@@ -1200,6 +1256,10 @@ class Game {
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
     void lay_eggs_due();
+    // ---- where a chunk does not tick: ServerLevel.tick leaves an entity there before anything of it counts
+    bool ticks_where_it_is(u32 row) const;  // DistanceManager.inEntityTickingRange, of the chunk it is in
+    void passed_by(u32 slot, u32 row);
+    void cold_waits(u32 row);
     struct Due {
         u64 at;  // the pass over the entities it is due in, as it was when this was entered
         entity::Handle who;
@@ -1217,8 +1277,9 @@ class Game {
     void set_target(u32 row, ai::Mind& mind, u32 target);
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
     bool can_attack(u32 row, u32 target) const;
-    u32 last_hurt_by_mob(u32 row) const;
+    u32 last_hurt_by_mob(u32 row);
     void hurt_by_mob(u32 row, const entity::DamageSource& source);
+    void write_hurt_by(u32 row, nbt::Writer& w) const;
     bool sees(MobTick& t, u32 target);
     bool within_melee_range(const MobTick& t, u32 target) const;
     bool mob_attack(MobTick& t, u32 target);
@@ -1235,7 +1296,7 @@ class Game {
     u32 count_of_types(std::span<const unsigned short> types) const;
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind, bool picks);
-    void burn_undead(u32 row, ai::Mind& mind);
+    void burn_undead(u32 row);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
@@ -1283,6 +1344,22 @@ class Game {
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void monster_made(ai::Mind& mind);
+    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
+    struct Curing {
+        entity::Handle who;
+        i32 left;          // villagerConversionTime
+        bool has_starter;  // conversionStarter: the player who gave it the apple
+        Uuid starter;
+    };
+    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    bool zombie_killed(u32 zombie, u32 row);
+    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
+    void start_curing(u32 row, const Uuid* starter, i32 time);
+    i32 cure_progress(u32 row);
+    void tick_curing();
+    bool finish_curing(u32 row, const Curing& how);
+    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
+    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
@@ -1345,7 +1422,6 @@ class Game {
     PoseSize shulker_size(u32 row) const;
     void shulker_sound(u32 row, u32 sound, float volume, float pitch);
     void set_raw_peek(u32 row, i32 amount);
-    bool shulker_touches(const world::Aabb& box, u32 but) const;
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
     void shulker_set_pos(u32 row, double x, double y, double z);
@@ -1356,7 +1432,6 @@ class Game {
     void shulker_hit_by_bullet(u32 row);
     void write_shulker_tag(u32 row, nbt::Writer& w, bool all) const;
     u32 shoot_bullet(u32 owner, u32 target, u32 avoid_axis);
-    u32 bullet_target(u32 slot);
     void bullet_selects(u32 slot, u32 avoid_axis, u32 target);
     void tick_bullet(u32 slot, u32 row);
     bool hurt_bullet(u32 row);
@@ -1414,6 +1489,7 @@ class Game {
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
     PoseSize camel_size(u32 row) const;
+    static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
     bool camel_in_transition(u32 row) const;
     bool camel_holds_still(u32 row) const;
@@ -1450,7 +1526,8 @@ class Game {
     // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
     // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
     // asks, and whether any is within eight. It holds at whatever time of a loop it is asked for: a player who comes,
-    // goes or enters another chunk makes every list void (forget_near).
+    // goes, enters another chunk, is out of the level (flag::kGone), is back in it or changes its game mode makes every
+    // list void (forget_near).
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
@@ -1478,7 +1555,7 @@ class Game {
     bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
                        const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
-    bool spawn_unobstructed(const world::Aabb& box);
+    bool spawn_unobstructed(const world::Aabb& box) const;
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
     bool survival_player_within(double x, double y, double z, double range) const;
     float slime_surface_chance() const;
@@ -1487,7 +1564,11 @@ class Game {
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void spawn_pending_chunks();
     void spawn_generation_mobs(world::Chunk& c);
+    // ...and who lives in a structure of it (server/mobs/structure_mobs.cpp).
+    void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
+    bool make_generated_entity(nbt::Tag tag);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
+    const proto::gen::spawning::List* spawns_at(const world::Chunk& c, u32 category, proto::BlockPos pos, u32 biome) const;
     void build_spawn_grid();
     u32 spawn_grid_head(i32 gx, i32 gz) const;
     void spawn_near(SpawnArea::Cell& cell);
@@ -1556,6 +1637,23 @@ class Game {
     u64 near_made_ = 0;          // ...and how often they were begun anew
     bool near_anybody_ = false;  // ...and whether there is a player at all that is no spectator
 
+    // ---- who has a UUID, and who somebody keeps in mind (entity/identity.hpp)
+    // Of a row: itself while it is in the level - a player whose death is over is not, until it comes back.
+    u32 in_level(u32 row) const { return row != kNone && (ents_.flags[row] & entity::flag::kGone) ? kNone : row; }
+    // ServerLevel.getEntity(UUID): its row, kNone where nobody in this level has it. (Who is in another dimension is nobody
+    // here: docs/conventions/dimensions.md, "Ids and handles".)
+    u32 entity_with(const Uuid& id) { return in_level(ents_.find(id)); }
+    // EntityReference.getEntity: who that is, if it is here - as it was found the last time, or by its UUID, once that one
+    // is gone or where it never was found: its chunk may have come since, or the player be back. `though_gone`: a player who
+    // is out of the level for now as well (flag::kGone).
+    u32 referred(entity::Ref& who, bool though_gone = false) {
+        if (!who.some) return kNone;
+        u32 row = ents_.resolve(who.at);
+        if (row == kNone && (row = ents_.find(who.id)) != kNone) who.at = ents_.handle(row);
+        return though_gone ? row : in_level(row);
+    }
+    entity::Ref refer_to(u32 row) const { return {ents_.uuid[row], ents_.handle(row), true}; }  // EntityReference.of(entity)
+
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
     // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.
     using DamageSource = entity::DamageSource;
@@ -1587,6 +1685,7 @@ class Game {
     void stop_using(u32 pi);
     void use_sound(u32 pi, const item::Edible& e);
     void tick_use(u32 pi);
+    void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
@@ -1597,21 +1696,21 @@ class Game {
     void die(u32 row, const DamageSource& source);
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
-    void killed_entity(u32 row, const DamageSource& source);
+    bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
     void player_gone(u32 pi);
     bool end_death(u32& row);
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
-    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);
+    bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
+    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
-    void rest_velocity(u32 pi);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
@@ -1646,6 +1745,7 @@ class Game {
     bool can_crit(u32 pi, u32 row) const;
     void attack(u32 pi, u32 row);
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
+    void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
@@ -1653,9 +1753,10 @@ class Game {
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
-    // (`item`: what an ITEM particle is a crumb of - ItemParticleOption.)
+    // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
+    // BlockParticleOption.)
     void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                        u32 item = 0);
+                        u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock);
     void animate(u32 pi, i32 target_id, u8 action);
     void look_of(u32 pi, float yaw, double view[3]) const;
     void entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit);
@@ -1736,7 +1837,9 @@ class Game {
     bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
     void effects_dirty(u32 row);
-    i32 tick_count(u32 row) const;
+    i32 tick_count(u32 row) const;  // Entity.tickCount of anything, whenever it is asked
+    // ...and of one that moves by itself, in its own turn: what its tick asks every time.
+    u64 tick_count_in_turn(u32 slot) const { return entity_tick_ - movers_[slot].born + 1; }
     static u32 find_effect(std::string_view name);
     static void read_effects_tag(nbt::Tag list, std::vector<entity::Active>& out);
     void load_effects(u32 row, std::vector<entity::Active>&& effects);
@@ -1894,13 +1997,15 @@ class Game {
     static void locate_done(base::Task& t);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
+    static text::Text player_display_name(const std::string& name, const Uuid& uuid);
     // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
     // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
-                  const double* moves = nullptr);
+                  const double* moves = nullptr, bool lands = false);
+    bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
@@ -1919,10 +2024,17 @@ class Game {
         Uuid hurt_by{};  // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
         bool has_hurt_by = false;
         i32 hurt_by_ticks = 0;
+        entity::Ref hurt_by_player;  // ...its `last_hurt_by_player` and `last_hurt_by_player_memory_time`
+        i32 hurt_by_player_time = 0;
+        Uuid uuid{};  // Entity's `UUID`, which a new one takes where vanilla's caller lets it: summon's `named`
+        bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         i8 creeper_radius = 3;
         // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
+        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
+        Uuid cure_starter{};
+        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -1954,12 +2066,13 @@ class Game {
         i32 falling_time = 0;
         // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`, and so has
         // a fireball (its acceleration_power is cold); an arrow's: item (in `item` too), weapon, inGround, crit, shake,
-        // life, pickup, damage, inBlockState.
+        // life, pickup, damage, inBlockState; a spectral one's Duration.
         bool shot_has_owner = false, shot_left_owner = false, shot_has_been_shot = false;
         Uuid shot_owner{};
         bool arrow_in_ground = false, arrow_crit = false, arrow_has_block = false;
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
+        i32 arrow_duration = kSpectralDuration;
         world::BlockState arrow_block = 0;
         ItemStack arrow_weapon;
         // A ShulkerBullet's: `Target`, `Dir`, `Steps`, `TXD`, `TYD`, `TZD`.
@@ -1973,7 +2086,8 @@ class Game {
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void apply_shot_tag(u32 slot, EntityTag& tag);
-    u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
+    // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
+    u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
     static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
     bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
     void write_cold_tag(u32 row, nbt::Writer& w) const;
@@ -2044,26 +2158,27 @@ class Game {
     // ---- redstone: what arrives of a signal (server/redstone/signals.cpp). `dir` is the direction a block is asked
     // about - from whoever asks towards it (SignalGetter.getSignal(pos.relative(d), d)).
     // BlockState.getSignal(level, pos, dir) and getDirectSignal: a row of the state's, or - of dust, a
-    // comparator, a trapped chest - what the level says.
-    ALWAYS_INLINE u32 signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
+    // comparator, a trapped chest - what the level says. An int, and nought to fifteen of all but a comparator, which gives
+    // what its block entity holds: a tag's `OutputSignal`, or what it read, are any - below nought is none.
+    ALWAYS_INLINE i32 signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
         const u32 row = world::state::kSignalRow[s];
         if (LIKELY(row == 0)) return 0;
         if (LIKELY(row != world::state::kSignalDynamic)) return world::state::kSignalRows[row].weak >> (4 * dir) & 15;
         return dynamic_signal(s, pos, dir, false);
     }
-    ALWAYS_INLINE u32 direct_signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
+    ALWAYS_INLINE i32 direct_signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
         const u32 row = world::state::kSignalRow[s];
         if (LIKELY(row == 0)) return 0;
         if (LIKELY(row != world::state::kSignalDynamic)) return world::state::kSignalRows[row].strong >> (4 * dir) & 15;
         return dynamic_signal(s, pos, dir, true);
     }
-    u32 dynamic_signal(world::BlockState s, proto::BlockPos pos, u32 dir, bool direct) const;
-    u32 get_signal(proto::BlockPos pos, u32 dir) const;
+    i32 dynamic_signal(world::BlockState s, proto::BlockPos pos, u32 dir, bool direct) const;
+    i32 get_signal(proto::BlockPos pos, u32 dir) const;
     bool has_signal(proto::BlockPos pos, u32 dir) const { return get_signal(pos, dir) > 0; }
-    u32 direct_signal_to(proto::BlockPos pos) const;
+    i32 direct_signal_to(proto::BlockPos pos) const;
     bool has_neighbour_signal(proto::BlockPos pos) const;
-    u32 best_neighbour_signal(proto::BlockPos pos) const;
-    u32 control_input_signal(proto::BlockPos pos, u32 dir, bool only_diodes) const;
+    u32 best_neighbour_signal(proto::BlockPos pos) const;  // (0..15)
+    i32 control_input_signal(proto::BlockPos pos, u32 dir, bool only_diodes) const;
     // ---- dust (server/redstone/wire.cpp)
     bool wire_survives(proto::BlockPos pos) const;
     u32 wire_connecting_side(proto::BlockPos pos, u32 dir, bool can_connect_up) const;
@@ -2087,20 +2202,21 @@ class Game {
     void diode_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void diode_check_tick_on_neighbor(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool diode_locked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
-    u32 diode_input_signal(world::BlockState state, proto::BlockPos pos) const;
-    u32 diode_alternate_signal(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    i32 diode_input_signal(world::BlockState state, proto::BlockPos pos) const;
+    i32 diode_alternate_signal(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     bool diode_should_turn_on(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     void diode_update_neighbors_in_front(world::BlockState state, proto::BlockPos pos);
     void tick_diode(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void diode_placed_by(proto::BlockPos pos);
     void observer_update_neighbors_in_front(world::BlockState state, proto::BlockPos pos);
     void comparator_check_tick_on_neighbor(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    u32 comparator_input_signal(world::BlockState state, proto::BlockPos pos) const;
-    u32 comparator_calculate_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    i32 comparator_input_signal(world::BlockState state, proto::BlockPos pos) const;
+    i32 comparator_calculate_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     void comparator_refresh_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     i32 comparator_output(proto::BlockPos pos) const;
-    // BlockState.getAnalogOutputSignal: what a comparator reads off the block at `pos`, out of its side `direction`.
-    u32 analog_output_signal(world::BlockState state, proto::BlockPos pos, u32 direction);
+    // BlockState.getAnalogOutputSignal: what a comparator reads off the block at `pos`, out of its side `direction`. (Any int
+    // of a command block's successes and of the shelf of a bookshelf that was last used: a tag says them.)
+    i32 analog_output_signal(world::BlockState state, proto::BlockPos pos, u32 direction);
     static u32 container_signal(const ItemStack* const* halves, u32 count, u32 slots);
     // BlockEntity.setChanged: what the container at `pos` holds is not what it was - the comparators that read it hear.
     void container_changed(proto::BlockPos pos);
@@ -2135,7 +2251,7 @@ class Game {
     void dripleaf_entity_inside(u32 row, world::BlockState state, proto::BlockPos pos);
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    bool eyeblossoms_open() const;
+    bool eyeblossom_opens(bool open) const;
     // ---- the anvil (server/blocks/anvil.cpp; what falls of it: server/blocks/falling.cpp)
     world::BlockState anvil_for_placement(u32 pi, const world::BlockInfo& block) const;
     Used use_anvil(u32 pi, proto::BlockPos pos, u32 hand);
@@ -2166,7 +2282,7 @@ class Game {
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
                        u32 hand);
     void bookshelf_slot_changed(proto::BlockPos pos, u32 slot);
-    u32 bookshelf_output_signal(proto::BlockPos pos) const;
+    i32 bookshelf_output_signal(proto::BlockPos pos) const;
     // ---- the ender chest (server/blocks/ender_chests.cpp)
     Used use_ender_chest(u32 pi, proto::BlockPos pos, u32 hand);
     // ---- the jukebox (server/blocks/jukeboxes.cpp)
@@ -2222,7 +2338,7 @@ class Game {
     void show_pot(proto::BlockPos pos);
     Used use_decorated_pot(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
     world::BlockState pot_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
-    void pot_shot(world::BlockState state, proto::BlockPos pos, bool may);
+    void pot_shot(world::BlockState state, proto::BlockPos pos);
     void pot_sherds(proto::BlockPos pos, std::vector<ItemStack>& out) const;
     ItemStack pot_item(proto::BlockPos pos);
     void tick_eyeblossom(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, bool random);
@@ -2774,11 +2890,16 @@ class Game {
     Hive hive_scratch_;
     // The tag of a block entity's record or of an entity's, as a chunk is written (hive_record, write_entity).
     mutable base::ByteBuf record_scratch_;
+    // While the entities of a chunk are read: the first row that is one of theirs (kNone: none are). To vanilla none of them
+    // is in the level before all are made (EntityStorage.loadEntities: a list, which is added afterwards).
+    u32 read_from_ = entity::kNone;
     // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
     // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension
     bool light_nether_portal(proto::BlockPos pos);          // BaseFireBlock.onPlace's portal
     bool fire_is_portal(proto::BlockPos pos, u32 forward);  // BaseFireBlock.isPortal
+    void random_tick_portal(proto::BlockPos pos);           // NetherPortalBlock.randomTick
+    bool player_near_to_spawn(i32 cx, i32 cz) const;        // ServerLevel.anyPlayerCloseEnoughForSpawning
     friend struct PortalShape;
     void create_portal_blocks(const PortalShape& shape);
     world::BlockState nether_portal_update_shape(world::BlockState state, proto::BlockPos pos, u32 dir,
@@ -2923,6 +3044,7 @@ class Game {
     // ---- golems out of blocks (server/blocks/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
     void try_spawn_wither(proto::BlockPos pos);
+    bool dispense_head(proto::BlockPos at, u32 item, u32 facing);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
@@ -2976,6 +3098,11 @@ class Game {
     void tick_sleep(u32 pi);
     bool sleeping(u32 row) const { return ents_.sleeping(row); }
     void resend_position(u32 pi);
+    void await_answer(u32 pi);
+    void send_support_blocks(u32 pi, const double from[3]);
+    bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
+    void reset_position(u32 pi);
+    void go_back(u32 pi);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
@@ -2986,6 +3113,8 @@ class Game {
     void tick_sleep_status();
     bool can_sleep_through_nights() const { return sleep::can_sleep_through_nights(sleeping_percentage_); }
     bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/entities/damage.cpp)
+    bool on_climbable(u32 pi) const;            // ...of a player: not of who flies, or watches, or glides through a vine
+    bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void simulate_adopted(world::Chunk& c);
@@ -3129,14 +3258,16 @@ class Game {
     Used use_empty_map(u32 pi, u32 hand);
     // What a cartography table's menu asks (MenuWorld): of a map, and to make the map a result was marked to be.
     bool map_facts(const ItemStack& stack, u8& scale, bool& locked) const;
-    void map_crafted(ItemStack& stack);
+    void map_crafted(ItemStack& stack, MapThrottle& by, u32 step);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
     MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();
-    void carry_map(u32 pi, const ItemStack& stack, MapData& map);
+    u32 row_of(MapData::Holder& h) const;
+    void carry_map(u32 pi, const ItemStack& stack, u32 id);
+    void bring_marks(MapData& map, const ItemStack& stack);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3215,6 +3346,8 @@ class Game {
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
+    void entities_in(const world::Aabb& box, std::vector<u32>& rows) const;
+    bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
     void ack(u32 pi, i32 sequence) { ack_[pi] = std::max(ack_[pi], sequence); }
@@ -3261,8 +3394,11 @@ class Game {
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
-    bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
-    bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    // It has turned peaceful since the last pass over the entities: the next one looks for the monsters nothing asks about
+    // it tick by tick (take_monsters).
+    bool turned_peaceful_ = false;
+    bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
+    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
     i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
@@ -3433,12 +3569,15 @@ class Game {
 
     // Item entities: what an ItemEntity has beyond its row of the entity table (where its stack
     // is). Parallel arrays in no order, found from the entity's slot.
-    std::vector<u32> item_slot_;      // the entity
+    std::vector<u32> item_slot_;  // the entity
+    static constexpr i64 kItemNever = INT64_MAX;
     std::vector<u64> item_born_;      // (entity) tick it was created in: Entity.tickCount is tick - born + 1 as it ticks
-    std::vector<u64> item_age_from_;  // tick ItemEntity.age counts from (a merge keeps the younger age)
-    std::vector<u64> item_pickup_;    // the entity tick from which a player can pick it up (after so many passes)
-    std::vector<u32> item_cell_;      // its position in its cell of item_grid_
-    std::vector<u32> item_of_slot_;   // entity slot -> index into the arrays above, kNone
+    std::vector<i64> item_age_from_;  // tick ItemEntity.age counts from (a merge keeps the younger age); kItemNever: it has none
+    // The entity tick from which a player can pick it up (after so many passes); kItemNever: none. Below nought it is a delay
+    // that a tag said, which does not count: a player never can, and what asks whether there is any left finds none.
+    std::vector<i64> item_pickup_;
+    std::vector<u32> item_cell_;     // its position in its cell of item_grid_
+    std::vector<u32> item_of_slot_;  // entity slot -> index into the arrays above, kNone
     // Where the items are, by 2 x 2 block cell and entity slot: what a player's reach or an
     // item's neighbourhood has to look at. The cell size is measured (bench "pickup scan", 500
     // players and 2000 items within 40 blocks of each other, per tick): 1.7 - 2.0 ms through the
@@ -3449,7 +3588,7 @@ class Game {
     ItemGrid item_grid_;
     std::vector<u32> item_scratch_;  // candidates of one spatial query, as entity slots
     std::vector<u32> item_dead_;     // entity slots to remove at the end of tick_items()
-    std::vector<i8> item_health_;    // ItemEntity.health: 5, less what explosions took
+    std::vector<i16> item_health_;   // ItemEntity.health: 5, less what explosions took
     // Experience orbs: by entity slot, and where they are - by the same 2 x 2 block cells as the
     // items, in a grid of their own (an orb asks only for orbs, a player's touch for either).
     std::vector<Orb> orbs_;
@@ -3480,6 +3619,11 @@ class Game {
     };
     std::vector<u32> copies_, watched_;
     std::vector<MapGone> map_gone_;
+    // This game's own maps that have a holder - or had one that is gone: where a player leaves, these are looked
+    // through and not every map there ever was (leave_maps).
+    std::vector<u32> carried_maps_;
+    MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
+    std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at
     bool maps_told_ = false;       // ...and the others were told that this one has
@@ -3544,8 +3688,8 @@ class Game {
     };
     std::vector<TorchToggle> torch_toggles_;
     u64 time_ = 0;  // Level.getGameTime: what scheduled ticks are due by
-    // ServerClockManager: the world's clocks, and what the overworld's makes of the sky's light
-    // (Level.skyDarken, brought up to date once a tick).
+    // ServerClockManager: the world's clocks, and what is missing of the light of this dimension's
+    // sky (Level.skyDarken, brought up to date once a tick: by the overworld's clock where the day runs).
     Clock clocks_[kClocks];
     i32 sky_darken_ = 0;
     // WeatherData, and how far the sky has come towards it (Level.rainLevel, thunderLevel: a
@@ -3584,6 +3728,7 @@ class Game {
     std::vector<u32> tick_order_;
     u32 tick_holes_ = 0;
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
+    u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;
@@ -3599,6 +3744,9 @@ class Game {
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
+    // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
+    // and then no move asks.
+    PushGrid wall_grid_;
     // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;
@@ -3630,8 +3778,9 @@ class Game {
     std::vector<Collected> collected_;
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
-    struct Knock {                  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
-        bool hit = false;
+    struct Knock {                  // what an explosion gives a player's velocity:
+        bool pushed = false;        // it was in reach (Entity.pushFromExplosion), and
+        bool told = false;          // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;

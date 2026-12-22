@@ -9,6 +9,7 @@
                        classes say of a place (getWalkTargetValue, checkSpawnObstruction), how many spawn together
   a biome              what spawns there, by category (the biome's `gameplay/natural_mob_spawns`), and how
                        likely a chunk of it is made with animals (`gameplay/creature_world_gen_spawn_probability`)
+  a structure          what spawns in it instead, by category, and in which of its boxes (`spawn_overrides`)
 
 A rule is entered in RULES by the method SpawnPlacements registers, a class's own answer in WALK - each held to
 the bytecode it was read from. A type whose rule, or a method of whose classes, is not entered spawns nowhere
@@ -24,13 +25,16 @@ import re
 import zipfile
 
 import gen_mobs
+import gen_structures
 import mcgen
 import pseudo
+import worldgen
 from mcgen import die, jar_for
 
 ENTITY = "net.minecraft.world.entity."
 CATEGORIES = ["monster", "creature", "ambient", "axolotls", "underground_water_creature", "water_creature", "water_ambient", "misc"]
 PLACEMENTS = ["NO_RESTRICTIONS", "IN_WATER", "IN_LAVA", "ON_GROUND"]
+FORTRESS = "net.minecraft.world.level.levelgen.structure.structures.NetherFortressStructure"
 HEIGHTMAPS = {"MOTION_BLOCKING_NO_LEAVES": "kMotionBlockingNoLeaves", "MOTION_BLOCKING": "kMotionBlocking"}
 
 # The classes src/server/mobs/spawning.cpp and spawn_rules.cpp are ports of, whole: a digest of each (gen_mobs._digest).
@@ -91,6 +95,17 @@ METHODS = {
     ("net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase", "entityCanStandOn"): "2cb2b709ecd0",
     ("net.minecraft.util.random.WeightedList", "getRandom"): "109eecb2bce3",
     ("net.minecraft.world.entity.Mob", "spawnAnim"): "25eab54ddbb9",
+    # what NaturalSpawner.mobsAt asks of the structures (spawning.cpp, spawns_at)
+    ("net.minecraft.world.level.chunk.ChunkGenerator", "getMobsAt"): "3001bafc9000",
+    ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$0"): "5c2bcdf8eed8",
+    ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$1"): "9985f142b859",
+    ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$2"): "7cd421518937",
+    ("net.minecraft.world.level.StructureManager", "fillStartsForStructure"): "b415bd4cf2a7",
+    ("net.minecraft.world.level.StructureManager", "getStructureAt"): "dc2a211bba86",
+    ("net.minecraft.world.level.StructureManager", "structureHasPieceAt"): "77a869ad7cca",
+    ("net.minecraft.world.level.StructureManager", "getAllStructuresAt"): "c0e83f6379f4",
+    ("net.minecraft.world.level.levelgen.structure.StructureStart", "getBoundingBox"): "7e7769e901f6",
+    ("net.minecraft.world.level.levelgen.structure.Structure", "adjustBoundingBox"): "0d5f10e359ec",
     ("net.minecraft.world.item.SpawnEggItem", "useOn"): "b85d473eea4c",
 }
 
@@ -488,6 +503,24 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     entries: list[str] = []
     biome_rows, chances = [], []
     spawned: dict[str, int] = {}
+
+    def listed(of: str, spawns: list) -> tuple[int, int, int]:
+        """WeightedList<SpawnerData>, one entry behind the other: (the first, how many, the sum of their weights)."""
+        first, total = len(entries), 0
+        for e in spawns:
+            c = e["count"]
+            if isinstance(c, int):
+                lo = hi = c
+            elif c.get("type") == "minecraft:uniform":
+                lo, hi = c["min_inclusive"], c["max_inclusive"]
+            else:
+                die(f"gen_spawning: {of} spawns {e['type']} by a count that is not read: {c}")
+            if e["type"] not in type_ids or not 0 < e["weight"] < 65536 or not 0 <= lo <= hi < 256:
+                die(f"gen_spawning: {of}: an entry that does not fit a row: {e}")
+            entries.append(f"    {{{type_ids[e['type']]}, {e['weight']}, {lo}, {hi}}},  // {of}: {e['type'].split(':', 1)[1]}")
+            total += e["weight"]
+        return first, len(entries) - first, total
+
     for biome in biomes:
         path = f"data/minecraft/worldgen/biome/{biome.split(':', 1)[-1]}.json"
         attributes = json.loads(data.zip.read(path)).get("attributes", {})
@@ -502,21 +535,9 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             die(f"gen_spawning: {biome} spawns in categories that are not MobCategory's: {sorted(set(by_category) - set(CATEGORIES))}")
         row = []
         for category in CATEGORIES:
-            first, total = len(entries), 0
+            row.append("{%d, %d, %d}" % listed(biome.split(":", 1)[1], by_category.get(category, [])))
             for e in by_category.get(category, []):
-                c = e["count"]
-                if isinstance(c, int):
-                    lo = hi = c
-                elif c.get("type") == "minecraft:uniform":
-                    lo, hi = c["min_inclusive"], c["max_inclusive"]
-                else:
-                    die(f"gen_spawning: {biome} spawns {e['type']} by a count that is not read: {c}")
-                if e["type"] not in type_ids or not 0 < e["weight"] < 65536 or not 0 <= lo <= hi < 256:
-                    die(f"gen_spawning: {biome}: an entry that does not fit a row: {e}")
-                entries.append(f"    {{{type_ids[e['type']]}, {e['weight']}, {lo}, {hi}}},  // {biome.split(':', 1)[1]}: {e['type'].split(':', 1)[1]}")
-                total += e["weight"]
                 spawned[e["type"]] = spawned.get(e["type"], 0) + 1
-            row.append(f"{{{first}, {len(entries) - first}, {total}}}")
         biome_rows.append(f"    {{{', '.join(row)}}},  // {biome.split(':', 1)[1]}")
         chance = attributes.get("minecraft:gameplay/creature_world_gen_spawn_probability", 0.1)
         if not isinstance(chance, (int, float)):
@@ -526,6 +547,32 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         # not built. A biome of the overworld that had them would spawn more than vanilla lets it.)
         if spawns.get("spawn_costs") and biome not in ("minecraft:soul_sand_valley", "minecraft:warped_forest"):
             die(f"gen_spawning: {biome} has spawn_costs - NaturalSpawner.SpawnState.canSpawn is to be built (PotentialCalculator)")
+
+    # ---- a structure, by its place in the registry (worldgen_structures.hpp's): what spawns in it instead
+    structures = [s["name"] for s in worldgen.load(version, "structures")["structures"]]
+    override_of, override_rows = [], []
+    for name, overrides in zip(structures, gen_structures.spawn_overrides(data, structures)):
+        if set(overrides) - set(CATEGORIES):
+            die(f"gen_spawning: {name} spawns in categories that are not MobCategory's: {sorted(set(overrides) - set(CATEGORIES))}")
+        if not overrides:
+            override_of.append(255)
+            continue
+        override_of.append(len(override_rows))
+        row = []
+        for category in CATEGORIES:
+            box, spawns = overrides.get(category, ("none", []))
+            row.append("{%s, {%d, %d, %d}}" % ({"none": "kNoBox", "piece": "kPieceBox", "full": "kWholeBox"}[box], *listed(name, spawns)))
+        override_rows.append(f"    {{{', '.join(row)}}},  // {name}")
+    # NaturalSpawner.mobsAt has the fortress's monsters from its class (NetherFortressStructure.FORTRESS_ENEMIES): the file's.
+    enemies = re.findall(r"new MobSpawnSettings\$SpawnerData\(EntityTypes\.(\w+), new (?:UniformInt\((\d+), (\d+)\)|ConstantInt\((\d+)\))\), (\d+)\)",
+                         next(line for line in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [FORTRESS]), None, fields=False).splitlines()
+                              if "FORTRESS_ENEMIES = " in line))
+    filed = [(e["type"].split(":", 1)[1].upper(), *(("", "", str(e["count"])) if isinstance(e["count"], int) else
+                                                    (str(e["count"]["min_inclusive"]), str(e["count"]["max_inclusive"]), "")), str(e["weight"]))
+             for e in gen_structures.spawn_overrides(data, ["fortress"])[0]["monster"][1]]
+    if enemies != filed:
+        die(f"gen_spawning: NetherFortressStructure.FORTRESS_ENEMIES is {enemies}, fortress.json's monsters are {filed}: "
+            "spawning.cpp takes the one for the other")
 
     def biome_bits(name: str) -> str:
         members = biome_tags.get(f"minecraft:{name}")
@@ -659,6 +706,18 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("struct List {\n    unsigned short first, count;  // kEntries[first .. first + count)\n    unsigned total;               // of their weights\n};\n")
     o.append(f"inline constexpr unsigned kBiomes = {len(biomes)};\n")
     o.append("inline constexpr List kSpawns[kBiomes][kCategories] = {\n" + "\n".join(biome_rows) + "\n};\n")
+    o.append("// ---- a structure that says itself what spawns in it (Structure.spawnOverrides), by its place in the registry\n"
+             "// (worldgen::structure_name): kOverrides[kOverrideOf[structure]] says of each category in which of its boxes its own\n"
+             "// list holds instead of the biome's - a piece's, or the one around them all - and what is in that list: often nothing.\n")
+    o.append("inline constexpr unsigned char kNoBox = 0, kPieceBox = 1, kWholeBox = 2;\n")
+    o.append("struct Override {\n    unsigned char box;\n    List list;\n};\n")
+    o.append(f"inline constexpr unsigned kStructures = {len(structures)};\n")
+    o.append("inline constexpr unsigned char kNoOverride = 255;\n")
+    o.append(f"inline constexpr unsigned char kOverrideOf[kStructures] = {{{', '.join(map(str, override_of))}}};\n")
+    o.append(f"inline constexpr Override kOverrides[{len(override_rows)}][kCategories] = {{\n" + "\n".join(override_rows) + "\n};\n")
+    o.append("// ...and the one whose monsters come on its bricks too, wherever these lie in the box around it all\n"
+             "// (NaturalSpawner.isInNetherFortressBounds).\n")
+    o.append(f"inline constexpr unsigned kFortress = {structures.index('fortress')};\n")
     o.append("// EnvironmentAttributes.CREATURE_WORLD_GEN_SPAWN_PROBABILITY of the biome (a tenth where it says nothing).\n")
     o.append(f"inline constexpr float kCreatureChance[kBiomes] = {{{', '.join(chances)}}};\n")
     o.append("// Biome tags, a bit a biome.\n")

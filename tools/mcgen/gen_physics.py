@@ -258,10 +258,12 @@ WATER_TRAVELS = ["kWaterDefault", "kWaterGlide"]
 MOVE_CONTROL = {"Frog": (0.005, 0.0), "AbstractNautilus": (0.005, 0.0), "Drowned": (0.0, -0.008)}
 WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # What is heard of it: the splash as it goes into water (getSwimSplashSound; the one at high speed is a player's
-# alone), and among which sounds a client counts it (getSoundSource: SoundSource by ordinal - NEUTRAL, but what is
-# hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant nothing here is).
-SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl"]     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
-SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl"}
+# alone, who has two: Game::splash), and among which sounds a client counts it (getSoundSource: SoundSource by
+# ordinal - NEUTRAL, but what is hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant
+# nothing here is).
+SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
+            "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
+SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
 SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
@@ -410,6 +412,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
     block_names = [b["name"] for b in ext_blocks]
     fences, walls, no_bounce = set(tagged("fences")), set(tagged("walls")), set(tagged("suppresses_bounce"))
     climbable, fall_reset = set(tagged("climbable")), set(tagged("fall_damage_resetting"))
+    glide_through = sorted(tagged("can_glide_through"))     # (no flag: the materials are thirty-two, and it is asked of few)
     flag = {name: value for name, value, _ in MATERIAL_FLAGS}
     materials: list[tuple] = []
     material_of: list[int] = []
@@ -601,6 +604,9 @@ struct Material {
         die("the end portal has more states than one, or its getEntityInsideCollisionShape is another's: phys tells it by its state")
     o.append(f"inline constexpr unsigned short kEndPortal = {end_portal[0]['id']};  // the state of the end portal: "
              "kInsideTold only where its slab is met\n")
+    o.append("// #can_glide_through, by block: what can be climbed and who glides does not hold on to (LivingEntity.onClimbable).\n"
+             f"inline constexpr unsigned short kGlideThrough[] = {{{', '.join(map(str, glide_through))}}};  // "
+             + ", ".join(block_names[b].split(":", 1)[1] for b in glide_through) + "\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")
     for old in order:
         fr, sp, ju, bo, f, inside, fall, reduction = materials[old]

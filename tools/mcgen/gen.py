@@ -2930,6 +2930,29 @@ def bed_rule_bits(where: str, rule: dict) -> int:
     return bits | (64 if message else 0)
 
 
+# The attributes the server reads off a timeline, by that timeline. Nothing else sets one of them - but a dimension type says
+# its own gameplay/sky_light_level -, so that in a dimension the timeline does not run in (dimension::Type::has_day, has_moon)
+# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0; 0, the full moon.)
+SKY_LIGHT_LEVEL = "minecraft:gameplay/sky_light_level"
+TIMELINE_ATTRIBUTES = {
+    "minecraft:day": (SKY_LIGHT_LEVEL, "minecraft:gameplay/monsters_burn", "minecraft:gameplay/turtle_egg_hatch_chance",
+                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle"),
+    "minecraft:moon": ("minecraft:gameplay/surface_slime_spawn_chance", "minecraft:visual/moon_phase"),
+}
+
+
+def timelines_of(dimension: dict, vanilla: "VanillaData") -> list[str]:
+    """The timelines that run in a dimension type (DimensionType.timelines: a name, a list of them, or a tag)."""
+    def named(value: str) -> list[str]:
+        if not value.startswith("#"):
+            return [with_ns(value)]
+        tag = vanilla.zip.read(f"data/minecraft/tags/timeline/{with_ns(value[1:]).split(':', 1)[1]}.json")
+        return [name for entry in json.loads(tag)["values"] for name in named(entry)]
+
+    which = dimension.get("timelines", [])
+    return [name for value in ([which] if isinstance(which, str) else which) for name in named(value)]
+
+
 def emit_dimension_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     entries = dict(regs)["dimension_type"]
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
@@ -2962,6 +2985,18 @@ struct Type {
     // EnvironmentAttributes.PIGLINS_ZOMBIFY of the dimension: a hoglin becomes a zoglin here (Hoglin.isConverting) - true
     // where a dimension type says nothing (the attribute's default), and no biome or timeline says anything
     bool piglins_zombify;
+    // EnvironmentAttributes.NETHER_PORTAL_SPAWNS_PIGLINS of the dimension: a zombified piglin comes out of a nether portal
+    // here now and then (NetherPortalBlock.randomTick) - of the overworld's types; false where one says nothing
+    bool nether_portal_spawns_piglins;
+    // DimensionType.ambientLight: how bright a place without any light is to who asks LevelReader
+    // .getLightLevelDependentMagicValue ("Mth.lerp(dimensionType().ambientLight(), curvedV, 1)")
+    float ambient_light;
+    // EnvironmentAttributes.SKY_LIGHT_LEVEL as the dimension type has it, before the day's timeline and the weather: the
+    // attribute's default where it says nothing (Level.updateSkyBrightness: server/clock.cpp)
+    float sky_light_level;
+    // Whether the timelines `day` and `moon` run here (DimensionType.timelines). Where one does not, every attribute it
+    // says something of is its default, whatever the overworld's clock is at: gen.TIMELINE_ATTRIBUTES names those the server reads
+    bool has_day, has_moon;
 };
 
 """]
@@ -2971,9 +3006,19 @@ struct Type {
             die(f"{path}: a biome says how lava flows or whether water stays - Type's two flags are a dimension's")
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"piglins_zombify" in vanilla.zip.read(path):
             die(f"{path} says where piglins become zombified: that is the dimension's here (dimension::Type::piglins_zombify)")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"nether_portal_spawns_piglin" in vanilla.zip.read(path):
+            die(f"{path} says where portals let piglins out: that is the dimension's here (dimension::Type::nether_portal_spawns_piglins)")
         # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
             die(f"{path} changes a bed rule: a bed's rule is its dimension's here (dimension::Type::bed_rules)")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/", "data/minecraft/dimension_type/")):
+            text = vanilla.zip.read(path).decode()
+            for timeline, attributes in TIMELINE_ATTRIBUTES.items():
+                for attribute in attributes:
+                    if f'"{attribute}"' in text and path != f"data/minecraft/timeline/{timeline.split(':', 1)[1]}.json" and not (
+                            attribute == SKY_LIGHT_LEVEL and path.startswith("data/minecraft/dimension_type/")):
+                        die(f"{path} says something of {attribute}, which the server reads off the timeline {timeline} alone "
+                            "(dimension::Type::has_day, has_moon)")
     out.append(f"inline constexpr Type kTypes[{len(entries)}] = {{\n")
     for name in entries:
         j = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{name.split(':', 1)[1]}.json"))
@@ -3000,12 +3045,23 @@ struct Type {
         zombify = attributes.get("minecraft:gameplay/piglins_zombify", True)
         if not isinstance(zombify, bool):
             die(f"{name}: piglins_zombify is {zombify!r}, not a plain boolean - read EnvironmentAttributes again")
+        piglins = attributes.get("minecraft:gameplay/nether_portal_spawns_piglin", False)
+        if not isinstance(piglins, bool):
+            die(f"{name}: nether_portal_spawns_piglin is {piglins!r}, not a plain boolean - read EnvironmentAttributes again")
         fixed = j.get("has_fixed_time", False)
         if not isinstance(fixed, bool):
             die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
+        # (EnvironmentAttributes.SKY_LIGHT_LEVEL: 15 where nothing says otherwise, and never out of 0 to 15.)
+        ambient, sky_light = j["ambient_light"], attributes.get(SKY_LIGHT_LEVEL, 15.0)
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (ambient, sky_light)):
+            die(f"{name}: ambient_light is {ambient!r} and {SKY_LIGHT_LEVEL} {sky_light!r}: no plain numbers - read DimensionType again")
+        if not 0 <= ambient <= 1 or not 0 <= sky_light <= 15:
+            die(f"{name}: ambient_light is {ambient!r} and {SKY_LIGHT_LEVEL} {sky_light!r}, out of what server/clock.cpp expects")
+        runs = [str(timeline in timelines_of(j, vanilla)).lower() for timeline in TIMELINE_ATTRIBUTES]
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
-                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}}},  // {name}\n")
+                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}, {str(piglins).lower()}, "
+                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3113,12 +3169,7 @@ struct Keyframe {
     if attribute in overworld.get("attributes", {}):
         die(f"the overworld sets {attribute} itself now: teach emit_timelines and server/clock.cpp")
 
-    def tagged(tag: str) -> list[str]:
-        values = json.loads(vanilla.zip.read(f"data/minecraft/tags/timeline/{tag.split(':', 1)[1]}.json"))["values"]
-        return [n for v_ in values for n in (tagged(with_ns(v_[1:])) if v_.startswith("#") else [with_ns(v_)])]
-
-    which = overworld["timelines"]
-    in_overworld = tagged(with_ns(which[1:])) if which.startswith("#") else [with_ns(which)]
+    in_overworld = timelines_of(overworld, vanilla)
     having = [n for n in in_overworld if attribute in read("timeline", n).get("tracks", {})]
     if len(having) != 1:
         die(f"{attribute}: tracks in {having}, expected exactly one timeline of the overworld's")
@@ -3260,6 +3311,16 @@ ENTITY_DATA_CLASSES = [
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
     ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
+    # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
+    # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
+    ("abstract_villager", "net.minecraft.world.entity.npc.villager.AbstractVillager", "ageable_mob"),
+    ("villager", "net.minecraft.world.entity.npc.villager.Villager", "abstract_villager"),
+    ("zombie_villager", "net.minecraft.world.entity.monster.zombie.ZombieVillager", "zombie"),
+    ("tamable_animal", "net.minecraft.world.entity.TamableAnimal", "ageable_mob"),
+    ("cat", "net.minecraft.world.entity.animal.feline.Cat", "tamable_animal"),
+    ("abstract_nautilus", "net.minecraft.world.entity.animal.nautilus.AbstractNautilus", "tamable_animal"),
+    ("zombie_nautilus", "net.minecraft.world.entity.animal.nautilus.ZombieNautilus", "abstract_nautilus"),
+    ("horse", "net.minecraft.world.entity.animal.equine.Horse", "abstract_horse"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3282,6 +3343,15 @@ PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrys
             "EnderDragonPart": True, "ArmorStand": True, "BlockAttachedEntity": True, "FallingBlockEntity": True,
             "PrimedTnt": True, "Player": True, "ShulkerBullet": True, "AbstractBoat": True, "AbstractMinecart": True,
             "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
+# Entity.canBeCollidedWith - who is a wall to whatever else moves (EntityGetter.getEntityCollisions) -, likewise. (A shulker is
+# one while it lives: the game asks. A happy ghast is one while it keeps still for somebody who stands on it, and to another
+# one while it is ridden: neither is anything it does here.)
+SOLID = {"Entity": False, "Shulker": True, "AbstractBoat": True, "HappyGhast": False}
+# Entity.blocksBuilding - whom no block is placed into (EntityGetter.isUnobstructed) - is a field: the classes that name it, and
+# whether each sets it for every one that is made. (A FallingBlockEntity's is set by the constructor of one that fell of itself
+# alone: the game keeps it. An ArmorStand takes it off one that is a marker, which has no box to be in the way with.)
+BLOCKS_BUILDING = {"Entity": False, "LivingEntity": True, "EndCrystal": True, "PrimedTnt": True, "AbstractBoat": True,
+                   "AbstractMinecart": True, "Strider": True, "ArmorStand": True, "FallingBlockEntity": False}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
 
@@ -3377,10 +3447,16 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         if not cls.endswith(".ZombifiedPiglin"):
             die(f"{cls}.isPreventingPlayerRest: read it, and teach emit_entities what it means")
         restful.add(cls)
-    # Entity.isPickable: of each type, what the first class up its chain that says anything says.
+    # Entity.isPickable, canBeCollidedWith, blocksBuilding: of each type, what the first class up its chain that says
+    # anything says.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        saying = [n[:-6].replace("/", ".") for n in z.namelist()
-                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"isPickable" in z.read(n)]
+        naming: dict[str, list[str]] = {"isPickable": [], "canBeCollidedWith": [], "blocksBuilding": []}
+        for n in z.namelist():
+            if n.startswith("net/minecraft/world/entity/") and n.endswith(".class"):
+                code = z.read(n)
+                for word, classes in naming.items():
+                    if word.encode() in code:
+                        classes.append(n[:-6].replace("/", "."))
         redirectable = json.loads(z.read("data/minecraft/tags/entity_type/redirectable_projectile.json"))["values"]
         # PotentSulfurBlockEntity's launch: what a geyser does not throw up.
         unmoved = json.loads(z.read("data/minecraft/tags/entity_type/not_affected_by_geysers.json"))["values"]
@@ -3388,18 +3464,30 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         die(f"#redirectable_projectile is {redirectable}: a tag in it - teach emit_entities to follow it")
     if any(not isinstance(e, str) or e.startswith("#") for e in unmoved):
         die(f"#not_affected_by_geysers is {unmoved}: a tag in it - teach emit_entities to follow it")
-    declares, current = set(), None
-    for line in mcgen.javap_text(version, ["-p"], sorted(saying)).splitlines():
-        m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
-        if m:
-            current = m.group(1).rsplit(".", 1)[1]
-        elif current and re.search(r"\bisPickable\(", line):
-            declares.add(current)
-    if declares != set(PICKABLE):
-        die(f"other entity classes declare isPickable than gen.PICKABLE says: {sorted(declares ^ set(PICKABLE))} - read them")
+
+    def declaring(method: str) -> set[str]:
+        """The classes that declare the method, of those that name it."""
+        declares, current = set(), None
+        for line in mcgen.javap_text(version, ["-p"], sorted(naming[method])).splitlines():
+            m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
+            if m:
+                current = m.group(1).rsplit(".", 1)[1]
+            elif current and re.search(rf"\b{method}\(", line):
+                declares.add(current)
+        return declares
+
+    def said(table: dict, i: int):
+        return next(table[c.rsplit(".", 1)[1]] for c in chain(rows[i][8]) if c.rsplit(".", 1)[1] in table)
+
+    for what, table, name, classes in (
+            ("declare isPickable", PICKABLE, "PICKABLE", declaring("isPickable")),
+            ("declare canBeCollidedWith", SOLID, "SOLID", declaring("canBeCollidedWith")),
+            ("name blocksBuilding", BLOCKS_BUILDING, "BLOCKS_BUILDING", {c.rsplit(".", 1)[1] for c in naming["blocksBuilding"]})):
+        if classes != set(table):
+            die(f"other entity classes {what} than gen.{name} says: {sorted(classes ^ set(table))} - read them")
     pickable = {}
     for i, r in rows.items():
-        says = next(PICKABLE[c.rsplit(".", 1)[1]] for c in chain(r[8]) if c.rsplit(".", 1)[1] in PICKABLE)
+        says = said(PICKABLE, i)
         pickable[i] = ("minecraft:" + r[0]) in redirectable if says == "#redirectable_projectile" else says
     saved = {}
     for i, r in rows.items():
@@ -3433,6 +3521,8 @@ struct Info {
     bool enemy;                       // implements Enemy: what a conduit hunts
     bool pickable;                    // Entity.isPickable: what flies can hit it (but a marker, a spectator: the game asks)
     bool geyser_immune;               // #not_affected_by_geysers: a geyser does not throw it up
+    bool blocks_building;             // Entity.blocksBuilding, as each is made: no block is placed into it (but a block that fell: the game asks)
+    bool solid;                       // Entity.canBeCollidedWith: nobody goes through it (a shulker while it lives: the game asks)
 };
 
 inline constexpr Info kInfo[kCount] = {
@@ -3444,7 +3534,8 @@ inline constexpr Info kInfo[kCount] = {
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
                    f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}, "
-                   f"{str(('minecraft:' + name) in unmoved).lower()}}},  // {name}\n")
+                   f"{str(('minecraft:' + name) in unmoved).lower()}, {str(said(BLOCKS_BUILDING, i)).lower()}, "
+                   f"{str(said(SOLID, i)).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

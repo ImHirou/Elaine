@@ -13,6 +13,9 @@
 //   * A sender never waits for a reader. A record that does not fit its ring is kept on a list of
 //     the sender's and goes out with a later flush(), in its place: the order of one owner's
 //     records to another is the order they were sent in, always.
+//   * Whatever is sent is taken, however large it is: of more bytes than a record may have (kMaxBytes)
+//     the ring carries the address, and neither end knows of it. A record the ring could never hold
+//     would be waited for by everything behind it, for ever.
 //   * Nothing is seen before flush(): what one loop sends becomes visible together, and the readers
 //     are rung then.
 //   * A game that is conducted - frozen, stepping or sprinting: the hub starts its loops - reads only
@@ -94,9 +97,17 @@ enum class MailKind : u16 {
 };
 
 class Mail {
+    // What is behind a record's header: its bytes; the address of its parcel, then its bytes; or the address of both.
+    enum class Form : u16 { kBytes, kParcel, kWhole };
+    // A record of more bytes than one in a ring may have, with the parcel it was sent with.
+    struct Whole final : Parcel {
+        std::vector<u8> bytes;
+        std::unique_ptr<Parcel> parcel;
+    };
+
   public:
     static constexpr u32 kEverything = ~0u;  // read(): no loop is too late
-    // The bytes of one record at most: what is larger travels as a Parcel.
+    // The bytes of one record in a ring at most: more than these are on the heap (Whole).
     static constexpr u32 kMaxBytes = 64u << 10;
 
     explicit Mail(u32 owners, u32 ring_bytes = 1u << 20);
@@ -151,13 +162,18 @@ class Mail {
                 if (h.loop >= before) break;
                 const u8* p = rec + sizeof h;
                 std::unique_ptr<Parcel> parcel;
-                if (h.has_parcel) {
+                if (h.form != Form::kBytes) {
                     Parcel* raw;
                     std::memcpy(&raw, p, sizeof raw);
                     parcel.reset(raw);
                     p += sizeof raw;
                 }
-                fn(static_cast<MailKind>(h.kind), std::span<const u8>(p, static_cast<usize>(rec + n - p)), parcel);
+                if (UNLIKELY(h.form == Form::kWhole)) {
+                    Whole& whole = static_cast<Whole&>(*parcel);
+                    fn(static_cast<MailKind>(h.kind), std::span<const u8>(whole.bytes), whole.parcel);
+                } else {
+                    fn(static_cast<MailKind>(h.kind), std::span<const u8>(p, static_cast<usize>(rec + n - p)), parcel);
+                }
                 ring.pop(n);
                 ++count;
             }
@@ -191,6 +207,7 @@ class Mail {
         friend class Mail;
         struct Kept {  // a record that waits for room in its ring
             MailKind kind;
+            Form form;
             u32 loop;
             std::vector<u8> bytes;
             std::unique_ptr<Parcel> parcel;
@@ -200,7 +217,7 @@ class Mail {
             usize kept_at = 0;    // how many of them have gone out
             bool unseen = false;  // committed to the ring since the last publish
         };
-        bool push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
+        bool push(u32 to, MailKind kind, Form form, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
                   std::unique_ptr<Parcel>& parcel);
 
         Mail* mail_ = nullptr;
@@ -213,7 +230,7 @@ class Mail {
   private:
     struct Header {
         u16 kind;
-        u16 has_parcel;
+        Form form;
         u32 loop;
     };
     struct Count {

@@ -8,6 +8,7 @@
 // vanilla server and this one.
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <vector>
 
 #include "item/codec.hpp"
@@ -459,6 +460,39 @@ TEST(Furnace, EdgesOfTheTick) {
     for (int i = 0; i < 199; ++i) sponge.tick();
     EXPECT_EQ(is(sponge.items[Furnace::kResult]), is(it::kSponge, 1));
     EXPECT_EQ(is(sponge.items[Furnace::kFuel]), is(it::kWaterBucket, 1));
+}
+
+// A tag may give a furnace any ints and any speed: Java's sums wrap, its casts stop at an int's ends, and "Mth.clamp" (the
+// smaller of the upper end and what is not below the lower) gives the upper end where that is the lesser of the two.
+TEST(Furnace, NumbersOnlyATagGives) {
+    constexpr i32 kMost = std::numeric_limits<i32>::max(), kLeast = std::numeric_limits<i32>::min();
+    Furnace f;
+    f.lit_remaining = f.lit_total = 1000;
+    f.speed = 1e-30f;
+    f.set_item(Furnace::kInput, ItemStack(it::kCobblestone, 2));
+    EXPECT_EQ(f.cook_total, kMost);  // two hundred ticks at that speed
+    f.cook = kMost;
+    f.tick();
+    EXPECT_EQ(f.cook, kLeast);  // one more than the most: it has all its time to cook still
+    EXPECT_TRUE(f.items[Furnace::kResult].empty());
+    f.cook_total = kLeast;
+    f.tick();  // ...and with so little to do it is done
+    EXPECT_EQ(is(f.items[Furnace::kResult]), is(it::kStone, 1));
+    EXPECT_EQ(f.cook, 0);
+    EXPECT_EQ(f.cook_total, kMost);
+
+    // Fuel that is lit keeps the share that is done, a float's: of all but one tick all.
+    Furnace late;
+    late.set_item(Furnace::kInput, ItemStack(it::kCobblestone, 1));
+    late.set_item(Furnace::kFuel, ItemStack(it::kCoal, 1));
+    late.cook = kMost - 1, late.cook_total = kMost;
+    EXPECT_TRUE(late.tick().lit_changed);
+    EXPECT_EQ(is(late.items[Furnace::kResult]), is(it::kStone, 1));
+
+    Furnace cold;
+    cold.cook = 10, cold.cook_total = -5;
+    cold.tick();
+    EXPECT_EQ(cold.cook, -5);
 }
 
 // ---------------------------------------------------------------------------- menus
@@ -1457,6 +1491,10 @@ TEST(SpecialRecipes, Repairs) {
     EXPECT_EQ(is(sticks), is(it::kStick, 1));
     EXPECT_EQ(value_of(sticks, comp::kMaxDamage), (Bytes{10}));
     EXPECT_EQ(value_of(sticks, comp::kDamage), (Bytes{0}));
+    // As much durability as an int can say: two whole ones have -2 left together, and the twentieth is a hundredth of a product
+    // that wraps too, 2147483643. What is taken off by the 21474834 is worn to 2126008813.
+    const ItemStack most = with(it::kStick, {{comp::kMaxDamage, {0xFF, 0xFF, 0xFF, 0xFF, 0x07}}, {comp::kDamage, {0}}});
+    EXPECT_EQ(value_of(made({{0, most}, {8, most}}), comp::kDamage), (Bytes{0xED, 0xA3, 0xE1, 0xF5, 0x07}));
     // Two of two items, a stack of two, what does not wear: nothing.
     EXPECT_EQ(is(made({{0, first}, {1, ItemStack(it::kStonePickaxe, 1)}})), kNothing);
     EXPECT_EQ(is(made({{0, ItemStack(it::kIronPickaxe, 2)}, {1, second}})), kNothing);

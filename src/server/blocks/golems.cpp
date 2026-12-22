@@ -3,8 +3,11 @@
 // snow is a snow golem, on a T of four blocks of iron an iron golem, on a block of copper (#copper)
 // a copper golem. And the wither: three skulls on a T of soul sand (WitherSkullBlock.checkSpawn).
 //
+// A dispenser puts the head on as well (the behaviours of a carved pumpkin and of a wither skeleton's skull).
+//
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   CarvedPumpkinBlock (onPlace, trySpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks)
+//   CarvedPumpkinBlock (onPlace, trySpawnGolem, canSpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks),
+//   WitherSkullBlock (checkSpawn, canSpawnMob), and of DispenseItemBehavior.bootStrap what those two items do
 //   BlockPattern (find, matches, translateAndRotate) - the patterns are that class's own, and so
 //   they are code here: one aisle each, rows from the top.
 //
@@ -21,6 +24,8 @@
 #include <algorithm>
 
 #include "server/game.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
 
 namespace server {
 
@@ -41,6 +46,12 @@ constexpr Pattern kIronGolem{3, 3, "~^~###~#~", static_cast<BlockState>(gen::blo
 constexpr Pattern kCopperGolem{1, 2, "^#", 0, world::state::kCopperTag};
 // WitherSkullBlock.getOrCreateWitherFull: "^^^", "###", "~#~".
 constexpr Pattern kWither{3, 3, "^^^###~#~", 0, 0, true};
+// ...and each of them but for its head (getOrCreateSnowGolemBase, ..IronGolemBase, ..CopperGolemBase, ..WitherBase), which a
+// dispenser looks for before it puts that on: there anything may be, and in the whole of a wither's upper row.
+constexpr Pattern kSnowGolemBase{1, 3, " ##", static_cast<BlockState>(gen::block::kSnowBlock), 0};
+constexpr Pattern kIronGolemBase{3, 3, "~ ~###~#~", static_cast<BlockState>(gen::block::kIronBlock), 0};
+constexpr Pattern kCopperGolemBase{1, 2, " #", 0, world::state::kCopperTag};
+constexpr Pattern kWitherBase{3, 3, "   ###~#~", 0, 0, true};
 
 struct Match {
     BlockPos corner;
@@ -159,6 +170,33 @@ void Game::try_spawn_wither(BlockPos pos) {
     summon(gen::entity_type::kWither, feet.x + 0.5, feet.y + 0.55, feet.z + 0.5, yaw);
     for (i32 x = 0; x < kWither.width; ++x)
         for (i32 y = 0; y < kWither.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
+}
+
+// The first half of what a dispenser does with a carved pumpkin or a wither skeleton's skull (DispenseItemBehavior.bootStrap):
+// where the block `at` before it is air ("level.isEmptyBlock(target)") and there is a golem or a wither without its head about it
+// - looked for from `at` as the whole one is -, the head is put there. That the whole of it is there then is not asked: vanilla
+// finds a base that needs its head elsewhere, too, and the head stands by. False: there is none, and nothing was put anywhere.
+bool Game::dispense_head(BlockPos at, u32 item, u32 facing) {
+    const auto state_at = [&](BlockPos p) { return state_for_client(p); };
+    if (!world::is_air(state_at(at))) return false;
+    Match m;
+    if (item == gen::item::kCarvedPumpkin) {
+        // CarvedPumpkinBlock.canSpawnGolem; its onPlace makes the golem (Game::on_place).
+        if (!find(kSnowGolemBase, at, state_at, m) && !find(kIronGolemBase, at, state_at, m) &&
+            !find(kCopperGolemBase, at, state_at, m))
+            return false;
+        set_block(at, static_cast<BlockState>(gen::block::kCarvedPumpkin));
+        return true;
+    }
+    // WitherSkullBlock.canSpawnMob: not in the two lowest layers, where the whole one asks for the lowest alone.
+    if (at.y < world_.min_y() + 2 || difficulty_ == Difficulty::kPeaceful || !find(kWitherBase, at, state_at, m)) return false;
+    // "setValue(SkullBlock.ROTATION, RotationSegment.convertToSegment(direction))": a quarter is four of its sixteen, from the
+    // south on (Direction.get2DDataValue); up and down are none.
+    static constexpr u8 kSegment[6] = {0, 0, 8, 0, 4, 12};
+    set_block(at,
+              static_cast<BlockState>(gen::block::kWitherSkeletonSkull + kSegment[facing] * gen::props::skull::kRotationStride));
+    try_spawn_wither(at);
+    return true;
 }
 
 }  // namespace server

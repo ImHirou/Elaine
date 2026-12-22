@@ -2,7 +2,7 @@
 // Natural spawning (docs/conventions/spawning.md): NaturalSpawner, as ServerChunkCache.tickChunks runs it -
 // what there is of each category is counted, and where a category is short of its cap every chunk near
 // enough to a player tries a group of mobs at a place drawn in it - and as a chunk is generated with it
-// (spawnMobsForChunkGeneration). What spawns is a biome's list (proto::gen::spawning); where it may, is
+// (spawnMobsForChunkGeneration). What spawns is a biome's list, or a structure's own (proto::gen::spawning); where it may, is
 // server/mobs/spawn_rules.cpp's. A type spawns when it has a mind (gen_mobs.PORTED_MOBS) and its rules are entered
 // (gen_spawning.RULES): the others are drawn as vanilla draws them and make nothing.
 #include <bit>
@@ -45,13 +45,15 @@ constexpr u32 kNaturalCategories = [] {
         for (u32 c = 0; c < sp::kCategories; ++c)
             for (u32 i = 0; i < sp::kSpawns[b][c].count; ++i)
                 if (natural(sp::kEntries[sp::kSpawns[b][c].first + i].type)) mask |= 1u << c;
+    for (const auto& structure : sp::kOverrides)
+        for (u32 c = 0; c < sp::kCategories; ++c)
+            for (u32 i = 0; i < structure[c].list.count; ++i)
+                if (natural(sp::kEntries[structure[c].list.first + i].type)) mask |= 1u << c;
     return mask & ~(1u << sp::kMisc);
 }();
 
-// MobSpawnSettings.getMobsToSpawn(category) of the biome at a place. (ChunkGenerator.getMobsAt asks the
-// structures there first - a witch's hut, a monument, an ancient city where nothing spawns: not built, the
-// world keeps no starts. NaturalSpawner.mobsAt's nether fortress is not built for the same reason: on a fortress's
-// bricks nothing of its own list comes by itself - a blaze is its spawner's, a wither skeleton nobody's yet.)
+// MobSpawnSettings.getMobsToSpawn(category) of the biome at a place: what a chunk is made with
+// (spawnMobsForChunkGeneration asks the biome alone), and what a tick spawns where no structure has a say (Game::spawns_at).
 ALWAYS_INLINE const sp::List* spawns_of(u32 biome, u32 category) {
     return biome < sp::kBiomes ? &sp::kSpawns[biome][category] : nullptr;
 }
@@ -66,6 +68,38 @@ ALWAYS_INLINE const sp::Entry& weighted(const sp::List& list, i32 drawn) {
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------- what spawns where
+
+const sp::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
+                                 bool on_nether_bricks) {
+    // isInNetherFortressBounds, and "NetherFortressStructure.FORTRESS_ENEMIES": the same list as its pieces have.
+    if (UNLIKELY(on_nether_bricks))
+        for (const world::StructureBox& b : boxes)
+            if (b.structure == sp::kFortress && b.whole && b.contains(x, y, z))
+                return &sp::kOverrides[sp::kOverrideOf[sp::kFortress]][category].list;
+    // ChunkGenerator.getMobsAt: the first structure that has a list for the category and holds the place - with a piece, or with
+    // the box around them all, as the list says. (Which of two that overlap is first is where the JVM put them: here it is the
+    // registry's order, which the boxes are in.)
+    for (const world::StructureBox& b : boxes) {
+        const u8 row = sp::kOverrideOf[b.structure];
+        if (row == sp::kNoOverride) continue;
+        const sp::Override& own = sp::kOverrides[row][category];
+        if (own.box == (b.whole ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
+    }
+    return nullptr;
+}
+
+// NaturalSpawner.mobsAt: what spawns of a category at a place in the chunk `c`. Null: nothing (there is no such biome).
+const sp::List* Game::spawns_at(const world::Chunk& c, u32 category, BlockPos pos, u32 biome) const {
+    if (UNLIKELY(c.structure_boxes.len != 0)) {
+        const bool bricks = category == sp::kMonster &&
+                            world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(gen::block::kNetherBricks);
+        const u32 x = static_cast<u32>(pos.x) & 15, z = static_cast<u32>(pos.z) & 15;
+        if (const sp::List* own = structure_spawns(world::boxes_of(c), category, x, pos.y, z, bricks)) return own;
+    }
+    return spawns_of(biome, category);
+}
 
 // ---------------------------------------------------------------------------- who counts, and where
 
@@ -245,8 +279,8 @@ void Game::tick_spawning() {
 }
 
 // NaturalSpawner.spawnCategoryForPosition: three groups from a place, each some steps of a walk that begins
-// there; what the first step that is far enough from everybody draws of the biome's list is what the group
-// is of, and each step makes one where the type may be.
+// there; what the first step that is far enough from everybody draws of the list there (spawns_at) is what the
+// group is of, and each step makes one where the type may be.
 void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) {
     if (sp::kState[world_.block(start.x, start.y, start.z)] & sp::kConductor) return;
     const i32 y = start.y;
@@ -273,15 +307,16 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
                          sz = static_cast<double>(respawn.z) + 0.5 - zz;
             if (begins_here && sx * sx + sy * sy + sz * sz < 576.0) continue;
             const i32 cx = x >> 4, cz = z >> 4;
+            const world::Chunk* in = &chunk;
             if (cx != chunk.x || cz != chunk.z) {
-                const world::Chunk* other = world_.find(cx, cz);
-                if (!other || !other->ticking || !other->sim_refs) continue;
+                in = world_.find(cx, cz);
+                if (!in || !in->ticking || !in->sim_refs) continue;
             }
             const u32 biome = biome_at(x, y, z);
-            const sp::List* list = spawns_of(biome, category);
+            const sp::List* list = spawns_at(*in, category, pos, biome);
             if (!entry) {
-                // getRandomSpawnMobAt: of the biome's list by weight - and of what is small and swims, in a
-                // biome that has less of it, on one try in fifty.
+                // getRandomSpawnMobAt: of the list by weight - and of what is small and swims, in a biome that has
+                // less of it, on one try in fifty.
                 if (category == sp::kWaterAmbient && biome < sp::kBiomes &&
                     (sp::kReducedWaterAmbient[biome >> 6] >> (biome & 63) & 1) && random_float() < 0.98f)
                     break;
@@ -298,11 +333,12 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             const double far = static_cast<double>(sp::kCategory[t.category].despawn_distance);
             if (!(t.flags & sp::kFar) && nearest > far * far) continue;
             if (!(t.flags & sp::kSummon)) continue;
-            // canSpawnMobAt: the list of the biome here - the walk may have left the one it began in - has it too.
+            // canSpawnMobAt: the list here - the walk may have left the biome, or the structure, it began in - has it too
+            // (WeightedList.contains: the type and how many at a time, whatever it weighs there).
             bool listed = false;
             for (u32 i = 0; list && i < list->count && !listed; ++i) {
                 const sp::Entry& e = sp::kEntries[list->first + i];
-                listed = e.type == entry->type && e.weight == entry->weight && e.min == entry->min && e.max == entry->max;
+                listed = e.type == entry->type && e.min == entry->min && e.max == entry->max;
             }
             if (!listed) continue;
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
@@ -332,17 +368,21 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
 
 // ---------------------------------------------------------------------------- a chunk that is new
 
-// The chunks whose generation's mobs are still to be made, and that tick now (world::Dimension::to_spawn).
+// The chunks whose generation's mobs are still to be made, and that tick now (world::Dimension::to_spawn): first those its
+// structures came with - which were in the chunk before its herds were, ChunkStatus.FEATURES before SPAWN -, then the herds.
 void Game::spawn_pending_chunks() {
     std::vector<world::Chunk*>& chunks = world_.to_spawn();
+    base::ByteBuf left;
     for (usize i = 0; i < chunks.size(); ++i) {
         world::Chunk& c = *chunks[i];
         if (!c.ticking) {  // it stopped again before its turn: listed anew when it ticks
             c.spawn_listed = false;
             continue;
         }
-        spawn_generation_mobs(c);
-        world_.spawned(c);
+        left.clear();
+        if (c.made_entities.len) make_generated_entities(c, left);  // (server/mobs/structure_mobs.cpp)
+        if (c.spawn_pending) spawn_generation_mobs(c);
+        world_.spawned(c, {left.data, left.len});
     }
     chunks.clear();
 }

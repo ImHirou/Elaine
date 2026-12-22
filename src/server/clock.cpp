@@ -5,17 +5,19 @@
 #include <cmath>
 #include <iterator>
 
+#include PROTO_GEN_DIMENSION_TYPES_HPP
 #include PROTO_GEN_TIMELINES_HPP
 
 namespace server {
 
+namespace dim = proto::gen::dimension;
 namespace reg = proto::gen::reg;
 namespace tl = proto::gen::timeline;
 
 namespace {
 
 constexpr float kTurtleEggHatchDefault = 0.002f;  // EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: its default
-constexpr float kSkyLightDefault = 15.0f;         // EnvironmentAttributes.SKY_LIGHT_LEVEL: its default, and the top of its range
+constexpr float kSkyLightMost = 15.0f;            // EnvironmentAttributes.SKY_LIGHT_LEVEL: the top of its range
 
 u32 find(const std::string_view* names, u32 count, std::string_view name) {
     for (u32 i = 0; i < count; ++i)
@@ -154,32 +156,35 @@ u32 default_clock(u32 dimension_type) {
     return clock == tl::kNoClock ? ~0u : static_cast<u32>(clock);
 }
 
-// EnvironmentAttributeSystem.getDimensionValue(SKY_LIGHT_LEVEL): the attribute's default, through
-// the layers the overworld has for it (addDynamicLayers: the timelines, then the weather) - the
-// day's track, which multiplies, then WeatherAttributes' layer - and into the attribute's range
-// (sanitizeValue); then (int)(15.0f - value).
+// EnvironmentAttributeSystem.getDimensionValue(SKY_LIGHT_LEVEL): the attribute's default or what the dimension
+// type says instead, through the layers the dimension has for it (addDynamicLayers: the timelines, then the
+// weather) - the day's track, which multiplies, where the day runs, then WeatherAttributes' layer where there
+// is weather - and into the attribute's range (sanitizeValue); then (int)(15.0f - value).
 //
 // The weather's layer: rain and thunder each blend the value towards 4 (FloatModifier.ALPHA_BLEND
 // with FloatWithAlpha(4, 0.3125) and (4, 0.52734375)), and the blend counts for as much as there
 // is of each (AttributeType.stateChangeLerp, Mth.lerp) - of thunder getThunderLevel(1), which is
 // the product, of rain what is left of it without that.
-i32 sky_darken(i64 overworld_ticks, float rain_level, float thunder_level) {
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level) {
     static_assert(tl::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
-    const float factor = sample(tl::kSkyLight, static_cast<u32>(std::size(tl::kSkyLight)),
-                                tl::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
-    float level = kSkyLightDefault * factor;
+    const dim::Type& type = dim::kTypes[dimension_type];
+    float level = type.sky_light_level;
+    if (type.has_day)
+        level = level * sample(tl::kSkyLight, static_cast<u32>(std::size(tl::kSkyLight)),
+                               tl::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
     const auto lerp = [](float alpha, float from, float to) { return from + alpha * (to - from); };
     const float thunder = thunder_level * rain_level, rain = rain_level - thunder;
     if (rain > 0.0f) level = lerp(rain, level, lerp(0.3125f, level, 4.0f));
     if (thunder > 0.0f) level = lerp(thunder, level, lerp(0.52734375f, level, 4.0f));
     if (level < 0.0f) level = 0.0f;
-    if (level > kSkyLightDefault) level = kSkyLightDefault;
+    if (level > kSkyLightMost) level = kSkyLightMost;
     return static_cast<i32>(15.0f - level);
 }
 
 // EnvironmentAttributeSystem.getValue(SUN_ANGLE, pos): the day's track, which sets it (no biome and no weather
-// has a word about it), in degrees.
-float sun_angle(i64 overworld_ticks) {
+// has a word about it), in degrees; without a day the attribute's default.
+float sun_angle(u32 dimension_type, i64 overworld_ticks) {
+    if (!dim::kTypes[dimension_type].has_day) return 0.0f;
     static const Bezier ease(tl::kSunAngleBezier);
     return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::kTimelines[tl::kSkyLightTimeline].period,
                   overworld_ticks, &ease);
@@ -188,7 +193,8 @@ float sun_angle(i64 overworld_ticks) {
 // EnvironmentAttributeSystem.getValue(TURTLE_EGG_HATCH_CHANCE, pos): the attribute's default, or what the
 // day's track holds just now if that is more (FloatModifier.MAXIMUM; EasingType.CONSTANT: from a keyframe to
 // the next the value is the keyframe's).
-float turtle_egg_hatch_chance(i64 overworld_ticks) {
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks) {
+    if (!dim::kTypes[dimension_type].has_day) return kTurtleEggHatchDefault;
     const i32 period = tl::kTimelines[tl::kSkyLightTimeline].period;
     const i64 at = ((overworld_ticks % period) + period) % period;
     const u32 n = static_cast<u32>(std::size(tl::kTurtleEggHatchChance));

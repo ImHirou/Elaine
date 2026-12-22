@@ -1297,6 +1297,12 @@ TEST(Packets, BlockUpdateLayoutsAreTheJars) {
     end = cb::put_entity_optional_block_pos(entry, entity_data::living_entity::kSleepingPos, false, 0);
     ASSERT_EQ(end - entry, 3);
     EXPECT_EQ(entry[2], 0);
+    // Villager.DATA_VILLAGER_DATA: accessor 19, serializer 18 (VILLAGER_DATA) - the kind, the trade and the level, a VarInt
+    // each: a desert's nitwit (0, 11) of the first level, and one of a level no villager reaches.
+    end = cb::put_entity_villager_data(entry, entity_data::villager::kVillagerData, 0, 11, 1);
+    EXPECT_EQ(std::vector<u8>(entry, const_cast<u8*>(end)), (std::vector<u8>{19, 18, 0, 11, 1}));
+    end = cb::put_entity_villager_data(entry, entity_data::zombie_villager::kVillagerData, 6, 14, 300);
+    EXPECT_EQ(std::vector<u8>(entry, const_cast<u8*>(end)), (std::vector<u8>{20, 18, 6, 14, 0xAC, 0x02}));
     // A falling block's add_entity carries its block state where other entities carry 0.
     const std::string add = body_hex(cb::AddEntity{7, {1, 2}, entity_type::kFallingBlock, 0.5, 70.0, 0.5, 0, 0, 0, 0, 0, 0, 121});
     EXPECT_EQ(add.substr(add.size() - 2), "79");
@@ -1505,6 +1511,33 @@ TEST(Packets, ParticlesOfAnItemLayout) {
     EXPECT_EQ(r.varint(), 3u);
     EXPECT_EQ(r.varint(), 0u);
     EXPECT_TRUE(r.done());
+}
+
+// BlockParticleOption.streamCodec: "ByteBufCodecs.idMapper(Block.BLOCK_STATE_REGISTRY)" - a VarInt - in the same place. (Of a
+// state of 0, air, as of any other: that there is an option is the particle's to say, not the number's.)
+TEST(Packets, ParticlesOfABlockLayout) {
+    for (const u32 state : {0u, 15u, 30000u}) {
+        cb::LevelParticles pkt{1, false, false, 8.5, -58.7, 10.5, 0.125f, 0.49375f, 0.125f, 0.05f, 0.05f, 0.05f, 10, 0};
+        pkt.block = state;
+        u8 buf[96];
+        const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+        EXPECT_LE(len, pkt.bound());
+        Reader r(buf, len);
+        EXPECT_EQ(r.varint(), 1u);
+        EXPECT_EQ(r.varint(), state);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.f64(), 8.5);
+        EXPECT_EQ(r.f64(), -58.7);
+        EXPECT_EQ(r.f64(), 10.5);
+        EXPECT_EQ(r.f32(), 0.125f);
+        EXPECT_EQ(r.f32(), 0.49375f);
+        EXPECT_EQ(r.f32(), 0.125f);
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(r.f32(), 0.05f);
+        EXPECT_EQ(r.varint(), 10u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_TRUE(r.done());
+    }
 }
 
 TEST(Packets, ChunkBatchReceivedLayout) {

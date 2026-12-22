@@ -55,6 +55,8 @@ const combat::Blocks* blocks_of(const ItemStack& stack);
 // Equippable.swappable / damageOnHurt, of a stack that has an equip slot.
 bool swappable(const ItemStack& stack);
 bool wears_when_hurt(const ItemStack& stack);
+// LivingEntity.canGlideUsing(stack, slot): it has GLIDER, is worn where it belongs, and one more use would not be its end.
+bool can_glide_with(const ItemStack& stack, u32 slot);
 // ItemStack.is(ItemTags.SWORDS)
 bool is_sword(const ItemStack& stack);
 

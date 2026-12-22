@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where a structure says itself what spawns in it, as a chunk keeps it (worldgen/spawn_boxes.hpp) and whoever spawns mobs
+// asks it (server::structure_spawns): held to vanilla's way, which asks the starts themselves, piece by piece
+// (NaturalSpawner.mobsAt, ChunkGenerator.getMobsAt), written out here over the generator's own starts - of which the golden
+// chunks say that they are vanilla's (structure_test.cpp).
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "nbt/nbt.hpp"
+#include "server/mobs/spawning.hpp"
+#include "world/gen_chunk.hpp"
+#include "worldgen/generator.hpp"
+#include "worldgen/locate.hpp"
+#include "worldgen/spawn_boxes.hpp"
+
+#include PROTO_GEN_SPAWNING_HPP
+
+using namespace worldgen;
+namespace sp = proto::gen::spawning;
+
+namespace {
+
+struct Kind {
+    std::string_view name;
+    u32 preset;
+};
+void PrintTo(const Kind& kind, std::ostream* out) { *out << kind.name; }
+
+// What starts about the chunks (x0, z0) .. (x0 + 3, z0 + 3), as a task of the pipeline is handed it.
+struct Squares {
+    std::vector<std::unique_ptr<world::GenStarts>> made;
+    world::GenAround around;
+    Squares(NoiseGenerator& gen, i32 x0, i32 z0) {
+        around.sx0 = (x0 - 8) >> 4, around.sz0 = (z0 - 8) >> 4;
+        for (i32 sz = around.sz0; sz <= (z0 + 3 + 8) >> 4; ++sz)
+            for (i32 sx = around.sx0; sx <= (x0 + 3 + 8) >> 4; ++sx) {
+                made.emplace_back(gen.make_starts(sx, sz));
+                around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = made.back().get();
+            }
+    }
+};
+
+// The chunk the start of a structure that is nearest to the middle of the world is in.
+Search::Claim nearest(NoiseGenerator& gen, std::string_view name) {
+    Search search;
+    search.wanted.push_back(static_cast<u16>(find_structure(name)));
+    while (!search.done) gen.locate(search);
+    EXPECT_TRUE(search.found) << name;
+    return search.start;
+}
+
+// NaturalSpawner.mobsAt, as far as it asks the starts a chunk refers to. Null: the biome is asked.
+const sp::List* vanillas(const References& references, u32 category, i32 x, i32 y, i32 z, bool on_nether_bricks) {
+    const auto in_piece = [&](const References::Of& of) {  // StructureManager.structureHasPieceAt
+        const Piece* const pieces = pieces_of(*of.start, of.base);
+        return std::any_of(pieces, pieces + of.start->pieces, [&](const Piece& p) { return p.box.contains(x, y, z); });
+    };
+    if (category == sp::kMonster && on_nether_bricks)  // isInNetherFortressBounds
+        for (const References::Of& of : references.list)
+            if (of.start->structure == sp::kFortress && of.start->box.contains(x, y, z))
+                return &sp::kOverrides[sp::kOverrideOf[sp::kFortress]][category].list;
+    for (const References::Of& of : references.list) {
+        if (sp::kOverrideOf[of.start->structure] == sp::kNoOverride) continue;
+        const sp::Override& own = sp::kOverrides[sp::kOverrideOf[of.start->structure]][category];
+        if (own.box == sp::kPieceBox && in_piece(of)) return &own.list;
+        if (own.box == sp::kWholeBox && of.start->box.contains(x, y, z)) return &own.list;
+    }
+    return nullptr;
+}
+
+class SpawnBoxes : public testing::TestWithParam<Kind> {};
+
+}  // namespace
+
+// About every corner of every box of the nearest start, a block inside and a block out: the chunk's boxes answer what the
+// starts do. And a chunk that was made before chunks kept boxes is found the same ones.
+TEST_P(SpawnBoxes, AChunkAnswersAsTheStartsDo) {
+    const u32 structure = find_structure(GetParam().name);
+    ASSERT_LT(structure, sp::kStructures);
+    ASSERT_TRUE(keeps_spawn_boxes(structure));
+    NoiseGenerator gen(20261123, u64{1} << structure, GetParam().preset);
+    const Search::Claim at = nearest(gen, GetParam().name);
+    const Squares squares(gen, at.cx - 1, at.cz - 1);
+    References references;
+    std::vector<world::StructureBox> boxes, again;
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 24;
+    u32 own = 0, biomes = 0, kept = 0;
+    for (i32 cx = at.cx - 1; cx <= at.cx + 2; ++cx)
+        for (i32 cz = at.cz - 1; cz <= at.cz + 2; ++cz) {
+            references.collect(squares.around, cx, cz);
+            spawn_boxes(references, {}, cx, cz, boxes);
+            kept += !boxes.empty();
+            chunk->x = cx, chunk->z = cz;
+            ASSERT_TRUE(gen.find_structure_boxes(*chunk, again));  // (of a hut without a floor: where it started)
+            EXPECT_EQ(again, boxes) << cx << ", " << cz;
+            EXPECT_TRUE(std::is_sorted(boxes.begin(), boxes.end(),
+                                       [](const auto& a, const auto& b) { return a.structure < b.structure; }));
+            std::vector<Box> asked;
+            for (const References::Of& of : references.list) {
+                asked.push_back(of.start->box);
+                // (...and over and under the box around them all, whose corners may be in no chunk that is looked at here)
+                asked.push_back({cx * 16 + 4, of.start->box.y0, cz * 16 + 4, cx * 16 + 8, of.start->box.y1, cz * 16 + 8});
+                for (u32 i = 0; i < of.start->pieces; ++i) asked.push_back(pieces_of(*of.start, of.base)[i].box);
+            }
+            for (const Box& box : asked)
+                for (const i32 x : {box.x0 - 1, box.x0, box.x1, box.x1 + 1})
+                    for (const i32 z : {box.z0 - 1, box.z0, box.z1, box.z1 + 1}) {
+                        if (x >> 4 != cx || z >> 4 != cz) continue;
+                        for (const i32 y : {box.y0 - 1, box.y0, box.y1, box.y1 + 1})
+                            for (const u32 category : {sp::kMonster, sp::kCreature, sp::kAxolotls})
+                                for (const bool bricks : {false, true}) {
+                                    if (bricks && category != sp::kMonster) continue;
+                                    const sp::List* const want = vanillas(references, category, x, y, z, bricks);
+                                    ASSERT_EQ(server::structure_spawns(boxes, category, x & 15, y, z & 15, bricks), want)
+                                        << x << ", " << y << ", " << z << ", category " << category << ", bricks " << bricks;
+                                    want ? ++own : ++biomes;
+                                }
+                    }
+        }
+    EXPECT_GT(kept, 0u);
+    EXPECT_GT(own, 0u);
+    EXPECT_GT(biomes, 0u);
+}
+INSTANTIATE_TEST_SUITE_P(
+    OfEveryStructureWithItsOwnMobs, SpawnBoxes,
+    testing::Values(Kind{"ancient_city", settings::preset::kOverworld}, Kind{"fortress", settings::preset::kNether},
+                    Kind{"monument", settings::preset::kOverworld}, Kind{"pillager_outpost", settings::preset::kOverworld},
+                    Kind{"swamp_hut", settings::preset::kOverworld}, Kind{"trial_chambers", settings::preset::kOverworld}),
+    [](const auto& kind) { return std::string(kind.param.name); });
+
+// A hut stands where the ground turned out to be as it was placed, and its box with it (updateAverageGroundHeight): the chunk
+// has it there - its witch says where that is, at (2, 2, 5) of the hut -, and one that was made before is found it by its floor.
+TEST(SpawnBoxesOf, AHutAreWhereItWasPut) {
+    NoiseGenerator gen(20261123, u64{1} << find_structure("swamp_hut"));
+    const Search::Claim at = nearest(gen, "swamp_hut");
+    const i32 x0 = at.cx - 1, z0 = at.cz - 1;
+    const Squares squares(gen, x0, z0);
+    std::vector<std::unique_ptr<world::GenChunk>> chunks;
+    world::GenChunk* area[16];
+    for (i32 i = 0; i < 16; ++i) {
+        chunks.push_back(std::make_unique<world::GenChunk>());
+        gen.make_base(x0 + (i & 3), z0 + (i >> 2), squares.around, *chunks.back());
+        area[i] = chunks.back().get();
+        EXPECT_TRUE(area[i]->structure_boxes.empty());
+    }
+    gen.decorate(area, x0, z0, 1, squares.around);
+    world::GenChunk& made = *area[1 + 1 * 4];
+    ASSERT_EQ(made.structure_boxes.size(), 1u);
+    const world::StructureBox box = made.structure_boxes[0];
+    EXPECT_EQ(box.structure, find_structure("swamp_hut"));
+    EXPECT_EQ(box.whole, 0);
+    EXPECT_EQ(box.y1 - box.y0, 6);
+    nbt::Doc witch;
+    ASSERT_GT(made.entities.size(), 4u);
+    ASSERT_EQ(witch.parse({made.entities.data() + 4, load_le<u32>(made.entities.data())}), nbt::Error::kNone);
+    ASSERT_EQ(witch.root().get("id").str(), "minecraft:witch");
+    std::vector<double> pos;
+    for (const nbt::Tag v : witch.root().get("Pos").elements()) pos.push_back(v.as_double());
+    ASSERT_EQ(pos.size(), 3u);
+    EXPECT_EQ(pos[1], box.y0 + 2.0);
+    const auto within = [](double v) { return static_cast<u32>(static_cast<i32>(std::floor(v)) & 15); };
+    EXPECT_TRUE(box.contains(within(pos[0]), box.y0 + 2, within(pos[2])));
+
+    world::LoadedChunk out;
+    out.chunk.x = made.x, out.chunk.z = made.z;
+    out.chunk.sections_count = made.sections_count;
+    world::finish_chunk(made, out);
+    EXPECT_TRUE(out.chunk.boxes_known);
+    ASSERT_EQ(world::boxes_of(out.chunk).size(), 1u);
+    EXPECT_EQ(world::boxes_of(out.chunk)[0], box);
+    std::vector<world::StructureBox> found;
+    ASSERT_TRUE(gen.find_structure_boxes(out.chunk, found));
+    EXPECT_EQ(found, std::vector<world::StructureBox>{box});
+}
+
+// What a box says that another of its kind says too is kept once, whichever comes first; and a box goes no further than its
+// chunk, however far it reaches.
+TEST(SpawnBoxesOf, AChunkAreCutToItAndKeptOnce) {
+    const u32 rooms = find_structure("trial_chambers"), fortress = find_structure("fortress");
+    std::vector<world::StructureBox> out;
+    const auto kept = [&](std::initializer_list<Box> pieces) {
+        out.clear();
+        add_spawn_boxes(rooms, std::vector<Box>(pieces), {}, -2, 3, out);  // blocks -32 .. -17 and 48 .. 63
+        return out;
+    };
+    const u8 id = static_cast<u8>(rooms);
+    const Box room{-40, -30, 50, -20, -20, 90}, corridor{-30, -28, 52, -25, -24, 60}, elsewhere{-48, -30, 40, -33, -20, 70};
+    const world::StructureBox cut{id, 0, 0 | 12 << 4, 2 | 15 << 4, -30, -20};
+    EXPECT_EQ(kept({room}), std::vector<world::StructureBox>{cut});
+    EXPECT_EQ(kept({room, corridor, elsewhere}), std::vector<world::StructureBox>{cut});
+    EXPECT_EQ(kept({corridor, elsewhere, room}), std::vector<world::StructureBox>{cut});
+    EXPECT_TRUE(kept({elsewhere}).empty());
+    // (A room a block taller is another.)
+    EXPECT_EQ(kept({room, {-30, -28, 52, -25, -19, 60}}).size(), 2u);
+    EXPECT_EQ(kept({{INT32_MIN, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX, INT32_MAX}}),
+              (std::vector<world::StructureBox>{{id, 0, 0 | 15 << 4, 0 | 15 << 4, INT16_MIN, INT16_MAX}}));
+    // A fortress has both kinds, and a piece says nothing less for the box around it all.
+    out.clear();
+    const Box around{-40, 40, 40, 0, 80, 80};
+    add_spawn_boxes(fortress, std::vector<Box>{corridor}, around, -2, 3, out);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].whole, 0);
+    EXPECT_EQ(out[1], (world::StructureBox{static_cast<u8>(fortress), 1, 0 | 15 << 4, 0 | 15 << 4, 40, 80}));
+    // StructureStart.getBoundingBox: twelve blocks more each way where the ground gives way (an outpost, an ancient city).
+    const std::vector<Box> two{{0, 60, 0, 5, 70, 5}, {4, 62, 4, 9, 75, 20}};
+    EXPECT_EQ(box_around(fortress, two), (Box{0, 60, 0, 9, 75, 20}));
+    EXPECT_EQ(box_around(find_structure("pillager_outpost"), two), (Box{-12, 48, -12, 21, 87, 32}));
+}

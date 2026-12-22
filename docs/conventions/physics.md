@@ -34,6 +34,26 @@ the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conven
 says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
 took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
 
+## Who is a wall
+
+`Entity.canBeCollidedWith`: a shulker while it lives, a boat - and a happy ghast that holds still for who stands on it, which
+nothing here makes one do. Whoever moves is stopped by such a box, stands on it, steps up onto it, and an item inside one looks
+for a way out, as of a block; what flies hits it as before. Which type is one is `SOLID` in gen.py (held to the classes that
+declare the method). They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
+`Game::phys_world` hands a tick the question (`phys::World::walls_in`) only where there is anybody in it: in a world without one
+a move pays a test. Rules that go with it:
+
+- **what `Level.noCollision` is asked for goes through `Game::no_collision`** (the blocks, and who is a wall; the slot of who
+  asks, so that it is not in its own way) - never `world::no_collision`, which is `noBlockCollision` and right only where vanilla
+  calls that (a camel's pose, a place to get out of bed). A path search asks the blocks alone, as vanilla's does.
+- **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
+  so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
+  anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.
+- the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
+  one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
+
+What it does is compared by `mob_probe.py -k placing`.
+
 ## Who touches whom
 
 `Game::push_entities` is `LivingEntity.pushEntities` over `push_grid_`: the living and the players by cells of four blocks (what
@@ -43,10 +63,15 @@ reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block a
 long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
 `side_of`.
 
+**Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
+(`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
+`push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
+
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest.
+it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
+villager, a drowned: `gen::mobs::kBurnsInDaylight`) never rests: nobody would wake it at dawn.
 
 ## What is heard of it
 
@@ -102,3 +127,20 @@ Left out, and why:
   arrive). What it costs at the worst, by arithmetic and not by measurement: 500 players who walk within hearing of one
   another take about 65 steps a tick, each sent to 499 in 34 bytes with its frame - 32 000 packets, 1.1 MB, about 3.3 ms of
   encryption a tick (sprinting 84 steps: 1.4 MB, 4.3 ms).
+
+## A player's velocity
+
+There is one, the entity table's (`Entity.deltaMovement`), and what changes it does so the way it does a mob's: `Game::knockback`,
+`push`, `mark_hurt`. Two things are a player's own: it dies away in the player's tick, by a travel that takes the body nowhere
+(`phys::player_tick`), and where the body is its client says. So:
+
+- what threw a player *inside* the tick of the entities is told one travel later, what did so *between* two ticks - a packet, a
+  command - as it was given. A test of a throw says which of the two it is, and works its numbers out: the friction of the
+  block x 0.91 along the ground, (y - 0.08) x 0.98 up, and then the push of whatever the thrower touched it with;
+- whether it stands is two flags. `flag::kOnGround` is its client's word, and what the game asks; `phys::OwnWay::on_ground` is
+  the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask; what that came down on last
+  (`Body::vertical_collision_below`) is what the next packet that says "on the ground" is held against;
+- whatever but its client puts a player somewhere calls `Game::put_down` behind it: that gives it its velocity there (none, as a
+  rule), and leaves the ground for its next travel to find. And `Game::reset_position`, where vanilla resets what the connection
+  holds for the player's place - or a tick of the player's own takes it back to where that began (`Game::go_back`);
+- its velocity is bounded where it is used (`phys::kFastest`), because a client can add to it as often as it likes.

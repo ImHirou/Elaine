@@ -10,7 +10,7 @@
 //   Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds        ->  tick_use()
 //   ServerPlayer.completeUsingItem, Consumable.onConsume, FoodProperties.onConsume,
 //   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  finish_using()
-//   ItemCooldowns                                                           ->  on_cooldown(), tick_use()
+//   ItemCooldowns                                                           ->  on_cooldown(), tick_cooldowns()
 //
 // What a client is told is little: who sees the eater its hand state (LivingEntity's flags:
 // using, and which hand) and what it holds once more as it begins; the others the munching,
@@ -44,8 +44,6 @@ namespace {
 constexpr u8 kEventUseFinished = 9;  // EntityEvent.USE_ITEM_COMPLETE: Player.handleEntityEvent -> completeUsingItem
 // LivingEntity.DATA_LIVING_ENTITY_FLAGS
 constexpr u8 kUsingItem = 1, kOffHand = 2;
-// Relative, of what a teleport leaves as it is (PositionMoveRotation; Game::teleport): the bits of player_position.
-constexpr u32 kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
 
 }  // namespace
 
@@ -61,7 +59,7 @@ bool Game::on_cooldown(const Player& p, const ItemStack& stack) const {
 void Game::add_cooldown(u32 pi, u32 item, u32 ticks) {
     Player& p = players_[pi];
     std::erase_if(p.cooldowns, [&](const Player::Cooldown& c) { return c.item == item; });
-    p.cooldowns.push_back({static_cast<u16>(item), p.ticks + ticks});
+    p.cooldowns.push_back({static_cast<u16>(item), ticks});
     send(pi, cb::Cooldown{world::item_name(item), ticks});
 }
 
@@ -125,8 +123,7 @@ void Game::use_sound(u32 pi, const item::Edible& e) {
                e.drink ? drink_pitch : eat_pitch, pi);
 }
 
-// A player's own tick, of what it is using (LivingEntity.updatingUsingItem) and of what it may
-// not use yet (ItemCooldowns.tick, later in Player.tick).
+// A player's own tick, of what it is using (LivingEntity.updatingUsingItem): behind its base tick, before its body travels.
 void Game::tick_use(u32 pi) {
     Player& p = players_[pi];
     if (UNLIKELY(p.use.remaining > 0)) {
@@ -164,18 +161,23 @@ void Game::tick_use(u32 pi) {
             }
         }
     }
-    if (UNLIKELY(!p.cooldowns.empty())) {
-        usize kept = 0;
-        for (usize i = 0; i < p.cooldowns.size(); ++i) {
-            const Player::Cooldown c = p.cooldowns[i];
-            if (c.end > p.ticks) {
-                p.cooldowns[kept++] = c;
-            } else {  // ServerItemCooldowns.onCooldownEnded
-                send(pi, cb::Cooldown{world::item_name(c.item), 0});
-            }
+}
+
+// ...and of what it may not use yet (ItemCooldowns.tick, at the end of Player.tick - so of what has just been eaten a tick is
+// over by then).
+void Game::tick_cooldowns(u32 pi) {
+    Player& p = players_[pi];
+    usize kept = 0;
+    for (usize i = 0; i < p.cooldowns.size(); ++i) {
+        Player::Cooldown c = p.cooldowns[i];
+        if (c.left > 1) {
+            --c.left;
+            p.cooldowns[kept++] = c;
+        } else {  // ServerItemCooldowns.onCooldownEnded
+            send(pi, cb::Cooldown{world::item_name(c.item), 0});
         }
-        p.cooldowns.resize(kept);
     }
+    p.cooldowns.resize(kept);
 }
 
 // ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: it is eaten.
@@ -252,8 +254,9 @@ void Game::teleport_randomly(u32 pi, float diameter) {
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
-        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)"
-        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(world_.max_y()));
+        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
+        const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
+        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         const double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
         // randomTeleport. (No world border to hold it to; and where no chunk is there is air all the way down.)
         const i32 bx = floor_int(xx), bz = floor_int(zz);
@@ -263,7 +266,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
             // checkPositionAndTeleport: this one, or none of this try.
             const world::Aabb box = world::entity_box(xx, y, zz, 0.6f, height);
-            if (!world::no_collision(world_, box)) break;
+            if (!no_collision(box)) break;
             bool liquid = false;  // containsAnyLiquid: a block the box reaches into that holds a fluid
             for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]) && !liquid; ++cy)
                 for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]) && !liquid; ++cz)
@@ -273,10 +276,12 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             break;
         }
         if (!landed) continue;
-        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does.
-        if (!teleport(pi, xx, y, zz, kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi],
-                      false))
-            continue;
+        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does. It does not reset where the connection
+        // has it (resetPosition), as a command's does: this tick of its ends where it began (Game::go_back).
+        const std::array<double, 3> began = players_[pi].first_good;
+        constexpr u32 kDelta = kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelRotateDelta;  // Relative.DELTA
+        if (!teleport(pi, xx, y, zz, kDelta | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false)) continue;
+        players_[pi].first_good = began;
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
         // BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127)
@@ -286,6 +291,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             kLevelEventTeleport, origin,
             packed(origin.x, floor_int(xx)) << 16 | packed(origin.y, floor_int(y)) << 8 | packed(origin.z, floor_int(zz)));
         movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
+        reset_impulse(pi);                               // resetCurrentImpulseContext
         return;
     }
 }

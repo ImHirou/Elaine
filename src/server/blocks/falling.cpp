@@ -98,10 +98,10 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
         distance = distance + 2.5;
     else if (under.fall == gp::kFallPlain || under.fall == gp::kFallFarmland || under.fall == gp::kFallTurtleEgg)
         distance = distance * static_cast<double>(1.0f - under.fall_reduction);
-    const i32 whole = static_cast<i32>(std::ceil(distance - 1.0));  // Mth.ceil(fallDistance - 1)
+    const i32 whole = java_int(std::ceil(distance - 1.0));  // Mth.ceil(fallDistance - 1)
     if (whole < 0) return;
     const float damage = static_cast<float>(
-        std::min(static_cast<i32>(std::floor(static_cast<float>(whole) * f.damage_per_distance)), f.damage_max));
+        std::min(floor_int(static_cast<double>(static_cast<float>(whole) * f.damage_per_distance)), f.damage_max));
     // Fallable.getFallDamageSource - SpeleothemBlock's: a falling stalactite, the entity itself; AnvilBlock's: an anvil.
     const u32 kind = world::block_info_of(ents_.block_state[ents_.by_slot(slot)]).kind;
     DamageSource source = entity::damage_of(kind == block_kind::kSpeleothem ? dmg::kFallingStalactite

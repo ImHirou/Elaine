@@ -8,9 +8,11 @@ a mind's, and is there too.
 
 | Where | What |
 |---|---|
-| `tools/mcgen/gen_spawning.py` -> `spawning.hpp`, `state_spawn.bin` | every table: the categories, a block state's bits, an entity type's row, a biome's lists - and the digests that hold the port to the jar |
+| `tools/mcgen/gen_spawning.py` -> `spawning.hpp`, `state_spawn.bin` | every table: the categories, a block state's bits, an entity type's row, a biome's lists, a structure's own - and the digests that hold the port to the jar |
 | `src/server/mobs/spawn_rules.cpp` | where a mob may spawn: `SpawnPlacements` (`spawn_position_ok`, `top_spawn_pos`, `check_spawn_rules`) and what its classes say of a place (`spawn_box_free`, `mob_may_spawn`) |
-| `src/server/mobs/spawning.cpp` | the cycle: who counts (`SpawnArea`, the players' grid), a tick (`tick_spawning`, `spawn_category_at`), a new chunk (`spawn_generation_mobs`) |
+| `src/server/mobs/spawning.cpp` | the cycle: who counts (`SpawnArea`, the players' grid), a tick (`tick_spawning`, `spawn_category_at`), which list holds at a place (`spawns_at`), a new chunk (`spawn_generation_mobs`) |
+| `src/worldgen/spawn_boxes.cpp` | where a structure has a list of its own: the boxes a chunk keeps (`Chunk::structure_boxes`) |
+| `src/server/mobs/structure_mobs.cpp` | who lives in a structure of a new chunk (`make_generated_entities`) |
 | `src/server/mobs/spawning.hpp` | `SpawnReason`, `SpawnGroup`, `SpawnArea` |
 | `Game::finalize_spawn` (`attributes.cpp`), `finalize_animal`, `finalize_monster` | `Mob.finalizeSpawn` and its classes', with the group a mob spawns in |
 | `src/server/blocks/spawners.cpp` | the spawner (`BaseSpawner`), which asks the same rules of what it makes (`SpawnReason::kSpawner`) |
@@ -36,6 +38,24 @@ group that drew it makes nothing. A category is as full as in vanilla - the cap 
 with the types there are. A category none of whose types is made (the bats, the fish) is not tried at all: it would
 try in every chunk on every tick and never fill.
 
+**Which list holds at a place** is asked in one function, `Game::spawns_at` (`NaturalSpawner.mobsAt`), by both looks of a tick -
+what a group is to be, and whether the list where the walk has come to has that too (the type and how many at a time, whatever
+it weighs there). Six structures say themselves what spawns in them (`Structure.spawnOverrides`: `spawning::kOverrides`, by
+category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
+nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
+axolotls and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
+one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
+by night, where it was full of the plain's zombies.
+
+A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
+structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates
+a chunk leaves them there (`worldgen/spawn_boxes.cpp`: rule 12, a function of the seed and the place - a hut's with the height
+its piece found), they are in its file, and most chunks have none: that is one test an attempt. A chunk of a file that was written before
+they were kept is told them as it is read, on the worker (`ChunkGenerator::find_structure_boxes`: its generator makes the starts about it
+again, of these six alone, and looks for a hut's floor), and has them in its file from then on; one that came from a vanilla world
+has what that world says of its structures (`server/save/import_structures.cpp`). The herds of a new chunk ask the biome
+alone, as vanilla's do (`spawnMobsForChunkGeneration`).
+
 ## A tick (`tick_spawning`, before the chunks' own ticks)
 
 ```
@@ -50,13 +70,17 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
                                 that is another each tick (a stride over the table, where vanilla shuffles a list)
   a category at a time        canSpawnForCategoryLocal: a player near with fewer than a cap of it
     a place                   getRandomPosWithin: a column, a height from the bottom to one over the highest block
-    three groups from it      spawnCategoryForPosition, step for step and draw for draw
+    three groups from it      spawnCategoryForPosition, step for step and draw for draw; what a group is of, by the list that
+                                holds there (spawns_at): a structure's own, or the biome's
 ```
 
 - **A dimension's own.** How dark a monster wants it is the dimension type's (`spawning::kMonsterLight`): in the nether up to
   seven of a block's light, in the end any light there is but none of a block's. The draw of thirty-two against the sky's
   light is no dimension's own and stays in all of them: under the end's open sky, which is fifteen, it refuses fifteen
-  places in thirty-two. The 24 blocks about the world's spawn are kept free in the dimension it is in, and in no other. A
+  places in thirty-two. What a place is worth to a monster that would walk to it (`spawn_walk_value`: the darker, the
+  better) has the dimension's ambient light in it: under that sky, as bright at the overworld's midnight as at its noon,
+  an enderman is put, whose class asks nothing, and no zombie - not by a spawner either, unless it has rules of its own.
+  The 24 blocks about the world's spawn are kept free in the dimension it is in, and in no other. A
   column with nothing in it is tried at the bottom of the world, which is no place: a nether of nothing (the tests') spawns
   nothing.
 - **The area** (`SpawnArea`) is `DistanceManager.naturalSpawnChunkCounter`: the chunks within eight of a player's,
@@ -72,15 +96,31 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
   one block read a chunk of the area a tick, and a group's work for the tenth of those that land in the open.
   Not measured against vanilla yet (the benchmark pass).
 
-## A new chunk (`spawn_generation_mobs`)
+## A new chunk (`make_generated_entities`, `spawn_generation_mobs`)
 
-`ChunkStatus.SPAWN`: `spawnMobsForChunkGeneration` puts animals where the light lets them be, and a chunk is lit in
+**First who lives in its structures** (`ChunkStatus.FEATURES` is before `SPAWN`): the tags generation left in the chunk
+(`Chunk::made_entities`; `world-generation.md`, "A mob a piece makes"), made as what was saved is (`Game::summon` with a tag) - nothing
+is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
+is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
+mind to be made: a villager, a witch or an evoker is a body that stands where it was
+put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
+`static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
+golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
+of stays in the chunk and is asked about again when it next begins to tick; a chunk that has nothing left costs nothing.
+
+**Then its herds.** `ChunkStatus.SPAWN`: `spawnMobsForChunkGeneration` puts animals where the light lets them be, and a chunk is lit in
 the world - so a generated chunk is marked (`Chunk::spawn_pending`, kept in its file's flags) and the game makes its
 animals when it first ticks (`Dimension::to_spawn`, also in a game that stands still). Which, how many and where is
 drawn from the seed and the chunk's place (`WorldgenRandom.setDecorationSeed`): **they are vanilla's own herds**, as
 long as every creature of the biome has its rules entered - a type that has not is drawn as one that found no place,
 and what follows it in that chunk is another draw than vanilla's. A type whose rules are entered and that has no mind
 (a horse) is drawn exactly and not made. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty).
+
+## What a nether portal lets out (`Game::random_tick_portal`)
+
+`NetherPortalBlock.randomTick`: where the dimension type says so (`dimension::Type::nether_portal_spawns_piglins`: the overworld's), on a draw of the
+difficulty in two thousand, and with a player near enough for spawning (`player_near_to_spawn`), a zombified piglin at the foot of the
+portal, on ground that is one's to spawn on. It is finalized as any mob is (`SpawnReason::kStructure`), and has a portal cooldown.
 
 ## The rules, all of them
 
@@ -140,9 +180,9 @@ before that, the first too, and a frog is drawn like any other and never young f
 
 ## Left out
 
-- **Structures' own lists** (`ChunkGenerator.getMobsAt`: a witch's hut, a monument, an outpost - and the ancient
-  city and the trial chambers, where nothing spawns): the world keeps no structure starts, so the biome's list
-  holds there too.
+- **A structure's own list in a chunk nobody can say it of**: one imported before the boxes were read (an import is made once), and
+  one whose start stands in a vanilla chunk that is missing. The biome's list holds there. Where two structures with lists for one
+  category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
 - **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
   biome of another kind does.
 - **The custom spawners** (`ServerLevel.tickCustomSpawners`: phantoms, patrols, cats, sieges, the trader).
@@ -167,9 +207,21 @@ before that, the first too, and a frog is drawn like any other and never young f
   whom it is after and what both pay. A step about one kind of place builds the only ground there is, forty-five blocks
   over the rest, and says how often a hit draws it; all its hits are in one standing tick, each harder than the last. On
   both servers: `tools/vanilla/mob_probe.py`, part `fight`.
+- `nothing_spawns_in_a_trial_chamber`: an imported desert by night, a quarter of it in a room of one: nobody comes there, and in
+  the other three they do. `a_fortress_has_its_own_monsters`: four floors in the nether - bricks and netherrack, in a piece, in the box
+  around it, beside it. What a file says of a structure, and what a chunk answers: `Spawning.AStructureSpawnsWhatItsFileSays`,
+  `Spawning.AChunkIsAskedWhatItsStructuresSpawn`; a chunk's boxes against the starts themselves, for each of the six: `SpawnBoxes*`;
+  in a chunk's bytes `ChunkBytes.StructuresBoxesAreKeptAndAskedForOnce`, of a vanilla chunk `Import.AStructuresBoxesAreReadWhereItStarts`.
+  On both servers: `tools/vanilla/structure_probe.py spawns <exe>` (`-k fortress`; `--keep=FILE`, then `--theirs=FILE`).
 - `a_new_chunk_has_its_animals`: seven cows recorded on a vanilla server, each where it is here - and a restart
   that makes none twice. `a_herd_of_polar_bears_has_its_cubs`: a herd of two of the same seed (found by asking
   ours), the second a cub - what a herd's group makes of each after the first.
+- `a_village_has_its_people`: eighteen of a village of the desert, each where the jar's own classes put it - and a restart that makes
+  none twice. `a_ship_of_the_end_and_a_bastion_have_their_keepers`: shulkers and piglins in the other two dimensions, and brutes that a
+  peaceful game does not make. `who_a_chunk_came_with_is_made_by_the_rules`: tags written into a chunk's file by hand - a player's, of
+  which nobody is made, a rider's and its mount's, in peace and not. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
+  servers: `tools/vanilla/structure_probe.py people <exe>`.
+- `a_zombified_piglin_comes_out_of_a_nether_portal`: when one does, when none does, and that it does not go back in.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k
   spawners`): spawners whose mob is put where its tag says - the dark of a box, the light, peace, grass and stone, a
   spawner's own rules, how many are near, a player's range, an egg; no step differs (2026-12-14). The probe's servers

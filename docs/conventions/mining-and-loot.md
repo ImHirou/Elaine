@@ -30,7 +30,8 @@ and the container is filled - and opens for who clicked, or spills where it stoo
 that fills a container may look for a structure on the tick thread. A map is `MapItemSavedData` (`MapData`: its colours, its marks, who
 carries it and what each has still to be told), kept in a file of its own (`<world>/maps/<id>.bin`), its number and the starts maps led
 to in `world.json`; `tick_maps` is `Inventory.tick` and `synchronizeSpecialItemUpdates` for the maps a player carries - a world without
-maps does not ask. What a map shows is two functions with no game in them (`map_preview`, `map_draw`), and a block's colour is the
+maps does not ask. A map is there for good, so whatever makes one asks a `MapThrottle` first (the player's, the crafters', the chests').
+What a map shows is two functions with no game in them (`map_preview`, `map_draw`), and a block's colour is the
 jar's (`world::map_color`). Held to a vanilla server in a world of the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`,
 `-k camp`): what the chest holds, the map's number, mark and first picture point for point, and - of what holding it draws - the points
 both servers drew. A block entity's part of a drop is asked before the

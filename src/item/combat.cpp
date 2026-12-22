@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "item/codec.hpp"
+#include "item/tool.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 
@@ -125,6 +126,16 @@ const combat::Blocks* blocks_of(const ItemStack& stack) {
 
 bool swappable(const ItemStack& stack) { return !(combat_row(stack).flags & combat::kNotSwappable); }
 bool wears_when_hurt(const ItemStack& stack) { return (combat_row(stack).flags & combat::kWearsWhenHurt) != 0; }
+
+bool can_glide_with(const ItemStack& stack, u32 slot) {
+    if (LIKELY(stack.empty())) return false;
+    bool glider = (combat_row(stack).flags & combat::kGlider) != 0;
+    if (UNLIKELY(stack.has_patch()))
+        if (const auto state = patches().find(stack.patch(), component::kGlider).state; state != Patches::State::kInherit)
+            glider = state == Patches::State::kSet;
+    // ItemStack.nextDamageWillBreak: "isDamageableItem() && getDamageValue() >= getMaxDamage() - 1"
+    return glider && stack.equip_slot() == slot && !(stack.damageable() && damage_value(stack) >= max_damage(stack) - 1);
+}
 
 bool is_sword(const ItemStack& stack) {
     return !stack.empty() &&

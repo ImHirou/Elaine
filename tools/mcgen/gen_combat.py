@@ -174,6 +174,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                                     damage_tag(b["bypassed_by"], where) if "bypassed_by" in b else 0,
                                     sound(b.get("block_sound"), where), sound(b.get("disabled_sound"), where), first,
                                     len(own_reductions)))
+        if "minecraft:glider" in c:
+            flags.append("kGlider")
         if (e := c.get("minecraft:equippable")) is not None:
             # (slot, equip_sound and allowed_entities are ItemInfo's: equip_slot, equip_sound, kEquipRestricted)
             fields(e, {"slot", "equip_sound", "asset_id", "allowed_entities", "dispensable", "swappable", "damage_on_hurt",
@@ -482,6 +484,7 @@ inline constexpr Modifier kModifiers[{max(len(flat), 1)}] = {{
 inline constexpr unsigned char kWeapon = 1;         // it has a WEAPON component: it wears by hitting
 inline constexpr unsigned char kNotSwappable = 2;   // Equippable.swappable is false: a right click does not put it on
 inline constexpr unsigned char kWearsWhenHurt = 4;  // Equippable.damageOnHurt: what hits its wearer wears it
+inline constexpr unsigned char kGlider = 8;         // GLIDER: who wears it where it belongs can glide (an elytra)
 
 struct Item {
     unsigned short first_modifier;   // kModifiers[first_modifier .. + modifiers)

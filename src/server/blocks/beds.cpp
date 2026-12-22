@@ -232,7 +232,7 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
     if (!bed_occupied(state, info)) set_block(head, static_cast<BlockState>(state - props::bed::kOccupiedStride));
     ents_.set_pose(pi, pose::kSleeping);
     ents_.set_sleeping_pos(pi, true, pack_block_pos(head.x, head.y, head.z));
-    ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0;
+    ents_.flags[pi] |= entity::flag::kNeedsSync;  // "setDeltaMovement(Vec3.ZERO); needsSync = true"
     resend_position(pi);
     return true;
 }
@@ -240,9 +240,9 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
 // ServerGamePacketListenerImpl.teleport(x, y, z, yRot, xRot) to where the player is: its client is
 // told its place and how it is turned, and what it says of either counts again once it has answered.
 void Game::resend_position(u32 pi) {
+    put_down(pi);
     Player& p = players_[pi];
-    if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
-    p.awaiting_teleport = true;
+    await_answer(pi);
     ents_.flags[pi] |= entity::flag::kMoved;
     ents_.head_yaw[pi] = ents_.yaw[pi];
     send(pi,
@@ -281,7 +281,6 @@ void Game::stop_sleep_in_bed(u32 pi, bool forceful, bool update_list) {
     ents_.set_sleeping_pos(pi, false);
     if (update_list) update_sleeping_player_list();
     players_[pi].sleep_counter = forceful ? 0 : 100;
-    players_[pi].woke_tick = tick_;
     resend_position(pi);
 }
 

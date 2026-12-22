@@ -27,9 +27,7 @@
 //     entity - DATA_IMMUNE_TO_ZOMBIFICATION, NoAI's flag and the place (read in the client's jar);
 //   * the piglins, whose brains are not built (docs/conventions/mob-ai.md, "The Brain"): one that stands there is seen,
 //     counted, kept away from and fled from, and nobody hunts a hoglin (canBeHunted is kept, and not asked). What is
-//     behind a piglin's mind is not read either: a young one (its IsBaby) is counted, and kept away from, as a grown one;
-//   * the young ones of a bastion: a hoglin that a structure places draws whether it is young (worldgen/template.cpp) and
-//     nothing is made of it. It goes with the mobs of structures, of which none is made yet.
+//     behind a piglin's mind is not read either: a young one (its IsBaby) is counted, and kept away from, as a grown one.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -163,7 +161,7 @@ void Game::hoglin_throw(u32 row, u32 target) {
     const double c = static_cast<double>(phys::mth_cos(static_cast<double>(angle)));
     const double s = static_cast<double>(phys::mth_sin(static_cast<double>(angle)));
     const double vertical = power * static_cast<double>(random_float()) * 0.5;
-    mark_hurt(target);  // "target.syncVelocity = true" (and what a player stands with: Game::mark_hurt)
+    mark_hurt(target);  // "target.syncVelocity = true"
     push(target, sx * c + sz * s, vertical, sz * c - sx * s);
 }
 
@@ -280,7 +278,7 @@ void Game::hoglin_step(MobTick& t) {
         return;
     }
     // (A tag's number: any int, and Java's wraps.)
-    h.time_in_overworld = static_cast<i32>(static_cast<u32>(h.time_in_overworld) + 1u);
+    h.time_in_overworld = java_add(h.time_in_overworld, 1);
     if (LIKELY(h.time_in_overworld <= kConversionTime)) return;
     make_sound(t.row, gen::sound::kEntityHoglinConvertedToZombified);
     if (const u32 made = convert_mob(t.row, entity_type::kZoglin, true, false); made != kNone)

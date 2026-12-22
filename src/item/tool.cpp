@@ -2,9 +2,11 @@
 #include "item/tool.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "item/codec.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -184,6 +186,32 @@ i32 durability_from_xp(const ItemStack& stack, i32 amount) {
     return std::max(0, static_cast<i32>(value));  // "Math.max(0, modifiedDurability.intValue())"
 }
 
+namespace {
+
+// RemoveBinomial.process: how many of `n` points of wear are let off, each at the chance `p` - a draw a point; of more
+// than a hundred and twenty-eight one draw of the normal distribution that many are near to ("miu = Math.floor(n * p), sigma =
+// Math.sqrt(n * p * (1 - p)); drop = Math.clamp((int) Math.round(miu + random.nextGaussian() * sigma), 0, (int) n)"), unless
+// nearly none or nearly all would be: an arrow's `damage` of a tag wears by five hundred million.
+i32 let_off(float n, float p, float (*next_float)(void* user), void* user) {
+    i32 drop = 0;
+    if (n <= 128.0f || n * p < 20.0f || n * (1.0f - p) < 20.0f) {
+        for (i32 y = 0; static_cast<float>(y) < n; ++y) drop += next_float(user) < p;
+        return drop;
+    }
+    double x, y, square;  // MarsagliaPolarGaussian.nextGaussian (of floats here, where it draws doubles)
+    do {
+        x = 2.0 * static_cast<double>(next_float(user)) - 1.0;
+        y = 2.0 * static_cast<double>(next_float(user)) - 1.0;
+        square = x * x + y * y;
+    } while (square >= 1.0 || square == 0.0);
+    const double gaussian = x * std::sqrt(-2.0 * std::log(square) / square);
+    const double mean = std::floor(static_cast<double>(n * p));
+    const double spread = std::sqrt(static_cast<double>(n * p * (1.0f - p)));
+    return std::clamp(proto::floor_int(mean + gaussian * spread + 0.5), 0, proto::java_int(static_cast<double>(n)));
+}
+
+}  // namespace
+
 i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user) {
     if (LIKELY(!stack.enchanted())) return amount;
     float change = static_cast<float>(amount);
@@ -194,13 +222,9 @@ i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_flo
         // The effect's requirement: a MatchTool over the stack itself, or its inverse.
         const u16* items = mining::kWearItems + w.first_item;
         if (std::binary_search(items, items + w.items, static_cast<u16>(stack.item())) == w.inverted) continue;
-        // RemoveBinomial.process. (Past 128 points it draws once, from a normal distribution: nothing wears by so much.)
-        const float chance = level_value(w.chance, static_cast<i32>(level));
-        i32 drop = 0;
-        for (i32 y = 0; static_cast<float>(y) < change; ++y) drop += next_float(user) < chance;
-        change -= static_cast<float>(drop);
+        change -= static_cast<float>(let_off(change, level_value(w.chance, static_cast<i32>(level)), next_float, user));
     }
-    return static_cast<i32>(change);  // MutableFloat.intValue
+    return proto::java_int(static_cast<double>(change));  // MutableFloat.intValue
 }
 
 u32 mining_wear(const ItemStack& stack, u32 block) {

@@ -310,7 +310,7 @@ void Game::run() {
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
         settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
-        tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        tend_chunks();   // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         const u64 t1 = base::now_ns();
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
@@ -892,6 +892,15 @@ void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
 // entry for.
 u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, float yaw, float pitch, i32 view, u8 chat_visibility,
                       bool body) {
+    // ServerLevel.addPlayer: whatever is in the level with its UUID - a pig that a command gave it while the player was not
+    // here - is put out ("Force-added player with duplicate UUID", remove(DISCARDED)): two of one UUID are one to a client,
+    // which would not be shown the player. (Not copied: vanilla means the player's older self and casts it to one, so with
+    // a pig there it throws - "Couldn't place player in world" -, and nobody of that UUID gets in for as long as it is.)
+    if (const u32 other = ents_.find(made.uuid); UNLIKELY(other != kNone) && other >= players_.size()) {
+        LOG_WARN("%s has the UUID of an entity of type %u that is here: that one is put out", made.name.c_str(),
+                 ents_.type[other]);
+        remove_entity(ents_.slot[other]);
+    }
     const u32 pi = static_cast<u32>(players_.size());
     players_.push_back(std::move(made));
     const Player& p = players_[pi];
@@ -1008,6 +1017,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
     }
+    if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
+        entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
+        v.by_player = saved->hurt_by_player, v.by_player_time = saved->hurt_by_player_time;
+        v.by_mob = saved->hurt_by_mob, v.by_mob_tick = java_sub(tick_count(pi), saved->hurt_by_mob_ago);
+    }
     if (saved && saved->portal_cooldown > 0) {  // Entity.load: PortalCooldown
         ents_.make_cold(pi).portal_cooldown = saved->portal_cooldown;
         watch_portal(pi);
@@ -1039,9 +1053,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // is in the world already - of a file older than the chunk that kept it - is that one: no two of one UUID.)
     if (saved) {
         for (PlayerData::Pearl& pearl : saved->pearls) {
-            const bool there = std::any_of(shot_slots_.begin(), shot_slots_.end(),
-                                           [&](u32 slot) { return ents_.uuid[ents_.by_slot(slot)] == pearl.uuid; });
-            if (there || ents_.full()) continue;
+            if (ents_.full() || ents_.find(pearl.uuid) != kNone) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
@@ -1090,8 +1102,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // one of the players it speaks to.
     broadcast_system(Text::translatable("multiplayer.player.joined").arg(display_name(pi)).color(text::Color::kYellow), pi);
 
-    p.teleport_id = 1;
-    p.awaiting_teleport = true;
+    await_answer(pi);  // (the first: 1)
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, 0, 0, yaw, pitch, 0});
 
     // Tab list, as vanilla does it: one packet with everyone already here for the newcomer, then
@@ -1228,14 +1240,16 @@ void Game::respawn(u32 pi) {
         });
     }
     const float health_was = health(pi);
+    if (!whole) p.back_tick = tick_, p.back_pass = entity_tick_;
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
+    mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
     mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
-    p.leg_count = 0, p.climbed = 0;
+    p.leg_count = 0, p.heard = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
@@ -1252,6 +1266,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
+    p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
@@ -1279,7 +1294,8 @@ void Game::respawn(u32 pi) {
     // ---- where it stands again (snapTo), and back into the level
     const double x = place[0], y = place[1], z = place[2];
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
-    ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    p.own = {};
+    put_down(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told, and it is in the air)
@@ -1289,8 +1305,8 @@ void Game::respawn(u32 pi) {
     cb::Respawn packet{};
     fill_respawn(packet, p, whole ? 1 : 0);  // "keepAllPlayerData ? KEEP_ATTRIBUTE_MODIFIERS : 0"
     send(pi, packet);
-    ++p.teleport_id;  // connection.teleport
-    p.awaiting_teleport = true;
+    await_answer(pi);  // connection.teleport
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, place_yaw, place_pitch, 0});
     send(pi, spawn_position());
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
@@ -1461,6 +1477,13 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.portal_cooldown = portal_cooldown(pi);
+    {
+        last_hurt_by_mob(pi);  // (one that has died since is forgotten)
+        const entity::Vitals& v = vitals_of(pi);
+        d.hurt_by_player = {v.by_player.id, 0, v.by_player.some}, d.hurt_by_player_time = v.by_player_time;
+        d.hurt_by_mob_ago = java_sub(tick_count(pi), v.by_mob_tick);
+        d.hurt_by_mob = {v.by_mob.id, 0, v.by_mob.some && d.hurt_by_mob_ago <= 100};
+    }
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;
@@ -1694,6 +1717,7 @@ void Game::hear_number(Setting setting, i64 value) {
     switch (setting) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
+            turned_peaceful_ = difficulty_ == Difficulty::kPeaceful;
             broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
             break;
         case Setting::kDefaultGameMode:  // ...and, where the mode is forced, what everyone is (enforceGameTypeForPlayers)
@@ -1997,10 +2021,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         case sbid::kClientTickEnd:
             // handleClientTickEnd: a tick of the client's in which it sent no movement - it moves by nothing
-            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask).
+            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask). The next one may
+            // say where it is again (on_move).
             if (rd.done()) {
                 if (!p.moved_this_tick) p.known[0] = p.known[1] = p.known[2] = 0;
-                p.moved_this_tick = false;
+                p.moved_this_tick = p.placed_this_tick = false;
             }
             break;
         case sbid::kDebugSubscriptionRequest: {

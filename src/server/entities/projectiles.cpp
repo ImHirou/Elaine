@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "item/codec.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -145,27 +146,18 @@ void Game::remove_shot(u32 slot) {
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }
 
-// Projectile.getOwner: the row of who shot it - kNone for nobody, and for somebody who is not here.
-// (EntityReference: by the entity it has, else by the UUID - which finds a player that came back.)
-u32 Game::shot_owner(u32 slot) {
+// Projectile.getOwner: the row of who shot it - kNone for nobody, and for somebody who is not here. (An EntityReference,
+// as Game::referred reads one; its handle is in the entity table, where the tracker has it for the add_entity.) By the
+// UUID it finds whoever has it: a player that came back, and the skeleton whose chunk was loaded after its arrow's.
+// `though_dead`: a player whose death is over as well, who is out of the level
+// (ThrownEnderpearl.findOwnerIncludingDeadPlayer).
+u32 Game::shot_owner(u32 slot, bool though_dead) {
     const Shot& s = shots_[slot];
     if (!s.has_owner) return kNone;
     const u32 row = ents_.by_slot(slot);
-    if (const u32 owner = ents_.resolve(ents_.shot_owner(row)); owner != kNone) return owner;
-    for (u32 pi = 0, np = static_cast<u32>(players_.size()); pi < np; ++pi) {
-        if (!(ents_.uuid[pi] == s.owner_uuid)) continue;
-        ents_.set_shot_owner(row, ents_.handle(pi));
-        return pi;
-    }
-    return kNone;
-}
-
-// Projectile.setOwner
-void Game::set_shot_owner(u32 slot, u32 owner) {
-    Shot& s = shots_[slot];
-    s.has_owner = owner != kNone;
-    s.owner_uuid = owner == kNone ? Uuid{} : ents_.uuid[owner];
-    ents_.set_shot_owner(ents_.by_slot(slot), owner == kNone ? 0 : ents_.handle(owner));
+    u32 owner = ents_.resolve(ents_.shot_owner(row));
+    if (owner == kNone && (owner = ents_.find(s.owner_uuid)) != kNone) ents_.set_shot_owner(row, ents_.handle(owner));
+    return though_dead ? owner : in_level(owner);
 }
 
 // ---------------------------------------------------------------------------- thrown
@@ -251,12 +243,32 @@ void Game::release_using(u32 pi) {
     stop_using(pi);
 }
 
+// Entity.applyComponentsFromItemStack(stack), Entity's own part of it: an entity made of a stack that has a name goes by
+// it ("setCustomName(value)": true), and keeps its custom data ("this.customData = value") - a compound, as its type and its
+// payload; none where it is empty.
+bool Game::name_after_stack(u32 row, const ItemStack& stack) {
+    if (LIKELY(!stack.patch())) return false;  // (no item has either by itself)
+    using State = item::Patches::State;
+    const item::Patches::Found name = item::effective(stack, item::component::kCustomName);
+    const bool named = name.state == State::kSet && !name.value.empty();
+    if (named) {
+        ents_.make_cold(row).name.assign(name.value.begin(), name.value.end());
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::entity::kCustomName;
+    }
+    const item::Patches::Found data = item::effective(stack, item::component::kCustomData);
+    if (data.state == State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
+        ents_.make_cold(row).data.assign(data.value.begin(), data.value.end());
+    return named;
+}
+
 // AbstractArrow's constructor for what a weapon shoots, on the arrow `slot` that was made of the stack it is
-// picked up as: by what, whether anybody may pick it up, whether it is critical - and its colour, if it carries
-// a potion (Arrow.updateColor). Then Projectile.applyOnProjectileSpawned: what the weapon's enchantments do to
-// what it shoots (flame: it burns). Returns its row.
+// picked up as: that one's name ("applyComponentsFromItemStack(pickupItemStack)" - what is thrown,
+// ThrowableItemProjectile, takes none), by what, whether anybody may pick it up, whether it is critical - and its
+// colour, if it carries a potion (Arrow.updateColor). Then Projectile.applyOnProjectileSpawned: what the weapon's
+// enchantments do to what it shoots (flame: it burns). Returns its row.
 u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical) {
     const u32 row = ents_.by_slot(slot);
+    name_after_stack(row, ents_.item[row]);
     Shot& s = shots_[slot];
     s.pickup = pickup;
     s.weapon = weapon;
@@ -472,7 +484,7 @@ void Game::tick_thrown(u32 slot, u32 row) {
     // which is as it is made).
     // (An owner that died in another dimension: its game says so - Note::kOwnerDied, Game::owner_died.)
     if (s.kind == kShotPearl) {
-        if (const u32 owner = shot_owner(slot); owner != kNone && owner < players_.size() && dead_or_dying(owner))
+        if (const u32 owner = shot_owner(slot, true); owner != kNone && owner < players_.size() && dead_or_dying(owner))
             return remove_shot(slot);
     }
     const phys::Kind& kind = s.kind == kShotPearl ? phys::kPearl : phys::kThrown;
@@ -636,10 +648,10 @@ void Game::pick_up_arrows(u32 pi) {
 
 // ---------------------------------------------------------------------------- what it hit
 
-// Projectile.deflect(REVERSE, by, newOwner, false, power): back the way it came, at half of `power` its speed
-// and turned about - and it is `new_owner`'s (kNone: nobody's). onDeflection(false), of a fireball: it speeds up by
-// half as much from now on ("accelerationPower *= 0.5").
-void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
+// Projectile.deflect(REVERSE, by, this.owner, false, power): back the way it came, at half of `power` its speed
+// and turned about - and whose it was, whether or not that one is here now. onDeflection(false), of a fireball: it
+// speeds up by half as much from now on ("accelerationPower *= 0.5").
+void Game::deflect_shot(u32 slot, double power) {
     const u32 row = ents_.by_slot(slot);
     phys::Motion m = motion_of(row);
     float rot[2] = {ents_.yaw[row], ents_.pitch[row]};
@@ -647,7 +659,6 @@ void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
     ents_.yaw[row] = rot[0];
     ents_.flags[row] |= flag::kNeedsSync;
-    set_shot_owner(slot, new_owner);
     if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) ents_.make_cold(row).power *= 0.5;
 }
 
@@ -660,7 +671,7 @@ bool Game::shot_deflected(u32 slot, u32 target) {
     if (s.deflected_by == by) return true;
     play_sound(gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, ents_.x[target], ents_.y[target],
                ents_.z[target], 1.0f, 1.0f);
-    deflect_shot(slot, 1.0, shot_owner(slot));
+    deflect_shot(slot, 1.0);
     shots_[slot].deflected_by = by;
     return true;
 }
@@ -706,7 +717,7 @@ void Game::pearl_hit(u32 slot) {
     const double to[3] = {shots_[slot].old_pos[0], shots_[slot].old_pos[1], shots_[slot].old_pos[2]};
     const u32 owner = shot_owner(slot);
     if (owner == kNone) return pull_owner(slot, to);
-    if (owner >= players_.size()) return;                            // (nothing but a player throws one here)
+    if (UNLIKELY(owner >= players_.size())) return pearl_takes_other(owner, to);
     if (dead_or_dying(owner) || sleeping(owner)) return;             // isAllowedToTeleportOwner
     const bool cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;  // "if (this.isOnPortalCooldown())"
     pearl_takes(owner, to, random_float() < 0.05f && spawning_monsters() && difficulty_ != Difficulty::kPeaceful, cooldown);
@@ -735,6 +746,18 @@ void Game::pearl_takes(u32 owner, const double to[3], bool mite, bool cooldown) 
     play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
 }
 
+// ...and for an owner that is no player - none throws one, but a tag may say so ("Owner"): it is there, still and turned
+// as it is, with no fall behind it, and is not hurt ("owner.teleport(new TeleportTransition(level, teleportPos, Vec3.ZERO,
+// owner.getYRot(), owner.getXRot(), ...))").
+void Game::pearl_takes_other(u32 owner, const double to[3]) {
+    if (!alive(owner)) return;  // isAllowedToTeleportOwner
+    static constexpr double kStill[3] = {0, 0, 0};
+    const u32 who = ents_.slot[owner];
+    teleport(owner, to[0], to[1], to[2], 0, ents_.yaw[owner], ents_.pitch[owner], false, kStill);
+    if (who < movers_.size()) movers_[who].body.fall_distance = 0;
+    play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
+}
+
 // What the pearl does to its owner once that stands where it landed - here, or having come from another
 // dimension for it (Game::arrive): "newOwner.resetFallDistance(); newOwner.resetCurrentImpulseContext();
 // newOwner.hurtServer(player.level(), this.damageSources().enderPearl(), 5.0F)", and the sound of it.
@@ -751,10 +774,7 @@ void Game::pearl_lands_with(u32 pi, const double at[3]) {
 // only then: one number of this level's random more, where the owner is dead).
 void Game::pull_owner(u32 slot, const double to[3]) {
     const Shot& s = shots_[slot];
-    if (!s.has_owner) return;
-    bool online = false;
-    others_.each_seat([&](u32, const Roster::Row& row) { online |= row.uuid == s.owner_uuid; });
-    if (!online) return;
+    if (!s.has_owner || !others_.who(s.owner_uuid)) return;
     Note note;
     note.kind = Note::kPull;
     note.to = Note::kWhoHas;
@@ -779,17 +799,28 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     thrown_hit(slot);
 }
 
+// Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a snowball, an egg, a small fireball; no
+// pearl, and no shulker's bullet -, by the rule projectiles_can_break_blocks (on, as it is made), and by
+// canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
+// ("level.getServer().getDefaultGameType()": /defaultgamemode's). A mob's breaks nothing. (Unless its stack had a
+// `can_break` that names the block, which no projectile keeps here.)
+bool Game::shot_may_break(u32 slot) {
+    const u8 kind = shots_[slot].kind;
+    if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && kind != kShotSmallFireball) return false;
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return default_mode_ != GameType::kAdventure;
+    return owner < players_.size() && players_[owner].mode != GameType::kAdventure;
+}
+
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
-// its middle the hit, the stronger; what burns sets off TNT and lights candles; what breaks blocks (the type tag
-// #impact_projectiles: an arrow, a snowball, an egg - no pearl) breaks a chorus flower; amethyst chimes.
+// its middle the hit, the stronger; what burns sets off TNT and lights candles and campfires; what breaks blocks breaks a
+// chorus flower and a decorated pot; amethyst chimes.
 // (Projectile.mayInteract is true here: there is no spawn protection and no border, and mobs may grief.)
 void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     const BlockPos pos{hit.x, hit.y, hit.z};
     const Shot& s = shots_[slot];
     const bool burns = movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
-    const u32 owner = shot_owner(slot);
-    const bool adventurer = owner != kNone && owner < players_.size() && players_[owner].mode == GameType::kAdventure;
     switch (info.kind) {
         case block_kind::kTarget: {
             // TargetBlock.updateRedstoneOutput -> getRedstoneStrength: by how far from the middle of the face that
@@ -805,40 +836,38 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             schedule_tick(pos, state, arrow_kind(s.kind) ? 20 : 8);
             break;
         }
-        case block_kind::kTnt:
+        case block_kind::kTnt: {
             // TntBlock.onProjectileHit -> prime(level, pos, owner, the arrow's stack): not by an adventurer's - no
             // stack has a can_break here - "level.removeBlock(pos, false)".
+            const u32 owner = shot_owner(slot);
+            const bool adventurer = owner < players_.size() && players_[owner].mode == GameType::kAdventure;
             if (!burns || adventurer) break;
             prime_tnt(pos, 80, true);
             set_block(pos, world::kAir);
             break;
+        }
         case block_kind::kCandle:
         case block_kind::kCandleCake:  // AbstractCandleBlock.onProjectileHit: "setLit(level, state, pos, true)"
             if (burns) light_candle(state, pos);
             break;
         case block_kind::kCampfire:
-            // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - "mayInteract": where its
-            // shooter may build.
-            if (burns && !adventurer && campfire_can_light(state))
+            // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - where its shooter may interact
+            // ("mayInteract"), which an adventurer may.
+            if (burns && campfire_can_light(state))
                 set_block(pos, static_cast<BlockState>(state - gen::props::campfire::kLitStride));
             break;
-        case block_kind::kChorusFlower: {
-            // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - Projectile.canBreakBlockInAdventureMode:
-            // nobody's where the world is not an adventure, a player's who is no adventurer - "destroyBlock(pos, true)".
-            if (s.kind == kShotPearl) break;
-            const bool may = owner == kNone ? s_.gamemode != GameType::kAdventure : owner < players_.size() && !adventurer;
-            if (may) break_block(pos, true);
+        // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - "destroyBlock(pos, true)".
+        case block_kind::kChorusFlower:
+            if (shot_may_break(slot)) break_block(pos, true);
             break;
-        }
         case block_kind::kBuddingAmethyst:
         case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
         case block_kind::kBigDripleaf:
             dripleaf_shot(state, pos);
             break;  // server/blocks/dripleaf.cpp
-        // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak" - a player's shot unless the player may not
-        // build, anything else's while mobs may grief (they may: the rule is as it is made here).
+        // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak".
         case block_kind::kDecoratedPot:
-            pot_shot(state, pos, !adventurer);
+            if (shot_may_break(slot)) pot_shot(state, pos);
             break;  // server/blocks/decorated_pots.cpp
         // BellBlock.onProjectileHit: rung on the side that was hit, as by a hand (server/blocks/bells.cpp).
         case block_kind::kBell: bell_shot(state, pos, hit.face, hit.at[1] - static_cast<double>(pos.y)); break;
@@ -934,7 +963,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         if (vs < movers_.size() && (movers_[vs].kind != gp::kMoverNone || victim < players_.size()))
             movers_[vs].body.fire_ticks = fire_before;
     }
-    deflect_shot(slot, 0.2, shot_owner(slot));
+    deflect_shot(slot, 0.2);
     // "if (getDeltaMovement().lengthSqr() < 1.0E-7)": what has no speed left falls as the item it is, where it may be taken.
     if (ents_.vx[row] * ents_.vx[row] + ents_.vy[row] * ents_.vy[row] + ents_.vz[row] * ents_.vz[row] < 1.0E-7) {
         ItemStack stack = shots_[slot].pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};
@@ -979,10 +1008,11 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
         }
     }
     // doPostHurtEffects. Arrow: "potionContents.forEachEffect(effect -> mob.addEffect(effect, effectSource), scale)";
-    // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 200, 0), getEffectSource())".
+    // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, duration, 0), getEffectSource())".
     const u32 source_slot = owner == kNone ? slot : ents_.slot[owner];
     if (s.kind == kShotSpectral) {
-        add_effect(victim, {200, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
+        add_effect(victim,
+                   {s.glow, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
                    source_slot);
     } else if (ents_.fuse[row] != shot::kNoColor) {
         std::vector<item::EffectInstance> given;
@@ -1012,16 +1042,21 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
+    // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
+    if (!living(ents_.by_slot(slot))) mv = {};
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;
-    count_type(ents_.type[ents_.by_slot(slot)], 1);
+    const u32 type = ents_.type[ents_.by_slot(slot)];
+    count_type(type, 1);
     still_half_width_ = std::max(still_half_width_, width / 2.0f);
+    if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 
 void Game::leave_still_grid(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].in_still_grid) return;
     Mover& mv = movers_[slot];
+    if (UNLIKELY(mv.wall != kNone)) leave_wall_grid(slot);
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_still_grid = false;
@@ -1034,10 +1069,13 @@ void Game::move_in_still_grid(u32 slot, double x, double z) {
     Mover& mv = movers_[slot];
     const i32 gx = push_cell_of(x), gz = push_cell_of(z);
     if (gx == mv.gx && gz == mv.gz) return;
+    const bool wall = mv.wall != kNone;
+    if (UNLIKELY(wall)) leave_wall_grid(slot);
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.gx = gx, mv.gz = gz;
     mv.cell = still_grid_.add(gx, gz, slot);
+    if (UNLIKELY(wall)) enter_wall_grid(slot);
 }
 
 }  // namespace server

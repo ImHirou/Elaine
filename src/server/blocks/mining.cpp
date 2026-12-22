@@ -181,7 +181,7 @@ void Game::abort_destroy_block(u32 pi, BlockPos pos) {
 // ServerPlayerGameMode.incrementDestroyProgress
 float Game::increment_destroy_progress(u32 pi, BlockState state, BlockPos pos, i32 ticks) {
     Player::Mining& m = players_[pi].mining;
-    const float progress = destroy_progress(pi, state) * static_cast<float>(static_cast<i32>(static_cast<u32>(ticks) + 1u));
+    const float progress = destroy_progress(pi, state) * static_cast<float>(java_add(ticks, 1));
     const i32 stage = f2i(progress * 10.0f);
     if (stage != m.last_stage) {
         destroy_block_progress(pi, pos, stage);
@@ -364,9 +364,10 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     if (!stack.damageable() || (player && players_[row].instabuild())) return;
     if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
     if (amount == 0) return;
-    // applyDamage: setDamageValue clamps to 0 .. MAX_DAMAGE; isBroken at the end of it.
+    // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
+    // isBroken at the end of it.
     const i32 most = item::max_damage(stack);
-    const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
+    const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
     if (now >= most) {
         // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
         // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
@@ -395,7 +396,7 @@ void Game::wear_stack(ItemStack& stack, i32 amount) {
     if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
     if (amount == 0) return;
     const i32 most = item::max_damage(stack);
-    const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
+    const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
     if (now >= most) {
         stack.shrink(1);
         if (stack.empty()) stack = {};

@@ -3,13 +3,19 @@
 """What does a server tell one player about another? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py entity_probe            # both servers, both recordings, the diff
-    entity_probe.py record <port> <out.json> <nameA> <nameB> <console>
+    tools/vanilla/compare.py entity_probe -k steps   # only that part: "seen" (below), "steps"
+    entity_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     entity_probe.py diff <vanilla.json> <ours.json>
 
 `record` joins two bots (tests/integration/mcproto.py, offline mode): A watches, B acts - joins,
 walks, turns, sneaks, sprints, jumps, stands, walks out of sight and back, sprints in a tank of
 water the console builds around it - and so swims - changes its options, leaves. Every play packet either of them receives is logged per step, entity packets with their
 bytes. `diff` lines two recordings up step by step, entity ids and the two bots' packets only.
+
+That is the part "seen". In the part "steps" B walks before A over one block after another, sneaks, flies, watches, goes up
+a step, wades, swims and is held by a cobweb, and what is recorded is every sound A is sent, move by move - and that B is
+sent none. Nothing of it is left to chance but the pitch of what is drawn (a stroke, a splash, a chime): the two servers
+hear the same in every line, and the diff exits with 1 where they do not.
 
 The reference is the vanilla server, run under the rules in AGENTS.md - compare.py starts it and
 ours, and gives `record` the console of each: the probe keeps both in step by it (pace.py), so a
@@ -53,6 +59,7 @@ class Bot:
     def __init__(self, port: int, name: str):
         self.name = name
         self.c = mc.Client("127.0.0.1", port, timeout=10)
+        self.c.ends_ticks = False               # (tick_end: when, is a step's to say, or the lockstep's - pace.py)
         self.pos = None
         self.rot = (0.0, 0.0)
         self.entity_id = None
@@ -150,15 +157,36 @@ class Bot:
         self.c.send("move_player_rot", struct.pack(">ffB", yaw, pitch, 1 if ground else 0))
 
 
-def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> None:
+def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: frozenset = frozenset()) -> None:
     """The game stands still all the while (pace.py): what is recorded is players, who tick in a
     frozen game as in any - once a loop of the server, which is what a "tick" is here."""
     steps: list[dict] = []
+    heard: list = []
+    ids: dict = {}
     lock = Lockstep(console_of(console))
     a = Bot(port, name_a)
     a.begin(lock)
-    lock.place((a,), "entity " + name_a + name_b)
-    b = Bot(port, name_b)
+    spot = "entity " + name_a + name_b
+    lock.place((a,), spot)
+    if not only or any(word in "seen" for word in only):
+        b = Bot(port, name_b)
+        record_seen(lock, a, b, spot, steps)
+        ids = {"A": a.entity_id, "B": b.entity_id}
+    if not only or any(word in "steps" for word in only):
+        b = Bot(port, name_b)
+        b.begin(lock)
+        lock.place((b,), spot)
+        heard = record_steps(lock, a, b)
+        b.c.close()
+    lock.close()
+    with open(out_path, "w") as f:
+        json.dump({"ids": ids, "steps": steps, "heard": heard}, f, indent=1)
+    a.c.close()
+    print(f"wrote {out_path}: {len(steps)} steps of what is seen ({ids}), {len(heard)} of what is heard")
+
+
+def record_seen(lock: Lockstep, a: Bot, b: Bot, spot: str, steps: list) -> None:
+    """What A is told of B, and B of itself."""
 
     def step(name: str, actions, ticks: int = 1, settle: int = 5, bots=()):
         """Run actions(i) once a tick, then log what A (and `bots`) received meanwhile and in
@@ -176,7 +204,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
 
     def join_b(_):
         b.begin(lock)
-        lock.place((b,), "entity " + name_a + name_b)
+        lock.place((b,), spot)
 
     def tick(fn):  # one client tick of B: what it does, then client_tick_end
         def run(i):
@@ -230,11 +258,178 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("B changes options: cape off, left-handed", tick(options), ticks=4, bots=[b])
     step("B disconnects", lambda i: (lock.leave(b), b.c.close()), ticks=1, settle=20)
 
-    lock.close()
-    with open(out_path, "w") as f:
-        json.dump({"ids": {"A": a.entity_id, "B": b.entity_id}, "steps": steps}, f, indent=1)
-    a.c.close()
-    print(f"wrote {out_path}: A is entity {a.entity_id}, B is {b.entity_id}")
+
+# ----------------------------------------------------------------------------- what is heard of one that walks
+
+DRAWN = {"entity.player.swim", "entity.player.splash", "entity.player.splash.high_speed", "block.amethyst_block.chime"}   # (their pitch)
+
+
+def _listen(bot: Bot) -> list:
+    """Every sound that the bot is sent from here on: (the id, the source, the place, the volume, the pitch)."""
+    heard: list = []
+    inner = bot.c.recv_any
+
+    def recv_any():
+        name, r = inner()
+        if name == "sound":
+            s = mc.Reader(r.d[r.i:])
+            holder = s.varint()
+            heard.append((holder - 1 if holder else (s.str(), s.bool()), s.varint(), (s.i32() / 8, s.i32() / 8, s.i32() / 8), s.f32(), s.f32()))
+        return name, r
+
+    bot.c.recv_any = recv_any
+    return heard
+
+
+def record_steps(lock: Lockstep, a: Bot, b: Bot) -> list:
+    """[(what B did, what A heard of it)] - of each move [its number, the sound, the source, where from (from where A stands),
+    the volume, the pitch], or how many B heard itself, if any.
+
+    B moves, and is read, and ticks: a loop or two of a server, or three, and which it is hangs on when a packet comes in. So
+    everything here is what that does not change. On the flat a player's own travel (LivingEntity.travel, on the server) goes nowhere; up a step
+    it comes down in the loop that read the move; and what water leaves of a velocity is waited for. Of what does hang on
+    it - a jump, a ladder, where that travel goes on by itself in every loop - only what is the same however many there were."""
+    report = json.loads((Path(__file__).resolve().parents[2] / ".cache" / "mc" / mc.META["version"] / "reports" / "registries.json").read_text())
+    sound_name = {v["protocol_id"]: k.split(":", 1)[1] for k, v in report["minecraft:sound_event"]["entries"].items()}
+    x0, y0, z0 = (math.floor(v) for v in a.pos)
+    z = z0 + 4                                          # the lane B walks: seventeen blocks, five wide, four from A
+    WALKS = 0.28125                                     # (six tenths of it are 0.16875 exactly: a step in six moves)
+    hears, own = _listen(a), _listen(b)
+    out: list = []
+
+    def type_in(*lines: str) -> None:
+        for line in lines:
+            lock.console(line)
+        lock.sync()
+
+    def lane(ground: str = "grass_block", on: str = "air") -> None:
+        type_in(f"fill {x0 - 8} {y0} {z - 2} {x0 + 8} {y0 + 12} {z + 2} minecraft:air",
+                f"fill {x0 - 8} {y0 - 3} {z - 2} {x0 + 8} {y0 - 2} {z + 2} minecraft:dirt",
+                f"fill {x0 - 8} {y0 - 1} {z - 2} {x0 + 8} {y0 - 1} {z + 2} minecraft:{ground}",
+                *([f"fill {x0 - 8} {y0} {z - 2} {x0 + 8} {y0} {z + 2} minecraft:{on}"] if on != "air" else []))
+
+    def stand(x: float, up: float = 0.0, loops: int = 6) -> None:
+        """B is put there, and has stood - or sunk - for so many loops at the least."""
+        lock.console(f"tp {b.name} {x0 + x} {y0 + up} {z + 0.5}")
+        lock.sync()
+        for _ in range(loops):
+            lock.mark()
+
+    def row(sound, source, at, volume, pitch) -> list:
+        name = sound_name[sound] if isinstance(sound, int) else str(sound)
+        return [name, source, [v - o for v, o in zip(at, (x0, y0, z0))], volume, 0.5 <= pitch <= 1.7 if name in DRAWN else pitch]
+
+    def go(moves: int, by: tuple = (WALKS, 0.0, 0.0), ground: bool = True, until: bool = False) -> list:
+        """So many moves - `until`: or as far as the first that is heard - and what A heard of each."""
+        got = []
+        for n in range(1, moves + 1):
+            mark = len(hears)
+            b.move(*by, ground=ground)
+            lock.sync()
+            got += [[n, *row(*heard)] for heard in hears[mark:]]
+            if until and got:
+                break
+        return got
+
+    def note(name: str, got: list) -> None:
+        if own:
+            got = got + [["B hears of itself", len(own)]]
+            own.clear()
+        out.append((name, got))
+        print(f"{name}: {len(got)}")
+
+    # ---- the block, its volume and its pitch; over an edge, the one it comes from
+    lane()
+    stand(-7.5)
+    note("over grass", go(30))
+    lane()
+    blocks = ("stone", "oak_planks", "gold_block", "white_wool", "gravel", "sand", "glass", "netherrack")
+    type_in(*(f"fill {x0 - 8 + 2 * i} {y0 - 1} {z - 2} {x0 - 7 + 2 * i} {y0 - 1} {z + 2} minecraft:{block}" for i, block in enumerate(blocks)))
+    stand(-7.5)
+    note("over " + ", ".join(blocks), go(56))
+    # ---- what lies on it
+    for ground, on, up in (("stone", "white_carpet", 0.0625), ("dirt", "moss_carpet", 0.0625), ("stone", "snow[layers=1]", 0.0),
+                           ("gold_block", "snow[layers=2]", 0.125), ("grass_block", "leaf_litter", 0.0), ("grass_block", "pink_petals", 0.0),
+                           ("grass_block", "short_grass", 0.0)):
+        lane(ground, on)
+        stand(-7.5, up)
+        note(f"over {on} on {ground}", go(12))
+    # ---- who is not heard, and walks on from where it had walked to
+    lane()
+    stand(-7.5)
+    b.c.send("player_input", bytes([0x20]))
+    lock.sync()
+    note("sneaking", go(9))
+    b.c.send("player_input", bytes([0x00]))
+    lock.sync()
+    note("up again", go(9))
+    b.c.send("player_abilities", b"\x02")
+    lock.sync()
+    note("flying", go(9, ground=False))
+    b.c.send("player_abilities", b"\x00")
+    lock.sync()
+    stand(-7.5)
+    note("down again", go(9))
+    type_in(f"gamemode spectator {b.name}")
+    note("watching", go(9))
+    type_in(f"gamemode creative {b.name}")
+    b.c.send("player_abilities", b"\x00")
+    stand(-7.5)
+    note("walking again", go(9))
+    # ---- up a step, along it
+    lane()
+    type_in(f"fill {x0} {y0} {z - 2} {x0 + 8} {y0} {z + 2} minecraft:stone_slab")
+    stand(-1.46875)                                     # (four moves short of its edge: the next step is the fifth's)
+    note("to a slab", go(4))
+    note("up on to it", go(1, (WALKS, 0.5, 0.0)))
+    note("along it", go(12))
+    # ---- held by a cobweb, a quarter of the way counts
+    lane("stone", "cobweb")
+    stand(-7.5)
+    note("in cobwebs", go(48))
+    # ---- in water, which stands where it is put, like all of this: into it and along the bottom, off the bottom, and swimming
+    # down and ahead
+    lane()
+    type_in(f"fill {x0 - 4} {y0} {z - 1} {x0 + 8} {y0} {z + 1} minecraft:water")
+    stand(-5.5)
+    note("into water, and along its bottom", go(24))
+    lane()
+    type_in(f"fill {x0 - 6} {y0 - 3} {z - 1} {x0 + 7} {y0 - 1} {z + 1} minecraft:water")
+    stand(-5.5, -2.5, loops=100)                        # (it sinks no faster than 0.025, and is that to the last bit by then)
+    note("off its bottom", go(18, ground=False))
+    stand(-5.5, -2.5)
+    b.look(0.0, 45.0, ground=False)
+    b.c.send("player_command", varint(b.entity_id) + varint(1) + varint(0))    # START_SPRINTING: with its eyes under water it swims
+    lock.sync()
+    for _ in range(100):
+        lock.mark()
+    note("swimming", go(18, ground=False))
+    b.c.send("player_command", varint(b.entity_id) + varint(2) + varint(0))
+    b.look(0.0, 0.0, ground=False)
+    # ---- amethyst: the first chime (what a second is, and how loud, hangs on the loops between them)
+    lane("amethyst_block")
+    stand(-7.5, loops=30)
+    note("on amethyst, to the first step", go(8, until=True))
+    # ---- from here on its own travel goes on in every loop. A jump, with one step due on the way: it is heard before its client is
+    # down, and where the ground is.
+    lane()
+    stand(-7.5)
+    go(8, until=True)
+    go(3)
+    got, vy, up = [], 0.42, 0.0
+    while up + vy > 0.0:
+        got += go(1, (0.1, vy, 0.0), ground=False)
+        up, vy = up + vy, (vy - 0.08) * 0.98
+    lands = go(1, (0.1, -up, 0.0))
+    note("a jump, heard before it lands", [[what[1], what[2], what[3][1], *what[4:]] for what in got])
+    note("a jump, heard as it lands", lands)
+    # A ladder: forty moves up are 2.8 of a way, and every loop slides down by 0.09 more: many more steps than its client takes.
+    type_in(f"fill {x0 + 4} {y0} {z} {x0 + 4} {y0 + 11} {z} minecraft:stone", f"fill {x0 + 3} {y0} {z} {x0 + 3} {y0 + 11} {z} minecraft:ladder[facing=west]")
+    stand(3.4)
+    got = go(40, (0.0, 0.1176, 0.0), ground=False)
+    note("up a ladder", [[len(got) >= 5]] + sorted({json.dumps([what[1], what[2], *what[4:]]) for what in got}))
+    type_in(f"fill {x0 - 8} {y0} {z - 2} {x0 + 8} {y0 + 12} {z + 2} minecraft:air", f"fill {x0 - 8} {y0 - 1} {z - 2} {x0 + 8} {y0 - 1} {z + 2} minecraft:grass_block")
+    return out
 
 
 # ----------------------------------------------------------------------------- diff
@@ -298,10 +493,25 @@ def _about_bots(rec: dict, who: str) -> dict[str, list]:
     return out
 
 
+def diff_heard(ref: list, ours: list) -> int:
+    """What A heard of B, line by line, on the one server and on the other: how many steps differ."""
+    right = {name: rows for name, rows in ours}
+    different = 0
+    for name, want in ref:
+        got = right.get(name, [])
+        print(f"== {name}: {'same' if want == got else 'DIFFERENT'} ({len(want)} / {len(got)} sounds)")
+        different += want != got
+        for i in range(max(len(want), len(got)) if want != got else 0):
+            lhs, rhs = want[i] if i < len(want) else "", got[i] if i < len(got) else ""
+            if lhs != rhs:
+                print(f" < {lhs}\n > {rhs}")
+    return different
+
+
 def diff(path_ref: str, path_ours: str) -> int:
     ref, ours = json.load(open(path_ref)), json.load(open(path_ours))
     different = 0
-    for who in ("A", "B"):
+    for who in ("A", "B") if ref["steps"] else ():
         print(f"################ what {who} is told (left: {path_ref}, right: {path_ours})")
         left, right = _about_bots(ref, who), _about_bots(ours, who)
         for step in left:
@@ -314,18 +524,23 @@ def diff(path_ref: str, path_ours: str) -> int:
                 lhs = a[i] if i < len(a) else ("", "")
                 rhs = b[i] if i < len(b) else ("", "")
                 print(f"   {lhs[0]:21s}{lhs[1][:60]:60s} {' ' if lhs == rhs else '|'} {rhs[0]:21s}{rhs[1][:60]}")
-    return different
+    heard = 0
+    if ref["heard"]:
+        print(f"################ what A hears of B (left: {path_ref}, right: {path_ours})")
+        heard = diff_heard(ref["heard"], ours["heard"])
+        print(f"{different} steps of what is seen differ, {heard} of {len(ref['heard'])} of what is heard")
+    return heard
 
 
 def main() -> int:
     if len(sys.argv) >= 4 and sys.argv[1] == "record":
         if len(sys.argv) < 7:
             raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")
-        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
+        only = frozenset(w for arg in sys.argv[7:] if arg.startswith("--only=") for w in arg[len("--only="):].split(",") if w)
+        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], only)
         return 0
-    if len(sys.argv) == 4 and sys.argv[1] == "diff":
-        diff(sys.argv[2], sys.argv[3])
-        return 0
+    if len(sys.argv) >= 4 and sys.argv[1] == "diff":    # (what is seen differs by a merged move now and then: read, not judged)
+        return 1 if diff(sys.argv[2], sys.argv[3]) else 0
     print(__doc__)
     return 2
 

@@ -49,6 +49,14 @@ TEST(Dimensions, OnlyTheNetherKeepsAHoglinAsItIs) {
     EXPECT_TRUE(type_of(kDimensions[kEndDimension]).piglins_zombify);
 }
 
+// EnvironmentAttributes.NETHER_PORTAL_SPAWNS_PIGLINS ("gameplay/nether_portal_spawns_piglin"): nowhere, but where a type says
+// so - the overworld's does.
+TEST(Dimensions, APortalLetsPiglinsOutInTheOverworldAlone) {
+    EXPECT_TRUE(type_of(kDimensions[0]).nether_portal_spawns_piglins);
+    EXPECT_FALSE(type_of(kDimensions[1]).nether_portal_spawns_piglins);
+    EXPECT_FALSE(type_of(kDimensions[kEndDimension]).nether_portal_spawns_piglins);
+}
+
 // DimensionType.defaultClock: the overworld's clock is the overworld's game's, the end's the end's -
 // and the nether, which has none, owns none.
 TEST(Dimensions, AClockIsTheGamesWhoseDefaultItIs) {
@@ -94,6 +102,23 @@ TEST(Shared, SequencesAndMapsAreKeptWhereTheyWereLeft) {
     EXPECT_EQ(out.last_map, 5);
     ASSERT_EQ(out.map_starts.size(), 2u);
     EXPECT_EQ(out.map_starts[1].structure, "minecraft:mansion");
+}
+
+// The last number is asked for by whoever wants to know whether one was ever given out: without holding what is shared.
+// Behind the last there is comes no other - vanilla's count would go on below nought, and there is no such map.
+TEST(Shared, TheLastMapsNumberIsReadWithoutHoldingIt) {
+    WorldKept kept;
+    EXPECT_EQ(Shared(0, kept).last_map(), -1);  // (none yet: no number names a map)
+    kept.last_map = INT32_MAX - 1;
+    Shared shared(0, kept);
+    EXPECT_EQ(shared.last_map(), INT32_MAX - 1);
+    EXPECT_EQ(Shared::Held(shared).next_map(), static_cast<u32>(INT32_MAX));
+    EXPECT_EQ(shared.last_map(), INT32_MAX);
+    EXPECT_EQ(Shared::Held(shared).next_map(), static_cast<u32>(INT32_MAX));
+    EXPECT_EQ(shared.last_map(), INT32_MAX);
+    WorldKept out;
+    shared.copy_to(out);
+    EXPECT_EQ(out.last_map, INT32_MAX);
 }
 
 // Two games that make maps in the same tick take their numbers in either order - and no number twice.

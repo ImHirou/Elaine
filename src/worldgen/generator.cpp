@@ -12,12 +12,16 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/mobs.hpp"
 #include "worldgen/pieces.hpp"
+#include "worldgen/spawn_boxes.hpp"
 #include "worldgen/starts.hpp"
 
 #include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 
 namespace worldgen {
+
+namespace st = proto::gen::worldgen::structure;
 
 namespace {
 
@@ -27,6 +31,8 @@ namespace {
 // thread makes.
 struct Work {
     const NoiseWorld* world;
+    i64 seed;  // ...and which it is: once it is gone another may be given its address (a test's)
+    u32 preset;
     Sampler biomes, terrain_sampler, uncached;
     // What starts in a chunk asks the climate through one context (ChunkGenerator.createStructures);
     // the search for a stronghold's place has its own, and may come between two such questions.
@@ -38,9 +44,19 @@ struct Work {
     BiomeGrid grid;
     CarvingMask mask;
     u16 biome[Terrain::kMaxSections * 64];
+    // Squares of starts as find_structure_boxes makes them, for the chunks beside the one it was asked for: a chunk is in
+    // reach of four at the most. `used`: by which question last. `boxed_for`: in a world of which structures.
+    struct Boxed {
+        u64 used = 0;
+        std::unique_ptr<world::GenStarts> starts;
+    };
+    Boxed boxed[8];
+    u64 boxes_asked = 0, boxed_for = 0;
 
     explicit Work(const NoiseWorld& w)
         : world(&w),
+          seed(w.seed()),
+          preset(w.preset_id()),
           biomes(w.noises()),
           terrain_sampler(w.noises()),
           uncached(w.noises(), false),
@@ -51,7 +67,8 @@ struct Work {
 
 Work& work_for(const NoiseWorld& world) {
     thread_local std::unique_ptr<Work> work;
-    if (!work || work->world != &world) work = std::make_unique<Work>(world);
+    if (!work || work->world != &world || work->seed != world.seed() || work->preset != world.preset_id())
+        work = std::make_unique<Work>(world);
     return *work;
 }
 
@@ -106,7 +123,6 @@ world::GenStarts* NoiseGenerator::make_starts(i32 sx, i32 sz) {
 }
 
 void NoiseGenerator::locate(Search& search) {
-    namespace st = proto::gen::worldgen::structure;
     Work& w = work_for(world_);
     StartsBuilder made;
     struct Found {
@@ -350,6 +366,7 @@ void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, w
     out.notes.clear();
     out.entities.clear();
     out.entity_count = 0;
+    out.structure_boxes.clear();
 }
 
 void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) {
@@ -372,12 +389,99 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
             decorator.set_starts(&work->starts);
         }
         decorator.decorate();
+        if (placements_.any()) {
+            world::GenChunk& made = region.center();
+            spawn_boxes(work->starts, made.notes, cx, cz, made.structure_boxes);
+        }
     }
     region.commit();
     for (u32 i = 0; i < 16; ++i) {
         DCHECK(area[i]->version == pass - 1);
         area[i]->version = static_cast<u8>(pass);
     }
+}
+
+void NoiseGenerator::finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) {
+    Work& w = work_for(world_);
+    w.starts.reset();
+    StartClimate climate{w.starts, world_.preset()};
+    WorldRandom random = world_.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(cx * 16, 0, cz * 16);
+    base::ByteBuf made;
+    for (const u8 *p = records.data(), *end = p + records.size(); p != end;) {  // (whole records: load_chunk made them)
+        const u32 len = load_le<u32>(p);
+        made.clear();
+        finalize_kept(world_, random, climate, {p + 4, len}, made);
+        u8* to = out.reserve(4 + made.len);
+        store_le<u32>(to, made.len);
+        copy_bytes(to + 4, made.data, made.len);
+        out.commit(to + 4 + made.len);
+        p += 4 + usize{len};
+    }
+}
+
+namespace {
+
+// Whether a set has a structure whose boxes chunks keep.
+bool keeps_spawn_boxes_of(const st::Set& set) {
+    for (u32 e = set.first; e < static_cast<u32>(set.first + set.entries); ++e)
+        if (keeps_spawn_boxes(st::kEntries[e].structure)) return true;
+    return false;
+}
+
+// The starts of a square in whose chunks such a structure may start, with whatever starts in these chunks beside it (what
+// starts in a chunk asks the climate in turn); of the other chunks none.
+const world::GenStarts* boxed_starts(Work& w, const NoiseWorld& world, const StructurePlacements& placements, i32 sx, i32 sz) {
+    Work::Boxed* to = &w.boxed[0];
+    for (Work::Boxed& b : w.boxed) {
+        if (b.starts && b.starts->sx == sx && b.starts->sz == sz) {
+            b.used = w.boxes_asked;
+            return b.starts.get();
+        }
+        if (b.used < to->used) to = &b;
+    }
+    StartsBuilder made;
+    for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
+        for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
+            const i32 cx = (sx << world::kStartsShift) + x, cz = (sz << world::kStartsShift) + z;
+            bool may = false;
+            for (u32 set = 0; set < st::kSetCount && !may; ++set)
+                may = keeps_spawn_boxes_of(st::kSets[set]) && placements.possible(set) &&
+                      placements.is_structure_chunk(set, cx, cz, w.rings);
+            if (may) chunk_starts(w, world, placements, cx, cz, made);
+        }
+    to->used = w.boxes_asked;
+    to->starts = std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, {}});
+    if (!made.empty()) to->starts->bytes = made.finish();
+    return to->starts.get();
+}
+
+}  // namespace
+
+bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) {
+    out.clear();
+    if (!placements_.any()) return true;
+    Work& w = work_for(world_);
+    if (w.boxed_for != placements_.enabled()) {
+        for (Work::Boxed& b : w.boxed) b = {};
+        w.boxed_for = placements_.enabled();
+    }
+    ++w.boxes_asked;
+    world::GenAround around;
+    around.sx0 = (c.x - world::kStartsReach) >> world::kStartsShift;
+    around.sz0 = (c.z - world::kStartsReach) >> world::kStartsShift;
+    for (i32 sz = around.sz0; sz <= (c.z + world::kStartsReach) >> world::kStartsShift; ++sz)
+        for (i32 sx = around.sx0; sx <= (c.x + world::kStartsReach) >> world::kStartsShift; ++sx)
+            around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = boxed_starts(w, world_, placements_, sx, sz);
+    w.references.collect(around, c.x, c.z);
+    std::vector<world::GenNote> notes;
+    for (const References::Of& of : w.references.list) {
+        if (of.start->structure != st::id::kSwampHut) continue;
+        world::GenNote note = note_key(*of.start, 0);  // (it is of one piece)
+        note.words[0] = hut_height(c, world_.level_min_y(), pieces_of(*of.start, of.base)->box);
+        if (note.words[0] != kNoFloor) notes.push_back(note);
+    }
+    spawn_boxes(w.references, notes, c.x, c.z, out);
+    return true;
 }
 
 bool NoiseGenerator::generate_whole(world::LoadedChunk& out) {

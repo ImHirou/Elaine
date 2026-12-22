@@ -73,8 +73,91 @@ BlockState Game::state_for_client(BlockPos pos) const {
     return world_.block(pos.x, pos.y, pos.z);
 }
 
-// CollisionGetter.isUnobstructed, inverted: would this state's collision shape at `pos` overlap an
-// entity that blocks building (Entity.blocksBuilding)? Players do, and primed TNT.
+// BlockEntity.getUpdatePacket of the one that is there: what it shows its viewers, of those that show something (a sign its
+// text). (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
+// PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
+bool Game::block_entity_shows(BlockPos pos, cb::BlockEntityData& out) const {
+    const std::span<const u8> tag = world_.block_entity_tag(pos.x, pos.y, pos.z);
+    if (tag.empty()) return false;
+    const u32 type = world_.block_entity(pos.x, pos.y, pos.z)->type;
+    out = {pos.x, pos.y, pos.z, type, tag};
+    return type != gen::block_entity_type::kPiston;
+}
+
+// Level.getEntities(null, box): every entity whose box meets `box` - what lies, flies, stands, hangs or is dying - but who
+// watches (NO_SPECTATORS), as rows, in no order that anybody asks about.
+void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
+    rows.clear();
+    const u32 np = static_cast<u32>(players_.size());
+    const auto add = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if ((row >= np || !players_[row].spectator()) && world::intersects(box_of(row), box)) rows.push_back(row);
+    };
+    const auto of_pushed = [&](const PushGrid& grid, float half_width) {
+        const double reach = static_cast<double>(half_width);
+        grid.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                      push_cell_of(box.max[2] + reach), add);
+    };
+    of_pushed(push_grid_, push_half_width_);
+    if (still_grid_.size() != 0) of_pushed(still_grid_, still_half_width_);
+    const auto of_lying = [&](const ItemGrid& grid, u32 type) {
+        const double reach = static_cast<double>(entity_type::kInfo[type].width / 2.0f);
+        grid.for_each(item_cell_of(box.min[0] - reach), item_cell_of(box.min[2] - reach), item_cell_of(box.max[0] + reach),
+                      item_cell_of(box.max[2] + reach), add);
+    };
+    of_lying(item_grid_, entity_type::kItem);
+    if (orb_count_ != 0) of_lying(orb_grid_, entity_type::kExperienceOrb);
+    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
+        for (const u32 slot : *slots) add(slot);
+}
+
+// EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
+// of the boxes at `origin` is? That is what lives - one that is dying as well, an armor stand -, a boat, a minecart, an end
+// crystal, primed TNT and a block that fell of itself; no item, no orb, nothing that flies or hangs on a wall, and no
+// spectator (getEntities: NO_SPECTATORS). Nobody is excepted: a player is in the way of the block it places itself.
+bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
+    if (boxes.empty()) return false;
+    // "getEntities(source, shape.bounds())": the cells to look in.
+    double lo[2], hi[2];
+    for (u32 i = 0; i < 2; ++i) {
+        const u32 a = i * 2;  // x, z
+        lo[i] = boxes[0].min[a], hi[i] = boxes[0].max[a];
+        for (const world::Box& b : boxes) lo[i] = std::min(lo[i], b.min[a]), hi[i] = std::max(hi[i], b.max[a]);
+        lo[i] += origin[a], hi[i] += origin[a];
+    }
+    // "Shapes.joinIsNotEmpty(shape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)"
+    const auto in_the_way = [&](u32 row) {
+        const world::Aabb box = box_of(row);
+        for (const world::Box& b : boxes) {
+            bool overlap = true;
+            for (u32 a = 0; a < 3; ++a)
+                overlap &=
+                    std::min(box.max[a], origin[a] + b.max[a]) - std::max(box.min[a], origin[a] + b.min[a]) > kShapeEpsilon;
+            if (overlap) return true;
+        }
+        return false;
+    };
+    const u32 np = static_cast<u32>(players_.size());
+    bool found = false;
+    const auto in_grid = [&](const PushGrid& grid, float half_width) {
+        const double reach = static_cast<double>(half_width);
+        grid.for_each(push_cell_of(lo[0] - reach), push_cell_of(lo[1] - reach), push_cell_of(hi[0] + reach),
+                      push_cell_of(hi[1] + reach), [&](u32 slot) {
+                          const u32 row = ents_.by_slot(slot);
+                          if (row < np ? players_[row].spectator() : !entity_type::kInfo[ents_.type[row]].blocks_building) return;
+                          found = found || in_the_way(row);
+                      });
+    };
+    in_grid(push_grid_, push_half_width_);
+    if (still_grid_.size() != 0) in_grid(still_grid_, still_half_width_);
+    for (const u32 slot : tnt_) found = found || in_the_way(ents_.by_slot(slot));
+    for (const u32 slot : falling_slots_) found = found || (falling_[slot].blocks_building && in_the_way(ents_.by_slot(slot)));
+    return found;
+}
+
+// CollisionGetter.isUnobstructed(state, pos, context), inverted: is somebody where this state's collision shape would be at
+// `pos`? That state's alone: nobody asks about the upper half of a door, or the head of a bed. (Powder snow has no shape to
+// who places it - "context.isPlacement()" - and none here; a shulker box that is not there yet is a whole block.)
 bool Game::obstructed(BlockState s, BlockPos pos) const {
     bool dynamic = false;
     std::span<const world::Box> boxes = world::collision_boxes(s, dynamic);
@@ -88,41 +171,7 @@ bool Game::obstructed(BlockState s, BlockPos pos) const {
         moved_box = {{b[0], b[2], b[4]}, {b[1], b[3], b[5]}};
         boxes = {&moved_box, 1};
     }
-    if (boxes.empty()) return false;
-    const auto overlaps = [&](const double lo[3], const double hi[3]) {
-        for (const world::Box& b : boxes) {
-            bool overlap = true;
-            for (int a = 0; a < 3; ++a)
-                overlap &= std::min(hi[a], origin[a] + b.max[a]) - std::max(lo[a], origin[a] + b.min[a]) > kShapeEpsilon;
-            if (overlap) return true;
-        }
-        return false;
-    };
-    for (u32 i = 0; i < players_.size(); ++i) {
-        if (players_[i].spectator()) continue;  // EntityGetter.getEntities(except, box): NO_SPECTATORS
-        const world::Aabb box = box_of(i);      // (its pose's)
-        if (overlaps(box.min, box.max)) return true;
-    }
-    const entity_type::Info& tnt = entity_type::kInfo[entity_type::kTnt];
-    const double tw = static_cast<double>(tnt.width / 2.0f), th = static_cast<double>(tnt.height);
-    for (const u32 slot : tnt_) {
-        if (slot == kNone) continue;
-        const u32 row = ents_.by_slot(slot);
-        const double lo[3] = {ents_.x[row] - tw, ents_.y[row], ents_.z[row] - tw};
-        const double hi[3] = {ents_.x[row] + tw, ents_.y[row] + th, ents_.z[row] + tw};
-        if (overlaps(lo, hi)) return true;
-    }
-    // ...and a block that is falling (FallingBlockEntity: the same size as a primed TNT).
-    static_assert(entity_type::kInfo[entity_type::kFallingBlock].width == entity_type::kInfo[entity_type::kTnt].width &&
-                  entity_type::kInfo[entity_type::kFallingBlock].height == entity_type::kInfo[entity_type::kTnt].height);
-    for (const u32 slot : falling_slots_) {
-        if (!falling_[slot].blocks_building) continue;
-        const u32 row = ents_.by_slot(slot);
-        const double lo[3] = {ents_.x[row] - tw, ents_.y[row], ents_.z[row] - tw};
-        const double hi[3] = {ents_.x[row] + tw, ents_.y[row] + th, ents_.z[row] + tw};
-        if (overlaps(lo, hi)) return true;
-    }
-    return false;
+    return anybody_in(boxes, origin);
 }
 
 // ChunkMap.getPlayers(pos, borderOnly): viewers_ gets the players that track the chunk - it is in
@@ -360,7 +409,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (p.spectator() || on_cooldown(p, held)) return;
         const u32 before = held.count();
         const u32 item_before = held.item();
-        use_empty_map(pi, u.hand);
+        if (use_empty_map(pi, u.hand) == Used::kFail) return;
         // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
         const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         if (now.count() != before || now.item() != item_before)
@@ -860,25 +909,22 @@ void Game::pick_item(u32 pi, const ItemStack& stack) {
 // ChunkHolder.broadcastBlockEntityIfNeeded: what the block entity at a block shows, if it shows something (a sign's text),
 // into scratch_, for those in viewers_ - or it is owed them, and told once they have been told of the blocks (settle_debts).
 void Game::tell_block_entity(BlockPos at) {
-    world::BlockEntityTag* const t = world_.shown_tag(at.x, at.y, at.z);
-    if (!t) return;
-    // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
-    // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
-    if (world_.block_entity(at.x, at.y, at.z)->type == gen::block_entity_type::kPiston) return;
+    cb::BlockEntityData shows;
+    if (!block_entity_shows(at, shows)) return;
+    world::BlockEntityTag& t = *world_.shown_tag(at.x, at.y, at.z);
     entity::Purses& purses = tracker_.purses();
-    const bool owed = t->debt != 0 && purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), true);
-    if (LIKELY(!owed && t->len <= entity::Tracker::kHeavyBytes) &&
-        LIKELY(purses.pay(tracker_.purse_of(t->by, at.x >> 4, at.z >> 4), static_cast<u64>(t->len) * viewers_.size())))
-        return write_tag(at, {t->bytes, t->len});
-    owe_tag(*t, at);
+    const bool owed = t.debt != 0 && purses.find(t.debt - 1, pack_block_pos(at.x, at.y, at.z), true);
+    if (LIKELY(!owed && t.len <= entity::Tracker::kHeavyBytes) &&
+        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4), static_cast<u64>(t.len) * viewers_.size())))
+        return write_shown(shows);
+    owe_tag(t, at);
 }
 
-void Game::write_tag(BlockPos at, std::span<const u8> tag) {
-    const u32 type = world_.block_entity(at.x, at.y, at.z)->type;
-    // (Noise of more than a frame holds: a block entity that shows nothing.)
+// ...as a packet, onto scratch_. (Noise of more than a frame holds: a block entity that shows nothing.)
+void Game::write_shown(const cb::BlockEntityData& shows) {
     static constexpr u8 kNothing[] = {nbt::kCompound, nbt::kEnd};
-    if (UNLIKELY(!try_write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, tag})))
-        write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, kNothing});
+    if (LIKELY(try_write_packet(scratch_, s_.compression_threshold, shows))) return;
+    write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{shows.x, shows.y, shows.z, shows.type, kNothing});
 }
 
 // The tag of a block entity is owed: to everyone who sees it, or to one (its seat).
@@ -929,7 +975,7 @@ i64 Game::tell_owed_tag(entity::Purses::Debt& d, i64 most) {
     std::span<const u8> packets(d.framed);
     if (packets.empty()) {
         scratch_.clear();
-        write_tag(at, {t->bytes, t->len});
+        if (cb::BlockEntityData shows; block_entity_shows(at, shows)) write_shown(shows);
         packets = {scratch_.data, scratch_.len};
         spent = static_cast<i64>(entity::Purses::framing(t->len));
     }

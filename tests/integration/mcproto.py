@@ -67,6 +67,12 @@ def load_registry(ns: str) -> list[str]:
     return re.findall(r'^\s+"([^"]+)",$', body, re.M)
 
 
+def load_structures() -> dict[str, int]:
+    """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
+    text = (_gen_dir() / "worldgen_structures.hpp").read_text()
+    return {name: i for i, name in enumerate(re.findall(r'^    \{"(\w+)", Type::', text, re.M))}
+
+
 IDS = load_ids()
 META = load_meta()
 BLOCK = _constants("blocks.hpp", "proto::gen::block")   # default block state id per block: BLOCK["kStone"]
@@ -108,6 +114,11 @@ SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
+COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
+CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
+VILLAGER_DATA = _constants("entities.hpp", "villager")    # ...of a villager: VILLAGER_DATA["kVillagerData"] (its kind, its trade, its level)
+ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the same of a zombie villager
+ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
@@ -118,6 +129,8 @@ AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.e
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
+VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
+VILLAGER_PROFESSION = _constants("static_ids.hpp", "villager_profession")   # ...and minecraft:villager_profession's: ["kNitwit"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
@@ -453,6 +466,14 @@ def offline_uuid(name: str) -> str:
 
 # ----------------------------------------------------------------------------- connection
 
+# What says where a player is: a server cuts off whoever does it twice in one tick of its own
+# (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
+PLACES = {"move_player_pos", "move_player_pos_rot"}
+# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags).
+MOVES = PLACES | {"move_player_rot", "move_player_status_only"}
+BLOCK_PACKETS = {"block_update", "section_blocks_update"}
+
+
 class Client:
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
@@ -466,6 +487,22 @@ class Client:
         self.threshold = -1
         self.enc = self.dec = None
         self.state = "handshake"
+        # A vanilla client says where it is once a tick, and says when that tick is over. This one has no
+        # ticks: each place it is sent to is the last word of one - `client_tick_end` goes out behind it, in the
+        # same write -, so a scenario may have it walk as fast as it likes. (Not so of a probe's, which
+        # says itself when a tick is over, nor of a scenario that is about just this.)
+        self.ends_ticks = True
+        # Whoever says that it is on the ground, where the server's player came down on nothing, is told once more what
+        # is under the four corners of its box (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks, every two
+        # hundred ticks at most) - which is nearly anybody whom a scenario puts down somewhere, and nothing the scenario
+        # is about: such an update of a block that this client has already is kept here, ((x, y, z), state) in the order
+        # it came, and handed to nobody. (Nor is this so of a probe's client.)
+        self.told_again: list[tuple] = []
+        self._stood = None                     # where it last said that it is, or was put
+        self._under: dict[tuple, int] = {}     # the blocks under that, as it said that it stands -> the pings sent by then
+        self._pings = self._pongs = 0
+        self._blocks: dict[tuple, dict] = {}   # block_at(): chunk -> {(x, y, z): state}, as it was told since it has it
+        self._block_news: list[tuple] = []     # ...and what of that nobody has asked for yet: (packet, its bytes)
         self.stored = self.deflated = 0  # frame statistics, for assertions about compression
         # What a client knows about the entities around it, kept up to date by recv(): tests that
         # are not about entities never see an entity packet, tests that are look here.
@@ -506,6 +543,7 @@ class Client:
         self.animations: list[tuple] = []
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
+        self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -605,13 +643,75 @@ class Client:
                 body = b"\x00" + body
         return varint(len(body)) + body
 
+    def _said(self, name: str, payload: bytes = b"") -> bytes:
+        """A packet as it goes out - and behind a place the end of the tick it was said in."""
+        self._note_feet(name, payload)
+        data = self.frame(name, payload)
+        return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
+
     def send(self, name: str, payload: bytes = b"") -> None:
-        self.send_raw(self.frame(name, payload))
+        self.send_raw(self._said(name, payload))
+
+    def _note_feet(self, name: str, payload: bytes) -> None:
+        """What this client says of where it is, for _told_again()."""
+        if name == "ping_request":
+            self._pings += 1
+        elif name in MOVES:
+            if payload[-1] & 1 and self._stood:
+                x, y, z = self._stood          # (as wide as it stands: 0.6f)
+                for px in (x - 0.30000001192092896, x + 0.30000001192092896):
+                    for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
+                        self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
+            if name in PLACES:
+                self._stands_at(struct.unpack(">ddd", payload[:24]))
+        elif name == "accept_teleportation":   # its number, the place, two angles
+            self._stands_at(struct.unpack(">ddd", payload[-32:-8]))
+
+    def _stands_at(self, place: tuple) -> None:
+        self._stood = place if all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
+
+    def _told_again(self, name: str, r: Reader) -> bool:
+        """What a block update says is noted (block_at). True: of a block under the feet of who has just said that it stands
+        - before the answer to a ping it sent behind that - it says what the client has there already."""
+        if not self.ends_ticks:
+            return False
+        news = bytes(r.d[r.i:])
+        if name == "block_update" and self._under:
+            pos, state = parse_block_update(Reader(news))
+            if pos in self._under and state == self.block_at(pos):
+                del self._under[pos]
+                self.told_again.append((pos, state))
+                return True
+        self._block_news.append((name, news))
+        return False
+
+    def block_at(self, pos: tuple) -> int | None:
+        """The state of the block this client has at (x, y, z): its chunk's, or what it was told of since. None: it holds no
+        such chunk."""
+        for name, what in self._block_news:
+            if name == "chunk":
+                self._blocks.pop(what, None)
+                continue
+            told = dict([parse_block_update(Reader(what))]) if name == "block_update" else parse_section_blocks_update(Reader(what))
+            for at, state in told.items():
+                self._blocks.setdefault((at[0] >> 4, at[2] >> 4), {})[at] = state
+        self._block_news.clear()
+        x, y, z = pos
+        chunk = (x >> 4, z >> 4)
+        if chunk not in self.chunks:
+            return None
+        if pos in self._blocks.get(chunk, {}):
+            return self._blocks[chunk][pos]
+        low, sections = (0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
+        if not 0 <= y - low < sections * 16:
+            return BLOCK["kVoidAir"]
+        held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
+        return chunk_block(held, x & 15, y, z & 15, low)
 
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
-        self.send_raw(b"".join(self.frame(*p) for p in packets))
+        self.send_raw(b"".join(self._said(*p) for p in packets))
 
     def _fill(self) -> None:
         chunk = self.sock.recv(65536)
@@ -653,7 +753,12 @@ class Client:
                 r.done()
                 self.debug_values[(eid, sub)] = value
                 self.debug_log.append((eid, sub, value))
+            elif name in BLOCK_PACKETS and self._told_again(name, r):
+                pass
             elif name not in self.ignore:
+                if name == "pong_response":
+                    self._pongs += 1
+                    self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
                 return name, r
 
     def apply_map_packet(self, r: Reader) -> None:
@@ -739,6 +844,10 @@ class Client:
             self.left_behind = set(self.entities)
             self.entities.clear()
             self.chunks = ChunkCache()
+            self._blocks.clear()
+            self._block_news.clear()
+            self._under.clear()
+            self._stood = None
             self.chunk_center = None
             self._batch = None
             self.chunk_log.append(("respawn",))
@@ -838,6 +947,7 @@ class Client:
             pos = struct.unpack(">ii", r.d[r.i:r.i + 8])
             assert pos not in self.chunks, f"chunk {pos} sent twice"
             self.chunks.put(pos, bytes(r.d[r.i:]))
+            self._block_news.append(("chunk", pos))
             self._batch.append(pos)
         elif name == "chunk_batch_finished":
             assert self._batch is not None and r.varint() == len(self._batch), "chunk_batch_finished does not count its batch"
@@ -1518,10 +1628,13 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself.)
+        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
+        # of the state.)
         particle = r.varint()
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
+        if particle == PARTICLE["kBlock"]:
+            self.particle_blocks.append(r.varint())
         r.bool(), r.bool()
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
@@ -1603,7 +1716,8 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
 
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
-                                               "kChickenSoundVariant", "kFrogVariant")}
+                                               "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
+                                               "kZombieNautilusVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1627,8 +1741,10 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
                      SERIALIZER["kSnifferState"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
-        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's: a registry id (holderRegistry)
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
+            value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
         elif ser == SERIALIZER["kOptionalComponent"]:   # whether there is one, then the text component as a tag

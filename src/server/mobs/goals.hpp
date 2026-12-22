@@ -118,16 +118,17 @@ struct AgeableOwn {       // AgeableMob
     u8 age_lock_timer;    // ageLockParticleTimer: ...and one a golden dandelion was used on (and its cooldown)
 };
 struct AnimalOwn {    // Animal
-    u64 love_until;   // inLove, as the pass over the entities in which it is over (the mind's kInLove says: look)
+    u64 love_until;   // inLove, as the pass over the entities in which it is over (the mind's kInLove says: look; passed_by)
     Uuid love_cause;  // loveCause: the player whose hand it was
     bool has_cause;
 };
 struct ChickenOwn {  // Chicken
     u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)
+    u64 entered;     // ...and as it was when this was entered in laying_: it has waited since, if it is another (passed_by)
     i32 egg_time;    // ...and what was left of it when the count stopped
 };
 struct CreeperOwn {       // Creeper
-    i16 swell;            // swell: how far its fuse has burnt
+    i32 swell;            // swell: how far its fuse has burnt (any int: a fall adds to it)
     i16 max_swell;        // maxSwell (`Fuse`): at which it goes off
     i8 radius;            // explosionRadius: a byte of its tag, and may be nought or less
     bool dropped_skulls;  // droppedSkulls: what it killed gave a head (Creeper.killedEntity) - not saved, as vanilla's

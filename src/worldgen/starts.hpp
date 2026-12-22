@@ -14,6 +14,7 @@
 
 #include <vector>
 
+#include "world/gen_chunk.hpp"
 #include "world/gen_starts.hpp"
 #include "worldgen/box.hpp"
 #include "worldgen/java_hash.hpp"
@@ -57,6 +58,16 @@ struct Starts {
 };
 // The pieces of a start of the square whose bytes begin at `base`.
 inline const Piece* pieces_of(const Start& start, const u8* base) { return reinterpret_cast<const Piece*>(base + start.data); }
+
+// What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.
+inline world::GenNote note_key(const Start& start, u32 piece) {
+    world::GenNote key{};
+    key.start_x = start.cx;
+    key.start_z = start.cz;
+    key.structure = start.structure;
+    key.piece = static_cast<u16>(piece);
+    return key;
+}
 
 // A square as it is made: its starts in the order they are added - the caller's, chunk by chunk.
 class StartsBuilder {
