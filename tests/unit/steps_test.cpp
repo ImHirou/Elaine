@@ -917,8 +917,8 @@ TEST(PlayerThrow, SlimeDoesNotHoldWhoIsPushedOffIt) {
     EXPECT_NEAR(w.m.vel[0], 0.2 * 0.8 * 0.91 * (0.4 + 0.0784 * 0.2), 1e-7);
 }
 
-// Its client stands on what has no collision here (a shulker): the first tick it falls, and then that holds it as well - so
-// that a blow finds it on the ground, and lifts it.
+// Its client stands on what has no collision here: the first tick it falls, and then that holds it as well - so that a blow
+// finds it on the ground, and lifts it.
 TEST(PlayerThrow, WhatItsClientStandsOnHoldsIt) {
     Goer w;
     w.put(2.5, -55.0, 5.5);

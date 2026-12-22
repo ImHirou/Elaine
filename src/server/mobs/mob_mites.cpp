@@ -56,7 +56,7 @@ void Game::mite_tick(u32 row, ai::Mind& m) { m.body_yaw = ents_.yaw[row]; }
 void Game::endermite_ages(u32 slot, u32 row, ai::Mind& m) {
     EndermiteOwn& o = own<EndermiteOwn>(m, mobs::kClassEndermite);
     const entity::Cold* c = ents_.cold(row);
-    if (!(c && (c->bits & cold::kPersistent))) o.life = static_cast<i32>(static_cast<u32>(o.life) + 1u);
+    if (!(c && (c->bits & cold::kPersistent))) o.life = java_add(o.life, 1);
     if (o.life >= 2400) remove_entity(slot);
 }
 

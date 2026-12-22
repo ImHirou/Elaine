@@ -14,6 +14,7 @@
 #include "base/log.hpp"
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/block.hpp"
 #include "world/chunk_io.hpp"
 #include "world/region.hpp"
@@ -283,7 +284,7 @@ void convert_block_entity(nbt::Doc& doc, nbt::Tag tag, const world::Chunk& c, co
     // BlockEntity.getPosFromTag: one found in the wrong chunk is taken to be in this one.
     const u32 lx = static_cast<u32>(num(tag.get("x"))) & 15, lz = static_cast<u32>(num(tag.get("z"))) & 15;
     const i32 y = num(tag.get("y"));
-    const u32 si = static_cast<u32>((y - l.min_y) >> 4);
+    const u32 si = static_cast<u32>(java_sub(y, l.min_y) >> 4);  // (any int)
     if (type == world::kNoId || si >= l.sections) return;
     const world::BlockState state = c.sections[si].get(lx, static_cast<u32>(y & 15), lz);
     if (!(world::flags_of(state) & world::state::kBlockEntity)) return;
@@ -396,7 +397,7 @@ static bool convert_fluid_ticks(nbt::Tag list, i32 cx, i32 cz, const world::Layo
         if (!type || !x.numeric() || !y.numeric() || !z.numeric() || !delay.numeric() || !priority.numeric()) return false;
         if (priority.as_int() < world::kTickPriorityMin || priority.as_int() > world::kTickPriorityMax) return false;
         if (x.as_int() >> 4 != cx || z.as_int() >> 4 != cz) continue;
-        const i32 up = y.as_int() - l.min_y;
+        const i32 up = java_sub(y.as_int(), l.min_y);
         if (up < 0 || up >= static_cast<i32>(l.sections * 16)) return false;
         ticks.push_back({type, static_cast<u8>(x.as_int() & 15), static_cast<u8>(z.as_int() & 15), static_cast<u32>(up),
                          delay.as_int(), static_cast<i8>(priority.as_int())});
@@ -500,8 +501,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
             }
         }
     }
-    // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again.
-    c.status = num(terrain.get("isLightOn")) != 0 ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
+    // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again. ("getBooleanOr("isLightOn", false)")
+    c.status = bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
     c.modified = true;  // not what any generator here would make
     std::vector<world::StructureBox> held;
     if (boxes) {
@@ -674,9 +675,9 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         const std::string_view dimension = text(spawn.get("dimension"));
         // (A dimension this server has none of - a data pack's - leaves the world to find its spawn anew.)
         const u32 in = dimension.empty() ? kOverworldDimension : dimension_named(dimension);
-        if (pos.type == nbt::kIntArray && pos.size() == 3 && in < kDimensionCount) {
-            u32 i = 0;
-            for (const nbt::Tag v : pos.elements()) info.spawn.pos[i++] = v.as_int();
+        // (Nor is a place outside the world one to come to - BlockPos.CODEC reads any three ints.)
+        if (i32 at[3]; three_ints(pos, at) && in_spawnable_bounds(at[0], at[1], at[2]) && in < kDimensionCount) {
+            std::copy_n(at, 3, info.spawn.pos);
             info.spawn.has = true;
             info.spawn.dimension = static_cast<u8>(in);
             // ...and how one faces there (Codec.floatRange(-180, 180) and (-90, 90): what is outside is no angle).
@@ -725,7 +726,9 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             if (ok) {
                 for (const nbt::Tag layer : layers.elements()) {
                     const u32 block = world::find_block(text(layer.get("block")));
-                    const i32 height = num(layer.get("height"));
+                    // "Codec.intRange(0, DimensionType.Y_SIZE).fieldOf("height")": a number, and no layer without one
+                    const nbt::Tag thick = layer.get("height");
+                    const i32 height = thick.numeric() ? thick.as_int() : -1;
                     if (block == world::kNoId || height < 0 || height > 4064) {
                         ok = false;
                         break;

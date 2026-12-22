@@ -151,6 +151,18 @@ TEST(Mining, UnbreakingLetsSomeWearOff) {
     EXPECT_EQ(wear(plate, 1, {0.21f}), 1);
     EXPECT_EQ(wear(enchanted(it::kIronChestplate, ench::kUnbreaking, 3), 1, {0.29f}), 0);  // six in twenty
     EXPECT_EQ(wear(enchanted(it::kIronChestplate, ench::kUnbreaking, 3), 1, {0.31f}), 1);
+    // Of more than a hundred and twenty-eight points one draw for them all (RemoveBinomial.process: nextGaussian). 0.75 and 0.5
+    // are the point (0.5, 0) of a circle, which is 1.66511 of the normal distribution: of two hundred a hundred and fifty are
+    // let off and 1.66511 * sqrt(200 * 3/4 * 1/4) = 10.2 more, or as many less. The middle of the circle, and what lies outside
+    // it, is drawn again.
+    EXPECT_EQ(wear(lasting, 200, {0.75f, 0.5f}), 40);
+    EXPECT_EQ(wear(lasting, 200, {0.5f, 0.5f, 0.0f, 0.0f, 0.25f, 0.5f}), 60);
+    EXPECT_EQ(wear(lasting, 128, std::vector<float>(128, 0.9f)), 128);
+    // ...but a draw a point where fewer than twenty are let off, or are left: a hundred and twenty-nine at ten in eleven.
+    EXPECT_EQ(wear(enchanted(it::kIronPickaxe, ench::kUnbreaking, 10), 129, std::vector<float>(129, 0.9f)), 0);
+    // The most that an arrow's tag wears off a shield (2^31 of damage, by four): 2^29 as a float, 402669890 let off - which as
+    // a float are two fewer.
+    EXPECT_EQ(wear(lasting, 536870911, {0.75f, 0.5f}), 536870912 - 402669888);
 }
 
 TEST(Mining, HowLongABlockTakes) {

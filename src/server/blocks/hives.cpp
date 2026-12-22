@@ -182,11 +182,7 @@ bool Game::read_hive_tag(nbt::Tag tag, Hive& out) {
     if (const nbt::Tag bees = tag.get("bees"); bees && item::value_from_nbt(comp::kBees, bees, wire) == item::Verdict::kOk &&
                                                !bees_from_wire({wire.data, wire.len}, out.bees))
         out.bees.clear();
-    if (const nbt::Tag flower = tag.get("flower_pos"); flower.type == nbt::kIntArray && flower.size() == 3) {
-        u32 i = 0;
-        for (const nbt::Tag v : flower.elements()) out.flower[i++] = v.as_int();
-        out.has_flower = true;
-    }
+    out.has_flower = three_ints(tag.get("flower_pos"), out.flower);
     return true;
 }
 
@@ -261,9 +257,6 @@ namespace {
 // A bee leaves by itself only if it could come back: its type has a mind (the user's call - see release_bee).
 bool comes_back(u32 type) { return type < entity_type::kCount && gen::mobs::kMobOf[type] != gen::mobs::kNoMob; }
 
-// Java's int arithmetic: the sum wraps where C++'s is undefined.
-i32 wrapping(i32 a, i64 b) { return static_cast<i32>(static_cast<u32>(a) + static_cast<u32>(b)); }
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- bees that leave
@@ -290,9 +283,9 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
     const bool locked = bool_or(tag, "AgeLocked", false);
     i32 age = int_or(tag, "Age", 0);
     const i32 love = int_or(tag, "InLove", 0);
-    // (Java's ints wrap, and a tag may hold any: wrapping().)
+    // (Java's ints wrap, and a tag may hold any: java_add, java_sub.)
     if (is_bee && !locked)
-        age = age < 0 ? std::min(0, wrapping(age, bee.ticks)) : age > 0 ? std::max(0, wrapping(age, -i64{bee.ticks})) : 0;
+        age = age < 0 ? std::min(0, java_add(age, bee.ticks)) : age > 0 ? std::max(0, java_sub(age, bee.ticks)) : 0;
     const auto built = [&](bool as_grown) {
         base::ByteBuf out;
         nbt::Writer w(out);
@@ -304,7 +297,7 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
         }
         if (is_bee) {
             w.put_int("Age", as_grown ? std::max(age, 0) : age);
-            w.put_int("InLove", std::max(0, wrapping(love, -i64{bee.ticks})));
+            w.put_int("InLove", std::max(0, java_sub(love, bee.ticks)));
         }
         w.put_byte("NoGravity", 1);
         w.end_compound();
@@ -402,7 +395,7 @@ void Game::tick_hives() {
         bool changed = false;
         for (usize k = 0; k < hives_[i].bees.size();) {
             Hive::Bee& bee = hives_[i].bees[k];
-            bee.ticks = wrapping(bee.ticks, 1);  // BeeData.tick
+            bee.ticks = java_add(bee.ticks, 1);  // BeeData.tick
             // (One that would not leave is not read: its time stays up for as long as it is in, and reading its tag
             // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded.)
             if (bee.ticks > bee.least && comes_back(bee.type)) {

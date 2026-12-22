@@ -518,7 +518,8 @@ TEST(PlayerData, AnOlderFileHasNoEffects) {
     EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{static_cast<u8>(fx::kCount), 0, 6} + be32(100) + Bytes{0}))
         << "no effect of that id";
     EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 8} + be32(100) + Bytes{0})) << "a flag there is none of";
-    EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 6} + be32(0xFFFFFFFEu) + Bytes{0})) << "less than for ever";
+    EXPECT_TRUE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 6} + be32(0xFFFFFFFEu) + Bytes{0}))
+        << "over before it began, and no less a file";
     EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 6} + be32(100) + Bytes{17})) << "more under it than a file holds";
     EXPECT_FALSE(with(f32(0.0f) + Bytes{0} + Bytes{0})) << "something behind it";
 }

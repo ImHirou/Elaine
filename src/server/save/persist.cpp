@@ -32,12 +32,13 @@
 //                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
 //                                      (SculkSpreader.ChargeCursor): i32 x, y, z, u16 charge, u8 decay delay,
 //                                      i32 update delay, u8 the faces it came by (a bit a Direction; 0xFF: none yet)
-//   entities         u8 version (6; 5 has no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either,
-//                      1 no kind 4), then until the end
+//   entities         u8 version (7; 6 has an item's health in an i8, 5 no kind 6, 4 no kind 5, 3 no attributes, 2 no tag
+//                      behind a record either, 1 no kind 4), then until the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground,
 //                      2 no gravity), double fall distance
-//                      kind 1 item:    a stack, u16 age, u16 pickup delay (32767: never), i8 health
+//                      kind 1 item:    a stack, i16 age (-32768: it has none), i16 pickup delay (32767: never), i16 health
+//                                      (ItemEntity.addAdditionalSaveData)
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
@@ -65,6 +66,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/save/persist.hpp"
+#include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -260,7 +262,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             const Conduit& conduit = conduits_[be.data];
             u8* p = out.reserve(17);
             p = put_u8(p, conduit.hunting ? 1 : 0);
-            if (conduit.hunting) p = put_uuid(p, conduit.target);
+            if (conduit.hunting) p = proto::put_uuid(p, conduit.target);
             out.commit(p);
             kept(conduit.keep);
         } else if (kind == block_kind::kSculkCatalyst) {  // (SculkCatalystBlockEntity.saveAdditional: the spreader's cursors)
@@ -515,8 +517,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                     std::string why;
                     if (Hive* h = kind == block_kind::kBeehive ? hive_of(data) : nullptr) read_hive_tag(doc.root(), *h);
                     if (CommandBlockState* c = kind == block_kind::kCommandBlock ? command_block_of(data) : nullptr)
-                        if (read_command_block_tag(doc.root(), *c, why))
-                            c->automatic = doc.root().get("auto").numeric() && doc.root().get("auto").as_int() != 0;
+                        if (read_command_block_tag(doc.root(), *c, why)) c->automatic = bool_or(doc.root(), "auto", false);
                     if (SpawnerState* s = kind == block_kind::kSpawner ? spawner_of(data) : nullptr)
                         read_spawner_tag(doc.root(), *s, pos, false);
                     if (Gateway* g = kind == block_kind::kEndGateway ? gateway_of(data) : nullptr)
@@ -620,7 +621,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                       : type == entity_type::kTnt ? kTnt
                                                   : kOther);
         p = put_varint(p, type);
-        p = put_uuid(p, ents_.uuid[row]);
+        p = proto::put_uuid(p, ents_.uuid[row]);
         p = put_f64(put_f64(put_f64(p, ents_.x[row]), ents_.y[row]), ents_.z[row]);
         p = put_f64(put_f64(put_f64(p, ents_.vx[row]), ents_.vy[row]), ents_.vz[row]);
         p = put_f32(put_f32(put_f32(p, ents_.yaw[row]), ents_.pitch[row]), ents_.head_yaw[row]);
@@ -630,15 +631,11 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         if (is_item) {
             const u32 k = item_of_slot_[slot];
             item::write_untrusted(out, ents_.item[row]);
-            // ItemEntity: Age and PickupDelay are shorts; an item is gone at 6000.
-            const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
-            const u64 delay = item_pickup_[k] == kNever        ? kNeverPickUp
-                              : item_pickup_[k] > entity_tick_ ? std::min<u64>(item_pickup_[k] - entity_tick_, 32766)
-                                                               : 0;
-            p = out.reserve(5);
-            p = put_be16(p, static_cast<u16>(age));
-            p = put_be16(p, static_cast<u16>(delay));
-            out.commit(put_u8(p, static_cast<u8>(item_health_[k])));
+            // ItemEntity.addAdditionalSaveData: three shorts.
+            p = out.reserve(6);
+            p = put_be16(p, static_cast<u16>(item_age(k)));
+            p = put_be16(p, static_cast<u16>(item_pickup_delay(k)));
+            out.commit(put_be16(p, static_cast<u16>(item_health_[k])));
         } else if (is_falling) {
             const Falling& f = falling_[slot];
             p = out.reserve(kVarIntMaxBytes + 5);
@@ -660,7 +657,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                                           (s.has_been_shot ? kShotHasBeenShot : 0) | (s.arrow.in_ground ? kShotInGround : 0) |
                                           ((ents_.shot_flags[row] & entity::shot::kCritical) ? kShotCritical : 0) |
                                           (s.arrow.has_last_state ? kShotLastState : 0)));
-            if (s.has_owner) p = put_uuid(p, s.owner_uuid);
+            if (s.has_owner) p = proto::put_uuid(p, s.owner_uuid);
             out.commit(p);
             item::write_untrusted(out, ents_.item[row]);
             if (arrow) {
@@ -674,7 +671,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                 // A ShulkerBullet: whom it is after, the way it goes, its steps, what it steers for.
                 p = out.reserve(1 + 16 + 1 + 4 + 24);
                 p = put_u8(p, static_cast<u8>((s.target.some ? 1 : 0) | (s.dir != kNoBulletDir ? 2 : 0)));
-                if (s.target.some) p = put_uuid(p, s.target.id);
+                if (s.target.some) p = proto::put_uuid(p, s.target.id);
                 p = put_u8(p, s.dir);
                 p = put_be32(p, static_cast<u32>(s.steps));
                 out.commit(put_f64(put_f64(put_f64(p, s.steer[0]), s.steer[1]), s.steer[2]));
@@ -753,8 +750,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             x = std::floor(x) + 0.5, y = std::floor(y + 0.5), z = std::floor(z) + 0.5, vx = vy = vz = 0.0;
         const double fall = r.f64();
         ItemStack stack;
-        u16 age = 0, delay = 0, fuse = 0;
-        i8 health = 0;
+        u16 fuse = 0;
+        i16 age = 0, delay = 0, health = 0;
         u32 falling_state = 0, falling_flags = 0;
         i32 falling_time = 0;
         i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;
@@ -787,7 +784,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             }
         } else if (record == kItem) {
             const item::Verdict v = item::read_untrusted(r, stack);
-            age = r.be16(), delay = r.be16(), health = static_cast<i8>(r.u8v());
+            age = static_cast<i16>(r.be16()), delay = static_cast<i16>(r.be16());
+            health = version >= 7 ? static_cast<i16>(r.be16()) : static_cast<i8>(r.u8v());
             if (v != item::Verdict::kOk) stack = {};
         } else if (record == kTnt) {
             fuse = r.be16();
@@ -827,8 +825,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         if (record == kItem) {
             if (type != entity_type::kItem || stack.empty()) return true;
-            slot =
-                add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, delay == kNeverPickUp ? kNever : delay, age, health);
+            slot = add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, 0, 0, 0);
+            set_item_state(slot, delay, age, health);
         } else if (record == kFalling) {
             // A state that is none falls as nothing, and is gone with its first tick (BlockState.CODEC's default
             // would be sand: here a file is not trusted that far).
@@ -841,11 +839,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             falling_[slot].cancel_drop = (falling_flags & kCancelDrop) != 0;
         } else if (record == kOrb || type == entity_type::kExperienceOrb) {
             // (A count that is none is one, as ExperienceOrb reads it; an age past its end ends it with its first
-            // tick. One that was kept before orbs were anything here - a record of the kind "other" - is worth
-            // nothing, as a tag without its numbers makes it.)
+            // tick, and one below nought has as much longer. One that was kept before orbs were anything here - a record of
+            // the kind "other" - is worth nothing, as a tag without its numbers makes it.)
             if (type != entity_type::kExperienceOrb) return true;
-            slot = add_orb(uuid, yaw, x, y, z, vx, vy, vz, orb_value, orb_count > 0 ? orb_count : 1, std::max(orb_age, 0),
-                           orb_health);
+            slot = add_orb(uuid, yaw, x, y, z, vx, vy, vz, orb_value, orb_count > 0 ? orb_count : 1, orb_age, orb_health);
         } else if (record == kShot || shot_kind(type) != kNoShot) {
             // (Of a type that flies here no more: passed over. What its numbers say is held to what they can
             // be. One that was kept before anything flew here - a record of the kind "other", which hung where

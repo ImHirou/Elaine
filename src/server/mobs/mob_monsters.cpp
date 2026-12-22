@@ -513,9 +513,8 @@ bool Game::creeper_tick(u32 slot, u32 row, ai::Mind& m) {
             play_sound(gen::sound::kEntityCreeperPrimed, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, 0.5f);
     }
-    const i32 swell = std::max(static_cast<i32>(c.swell) + dir, 0);
-    c.swell = static_cast<i16>(swell);
-    if (swell < c.max_swell) return true;
+    c.swell = std::max(java_add(c.swell, dir), 0);
+    if (c.swell < c.max_swell) return true;
     c.swell = c.max_swell;
     explode_creeper(slot);
     return false;
@@ -563,13 +562,12 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
 }
 
 // Creeper.causeFallDamage, behind LivingEntity's: a fall shortens its fuse - "swell += (int) (fallDistance *
-// 1.5)", to five ticks before the end at the most.
+// 1.5)", to five ticks before the end at the most. (A tag's `fall_distance` is any double: Java's cast and sum.)
 void Game::creeper_fell(u32 row, double distance) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassCreeper)) return;
     CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
-    const i32 swell = static_cast<i32>(c.swell) + static_cast<i32>(distance * 1.5);
-    c.swell = static_cast<i16>(std::min(swell, static_cast<i32>(c.max_swell) - 5));
+    c.swell = std::min(java_add(c.swell, java_int(distance * 1.5)), static_cast<i32>(c.max_swell) - 5);
 }
 
 // ---------------------------------------------------------------------------- a spider
