@@ -85,7 +85,7 @@ KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
     ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
     ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"),
-    ("kFireworkRocket", "rocket"))}
+    ("kFireworkRocket", "rocket"), ("kLlamaSpit", "spit"))}
 # Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
 LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
@@ -223,6 +223,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a burning arrow at an enderman", lambda: (
         summon("enderman", 0, 0, 5, "NoAI:1b"), summon("arrow", 0, 1.5, 3, "NoGravity:1b,Fire:200s,Motion:[0.0d,0.0d,1.5d]")), run=4)
     step("...is taken away with it", lambda: (clear(), lock.console("kill @e[type=enderman]")), run=22)
+    # (What a llama spits: LlamaSpit.tick, by itself - it looks along its way before it is there, and is gone in water and where it
+    # touches no air.)
+    step("a llama's spit south and up: it falls", lambda: summon("llama_spit", 0, 2, 2, "Motion:[0.05d,0.3d,0.5d]"), run=8)
+    step("...and is gone where it lands", run=22)
+    step("one that is nobody's, at a pig: it goes through it, and hurts nothing", lambda: (
+        summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.5d],NoGravity:1b")), run=8)
+    step("one into water", lambda: (clear(), lock.console(f"setblock {block(0, 0, 5)} minecraft:water"),
+                                    summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.4d],NoGravity:1b")), run=10)
+    step("...the water is taken away", lambda: (clear(), lock.console(f"setblock {block(0, 0, 5)} minecraft:air")), run=22)
 
     # ---- whose it is (EntityReference): whoever has the UUID that its tag says, at the time it is asked. (A UUID that no
     # vanilla server has seen: a second entity of one is refused.)
@@ -244,6 +254,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         arrow_of(SOW), summon("pig", 3, 0, 3, f"{still},UUID:{SOW}")), run=4)
     step("one of a pig that is there, and one of B's", lambda: (
         arrow_of(SOW, 2.0, "NoGravity:1b"), arrow_of(HIS, 2.5, "NoGravity:1b")), run=1)
+    step("a llama's spit, a pig's, at the other: a point of its ten, once", lambda: (
+        lock.console("kill @e[type=arrow]"), summon("llama_spit", 0, 0.5, 3, f"Motion:[0.0d,0.0d,0.4d],NoGravity:1b,Owner:{SOW},LeftOwner:1b")),
+        run=8)
     step("one of a pig's bounces off another that nothing hurts", lambda: (
         lock.console("kill @e[type=arrow]"), summon("pig", -3, 0, 5, f"{still},Invulnerable:1b"),
         summon("arrow", -3, 0.5, 3, f"Motion:[0.0d,0.0d,1.5d],Owner:{SOW},LeftOwner:1b")), run=30, drawn=True)

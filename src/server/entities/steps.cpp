@@ -66,7 +66,10 @@ void Game::play_step(u32 row, phys::Body& b) {
     const i32 gallops = !stroke && UNLIKELY(how.how == steps::kHorse) && !(gen::state::kHolds[b.step_on] & gen::state::kLiquid)
                             ? horse_gallops(row)  // (counted whether anybody hears it or not)
                             : 0;
-    const float loud = stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
+    // SkeletonHorse.getSwimSound, playSwimSound: under water it walks, and is heard to - as loud as that is, whatever its way.
+    const bool wades = stroke && UNLIKELY(ents_.type[row] == entity_type::kSkeletonHorse) && b.on_ground;
+    const u32 wading = wades ? horse_wades(row) : 0;
+    const float loud = wades ? 0.3f : stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
     const bool unheard = (cold && (cold->bits & entity::cold::kSilent)) ||
                          (loud <= kNearVolume && players_near(chunk_of(x), chunk_of(z)).players.empty());
     const u32 id = world::block_of(b.step_on);
@@ -78,7 +81,10 @@ void Game::play_step(u32 row, phys::Body& b) {
     const bool young = cold && is_small(row, *cold);
     if (stroke) {
         // Entity.playSwimSound: "playSound(getSwimSound(), volume, 1.0f + (random.nextFloat() - random.nextFloat()) * 0.4f)"
-        play(young && how.swim_young ? how.swim_young : how.swim, loud, 1.0f + (random_float() - random_float()) * 0.4f);
+        play(wading                    ? wading
+             : young && how.swim_young ? how.swim_young
+                                       : how.swim,
+             loud, 1.0f + (random_float() - random_float()) * 0.4f);
         return;
     }
     const world::BlockInfo& block = world::block_info_of(b.step_on);

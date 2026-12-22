@@ -525,6 +525,11 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   animals of other types may be a pair (`Game::may_mate`: a horse and a donkey) and what comes of them is a third's
   (`horse_offspring_type`): the goals of breeding and of following ask `may_mate` and `same_class`, not the type.
   Whatever has one rear asks `stand_if_possible`, which does nothing while a player steers it: it is no "effective AI" here then.
+  What one carries is its `Hold` (`renew_hold`: another one whenever its chest comes or goes), what a llama does beside that is
+  `mob_llama.cpp`: it spits once at who hit it (`LlamaOwn::did_spit` ends the goal that is after them), and walks behind the one before
+  it where the first is led - `Game::led`, `Game::anybody_led` are where a leash is asked for, and say no until there are any.
+- **A trap** (`SkeletonTrapGoal`) is a row that comes and goes (`late`, as a zombie's door): `Game::set_trap` is `SkeletonHorse.setTrap`,
+  and the row takes itself away in the middle of its own tick. A storm asks `skeleton_trap_at(pos, on_rod)`: the draw, and the horse.
 - **A `registerGoals` that branches** (`AbstractHorse`'s, by `canPerformRearing`) is read whole where its class is entered with
   `branches`: the line, the method it asks, what that has to answer - and every ported class below it is held to that answer.
 - **A class that moves in a way of its own** is ported with its mind: a spider is out of `gen_physics.OWN_MOVEMENT`

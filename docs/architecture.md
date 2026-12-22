@@ -379,7 +379,7 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 `/summon`'s `{id}` reads as -1.)
 
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
-`invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
+`HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as

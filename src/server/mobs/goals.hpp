@@ -226,6 +226,18 @@ struct HorseOwn {        // AbstractHorse
     Uuid owner;  // owner: who tamed it
     bool has_owner;
 };
+struct SkeletonHorseOwn {  // SkeletonHorse
+    i32 trap_time;         // trapTime: the ticks it has waited for somebody
+    bool trap;             // isTrap: its SkeletonTrapGoal is there (Mind::absent)
+};
+struct LlamaOwn {      // Llama
+    u64 caravan_head;  // caravanHead, caravanTail: the llama it walks behind, and the one behind it - handles; 0: none
+    u64 caravan_tail;
+    bool did_spit;  // didSpit
+};
+struct TraderLlamaOwn {  // TraderLlama
+    i32 despawn_delay;   // despawnDelay
+};
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
     bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
@@ -234,17 +246,30 @@ struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
 };
-inline constexpr OwnState kOwnStates[] = {
-    {mobs::kClassAgeableMob, sizeof(AgeableOwn)},  {mobs::kClassAnimal, sizeof(AnimalOwn)},
-    {mobs::kClassChicken, sizeof(ChickenOwn)},     {mobs::kClassZombie, sizeof(ConversionOwn)},
-    {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
-    {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
-    {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
-    {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
-    {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
-    {mobs::kClassRaider, sizeof(RaiderOwn)},       {mobs::kClassVindicator, sizeof(VindicatorOwn)},
-    {mobs::kClassAbstractHorse, sizeof(HorseOwn)}, {mobs::kClassHoglin, sizeof(HoglinOwn)}};
+inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
+                                          {mobs::kClassAnimal, sizeof(AnimalOwn)},
+                                          {mobs::kClassChicken, sizeof(ChickenOwn)},
+                                          {mobs::kClassZombie, sizeof(ConversionOwn)},
+                                          {mobs::kClassCreeper, sizeof(CreeperOwn)},
+                                          {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
+                                          {mobs::kClassSkeleton, sizeof(ConversionOwn)},
+                                          {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
+                                          {mobs::kClassEnderman, sizeof(EndermanOwn)},
+                                          {mobs::kClassEndermite, sizeof(EndermiteOwn)},
+                                          {mobs::kClassShulker, sizeof(ShulkerOwn)},
+                                          {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
+                                          {mobs::kClassBlaze, sizeof(BlazeOwn)},
+                                          {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
+                                          {mobs::kClassPolarBear, sizeof(PolarBearOwn)},
+                                          {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
+                                          {mobs::kClassRaider, sizeof(RaiderOwn)},
+                                          {mobs::kClassVindicator, sizeof(VindicatorOwn)},
+                                          {mobs::kClassAbstractHorse, sizeof(HorseOwn)},
+                                          {mobs::kClassHoglin, sizeof(HoglinOwn)},
+                                          // (server/mobs/mob_horse.cpp, mob_llama.cpp)
+                                          {mobs::kClassSkeletonHorse, sizeof(SkeletonHorseOwn)},
+                                          {mobs::kClassLlama, sizeof(LlamaOwn)},
+                                          {mobs::kClassTraderLlama, sizeof(TraderLlamaOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -476,6 +501,16 @@ struct Goals {
     static bool random_stand_can_continue(T& t, const Row& row, void* state);
     static void random_stand_start(T& t, const Row& row, void* state);
     static const u16 kRunCrazyState, kRandomStandState;
+    static bool skeleton_trap_can_use(T& t, const Row& row, void* state);
+    static void skeleton_trap_tick(T& t, const Row& row, void* state);
+    // ---- mob_llama.cpp: a llama's (its goal of a wolf is a NearestAttackableTargetGoal: goals_target.cpp, which asks the kind)
+    static bool llama_hurt_by_can_continue(T& t, const Row& row, void* state);
+    static bool caravan_is_led(Game& g, u32 row, i32 counter);
+    static bool caravan_can_use(T& t, const Row& row, void* state);
+    static bool caravan_can_continue(T& t, const Row& row, void* state);
+    static void caravan_stop(T& t, const Row& row, void* state);
+    static void caravan_tick(T& t, const Row& row, void* state);
+    static const u16 kCaravanState;
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);

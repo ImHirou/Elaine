@@ -59,6 +59,56 @@ TEST(Horse, HealthIsTwoDiceSpeedAndJumpThreeDraws) {
     EXPECT_EQ(said.at, 3u);
 }
 
+TEST(Horse, ADeadOneIsFastAndJumpsAsItsClassHasIt) {
+    // ZombieHorse: 0.5 and three draws of a fifteenth; nine blocks a second and up to three more, over 42.16 (as a double of a
+    // float).
+    Said said{{1.0, 0.5, 0.0}, {}, 0};
+    EXPECT_DOUBLE_EQ(horses::generate_zombie_jump_strength([&] { return said.next(); }), 0.6);
+    EXPECT_EQ(said.at, 3u);
+    said.at = 0;
+    EXPECT_DOUBLE_EQ(horses::generate_zombie_speed([&] { return said.next(); }), 10.5 / 42.15999984741211);
+    EXPECT_EQ(said.at, 3u);
+}
+
+TEST(Horse, ALlamaIsAsStrongAsItIsDrawn) {
+    std::vector<i32> asked;
+    const auto strength = [&](float draw, i32 die) {
+        return horses::random_strength(
+            [&](i32 bound) {
+                asked.push_back(bound);
+                return die;
+            },
+            [&] { return draw; });
+    };
+    EXPECT_EQ(strength(0.5f, 2), 3);
+    EXPECT_EQ(strength(0.04f, 0), 1);  // "random.nextFloat() < 0.04f ? 5 : 3"
+    EXPECT_EQ(strength(0.03f, 4), 5);
+    EXPECT_EQ(asked, (std::vector<i32>{3, 3, 5}));
+
+    asked.clear();
+    const auto born = [&](i32 a, i32 b, i32 die, float draw) {
+        return horses::offspring_strength(
+            a, b,
+            [&](i32 bound) {
+                asked.push_back(bound);
+                return die;
+            },
+            [&] { return draw; });
+    };
+    EXPECT_EQ(born(2, 4, 3, 0.5f), 4);
+    EXPECT_EQ(born(4, 2, 0, 0.03f), 1);
+    EXPECT_EQ(born(4, 2, 0, 0.02f), 2);
+    EXPECT_EQ(born(5, 5, 4, 0.0f), 5);  // (setStrength: five at the most)
+    EXPECT_EQ(asked, (std::vector<i32>{4, 4, 4, 5}));
+
+    EXPECT_EQ(horses::strength_of(0), 1);
+    EXPECT_EQ(horses::strength_of(-7), 1);
+    EXPECT_EQ(horses::strength_of(9), 5);
+    EXPECT_EQ(horses::llama_variant_of(-1), 0);  // (Llama.Variant.byId: CLAMP)
+    EXPECT_EQ(horses::llama_variant_of(3), 3);
+    EXPECT_EQ(horses::llama_variant_of(9), 3);
+}
+
 TEST(Horse, WhatAFoalIsHeldToIsTheLeastAndTheMostOfTheDraws) {
     // MIN_HEALTH .. MAX_MOVEMENT_SPEED: 15 and 30 points, 0.4 and 1.0 of a jump, 0.1125 and 0.3375 of speed - as floats.
     EXPECT_EQ(horses::health_range().min, 15.0);

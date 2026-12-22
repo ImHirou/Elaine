@@ -191,6 +191,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // "getIntOr("Air", getMaxAirSupply())": any int - but for as much as its kind holds, which is not kept as its own
     if (const i32 full = entity::Store::max_air_of(type), air = number(tag, "Air", full); air != full) c.air = air;
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
+    c.safe_until = std::max(number(tag, "invulnerable_time", 0), 0);  // (counted from its first tick here)
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
     if (flag(tag, "CustomNameVisible")) c.bits |= cold::kNameVisible;
@@ -220,6 +221,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (entity::is_boat(type)) read_boat_tag(type, tag, out);  // (each in its own file: docs/conventions/riding.md)
     if (entity::is_cart(type)) read_cart_tag(type, tag, out);
     if (entity::is_horse(type)) read_horse_tag(type, tag, out);
+    if (out.horse.unread) {
+        why = "Items with components this server does not read";
+        return false;
+    }
     // ---- LivingEntity, Mob, AgeableMob
     if (info.living) {
         // LivingEntity.readAdditionalSaveData: its attributes, then its health - which is held to
@@ -575,7 +580,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
-    if (c.villager_level || c.villager_settled || c.horse_variant || !c.unread.empty()) out.has_cold = true;
+    if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until ||
+        !c.unread.empty())
+        out.has_cold = true;
     return true;
 }
 
@@ -1009,6 +1016,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kInvulnerable) w.put_byte("Invulnerable", 1);
     if (c->air != entity::kFullAir) w.put_int("Air", static_cast<i32>(c->air));
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
+    if (const i32 left = safe_for(row)) w.put_int("invulnerable_time", left);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
     if (c->power != 0.1) w.put_double("acceleration_power", c->power);
     if (c->has_taker) put_uuid(w, "Owner", c->taker);  // (an item's; what flies has its owner in its record)

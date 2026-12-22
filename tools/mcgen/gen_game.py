@@ -1410,6 +1410,15 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.horse.eat", "entity.horse.gallop", "entity.horse.hurt", "entity.horse.jump", "entity.horse.saddle",
           "entity.baby_horse.ambient", "entity.baby_horse.angry", "entity.baby_horse.breathe", "entity.baby_horse.death",
           "entity.baby_horse.eat", "entity.baby_horse.hurt",
+          # (...and its kin, that and mob_llama.cpp)
+          "entity.donkey.angry", "entity.donkey.chest", "entity.donkey.eat", "entity.donkey.jump",
+          "entity.mule.angry", "entity.mule.chest", "entity.mule.eat", "entity.mule.jump",
+          "entity.skeleton_horse.ambient_water", "entity.skeleton_horse.gallop_water", "entity.skeleton_horse.jump_water",
+          "entity.skeleton_horse.step_water", "entity.zombie_horse.angry", "entity.zombie_horse.eat",
+          "entity.llama.angry", "entity.llama.chest", "entity.llama.eat", "entity.llama.spit", "entity.llama.swag",
+          # (...what each says for itself: the tests' to know)
+          "entity.donkey.ambient", "entity.mule.ambient", "entity.skeleton_horse.ambient", "entity.zombie_horse.ambient",
+          "entity.llama.ambient",
           # (a hoglin - server/mobs/mob_hoglins.cpp)
           "entity.hoglin.ambient", "entity.hoglin.angry", "entity.hoglin.attack", "entity.hoglin.retreat",
           "entity.hoglin.converted_to_zombified",

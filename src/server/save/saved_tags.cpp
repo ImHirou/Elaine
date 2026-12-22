@@ -1420,6 +1420,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     w.put_byte("OnGround", (ents_.flags[row] & entity::flag::kOnGround) != 0);
     w.put_byte("Invulnerable", (c.bits & cold::kInvulnerable) != 0);
     w.put_int("PortalCooldown", c.portal_cooldown);
+    if (const i32 left = safe_for(row)) w.put_int("invulnerable_time", left);
     put_uuid(w, "UUID", ents_.uuid[row]);
     if (!c.name.empty()) w.put_raw("CustomName", static_cast<nbt::Type>(c.name[0]), {c.name.data() + 1, c.name.size() - 1});
     if (c.bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);

@@ -332,13 +332,21 @@ void Game::ignite(u32 row, float seconds) {
     wake(slot);
 }
 
+// Entity.invulnerableTime: the ticks nothing hurts it for yet.
+i32 Game::safe_for(u32 row) const {
+    const entity::Cold* c = ents_.cold(row);
+    return LIKELY(!c || c->safe_until == 0) ? 0 : std::max(java_sub(c->safe_until, tick_count(row)), 0);
+}
+
 // Entity.isInvulnerableToBase.
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     const u32 type = ents_.type[row];
     const u32 np = static_cast<u32>(players_.size());
     if (ents_.flags[row] & flag::kGone) return true;  // isRemoved
     const entity::Cold* cold = ents_.cold(row);
-    if (cold && (cold->bits & entity::cold::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) {
+    // isInvulnerable: for good (a tag's), or for a while yet (safe_for)
+    if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0)) &&
+        !source.is(dmg::kTagBypassesInvulnerability)) {
         // "...&& !source.isCreativePlayer()": a creative player's hit gets by it
         const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         if (!(by != kNone && by < np && players_[by].instabuild())) return true;

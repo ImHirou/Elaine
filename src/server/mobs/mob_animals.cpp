@@ -343,6 +343,7 @@ void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
     if (is_a(m, mobs::kClassSniffer)) return sniffer_made(m);      // (server/mobs/mob_sniffer.cpp)
     if (is_a(m, mobs::kClassGoat)) return goat_made(m);            // (server/mobs/mob_goat.cpp)
+    if (is_a(m, mobs::kClassLlama)) return llama_made(m);          // (server/mobs/mob_llama.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -644,10 +645,11 @@ bool is_food(const mobs::Mob& mob, u32 item) {
 
 }  // namespace
 
-// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0"
+// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0". (Not of a dead horse:
+// grows_up.)
 bool Game::can_age_up(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
-    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
+    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row]);
 }
 
 // Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
@@ -823,8 +825,10 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
     if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
         const bool loving = love_time(row) > 0;
-        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified")
-        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row))) {
+        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified";
+        // ZombieHorse's: "return false")
+        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row)) &&
+            !(mob.classes & mobs::kClassZombieHorse)) {
             consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
             eats(row);

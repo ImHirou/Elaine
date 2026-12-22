@@ -616,6 +616,20 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalRandomStand */
     {Goals::random_stand_can_use, Goals::random_stand_can_continue, Goals::random_stand_start, nullptr, nullptr,
      Goals::kRandomStandState, nullptr},
+    /* kGoalSkeletonTrap */
+    {Goals::skeleton_trap_can_use, nullptr, nullptr, nullptr, Goals::skeleton_trap_tick, 0, nullptr},
+    // (mob_llama.cpp)
+    /* kGoalLlamaFollowCaravan */
+    {Goals::caravan_can_use, Goals::caravan_can_continue, nullptr, Goals::caravan_stop, Goals::caravan_tick, Goals::kCaravanState,
+     nullptr},
+    /* kGoalLlamaHurtByTarget */
+    {Goals::hurt_by_can_use, Goals::llama_hurt_by_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalLlamaAttackWolf */
+    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalTraderLlamaDefendWanderingTrader */
+    {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -639,6 +653,7 @@ static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage
               mobs::kGoalDefendVillageTarget == 48);
 static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
               mobs::kGoalMountPanic == 59 && mobs::kGoalRunAroundLikeCrazy == 60 && mobs::kGoalRandomStand == 61 &&
-              mobs::kGoalKinds == 62);
+              mobs::kGoalSkeletonTrap == 62 && mobs::kGoalLlamaFollowCaravan == 63 && mobs::kGoalLlamaHurtByTarget == 64 &&
+              mobs::kGoalLlamaAttackWolf == 65 && mobs::kGoalTraderLlamaDefendWanderingTrader == 66 && mobs::kGoalKinds == 67);
 
 }  // namespace server

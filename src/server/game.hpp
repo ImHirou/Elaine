@@ -1014,8 +1014,9 @@ class Game {
         kShotBreezeWindCharge,  // ...
         kShotEye,               // server/entities/ender_eyes.cpp (an EyeOfEnder is no Projectile: it hits nothing)
         kShotHook,              // server/entities/fishing.cpp
+        kShotSpit,              // server/mobs/mob_llama.cpp
     };
-    static constexpr u32 kShotKinds = kShotHook + 1;
+    static constexpr u32 kShotKinds = kShotSpit + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1069,7 +1070,8 @@ class Game {
         return kind == kShotSmallFireball || kind == kShotDragonFireball;
     }  // AbstractHurtingProjectile
     static bool has_item(u8 kind) {
-        return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook;
+        return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook &&
+               kind != kShotSpit;
     }  // shown, or picked up, as a stack
     static bool wind_charge_kind(u8 kind) {
         return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
@@ -1212,6 +1214,7 @@ class Game {
 
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
+    static bool grows_up(u32 type);  // ...and grows up by itself
     PoseSize size_of_ageable(u32 row) const;
     PoseSize size_by_age(u32 row) const;
     static PoseSize young_size(u32 type);
@@ -1506,6 +1509,7 @@ class Game {
         i32 coat = 0;
         double traits[3] = {0, 0, 0};
         bool has_traits = false;
+        u8 strength = 0;  // ...a llama's (Llama.getBreedOffspring)
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1998,10 +2002,11 @@ class Game {
     void horse_offspring(u32 row, u32 partner, Offspring& young);
     void horse_born(u32 row, const Offspring& young);
     // ...its body (a camel's too): AbstractHorse.isImmobile, aiStep and tick, playStepSound's count, hurtServer,
-    // causeFallDamage, dropEquipment; getAmbientSound
+    // causeFallDamage, dropEquipment; getAmbientSound; SkeletonHorse.getSwimSound, of one that walks under water (nought: as any)
     bool horse_immobile(u32 row) const;
     void horse_step(u32 row, ai::Mind& mind);
     i32 horse_gallops(u32 row);
+    u32 horse_wades(u32 row);
     bool horse_hurt(u32 row, const entity::DamageSource& source, float damage);
     void horse_fell(u32 row, double distance, float modifier, u32 type);
     void horse_drops(u32 row);
@@ -2012,6 +2017,9 @@ class Game {
     void modify_temper(u32 row, i32 amount);
     void tame_horse(u32 row, u32 pi);  // tameWithName
     bool horse_eats(u32 row, u32 pi, u32 item);
+    // ...of one that may have a chest: it is put on by a hand (equipChest); its inventory is another (createInventory)
+    void put_chest_on(u32 pi, u32 row, u32 hand);
+    void renew_hold(u32 slot);
     // ...its screen (HorseInventoryMenu: Menu::Kind::kMount), of Player::open_entity
     u32 mount_columns(u32 row) const;
     void mount_containers(const Player& p, Containers& c);
@@ -2021,6 +2029,25 @@ class Game {
     static void read_horse_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_horse_tag(u32 slot, HorseTag&& tag);
     void write_horse_tag(u32 row, nbt::Writer& w, bool all) const;
+    // ...a skeleton horse that is a trap (SkeletonHorse.setTrap, SkeletonTrapGoal): four of them with a skeleton on each, once
+    // somebody is near. skeleton_trap_at: ServerLevel.tickThunder's draw, of a bolt that is to come down at `pos` - true: one
+    // waits there, and the bolt is only seen (LightningBolt.setVisualOnly). `on_rod`: what it comes down on is a lightning rod.
+    bool skeleton_trap_at(proto::BlockPos pos, bool on_rod);
+    u32 make_skeleton_trap(double x, double y, double z);
+    void set_trap(u32 row, bool on);
+    void spring_trap(u32 slot);
+    u32 trap_rider(double x, double y, double z, float special);
+    // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
+    // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
+    void llama_made(ai::Mind& mind);
+    void llama_spit(MobTick& t, u32 target);
+    bool led(u32 row) const;   // Leashable.isLeashed
+    bool anybody_led() const;  // ...of anybody at all
+    void trader_llama_step(u32 row, ai::Mind& mind);
+    void tick_spit(u32 slot, u32 row);
+    void spit_hit_entity(u32 slot, u32 victim);
+    bool touches_air(const world::Aabb& box) const;
+    std::vector<entity::Handle> caravan_;  // LlamaFollowCaravanGoal's: the llamas about it
 
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.
@@ -2412,6 +2439,7 @@ class Game {
     bool hurt_living(u32 row, const DamageSource& source, float damage);
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
+    i32 safe_for(u32 row) const;
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
     bool scales_with_difficulty(const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);

@@ -35,6 +35,19 @@ double generate_jump_strength(NextDouble&& next_double) {
     for (int i = 0; i < 3; ++i) v = v + next_double() * 0.2;
     return v;
 }
+// ZombieHorse.generateZombieHorseJumpStrength, generateZombieHorseSpeed.
+template <class NextDouble>
+double generate_zombie_jump_strength(NextDouble&& next_double) {
+    double v = 0.5;
+    for (int i = 0; i < 3; ++i) v = v + next_double() * 0.06666666666666667;
+    return v;
+}
+template <class NextDouble>
+double generate_zombie_speed(NextDouble&& next_double) {
+    double v = 9.0;
+    for (int i = 0; i < 3; ++i) v = v + next_double() * 1.0;
+    return v / 42.15999984741211;
+}
 // MIN_HEALTH .. MAX_MOVEMENT_SPEED: what the three give of the least and of the most every draw can be (a double "1.0"), as
 // floats
 // - what a foal is held to (setOffspringAttributes: "(double) MIN_HEALTH").
@@ -92,12 +105,38 @@ inline constexpr i32 kVariants = 7, kMarkings = 5;
 constexpr i32 variant_of(i32 coat) { return (coat & 255) % kVariants; }
 constexpr i32 markings_of(i32 coat) { return ((coat & 65280) >> 8) % kMarkings; }
 
+// Llama.Variant: creamy, white, brown, gray - and an id that is none of them is the nearest that is (CLAMP).
+inline constexpr i32 kLlamaVariants = 4;
+constexpr i32 llama_variant_of(i32 id) { return std::min(std::max(id, 0), kLlamaVariants - 1); }
+// Llama.setStrength: "Math.max(1, Math.min(5, strength))" - how many columns of three its chest has.
+constexpr i32 strength_of(i32 v) { return std::max(1, std::min(5, v)); }
+// Llama.setRandomStrength: three at the most, but for one in twenty-five.
+template <class NextInt, class NextFloat>
+i32 random_strength(NextInt&& next_int, NextFloat&& next_float) {
+    const i32 most = next_float() < 0.04f ? 5 : 3;
+    return strength_of(1 + next_int(most));
+}
+// Llama.getBreedOffspring: as much as the stronger of the two at the most - and one more, of three in a hundred.
+template <class NextInt, class NextFloat>
+i32 offspring_strength(i32 a, i32 b, NextInt&& next_int, NextFloat&& next_float) {
+    i32 v = next_int(std::max(a, b)) + 1;
+    if (next_float() < 0.03f) v += 1;
+    return strength_of(v);
+}
+
+inline constexpr i32 kTrapTicks = 18000;         // SkeletonHorse.TRAP_MAX_LIFE: a quarter of an hour
+inline constexpr i32 kTraderLlamaStays = 47999;  // TraderLlama.DEFAULT_DESPAWN_DELAY
+
 }  // namespace horses
 
 struct HorseTag {
-    HoldTag hold;
+    HoldTag hold;  // `Items`, of one that has a chest
     Uuid owner{};  // `Owner`
     bool has_owner = false;
+    bool unread = false;  // ...and a stack among them is one this server does not read
+    bool trap = false;    // SkeletonHorse: `SkeletonTrap`, `SkeletonTrapTime`
+    i32 trap_time = 0;
+    i32 despawn_delay = horses::kTraderLlamaStays;  // TraderLlama: `DespawnDelay`
 };
 
 }  // namespace server

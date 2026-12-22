@@ -308,6 +308,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
   src/server/mobs/mob_horse.cpp
+  src/server/mobs/mob_llama.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp

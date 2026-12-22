@@ -81,6 +81,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kBreezeWindCharge: return kShotBreezeWindCharge;
         case entity_type::kEyeOfEnder: return kShotEye;
         case entity_type::kFishingBobber: return kShotHook;
+        case entity_type::kLlamaSpit: return kShotSpit;
         default: return kNoShot;
     }
 }
@@ -105,10 +106,11 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      0,
                                      0,
                                      gen::item::kEnderEye,
+                                     0,
                                      0};
     static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
                   kShotTrident == 13 && kShotEye == 16 && kShotHook == 17);
-    if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge or a hook)
+    if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge, a hook, spit)
     return ItemStack(kItems[kind], 1);
 }
 
@@ -511,6 +513,7 @@ void Game::tick_shot(u32 slot, u32 row) {
     if (UNLIKELY(wind_charge_kind(s.kind))) return tick_wind_charge(slot, row);
     if (UNLIKELY(s.kind == kShotEye)) return tick_ender_eye(slot, row);
     if (UNLIKELY(s.kind == kShotHook)) return tick_fishing_hook(slot, row);
+    if (UNLIKELY(s.kind == kShotSpit)) return tick_spit(slot, row);  // (server/mobs/mob_llama.cpp)
     if (arrow_kind(s.kind))
         tick_arrow(slot, row);
     else
@@ -764,6 +767,7 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     // (Of these none has an onHitEntity: what is hit is not hurt by the bottle.)
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, target), false;  // (server/entities/clouds.cpp)
     if (potion_kind(kind)) return potion_hit(slot, target, at, nullptr), false;        // (server/entities/potions.cpp)
+    if (kind == kShotSpit) return spit_hit_entity(slot, row), false;                   // (server/mobs/mob_llama.cpp)
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, at, nullptr), false;
     // Snowball / ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"
     // - a snowball three points to a blaze.
@@ -882,6 +886,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     const u8 kind = shots_[slot].kind;
     if (arrow_kind(kind)) return arrow_hit_block(slot, hit, state);
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
+    if (kind == kShotSpit) return remove_shot(slot);  // LlamaSpit.onHitBlock
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);
     thrown_hit(slot);

@@ -118,6 +118,8 @@ ROCKET_DATA = _constants("entities.hpp", "firework_rocket_entity")    # ...of a 
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
+CHESTED_HORSE_DATA = _constants("entities.hpp", "abstract_chested_horse")   # ...of one that may carry a chest: ["kIdChest"], whether it does
+LLAMA_DATA = _constants("entities.hpp", "llama")            # ...and of a llama: ["kStrength"], ["kVariant"]
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
 COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
 CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
@@ -132,6 +134,7 @@ MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGe
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
+AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]

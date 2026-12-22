@@ -8255,6 +8255,77 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.run(6)
                 a.absorb()
                 out.append((f"a {kind} and {lure}", {"follows": "TemptGoal" in running(eid)}))
+        # ---- a llama that is hit spits, once; what it spits is gone where it lands
+        for kind in ("llama", "trader_llama"):
+            if kind not in KIN:
+                continue
+            begin((START[0] + 2, 0, START[2]))
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+            lock.console(f"gamemode survival {name_b}")
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            heard()
+            known, spat = len(a.added), {}
+            b.c.send("attack", mc.varint(eid))
+            b.c.send("punch", b"")
+            lock.sync()
+            for tick in range(1, 131):
+                lock.run(1)
+                a.absorb()
+                for who in a.added[known:]:
+                    if who in a.mobs and a.mobs[who][0] == TYPE["kLlamaSpit"]:
+                        spat.setdefault(who, tick)
+            lock.console(f"gamemode creative {name_b}")
+            lock.sync()
+            out.append((f"a {kind} is hit by a player", {"spits": len(spat), "after": sorted(spat.values()), "heard": sorted(heard()),
+                                                       "still there": len(new_of("kLlamaSpit", known)),
+                                                       "is after them still": (a.values.get((eid, GOALS)) is not None and
+                                                                               "LlamaHurtByTargetGoal" in running(eid))}))
+        # ---- a skeleton horse that is a trap: nobody near, then B near; what one that nobody comes to is after its quarter of an hour
+        if "skeleton_horse" in KIN:
+            begin()
+            eid, tag = summon_even("skeleton_horse", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,SkeletonTrap:1b")
+            lock.run(20)
+            a.absorb()
+            facts = {"alone": (of_tag(tag, "SkeletonTrap"), of_tag(tag, "SkeletonTrapTime"), len(new_of("kSkeleton", 0)))}
+            known = len(a.added)
+            lock.console(f"tp {name_b} {sx + 5.5!r} {sy} {sz + 0.5!r}")
+            lock.sync()
+            mark = len(a.log)
+            for _ in range(6):
+                lock.run(1)
+                a.absorb()
+                if new_of("kSkeleton", known):
+                    break
+            lock.run(1)
+            sits = {}
+            for name, data in a.log[mark:]:
+                if name == "set_passengers":
+                    r = mc.Reader(bytes.fromhex(data))
+                    vehicle = r.varint()
+                    sits[vehicle] = r.varint()
+            a.absorb()
+            horses, men = [eid] + new_of("kSkeletonHorse", known), new_of("kSkeleton", known)
+            uuid_of = lambda who: "-".join(a.uuids[who].hex()[i:j] for i, j in ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32)))      # noqa: E731
+            facts.update({"horses": len(horses), "skeletons": len(men), "sat on": sorted(sits.get(who, 0) for who in horses),
+                          "flags": sorted(flags(who) & ~STANDS for who in horses), "wear something on the head": sum(
+                              1 for who in men if mc.EQUIPMENT_SLOT["kHead"] in a.worn.get(who, {})),
+                          "stay": sorted((query(uuid_of(who), "PersistenceRequired") or "") for who in horses + men),
+                          "safe": sorted((query(uuid_of(who), "invulnerable_time") or "") for who in horses + men), "tag": tags(tag, "SkeletonTrap")})
+            out.append(("a skeleton horse that is a trap", facts))
+            for more in (",SkeletonTrap:1b", ",SkeletonTrap:1b,PersistenceRequired:1b", ""):
+                begin()
+                eid, tag = summon_even("skeleton_horse", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,SkeletonTrapTime:17995" + more)
+                gone = wait(seen(lambda: eid not in a.mobs), 12)
+                out.append((f"a skeleton horse that waited{more}", {"gone after": gone, "time": of_tag(tag, "SkeletonTrapTime") if gone is None else None}))
+        if "trader_llama" in KIN:
+            for more in ("", ",Tame:1b", ",PersistenceRequired:1b", ",Age:-90,AgeLocked:1b", ",Age:-90"):
+                begin()
+                eid, tag = summon_even("trader_llama", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,DespawnDelay:6" + more)
+                gone = wait(seen(lambda: eid not in a.mobs), 12)
+                out.append((f"a trader's llama whose time is over{more}", {"gone after": gone,
+                                                                         "time": of_tag(tag, "DespawnDelay") if gone is None else None}))
         begin()
         clear_plot()
         lock.console("difficulty peaceful")

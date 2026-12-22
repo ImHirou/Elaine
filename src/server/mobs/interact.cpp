@@ -193,6 +193,10 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
                 ents_.set_horse_variant(row, coat | ((c ? c->horse_variant : 0) & ~255));
             }
             return;
+        case entity_type::kLlama:
+        case entity_type::kTraderLlama:
+            if (const i32 coat = value(co::kLlamaVariant, 4); coat >= 0) ents_.set_horse_variant(row, coat);
+            return;
         case entity_type::kVillager:
         case entity_type::kZombieVillager:
             if (const i32 kind = value(co::kVillagerVariant, proto::gen::villager_type::kCount); kind >= 0)

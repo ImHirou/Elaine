@@ -178,7 +178,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               mob_hoglins.cpp (Zoglin; Hoglin - its step, its sensor, whom it is after and flees from, becoming a zoglin;
               HoglinBase's blow and throw), mounts.* (what is ridden and is no horse: a pig, a strider, a camel's dash), mob_horse.cpp +
               horses.hpp (AbstractHorse and its classes, but a camel's own: what one is made with and born with, its two goals, how it
-              rears and grazes, a hand, its food, its screen, its tag; the pure part of it is the header's), mob_camel.cpp (Camel: lying
+              rears and grazes, a hand, its food, its chest, its screen, its tag, the skeleton horse that is a trap; the pure part of it is
+              the header's), mob_llama.cpp (a llama's spit - and what flies then -, its caravan; a trader's), mob_camel.cpp (Camel: lying
               down and getting up, the size of its pose, CamelAi's panic and sitting, a hand, its tag, how a horse of any kind falls; the
               body of a camel husk), mob_sniffer.cpp (Sniffer - its seven states and two sizes, where it can dig, the seed, the
               egg it leaves - and SnifferAi's own behaviours), mob_goat.cpp (Goat - its horns, its voice, what a hand and a
@@ -287,7 +288,7 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
               ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
-              wear what; horse_test.cpp: what a horse is made and born with, how it rears, the screen of what it wears; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
+              wear what; horse_test.cpp: what a horse and its kin are made and born with, how one rears, the screen of what it wears and carries; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
               them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
               and arithmetic; identity_test.cpp: who has a UUID, as entities come and go; purses_test.cpp: who pays and who waits;
