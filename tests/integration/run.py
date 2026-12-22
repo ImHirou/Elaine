@@ -26508,6 +26508,20 @@ def a_brush(srv: Server):
 
     # One that names its table: the first stroke draws the stack. Left alone for forty ticks it settles, and what it
     # holds stays.
+    # (ServerPlayer.completeUsingItem: held to stone, to which it does nothing, for all of its two hundred ticks. Its client is told that
+    # it is over, entity event 9, once and not before.)
+    over = lambda: sum(1 for e in a.entity_log if e == ("entity_event", a.entity_id, 9))     # noqa: E731
+    put(spot, "stone")
+    before = over()
+    brush()
+    ticks = 0
+    while over() == before and ticks < 400:
+        collect(a, ticks=1)
+        ticks += 1
+    assert over() == before + 1 and ticks >= 100, ticks
+    collect(a, ticks=8)
+    assert over() == before + 1
+    let_go()
     put(spot, 'suspicious_gravel{LootTable:"minecraft:archaeology/trail_ruins_common",LootTableSeed:7L}')
     assert shown() == {}, shown()
     seen = {}
