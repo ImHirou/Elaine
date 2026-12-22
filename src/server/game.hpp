@@ -1887,10 +1887,12 @@ class Game {
     void on_move_vehicle(u32 pi, const proto::sb::MoveVehicle& m);
     void on_riding_command(u32 pi, const proto::sb::PlayerCommand& c);
     void send_passengers(u32 pi, u32 vehicle);  // set_passengers, to one player
+    void tell_own_attributes(u32 pi, u32 row);  // update_attributes, of what its client moves, or looks through
     // Entity.isPushable, of its class; Entity.push(Entity), of the class of `who`: "who.push(by)" - both are thrown apart, a boat
     // and a cart in ways of their own.
     bool pushable(u32 row) const;
     void push_by(u32 who, u32 by);
+    void stands_push(u32 slot);  // ArmorStand.pushEntities, of a cart that has had its tick
     // Level.getEntities(but, box, EntitySelector.pushableBy(but)): whoever touches the box and can be pushed, but `but` itself -
     // slots, put behind `out`. (A boat takes them in, a cart too; what a boat and a cart move into is stopped by them: walls_in.)
     void pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const;
@@ -2877,11 +2879,11 @@ class Game {
     void write_shot_told(u32 slot, nbt::Writer& w) const;
     // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
-    static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
-    bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
     // ...with everybody its tag says rides it (`Passengers`), as /summon and a spawner make one: named, all of them.
     u32 summon_with_riders(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
     u32 make_tagged(u32 type, double x, double y, double z, EntityTag&& read, float yaw, bool named);
+    static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
+    bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
     void write_cold_tag(u32 row, nbt::Writer& w) const;
 
     // ---- what the game holds, as the tags vanilla saves it as (server/save/saved_tags.cpp)

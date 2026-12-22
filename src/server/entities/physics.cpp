@@ -157,10 +157,13 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
     if (kind == gp::kMoverOrb) return tick_orb(slot, row);
     if (kind == gp::kMoverShot) return tick_shot(slot, row);
     if (kind == gp::kMoverDragon) return tick_dragon(slot, row);
-    if (UNLIKELY(kind == kMoverCrystal)) return tick_crystal(slot, row);        // server/end/crystals.cpp
-    if (UNLIKELY(kind == gp::kMoverCloud)) return tick_cloud(slot, row);        // server/entities/clouds.cpp
-    if (UNLIKELY(kind == gp::kMoverBoat)) return tick_boat(slot, row);          // server/entities/boats.cpp
-    if (UNLIKELY(kind == gp::kMoverMinecart)) return tick_minecart(slot, row);  // server/entities/minecarts.cpp
+    if (UNLIKELY(kind == kMoverCrystal)) return tick_crystal(slot, row);  // server/end/crystals.cpp
+    if (UNLIKELY(kind == gp::kMoverCloud)) return tick_cloud(slot, row);  // server/entities/clouds.cpp
+    if (UNLIKELY(kind == gp::kMoverBoat)) return tick_boat(slot, row);    // server/entities/boats.cpp
+    if (UNLIKELY(kind == gp::kMoverMinecart)) {                           // server/entities/minecarts.cpp
+        tick_minecart(slot, row);
+        return stands_push(slot);
+    }
     if (LIKELY(kind != kMoverEmptyItem)) return tick_living(slot, row);
     remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
 }

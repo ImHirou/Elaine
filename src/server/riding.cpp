@@ -100,7 +100,10 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, [[maybe_unused]] bool 
     position_rider(vehicle, row);
     teleport(row, ents_.x[row], ents_.y[row], ents_.z[row], kRelYRot | kRelXRot, ents_.yaw[row], ents_.pitch[row], false, nullptr,
              false, true);
-    if (living(vehicle)) tell_effects(row, vehicle);
+    if (living(vehicle)) {
+        tell_effects(row, vehicle);
+        tell_own_attributes(row, vehicle);  // (which vanilla has told whoever sees it all along)
+    }
     send_passengers(row, vehicle);
     return true;
 }
@@ -702,6 +705,27 @@ void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) 
                             if (slot == but || (row < players_.size() && players_[row].spectator())) return;
                             if (pushable(row) && world::intersects(box, box_of(row))) out.push_back(slot);
                         });
+}
+
+// ArmorStand.pushEntities, whose box a cart is in that somebody could ride: "if (distanceToSqr(entity) <= 0.2) entity.push(this)"
+// - from the cart's side, behind its tick, for a stand that nothing moves has none here.
+void Game::stands_push(u32 slot) {
+    u32 row = ents_.by_slot(slot);
+    if (row == kNone || ents_.type[row] != entity_type::kMinecart) return;
+    const world::Aabb box = box_of(row);
+    const double reach = static_cast<double>(push_half_width_);
+    u32 stands[4], n = 0;  // (as close as that there is hardly room for two)
+    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                        push_cell_of(box.max[2] + reach), [&](u32 other) {
+                            const u32 at = ents_.by_slot(other);
+                            if (LIKELY(ents_.type[at] != entity_type::kArmorStand) || n == std::size(stands)) return;
+                            const double dx = ents_.x[at] - ents_.x[row], dy = ents_.y[at] - ents_.y[row],
+                                         dz = ents_.z[at] - ents_.z[row];
+                            if (dx * dx + dy * dy + dz * dz > 0.2 || movers_[other].body.no_physics) return;
+                            if (world::intersects(box, box_of(at))) stands[n++] = other;
+                        });
+    for (u32 i = 0; i < n; ++i)
+        if ((row = ents_.by_slot(slot)) != kNone) push_by(row, ents_.by_slot(stands[i]));
 }
 
 // Entity.push(Entity), of who is asked to be pushed: a boat's and a cart's are their own.

@@ -515,24 +515,24 @@ void Game::run() {
 // connections' tick. A loop the hub began reads what was mailed before it began and no more
 // (server/mail.hpp); one this game began by itself reads everything there is.
 // What the tracker reads of the players beside the entity table, as of now: which chunks each still waits
-// for, and who looks through whom.
+// for, and who looks through whom, or sits on what.
 void Game::prepare_tracker() {
     pending_views_.resize(players_.size());
-    u32 cameras_away = 0;
+    u32 elsewhere = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         const ChunkSender& cs = senders_[pi];
         pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
-        cameras_away |= ents_.flags[pi] & entity::flag::kCameraAway;
+        elsewhere |= ents_.flags[pi] & (entity::flag::kCameraAway | entity::flag::kMounted);
     }
     tracker_.set_pending_chunks(pending_views_.data());
-    // Who looks through whom, for the tracker - which tells such a one of an entity's
+    // Who looks through whom, or rides whom, for the tracker - which tells such a one of an entity's
     // attributes what the entity's own client is told. Looked up only while somebody does.
-    if (UNLIKELY(cameras_away)) {
+    if (UNLIKELY(elsewhere)) {
         camera_rows_.resize(players_.size());
         for (u32 pi = 0; pi < players_.size(); ++pi)
-            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
+            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi) : ents_.resolve(players_[pi].camera);
     }
-    tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
+    tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr);
 }
 
 void Game::read_mail() {
