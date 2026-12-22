@@ -577,35 +577,33 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
     drop_kept(f.keep);
     if (entries) f.keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(f.x, f.z);
+    // createExperience: "Mth.floor((float) amount * value)", and one more by chance of what is behind the point (Mth.frac: "num -
+    // (float) floor(num)"). Of a worth far beyond an int the floor stops at the largest; then what is behind the point is a
+    // large number, the one more comes whatever is drawn, the sum is the least int, and ExperienceOrb.award makes nothing of it.
+    const auto worth = [](const Owed& o) { return static_cast<float>(o.count) * o.experience; };
+    const auto reward = [&](const Owed& o) {
+        const i32 whole = floor_int(static_cast<double>(worth(o)));
+        const float fraction = worth(o) - static_cast<float>(whole);
+        return fraction != 0.0f && random_float() < fraction ? java_add(whole, 1) : whole;
+    };
     // Vanilla makes its orbs one at a time, and a tag may say two thousand million of every recipe there is: a hundred million
-    // orbs. But they all lie in one place, where there are at the most forty of a size, each of which counts how many it
+    // orbs. But they all lie in one place, where there are some forty of a size at the most, each of which counts how many it
     // stands for (tryMergeToExisting). So where some hundreds are owed they are made as what they come to: the points of all
     // the recipes together, as lots of the largest orb. No point is lost, and who picks them up takes orb after orb as ever.
     // (An honest furnace's: the best ore through a blast furnace that hoppers feed is eighteen days' work before it owes so
     // many. In a year it is six million pieces, twelve million points - five thousand orbs, forty to a lot.)
-    double points = 0.0;
     u32 orbs = 0;
-    for (const Owed& o : owed) {
-        const double worth = std::clamp(static_cast<double>(static_cast<float>(o.count) * o.experience), 0.0, 2147483647.0);
-        points += worth;
-        orbs += orbs_in(static_cast<i32>(worth));
-    }
+    for (const Owed& o : owed) orbs += orbs_in(floor_int(static_cast<double>(worth(o))));
     if (UNLIKELY(orbs > kOrbsOneByOne)) {
-        const double whole = std::floor(points);
-        const i64 owes = static_cast<i64>(whole) + (random_double() < points - whole ? 1 : 0);
+        i64 owes = 0;
+        for (const Owed& o : owed) owes += std::max(reward(o), 0);
         for (i64 left = owes / kLargestOrb, lot = left / kLots + 1; left > 0; left -= lot) {
             const i32 alike = static_cast<i32>(std::min(left, lot));
             if (!merge_into_orb(x, y, z, kLargestOrb, alike)) spawn_orb(x, y, z, kLargestOrb, alike);
         }
         return award_experience(x, y, z, static_cast<i32>(owes % kLargestOrb));
     }
-    for (const Owed& o : owed) {
-        const float worth = static_cast<float>(o.count) * o.experience;
-        i32 reward = floor_int(static_cast<double>(worth));
-        const float fraction = worth - static_cast<float>(reward);  // Mth.frac: "num - (float) floor(num)"
-        if (fraction != 0.0f && random_float() < fraction) reward = java_add(reward, 1);
-        award_experience(x, y, z, reward);
-    }
+    for (const Owed& o : owed) award_experience(x, y, z, reward(o));
 }
 
 }  // namespace server

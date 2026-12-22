@@ -18833,8 +18833,9 @@ def experience_orbs(srv: Server):
 @test()
 def a_furnace_pays_whatever_it_owes(srv: Server):
     """RecipesUsed is what a tag says it is: an int for each recipe there is. What that comes to lies there as orbs to
-    the last point, whether it is what a furnace may have earned or two and a half million of the largest - which are
-    made in lots: at one place there are forty of a size at the most, and each counts how many it stands for."""
+    the last point, whether it is what a furnace may have earned or a million and a half of the largest - which are
+    made in lots: at one place there are some forty of a size, and each counts how many it stands for. Of one recipe that
+    is worth more than an int holds a vanilla server pays nothing, and so does this one."""
     a = wet_start(srv)      # (nothing moves, and nobody picks up)
 
     def paid(owes: dict) -> tuple:
@@ -18853,19 +18854,25 @@ def a_furnace_pays_whatever_it_owes(srv: Server):
         assert not of_type(a, "kExperienceOrb")
         return len(orbs), worth
 
-    # Twenty pieces of glass: two points. Eighteen days of the best ore in a blast furnace: 256 of the largest orb, made one by
-    # one; and one piece more.
+    # Twenty pieces of glass: two points. Eighteen days of the best ore in a blast furnace: 256 of the largest orb, for which
+    # award_experience takes 191 steps; and one piece more, which is 86 lots and two points. (No more orbs than steps: how many they
+    # are is chance. One joins another whose number is a drawn one modulo forty, and numbers are given out as they are free.)
     n, worth = paid({"glass": 20})
     assert n in (1, 2) and worth == 2, (n, worth)
     n, worth = paid({"netherite_scrap_from_blasting": 317_056})
-    assert n <= 40 and worth == 634_112, (n, worth)
+    assert n <= 191 and worth == 634_112, (n, worth)
     n, worth = paid({"netherite_scrap_from_blasting": 317_057})
-    assert n <= 42 and worth == 634_114, (n, worth)
-    # As many as an int holds, of five recipes: a float's product, which createExperience floors to an int again.
+    assert n <= 88 and worth == 634_114, (n, worth)
+    # As many as an int holds, of four recipes: a float's product each (0.7f is 11744051 * 2^-24, 0.1f 13421773 * 2^-27), of which
+    # a point for each is 2^31 and floored to the largest int. A hundred and twenty-eight lots, and eleven orbs of what is left.
     most = 2**31 - 1
-    n, worth = paid({"netherite_scrap": most, "diamond_from_smelting_diamond_ore": most, "iron_ingot_from_smelting_iron_ore": most,
-                     "stone": most, "glass": most})
-    assert n <= 51 and worth == most + most + 1503238528 + 214748368 + 214748368, (n, worth)
+    n, worth = paid({"diamond_from_smelting_diamond_ore": most, "iron_ingot_from_smelting_iron_ore": most, "stone": most, "glass": most})
+    assert n <= 139 and worth == most + 1503238528 + 214748368 + 214748368, (n, worth)
+    # Two points for each are 2^32: floored to the largest int as well, what is behind the point is 2^31 then, one is added for it
+    # by any chance, and the sum is the least int there is.
+    assert paid({"netherite_scrap": most}) == (0, 0)
+    n, worth = paid({"netherite_scrap": most, "stone": most})
+    assert n <= 139 and worth == 214748368, (n, worth)
     assert paid({"glass": -5}) == (0, 0)
 
 
