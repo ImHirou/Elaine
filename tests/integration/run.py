@@ -7847,7 +7847,6 @@ def afloat(srv: Server):
     run_command(a, 'summon item -994.5 -44.0 1014.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767s,Invulnerable:1b}')
     run_command(a, 'summon item -994.5 -44.0 1014.5 {Item:{id:"minecraft:dirt",count:1},PickupDelay:32767s}')
     step_game(a, 10)
-    settle(a, ticks=2)
     assert len(items_of(a, "kStone")) == 1 and not items_of(a, "kDirt"), [e.data for e in of_type(a, "kItem").values()]
     assert data("@e[type=item,limit=1]", "Health") == [5]
     run_command(a, "setblock -995 -44 1014 air")
@@ -11775,10 +11774,10 @@ def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
     """A chunk's entities are made one after another - by their slots, here - and are in the level when all are made
     (EntityStorage.loadEntities, PersistentEntitySectionManager.processPendingLoads). An arrow that is read before the
     skeleton that shot it hits for the skeleton, and one that lies in the ground and asks nobody any more is shown as the
-    skeleton's (Projectile.getAddEntityPacket). A piglin that is angry at a pig of its own chunk is angry at it still and after nobody:
-    whom it goes for is asked as it is made (NeutralMob.readPersistentAngerSaveData). And a pig that Bob has hit, who has died
-    since and come back, does not say that he hurt it last - LivingEntity.baseTick drops an attacker that it finds dead -,
-    while the hit is a player's for as long as it ever was."""
+    skeleton's (Projectile.getAddEntityPacket). A piglin that is angry at a pig of its own chunk is angry at it still, and
+    after nobody: whom it goes for is asked as it is made (NeutralMob.readPersistentAngerSaveData). And a pig that Bob has
+    hit, who has died since and come back, does not say that he hurt it last - LivingEntity.baseTick drops an attacker that
+    it finds dead -, while the hit is a player's for as long as it ever was."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
     a.expect("player_info_update")
@@ -11816,7 +11815,6 @@ def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
                                          f"anger_end_time:1000000L,{NO_SPEED}}}")
     attacks = lambda e: [name for name in _running(a, e) if "Attack" in name]
     step_game(a, 2)
-    settle(a, ticks=2)
     assert attacks(piglin), a.debug_values.get((piglin.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]))
 
     # ---- the other arrow, two blocks from a cow: no tick passes until it has been away.
@@ -11839,7 +11837,6 @@ def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
     assert lies.object_data == flies.object_data == archer.id, (lies.object_data, flies.object_data, archer.id)
     hits = len(a.damage_events)
     step_game(a, 2)
-    settle(a, ticks=2)
     assert a.damage_events[hits:] == [(cow.id, mc.DAMAGE_TYPE["minecraft:arrow"], archer.id, flies.id, None)], (
         a.damage_events[hits:], cow.id, archer.id, flies.id)
     assert a.debug_values.get((piglin.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) and not attacks(piglin), _running(a, piglin)
