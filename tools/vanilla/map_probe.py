@@ -21,11 +21,17 @@ and the record of a case is:
 The bot is a creative player: it gives itself the stack it saw (set_creative_mode_slot), which is how
 the map comes into its hands on either server without a click that needs a menu's state.
 
+The last case (`-k nether`) has no chest: in the nether the bot uses an empty map and holds what it became. What is
+drawn there is no block of the world but dirt and stone by a noise of the place (MapItem.update: hasCeiling), so it is
+to be the same to the point; and each mark turns with the game's time (calculateRotation), which is another on each
+server: how the bot's is turned is asked for a few times of a frozen game, and compared with what that time says.
+
 The reference is the vanilla server, run under the rules in AGENTS.md (its world is written by
 hand, as terrain_probe.py writes one: the seed, structures on).
 
 Reading the result:
-  * A case differs if the chest's stacks, the map's first picture or its marks do.
+  * A case differs if the chest's stacks, the map's first picture or its marks do - or what is drawn in the nether, or
+    a mark there is turned otherwise than the game's time says ("turned wrongly" is empty on both).
   * What the bot draws by holding the map depends on which chunks its server has loaded around it
     at which tick: the points drawn are counted, and those that both servers drew and drew
     differently are said - a handful of them where the two servers stood at different ticks of
@@ -65,6 +71,7 @@ CASES = [
     ("a camp's chest, a third", (-7100, 200, 5200), "minecraft:chests/abandoned_camp_common_chest", 4),
     ("a camp's secret chest", (-7100, 200, 5200), "minecraft:chests/abandoned_camp_secret_chest", 1),
     ("a camp's secret chest, another seed", (-7100, 200, 5200), "minecraft:chests/abandoned_camp_secret_chest", 3),
+    ("a map of the nether", (8, 200, 8), None, 0),      # (above its roof; the last: the bot stays there)
 ]
 
 
@@ -76,6 +83,72 @@ class Maps:
 
     def take(self, data: bytes) -> None:
         mc.Client.apply_map_packet(self, mc.Reader(data))
+
+
+def spin(game_time: int) -> int:
+    """MapItemSavedData.calculateRotation in the nether: "s = (int)(level.getGameTime() / 10L)", ints that wrap."""
+    s = game_time // 10
+    return (s * s * 34187121 + s * 121) >> 15 & 15      # (the bits asked for are below the thirty-second)
+
+
+def nether_map(bot: Bot, console, pump, have: set, at: tuple) -> dict:
+    """The record of a map that is made and held in the nether (as a chest's: no stacks, one map)."""
+    x, y, z = at
+    console(f"execute in minecraft:the_nether run tp {bot.name} {x}.5 {y} {z}.5 0 0")
+    end = time.time() + 120
+    pump(0.5)                           # (with the respawn the chunks of the overworld are gone)
+    while (x >> 4, z >> 4) not in have and time.time() < end:
+        pump(0.2)
+    if (x >> 4, z >> 4) not in have:
+        raise SystemExit("the chunks of the nether did not come")
+    bot.c.send("player_loaded")
+    console(f"execute in minecraft:the_nether run setblock {x} {y - 1} {z} minecraft:stone")
+    pump(0.5)
+    seen = Maps()
+
+    def look(seconds: float) -> list:
+        got = pump(seconds)
+        for kind, data in got:
+            if kind == "map_item_data":
+                seen.take(data)
+        return got
+
+    # Used, a creative player keeps the empty map; the other goes to the next place of the hotbar, and is carried.
+    bot.c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(mc.ITEM["kMap"], 1))
+    bot.c.send("set_carried_item", struct.pack(">h", 0))
+    bot.c.send("use_item", mc.varint(0) + mc.varint(1000) + struct.pack(">ff", 0.0, 0.0))
+    look(1.0)
+    if len(seen.maps) != 1:
+        raise SystemExit(f"an empty map used in the nether: told of the maps {sorted(seen.maps)}")
+    (number, told), = seen.maps.items()
+    bot.c.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(mc.ITEM["kFilledMap"], 1, {"kMapId": mc.varint(number)}))
+    bot.c.send("set_carried_item", struct.pack(">h", 1))
+    look(4.0)                           # (a sixteenth of the columns a tick)
+
+    console("tick freeze")
+    look(1.0)
+    wrong = []                          # [the game's time, how the mark was turned, how that time says]
+    for _ in range(8):
+        bot.c.send("chat_command", mc.mc_str("time query gametime"))
+        said = [mc.Reader(data).nbt() for kind, data in look(1.0) if kind == "system_chat"]
+        times = [m["with"][0] for m in said if isinstance(m, dict) and m.get("translate") == "commands.time.query.gametime"]
+        if len(times) != 1:
+            raise SystemExit(f"the game's time was asked for, and said was {said}")
+        turned = [mark[3] for mark in told["marks"] or []]
+        if turned != [spin(times[0])]:
+            wrong.append([times[0], turned, spin(times[0])])
+        console("tick step 10")
+        look(1.5)                       # (half a second, and the marks are told every fifth tick)
+    console("tick unfreeze")
+    pump(0.3)
+    return {"stacks": [], "took": 0.0, "maps": [{
+        "number": number,
+        "scale": told["scale"],
+        "marks": [(kind, mx, my, name) for kind, mx, my, _, name in told["marks"] or []],
+        "turned wrongly": wrong,
+        "preview": bytes(told["colors"]).hex(),
+        "drawn": None,
+    }]}
 
 
 def session(bot: Bot, console, cases: list, patience: float) -> dict:
@@ -91,11 +164,18 @@ def session(bot: Bot, console, cases: list, patience: float) -> dict:
                 have.add(struct.unpack(">ii", data[:8]))
             elif kind == "forget_level_chunk":
                 have.discard(tuple(reversed(struct.unpack(">ii", data[:8]))))   # (ChunkPos as a long: z, then x)
+            elif kind == "respawn":
+                have.clear()
         return got
 
     pump(1.0)   # (what joining brought: the chunks around where the world begins)
     bot.c.send("player_loaded")
     for name, (x, y, z), table, seed in cases:
+        if table is None:
+            out[name] = nether_map(bot, console, pump, have, (x, y, z))
+            points = sum(map(bool, bytes.fromhex(out[name]["maps"][0]["preview"])))
+            print(f"{name}: {points} points drawn", flush=True)
+            continue
         # A block to stand on, the bot on it looking south, and the chest in front of its feet.
         console(f"tp {bot.name} {x}.5 {y} {z}.5 0 0")
         # ...once the chunks it stands in and looks at are there (a block is set in a chunk that is loaded:
@@ -224,13 +304,14 @@ def compare(theirs: dict, ours: dict) -> int:
             if ref["stacks"] != got["stacks"]:
                 problems.append(f"the chest holds\n    vanilla: {ref['stacks']}\n    ours:    {got['stacks']}")
             for n, (a, b) in enumerate(zip(ref["maps"], got["maps"])):
-                for key in ("number", "scale", "marks"):
-                    if a[key] != b[key]:
-                        problems.append(f"map {n}: {key} is {a[key]} on vanilla, {b[key]} on ours")
+                for key in ("number", "scale", "marks", "turned wrongly"):
+                    if a.get(key) != b.get(key):
+                        problems.append(f"map {n}: {key} is {a.get(key)} on vanilla, {b.get(key)} on ours")
                 if a["preview"] != b["preview"]:
                     pa, pb = bytes.fromhex(a["preview"] or ""), bytes.fromhex(b["preview"] or "")
                     differ = sum(1 for x, y in zip(pa, pb) if x != y) if len(pa) == len(pb) else -1
-                    problems.append(f"map {n}: what it shows before anybody was there differs in {differ} points of {len(pa)}")
+                    when = "before anybody was there " if a["drawn"] else ""
+                    problems.append(f"map {n}: what it shows {when}differs in {differ} points of {len(pa)}")
                 da, db = bytes.fromhex(a["drawn"] or ""), bytes.fromhex(b["drawn"] or "")
                 pa = bytes.fromhex(a["preview"] or "")
                 if len(da) == len(db) == len(pa) and da:
@@ -247,7 +328,7 @@ def compare(theirs: dict, ours: dict) -> int:
             for p in problems:
                 print("  " + p)
     maps = sum(len(r["maps"]) for r in theirs.values())
-    print(f"{len(theirs)} chests, {maps} maps on vanilla: " + (f"{bad} cases DIFFER" if bad else "every case the same"))
+    print(f"{len(theirs)} cases, {maps} maps on vanilla: " + (f"{bad} cases DIFFER" if bad else "every case the same"))
     return bad
 
 
@@ -260,7 +341,7 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    cases = [c for c in CASES if not words or any(w in c[0] or w in c[2] for w in words)]
+    cases = [c for c in CASES if not words or any(w in c[0] or w in (c[2] or "") for w in words)]
     # --vanilla=<file>: what the vanilla server answered is kept there, and taken from there if it is there
     # (the vanilla half is most of a run; `-k` and `--seed` must be what they were).
     kept = next((Path(a.split("=", 1)[1]) for a in argv if a.startswith("--vanilla=")), None)
