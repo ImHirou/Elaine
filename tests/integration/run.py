@@ -14825,7 +14825,13 @@ def channeling_calls_the_thunder(srv: Server):
         run_command(a, "kill @e[type=trident]")
         return [s[3:5] for s in a.sounds[heard:] if s[0] == mc.SOUND["kItemTridentThunder"]]
 
+    def calm() -> None:
+        """No bolt is left: one that is seen again strikes whoever stands there by then, ahead of the trident."""
+        for bolt in list(of_type(a, "kLightningBolt").values()):
+            bolt_ends(a, bolt)
+
     def cow() -> None:
+        calm()
         run_command(a, "kill @e[type=cow]")
         _mob(a, "kCow", f"summon cow {x + 2.5} {y} {z} {{NoAI:1b,{STRONG}}}")
         step_game(a, 1)
@@ -14852,6 +14858,7 @@ def channeling_calls_the_thunder(srv: Server):
     step_game(a, 2)
     # ---- what is gone with the hit. (The crystal last: it goes off.)
     for kind, name in (("armor_stand", "kArmorStand"), ("end_crystal", "kEndCrystal")):
+        calm()
         there = _mob(a, name, f"summon {kind} {x + 2.5} {y} {z}")
         assert thunder(z) == [(5.0, 1.0)], kind
         assert there.id not in a.entities, kind
