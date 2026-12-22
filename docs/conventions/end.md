@@ -18,7 +18,8 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
 - **A dragon is a row of the entity table and eight network ids behind it.** A client numbers a dragon's parts itself - its id and
   one to eight (`EnderDragon.recreateFromPacket`) -, so a dragon takes nine slots in a row, and the eight behind its own have no row:
   `by_net_id` finds nothing there, and whoever is handed a number by a client asks for a part where it finds no entity
-  (`Level.getEntityOrPart`: an attack, an interaction, a pick). They rest with the dragon's own when it is gone.
+  (`Level.getEntityOrPart`: an attack, a pick - and an interaction, to which a part answers PASS: nothing is asked of it here). They
+  rest with the dragon's own when it is gone.
 - **Who asks for entities by a box, and what it is told of a dragon** goes by which of vanilla's two questions it is.
   `Level.getEntities(except, box, filter)` - what flies looking for what it hits, an explosion, a block that is put down - finds the
   dragon *and* its parts; `getEntitiesOfClass(X.class, box)` finds a part only where a part is an X: for `LivingEntity` it is the
@@ -112,8 +113,11 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
 - **Whom it saw once it sees** (`Dragon::sensed`): nothing clears a dragon's `Sensing` (`Mob.serverAiStep` does, which it never comes to), so
   who stood behind a wall when it first looked is not seen by it until they leave and come back.
 - **Left out**: a spectator that clicks one of its parts does not look through it (`setCamera` takes any entity; here the camera is a
-  row's).
-- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
+  row's). A selector with a box - `distance=..n`, `dx` - names a dragon once: vanilla's (`Level.getEntities(type, box, ...)`) names each of
+  its parts that passes beside it, up to nine targets of the command, and here what a command is about has a row. And a dragon that is
+  after somebody who goes to another dimension alive flies on to where they were, as after one who died or left; vanilla's holds the
+  player, and flies to where they are *there*, by the numbers.
+- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `potion`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
   `tag`). The flights nothing draws - dying, landing, hovering - are compared to the last bit, and are the vectors of
   `tests/unit/dragon_test.cpp` (`dragon_probe.py emit`). Where it goes as it circles is drawn: that is held by the unit tests of its nodes, and by `about`,
   which leaves one to itself for forty-five thousand ticks and compares from what to what it goes (five minutes: only after a change of
