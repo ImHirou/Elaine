@@ -14348,15 +14348,20 @@ def a_rod_is_cast_and_drawn_in(srv: Server):
                 return
         raise AssertionError("it never lands")
 
+    # (A rod that is more worn than it was, its player is told of with the whole menu: ServerPlayerGameMode.useItem.)
     cast_down()
     assert abs(_number(a, HOOK, "Pos[1]") - by) < 1e-9 and [_number(a, HOOK, f"Motion[{i}]") for i in range(3)] == [0.0] * 3
+    mark = len(b.menu_log)
     press()
+    assert [m[0] for m in b.menu_log[mark:]] == ["container_set_content"], b.menu_log[mark:]
     assert hook() is None and worn() == 2
+    mark = len(b.menu_log)
     cast_down()
     step_game(a, 1)
     assert not lies()
     press()
-    assert hook() is None and worn() == 2
+    assert hook() is None and b.menu_log[mark:] == [], b.menu_log[mark:]
+    assert worn() == 2
 
     # ---- a rod in the other hand is one too, and draws in what this one cast.
     press()
@@ -14557,12 +14562,146 @@ def a_hook_pulls_whom_it_is_in(srv: Server):
     assert worn() == 8
     run_command(a, "kill @e[type=item]")
 
+    # ---- a breeze is hit by nothing that flies: the hook is sent back, half as fast, and is in nobody.
+    run_command(a, "kill @e[type=item]")
+    run_command(a, f"summon breeze {bx + 4} {by} {bz} {{NoAI:1b}}")
+    heard, wear = len(a.sounds), worn()
+    press()
+    for _ in range(8):
+        step_game(a, 1)
+        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.sounds[heard:]]:
+            break
+    else:
+        raise AssertionError("it never came to the breeze")
+    assert HOOKED not in hook().data and _number(a, HOOK, "Motion[0]") < 0, hook().data
+    press()
+    assert hook() is None and worn() == wear
+    run_command(a, "kill @e[type=breeze]")
+
     # ---- a player. (What their body does by it is their client's to say.)
     press(yaw=90.0)
     caught(ida, 4)
     h, mark = hook(), len(a.entity_log)
     press(yaw=90.0)
     assert hook() is None and ("entity_event", h.id, 31) in a.entity_log[mark:] and worn() == 13
+
+
+@test(gamemode="survival", chunk_unload_seconds=600)
+def a_hook_whose_player_has_gone(srv: Server):
+    """Player.fishing is the hook until that is discarded, wherever either is. One that is left in another dimension is, where
+    somebody else is near for it to tick - and there its player casts at once -; where nobody is it stays as it was: the next use,
+    anywhere, only draws it in, for nothing, and the one after casts; and who comes back first finds it. A hook whose player
+    leaves the server is gone."""
+    a, b, _, idb, (bx, by, bz), press, hook, worn = _angler(srv)
+    THROW, RETRIEVE = mc.SOUND["kEntityFishingBobberThrow"], mc.SOUND["kEntityFishingBobberRetrieve"]
+    AWAY = ("the_nether", 108.5, 70.0, 8.5)       # (further from here than 32 blocks, by the numbers alone)
+    seq = [4300]
+
+    def send_bob(to: str, x: float, y: float, z: float) -> None:
+        passed_over, b.ignore, b.order = b.ignore, set(), []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:{to} run tp Bob {x} {y} {z}"))
+        crossed(b, said=False)
+        b.ignore = passed_over
+        settle(a, b)
+
+    def used() -> tuple:
+        """Bob uses his rod where he is: what he hears of it, and how many hooks he sees then."""
+        seq[0] += 1
+        mark = len(b.sounds)
+        use(b, seq[0], 0.0, 0.0)
+        pass_ticks((a, b), lambda _: len(b.sounds) > mark)
+        settle(a, b)
+        return [s[0] for s in b.sounds[mark:]], len(of_type(b, "kFishingBobber"))
+
+    # ---- Alice stands by the hook that he leaves: it is gone with its next tick, and he hears nothing of it.
+    press(pitch=60.0)
+    send_bob(*AWAY)
+    assert hook() is not None
+    step_game(a, 1)
+    assert hook() is None
+    settle(a, b, ticks=10)
+    assert used() == ([THROW], 1)
+
+    # ---- nobody stands by the one he leaves in the nether: it does not tick, and he has it out still.
+    send_bob("overworld", bx, by, bz)
+    step_game(a, 20)
+    assert used() == ([RETRIEVE], 0) and worn() == 0
+    assert used() == ([THROW], 1)
+    assert used() == ([RETRIEVE], 0)
+    settle(a, b, ticks=10)
+    send_bob(*AWAY)
+    assert not of_type(b, "kFishingBobber"), "he has drawn it in from there"
+
+    # ---- ...and who comes back finds it where it was.
+    assert used() == ([THROW], 1)
+    send_bob("overworld", bx, by, bz)
+    step_game(a, 20)
+    send_bob(*AWAY)
+    pass_ticks((a, b), lambda _: of_type(b, "kFishingBobber"))
+    assert used() == ([RETRIEVE], 0) and worn() == 0
+
+    # ---- he leaves the server.
+    send_bob("overworld", bx, by, bz)
+    assert used() == ([THROW], 1) and hook() is not None
+    b.close()
+    pass_ticks((a,), lambda _: idb not in a.entities)
+    step_game(a, 1)
+    assert hook() is None
+
+
+@test()
+def a_hook_is_not_kept_with_its_chunk():
+    """EntityTypes.FISHING_BOBBER is built with noSave(): a hook leaves with its chunk for good. (Its player, with the rod still in
+    hand, comes back to where it was after a restart: one that had been kept would be theirs again, and stay.) And it is the
+    chunk that takes it: where nobody is, nothing ticks that would find its player gone."""
+    world = tempfile.mkdtemp(prefix="world-hook-")
+    srv = None
+    try:
+        def begin() -> tuple:
+            srv = Server(EXE, world=world, gamemode="survival", chunk_unload_seconds=1)
+            b = srv.client()
+            join(b, "Bob")
+            b.send("player_loaded")
+            settle(b)
+            return srv, b
+
+        def send_bob(to: str, x: float, y: float, z: float) -> None:
+            b.order = []
+            srv.console(f"execute in minecraft:{to} run tp Bob {x} {y} {z}")
+            crossed(b, said=False)
+            settle(b)
+
+        def there() -> bool:
+            since = len(srv.read_log())
+            srv.console("data get entity @e[type=fishing_bobber,limit=1] Pos")
+            pass_ticks((b,), lambda _: re.search("following entity data|No entity was found", srv.read_log()[since:]), ticks=6000)
+            return "following entity data" in srv.read_log()[since:]
+
+        srv, b = begin()
+        srv.console("give Bob fishing_rod")
+        pass_ticks((b,), lambda _: b.slots[36] == plain("kFishingRod"))
+        use(b, 1, 0.0, 60.0)
+        pass_ticks((b,), lambda _: of_type(b, "kFishingBobber"))
+        send_bob("the_nether", 108.5, 70.0, 8.5)
+        for _ in range(2000):
+            if not there():
+                break
+        else:
+            raise AssertionError("its chunk never went")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv, b = begin()
+        assert b.dimension != "minecraft:overworld" and server_menu(b)[36] == plain("kFishingRod"), b.dimension
+        send_bob("overworld", *SPAWN)
+        settle(b, ticks=20)
+        assert not of_type(b, "kFishingBobber") and not there()
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test(gamemode="survival")
