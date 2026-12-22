@@ -3,9 +3,17 @@
 // docs/conventions/spawning.md).
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include "base/types.hpp"
+
+namespace proto::gen::spawning {
+struct List;
+}
+namespace world {
+struct StructureBox;
+}
 
 namespace server {
 
@@ -22,6 +30,13 @@ enum class SpawnReason : u8 {
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
+
+// NaturalSpawner.mobsAt, as far as it asks the structures: of the boxes a chunk has of them, the list that one has for the
+// category instead of the biome's, at a block of the chunk (x and z within it) - an empty one, and nothing spawns there. Null:
+// the biome's holds. `on_nether_bricks`: what a monster would stand on, which a fortress's come on wherever it lies in the box
+// around it all; of another category it is false.
+const proto::gen::spawning::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
+                                                   bool on_nether_bricks);
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).

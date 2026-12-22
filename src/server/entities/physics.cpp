@@ -157,6 +157,7 @@ void Game::tick_entities() {
     tick_untickable_vitals();
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
+    if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
@@ -336,9 +337,17 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
+// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid, an elder guardian). A velocity it was given would
+// stay with it for good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something
+// does move it: it is given none, whatever throws it.
+bool Game::stays_put(u32 row) const {
+    const u32 slot = ents_.slot[row];
+    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone);
+}
+
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
-    if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z))) return;
+    if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
     // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
         ents_.flags[row] |= flag::kNeedsSync;
@@ -355,7 +364,7 @@ void Game::push(u32 row, double x, double y, double z) {
 // viewers hear of it when its tracker would anyway (a hit that came through has marked it hurt). (setDeltaMovement takes no
 // vector that is not finite: who calls this has none. Shulker.setDeltaMovement: nothing.)
 void Game::add_delta_movement(u32 row, double x, double y, double z) {
-    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker || stays_put(row))) return;
     wake(ents_.slot[row]);
     ents_.vx[row] = ents_.vx[row] + x;
     ents_.vy[row] = ents_.vy[row] + y;
@@ -384,6 +393,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
+    const bool sunned = !mind && (mobs::kBurnsInDaylight[ents_.type[row] >> 6] >> (ents_.type[row] & 63) & 1);
     // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
     // was made once - or its own.
     phys::Kind own;
@@ -556,6 +566,14 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                            (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind, picks);
+        if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
+    }
+    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (It is asked
+    // every tick, and so is never at rest.)
+    if (UNLIKELY(sunned)) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        burn_undead(row);
+        wants = true;
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
     // ...and the tail of Shulker.tick: where it can stay, and how far it is open by now.

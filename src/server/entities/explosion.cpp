@@ -298,15 +298,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         }
     }
     // The living: thrown from where their eyes are, and hurt below - an armor stand is broken by it there
-    // (Game::hurt_armor_stand), whether or not the centre can see it.
-    if (push_grid_.size() > np) {
-        const double wide = static_cast<double>(push_half_width_);
-        push_scratch_.clear();
-        push_grid_.for_each(push_cell_of(area.min[0] - wide), push_cell_of(area.min[2] - wide), push_cell_of(area.max[0] + wide),
-                            push_cell_of(area.max[2] + wide), [&](u32 slot) { push_scratch_.push_back(slot); });
+    // (Game::hurt_armor_stand), whether or not the centre can see it. What nothing here moves is hurt like the rest, and stays
+    // where it is (Game::push). (What does not live and only stands there, a boat, is not broken yet.)
+    if (push_grid_.size() + still_grid_.size() > np) {
+        gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
-            if (row < np) continue;
+            if (row < np || !living(row)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))

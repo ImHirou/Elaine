@@ -31,10 +31,19 @@ bool Game::make_generated_entity(nbt::Tag tag) {
     const nbt::Tag id = tag.get("id");
     const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
     double at[3] = {};
-    if (type == world::kNoId || !entity_type::kInfo[type].living || !place_in_tag(tag, at)) return false;
+    // (A player is made of no tag, whatever a file says: EntityTypes.PLAYER is "Builder.createNothing(MobCategory.MISC)".)
+    if (type == world::kNoId || !entity_type::kInfo[type].living || !world::summonable(type) || !place_in_tag(tag, at))
+        return false;
     // "EntityType.create(input, level, reason)" gives nobody in peace of a type that is not allowed in it, nor who rides it
-    // ("Skipping Entity with id"): gone for good, as from a vanilla world.
+    // ("Skipping Entity with id"): gone for good, as from a vanilla world. And who comes riding has made its mount itself
+    // (Drowned.finalizeSpawn, a zombie nautilus): where there is no rider there never was a mount.
     if (!can_spawn(type)) return true;
+    const nbt::Tag riders = tag.get("Passengers");
+    if (riders.type == nbt::kList)
+        for (const nbt::Tag rider : riders.elements())
+            if (const nbt::Tag who = rider.get("id"); who.type == nbt::kString)
+                if (const u32 its = world::find_entity_type(nbt::to_utf8(who.str())); its != world::kNoId && !can_spawn(its))
+                    return true;
     if (ents_.full()) return false;
     std::string why;
     if (summon(type, at[0], at[1], at[2], tag, why, 0.0f) == kNone) {
@@ -43,7 +52,7 @@ bool Game::make_generated_entity(nbt::Tag tag) {
         return false;
     }
     // (Whom there is no room for any more, or whose tag this server cannot make, is lost with its mount's tag.)
-    if (const nbt::Tag riders = tag.get("Passengers"); riders.type == nbt::kList)
+    if (riders.type == nbt::kList)
         for (const nbt::Tag rider : riders.elements()) make_generated_entity(rider);
     return true;
 }

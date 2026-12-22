@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where a structure says itself what spawns in it (Structure.spawnOverrides: nothing at all in a trial chamber, its own
+// monsters in a fortress): the boxes of those structures, cut to a chunk, for the chunk to keep (world::StructureBox).
+// Vanilla asks the starts a chunk refers to, which its chunks keep for good; here they are gone once the chunks about them
+// are made, and whoever spawns mobs in a chunk asks that chunk alone (server/mobs/spawning.cpp).
+#pragma once
+
+#include <span>
+#include <vector>
+
+#include "world/gen_chunk.hpp"
+#include "worldgen/starts.hpp"
+
+namespace worldgen {
+
+// Whether boxes of the structure are kept: it has lists of its own.
+bool keeps_spawn_boxes(u32 structure);
+
+// StructureStart.getBoundingBox, of a start that has these pieces - one at the least.
+Box box_around(u32 structure, std::span<const Box> pieces);
+
+// What a chunk keeps of one start, added to what it has: the boxes of its pieces, or the one around them all, or both, as
+// its lists ask. What one box holds and another of its kind holds too is kept once. (The starts come in the order of their
+// structures: References has them so, and whoever asks a chunk goes by the first that has an answer.)
+void add_spawn_boxes(u32 structure, std::span<const Box> pieces, const Box& whole, i32 cx, i32 cz,
+                     std::vector<world::StructureBox>& out);
+
+// ...of all the starts a chunk refers to, into `out`. `notes`: the chunk's once it is decorated - a hut stands where it found
+// its ground, and its box with it (StructurePiece.updateAverageGroundHeight).
+void spawn_boxes(const References& starts, std::span<const world::GenNote> notes, i32 cx, i32 cz,
+                 std::vector<world::StructureBox>& out);
+
+// The height of the box of a hut that stands in the chunk, by what is left of its floor: what its note said when the chunk
+// was made. kNoFloor: there is none any more. `box`: as the hut started.
+inline constexpr i32 kNoFloor = INT32_MIN;
+i32 hut_height(const world::Chunk& c, i32 min_y, const Box& box);
+
+}  // namespace worldgen

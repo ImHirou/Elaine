@@ -13,7 +13,11 @@ survive a restart is written there, marked (`Dimension::mark_dirty`) when it cha
 starts it again (`falling_block_survives_a_restart`, `a_tick_waits_for_its_chunk`). What an import cannot make
 ours it keeps as a tag (`import.hpp`: `Chunk::keep`), never drops. The entities our own generator put into a chunk and that are not
 made yet are another part of its bytes (`Chunk::made_entities`, version 5): a chunk of a version before has them among an import's, and
-they are told apart as it is read by the `UUID` that every entity which was ever saved has. What a player keeps is `server/save/player_data.*`'s, under the
+they are told apart as it is read by the `UUID` that every entity which was ever saved has - and are finalized there, on the worker, as the
+generator would finalize them now (`ChunkGenerator::finalize_entities`), for such a chunk was made before anything did. **What a chunk came
+to know after it was first saved** is a flag and a part behind the last (`Chunk::structure_boxes`, flag 16: `spawning.md`), not a version: bytes
+without the flag are a chunk of which it is not known, and whoever made the chunk is asked once, as it is read
+(`ChunkGenerator::find_structure_boxes`). What a player keeps is `server/save/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
 

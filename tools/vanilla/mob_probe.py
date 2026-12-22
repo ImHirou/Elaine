@@ -129,6 +129,11 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             turned by a command, and once more when its body has come after it; fire; wheat, and the way it comes, tick by
             tick. (A tag gives it its waits, so that it begins in the same tick on either server.)
 
+  villager  a villager that is killed by a zombie, by a husk, by a player: what is there then - on hard a zombie villager, with what
+            of the villager, and what is told of it; on normal of some of thirty, on easy of none - and what is heard and seen of it. A
+            golden apple in the hand, on a zombie villager that is weak and on one that is not; and the end of its cure: in which
+            tick, the villager that is there then, what it has of what it was, what lies there, whom it thinks well of.
+
   sizes     what asks how large a mob is now, of a young one, a camel that lies and a shulker that is open beside one of its
             kind that is not: how a blast throws it and what it takes, with a slab before it and without; how far a piston
             pushes it, under a ceiling and by an arm a block over the floor; which volumes of a selector hold it (a player that
@@ -250,6 +255,7 @@ MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA,
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 PARTS |= {"steps"}
 PARTS |= {"sizes"}
+PARTS |= {"villager"}
 PARTS |= {"placing", "ticks"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
@@ -6138,6 +6144,146 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def villager_part() -> list:
+        """A villager that a zombie kills, and the way back, step by step: (name, {fact: value}). Neither is asked to think (NoAI), and the
+        blows are /damage's, by the one that stands there: nothing is drawn but on normal."""
+        out = []
+        uuid_b = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        spot, by = w((5, 0, 8)), w((8, 0, 8))
+        IDLE = ",NoAI:1b"
+        OLAF = (',CustomName:"Olaf",Xp:70,VillagerData:{type:"minecraft:desert",profession:"minecraft:mason",level:3},CanPickUpLoot:1b,'
+                'Offers:{Recipes:[{buy:{id:"minecraft:clay_ball",count:10},sell:{id:"minecraft:emerald",count:1}}]},'
+                'Gossips:[{Type:"trading",Value:9,Target:[I;1,2,3,4]}],equipment:{head:{id:"minecraft:iron_helmet",count:1}}')
+
+        def begin(difficulty: str) -> None:
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"difficulty {difficulty}")
+            lock.console(f"gamemode creative {name_b}")
+            x, y, z = w((3, 0, 8))
+            lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r} -90 0")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def summoned_at(mob: str, place: tuple, more: str) -> tuple:
+            return summon_even(mob, place[0] + 0.5, float(place[1]), place[2] + 0.5, more)
+
+        def heard(events: int) -> list:
+            """What is seen and heard of a place: (level event, where it is from the plot's corner)."""
+            corner = w((0, 0, 0))
+            return [(kind, tuple(v - o for v, o in zip(pos, corner))) for kind, pos, _ in a.level_events[events:]]
+
+        def of_it(tag: str) -> dict:
+            """What there is of the one of that tag: what a client is told, and what it is saved as."""
+            facts = {key: of_tag(tag, key) for key in ("VillagerData", "VillagerDataFinalized", "Offers", "Xp", "CustomName", "Health", "Pos",
+                                                       "CanPickUpLoot", "PersistenceRequired", "NoAI", "Tags", "equipment", "drop_chances",
+                                                       "IsBaby", "Age", "ConversionTime")}
+            # (A gossip container is a map of maps, and saves in no order of its own.)
+            count = 0
+            while count < 6 and of_tag(tag, f"Gossips[{count}]") is not None:
+                count += 1
+            facts["Gossips"] = sorted(tuple(of_tag(tag, f"Gossips[{i}].{key}") or "" for key in ("Target", "Type", "Value")) for i in range(count))
+            return facts
+
+        def told(eid: int, what: int, young: int) -> dict:
+            """What a client is told it is (the accessor of either class), and whether it is young."""
+            data = a.data.get(eid, {})
+            return {"is": data.get(what), "young": bool(data.get(young))}
+
+        def killed(name: str, killer: str, difficulty: str, more: str = OLAF, blow: str = "minecraft:mob_attack") -> None:
+            """A villager dies by a blow of whoever stands beside it: who is there then, and twenty ticks on."""
+            begin(difficulty)
+            eid, tag = summoned_at("villager", spot, IDLE + more)
+            _, killer_tag = summoned_at(killer, by, IDLE)
+            known, seen, events = len(a.added), len(a.events), len(a.level_events)
+            lock.console(f"damage @e[tag={tag},limit=1] 100 {blow} by @e[tag={killer_tag},limit=1]")
+            lock.sync()
+            a.absorb()
+            turned = new_of("kZombieVillager", known)
+            facts = {"zombie villagers": len(turned), "heard": heard(events),
+                     "seen of the villager": [what for who, what in a.events[seen:] if who == eid]}
+            if turned:
+                facts.update(of_it(tag))
+                facts["told"] = told(turned[0], mc.ZOMBIE_VILLAGER_DATA["kVillagerData"], ZOMBIE_DATA["kBaby"])
+            lock.run(22)
+            a.absorb()
+            facts["villagers after its death"] = sum(1 for etype, pos in a.mobs.values() if etype == TYPE["kVillager"] and pos[1] > FLOOR - 8)
+            facts["leaves"] = items_of(known)
+            out.append((name, facts))
+
+        killed("a villager that a zombie kills, on hard", "zombie", "hard")
+        killed("a young one that a husk kills, on hard", "husk", "hard", ',Age:-20000,VillagerData:{type:"minecraft:snow",profession:"minecraft:none",level:1}')
+        killed("one that a zombified piglin kills, on hard", "zombified_piglin", "hard")
+        killed("one that a drowned kills, on hard", "drowned", "hard")
+        killed("one that a silent zombie villager kills, on hard", "zombie_villager", "hard", ",Silent:1b" + OLAF)
+        killed("one that a skeleton kills, on hard", "skeleton", "hard")
+        killed("one that a zombie kills, on easy", "zombie", "easy")
+        # ---- on normal: one of two ("random.nextBoolean()")
+        begin("normal")
+        _, killer_tag = summoned_at("zombie", w((14, 0, 14)), IDLE)
+        known = len(a.added)
+        for i in range(30):
+            x, y, z = w((1 + i % 10, 0, 1 + i // 10))
+            lock.console(f'summon minecraft:villager {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","many"],NoAI:1b}}')
+        lock.sync()
+        for _ in range(30):
+            lock.console(f"damage @e[tag=many,type=villager,limit=1] 100 minecraft:mob_attack by @e[tag={killer_tag},limit=1]")
+        lock.run(22)
+        a.absorb()
+        left = sum(1 for eid in set(a.added[known:]) if eid in a.mobs and a.mobs[eid][0] == TYPE["kVillager"])
+        out.append(("thirty that a zombie kills, on normal", {"some": 0 < len(new_of("kZombieVillager", known)) < 30, "villagers": left}))
+
+        # ================================================================ the way back
+        for name, more in (("a golden apple for a zombie villager", ""),
+                           ("a golden apple for one that is weak", ',active_effects:[{id:"minecraft:weakness",duration:900}]')):
+            begin("normal")
+            eid, tag = summoned_at("zombie_villager", spot, IDLE + more)
+            lock.console(f"gamemode survival {name_b}")
+            b.give(36, "kGoldenApple", 2)
+            b.select(0)
+            lock.sync()
+            a.absorb()
+            seen = len(a.events)
+            b.c.send("interact", mc.interact(eid))
+            lock.sync()
+            a.absorb()
+            left = int(of_tag(tag, "ConversionTime") or 0)
+            facts = {"left in the hand": query(name_b, "SelectedItem.count"), "seen": [what for who, what in a.events[seen:] if who == eid],
+                     "shakes": a.data.get(eid, {}).get(mc.ZOMBIE_VILLAGER_DATA["kConverting"]), "counts": 3600 <= left <= 6000,
+                     "by B": of_tag(tag, "ConversionPlayer") == uuid_b, "effect": of_tag(tag, "active_effects[0].id"),
+                     "as long": of_tag(tag, "active_effects[0].duration") == str(left), "another": of_tag(tag, "active_effects[1].id")}
+            lock.run(5)
+            facts["five ticks on"] = left - int(of_tag(tag, "ConversionTime") or 0)
+            out.append((name, facts))
+        for name, more in (("the end of a cure, by B", OLAF + ",drop_chances:{head:2.0f},ConversionPlayer:" + uuid_b),
+                           ("the end of a young one's cure, by nobody here", ',IsBaby:1b,ConversionPlayer:[I;9,9,9,9],'
+                            'VillagerData:{type:"minecraft:snow",profession:"minecraft:none",level:1},equipment:{mainhand:{id:"minecraft:stick",count:1}}')):
+            begin("normal")
+            eid, tag = summoned_at("zombie_villager", spot, IDLE + ",ConversionTime:5" + more)
+            known, events = len(a.added), len(a.level_events)
+            became = None
+            for tick in range(1, 12):
+                lock.run(1)
+                a.absorb()
+                if new_of("kVillager", known):
+                    became = tick
+                    break
+            facts = {"is a villager in tick": became, "heard": heard(events), "leaves": items_of(known), **of_it(tag),
+                     "effect": of_tag(tag, "active_effects[0].id")}
+            if became:
+                facts["told"] = told(new_of("kVillager", known)[0], mc.VILLAGER_DATA["kVillagerData"], mc.AGEABLE_DATA["kBaby"])
+            out.append((name, facts))
+        away()
+        clear_plot()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     def ticks_part() -> list:
         """What a mob knows by the count of its ticks, what a command makes of it, whom peace takes: (name, {fact: value})."""
         out = []
@@ -7725,6 +7871,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         vindicators = vindicator_part()
         for name, facts in vindicators:
             print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
+    of_villagers = []
+    if not only & PARTS or "villager" in only:
+        of_villagers = villager_part()
+        for name, facts in of_villagers:
+            print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
     ended = []
     if not only & PARTS or "end" in only:
         ended = end_part()
@@ -7785,7 +7936,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"sizes": sized, "placing": placed, "ticks": ticked,
+    json.dump({"sizes": sized, "villager": of_villagers, "placing": placed, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -7823,6 +7974,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("sizes", []):
         out["sizes: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("villager", []):
+        out["villager: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("placing", []):
         out["placing: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("ticks", []):

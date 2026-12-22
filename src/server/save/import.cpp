@@ -12,6 +12,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/block.hpp"
@@ -406,7 +407,7 @@ static bool convert_fluid_ticks(nbt::Tag list, i32 cx, i32 cz, const world::Layo
 }
 
 bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz, const world::Layout& l, base::ByteBuf& out,
-                  ImportStats& stats, std::string& err) {
+                  ImportStats& stats, std::string& err, const std::vector<world::StructureBox>* boxes) {
     const nbt::Tag terrain = terrain_doc.root(), entity_root = entities_doc.root();
     const auto version_ok = [&](nbt::Tag root) {
         const i32 version = num(root.get("DataVersion"));
@@ -503,6 +504,12 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again. ("getBooleanOr("isLightOn", false)")
     c.status = bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
     c.modified = true;  // not what any generator here would make
+    std::vector<world::StructureBox> held;
+    if (boxes) {
+        held = *boxes;  // (the chunk is handed bytes it could change)
+        c.structure_boxes = {static_cast<u32>(held.size() * sizeof(world::StructureBox)), reinterpret_cast<u8*>(held.data())};
+        c.boxes_known = true;
+    }
 
     Converted converted;
     if (const nbt::Tag list = terrain.get("block_entities"); list.type == nbt::kList) {
@@ -537,6 +544,27 @@ bool import_region(const std::string& mca, const std::string& entities_mca, i32 
         batched = 0;
         return true;
     };
+    // The chunk a structure starts in, for one that it reaches into: of this region, or of the one beside it. (What cannot be
+    // read is an error in its own turn.)
+    ImportedStarts starts;
+    std::vector<world::StructureBox> boxes;
+    std::vector<u8> beside_file, start_bytes;
+    std::string beside;
+    nbt::Doc start;
+    const auto start_chunk = [&](i32 cx, i32 cz) {
+        const u32 index = static_cast<u32>(cx & 31) + static_cast<u32>(cz & 31) * 32;
+        const std::vector<u8>* file = &terrain_file;
+        std::string of = mca, ignored;
+        if (cx >> 5 != rx || cz >> 5 != rz) {
+            of = std::filesystem::path(mca).parent_path().string() + "/r." + std::to_string(cx >> 5) + "." +
+                 std::to_string(cz >> 5) + ".mca";
+            if (beside != of && !read_file(of, beside_file)) beside_file.clear();
+            beside = of;
+            file = &beside_file;
+        }
+        if (anvil_chunk(*file, of, cx, cz, index, start_bytes, ignored) <= 0) return nbt::Tag{};
+        return start.parse(start_bytes, nbt::Form::kNamed, nbt::kTrusted) == nbt::Error::kNone ? start.root() : nbt::Tag{};
+    };
     std::vector<u8> terrain_bytes, entity_bytes;
     base::ByteBuf chunk;
     for (u32 index = 0; index < world::kRegionChunks; ++index) {
@@ -564,7 +592,9 @@ bool import_region(const std::string& mca, const std::string& entities_mca, i32 
         }
         if (!terrain.root() && !entities.root()) continue;
         chunk.clear();
-        if (!import_chunk(terrain, entities, cx, cz, layout, chunk, stats, err)) return fail(terrain.root() ? mca : entities_mca);
+        if (terrain.root()) starts.boxes(terrain.root().get("structures"), cx, cz, start_chunk, boxes);
+        if (!import_chunk(terrain, entities, cx, cz, layout, chunk, stats, err, terrain.root() ? &boxes : nullptr))
+            return fail(terrain.root() ? mca : entities_mca);
         if (chunk.len == 0) continue;
         blobs.emplace_back(chunk.data, chunk.data + chunk.len);
         batch.push_back({index, {}});

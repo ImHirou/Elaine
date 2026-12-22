@@ -11,6 +11,8 @@
 
 #include "server/mobs/spawning.hpp"
 #include "world/block.hpp"
+#include "world/chunk.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -261,6 +263,102 @@ TEST(Spawning, AnInfestedBlockStandsForItsHost) {
     for (const sp::Infested& pair : sp::kInfested)
         EXPECT_EQ(world::block_info(pair.host).state_count, world::block_info(pair.infested).state_count) << pair.host;
     EXPECT_EQ(world::block_info(id(block::kDeepslate)).state_count, 3u);  // axis
+}
+
+// data/minecraft/worldgen/structure/*.json, "spawn_overrides", as they stand in the jar: six structures of the fifty-two say
+// themselves what spawns in them, by category - in their pieces, or in the box around all of these.
+TEST(Spawning, AStructureSpawnsWhatItsFileSays) {
+    const auto of = [](std::string_view name) {
+        const u32 structure = worldgen::find_structure(name);
+        EXPECT_LT(structure, sp::kStructures) << name;
+        EXPECT_NE(sp::kOverrideOf[structure], sp::kNoOverride) << name;
+        return sp::kOverrides[sp::kOverrideOf[structure]];
+    };
+    using Row = std::array<int, 4>;  // a type, its weight, how many at a time
+    struct Want {
+        std::string_view structure;
+        u8 box;
+        std::map<u32, std::vector<Row>> lists;
+    };
+    const Want wants[] = {
+        {"fortress",
+         sp::kPieceBox,
+         {{sp::kMonster,
+           {{entity_type::kBlaze, 10, 2, 3},
+            {entity_type::kZombifiedPiglin, 5, 4, 4},
+            {entity_type::kWitherSkeleton, 8, 5, 5},
+            {entity_type::kSkeleton, 2, 5, 5},
+            {entity_type::kMagmaCube, 3, 4, 4}}}}},
+        {"monument",
+         sp::kWholeBox,
+         {{sp::kMonster, {{entity_type::kGuardian, 1, 2, 4}}}, {sp::kAxolotls, {}}, {sp::kUndergroundWaterCreature, {}}}},
+        {"pillager_outpost", sp::kWholeBox, {{sp::kMonster, {{entity_type::kPillager, 1, 1, 1}}}}},
+        {"swamp_hut",
+         sp::kPieceBox,
+         {{sp::kMonster, {{entity_type::kWitch, 1, 1, 1}}}, {sp::kCreature, {{entity_type::kCat, 1, 1, 1}}}}},
+        {"ancient_city", sp::kWholeBox, {{0, {}}, {1, {}}, {2, {}}, {3, {}}, {4, {}}, {5, {}}, {6, {}}, {7, {}}}},
+        {"trial_chambers", sp::kPieceBox, {{0, {}}, {1, {}}, {2, {}}, {3, {}}, {4, {}}, {5, {}}, {6, {}}, {7, {}}}},
+    };
+    for (const Want& want : wants) {
+        const sp::Override* const own = of(want.structure);
+        for (u32 c = 0; c < sp::kCategories; ++c) {
+            const auto it = want.lists.find(c);
+            EXPECT_EQ(own[c].box, it == want.lists.end() ? sp::kNoBox : want.box) << want.structure << ", category " << c;
+            std::vector<Row> rows;
+            int total = 0;
+            for (u32 i = 0; i < own[c].list.count; ++i) {
+                const sp::Entry& e = sp::kEntries[own[c].list.first + i];
+                rows.push_back({e.type, e.weight, e.min, e.max});
+                total += e.weight;
+            }
+            EXPECT_EQ(rows, it == want.lists.end() ? std::vector<Row>{} : it->second) << want.structure << ", category " << c;
+            EXPECT_EQ(own[c].list.total, static_cast<unsigned>(total));
+        }
+    }
+    u32 without = 0;
+    for (const u8 row : sp::kOverrideOf) without += row == sp::kNoOverride;
+    EXPECT_EQ(without, sp::kStructures - std::size(wants));
+    EXPECT_EQ(sp::kFortress, worldgen::find_structure("fortress"));
+}
+
+// NaturalSpawner.mobsAt: a fortress's monsters come in its pieces, and on nether bricks anywhere in the box around them; a
+// hut's witch and its cat each by their category; in a trial chamber there is a list, and nothing on it. Everything else is
+// the biome's: null.
+TEST(Spawning, AChunkIsAskedWhatItsStructuresSpawn) {
+    const u8 fortress = static_cast<u8>(sp::kFortress), hut = static_cast<u8>(worldgen::find_structure("swamp_hut")),
+             chamber = static_cast<u8>(worldgen::find_structure("trial_chambers"));
+    const world::StructureBox boxes[] = {
+        {fortress, 0, 0 | 4 << 4, 2 | 9 << 4, 60, 69},
+        {fortress, 1, 0 | 15 << 4, 0 | 12 << 4, 48, 80},
+        {hut, 0, 8 | 14 << 4, 0 | 8 << 4, 63, 69},
+        {chamber, 0, 0 | 15 << 4, 0 | 15 << 4, -40, -20},
+    };
+    const auto first = [&](u32 category, u32 x, i32 y, u32 z, bool bricks = false) {
+        const sp::List* const list = server::structure_spawns(boxes, category, x, y, z, bricks);
+        return !list ? -1 : list->count == 0 ? 0 : static_cast<int>(sp::kEntries[list->first].type);
+    };
+    constexpr int kBlaze = entity_type::kBlaze, kWitch = entity_type::kWitch, kCat = entity_type::kCat;
+    // In a piece, to its last block; beside it not, unless on bricks; on bricks out of the box around it all neither.
+    EXPECT_EQ(first(sp::kMonster, 0, 60, 2), kBlaze);
+    EXPECT_EQ(first(sp::kMonster, 4, 69, 9), kBlaze);
+    EXPECT_EQ(first(sp::kMonster, 5, 69, 9), -1);
+    EXPECT_EQ(first(sp::kMonster, 4, 70, 9), -1);
+    EXPECT_EQ(first(sp::kMonster, 4, 59, 9), -1);
+    EXPECT_EQ(first(sp::kMonster, 4, 69, 1), -1);
+    EXPECT_EQ(first(sp::kMonster, 5, 70, 10, true), kBlaze);
+    EXPECT_EQ(first(sp::kMonster, 15, 80, 12, true), kBlaze);
+    EXPECT_EQ(first(sp::kMonster, 15, 81, 12, true), -1);
+    EXPECT_EQ(first(sp::kMonster, 15, 80, 13, true), -1);
+    EXPECT_EQ(first(sp::kCreature, 0, 60, 2), -1);
+    // Where a hut stands in the box around a fortress - in no world of vanilla's -: bricks first, then whoever has the place.
+    EXPECT_EQ(first(sp::kMonster, 8, 63, 0), kWitch);
+    EXPECT_EQ(first(sp::kMonster, 8, 63, 0, true), kBlaze);
+    EXPECT_EQ(first(sp::kCreature, 14, 69, 8), kCat);
+    EXPECT_EQ(first(sp::kAmbient, 14, 69, 8), -1);
+    // A list with nothing on it is an answer.
+    for (u32 c = 0; c < sp::kCategories; ++c) EXPECT_EQ(first(c, 7, -30, 7), 0) << c;
+    EXPECT_EQ(first(sp::kMonster, 7, -19, 7), -1);
+    EXPECT_EQ(server::structure_spawns({}, sp::kMonster, 0, 60, 2, true), nullptr);
 }
 
 // data/minecraft/worldgen/biome/plains.json and mushroom_fields.json, as they stand in the jar.

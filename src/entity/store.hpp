@@ -144,6 +144,13 @@ struct Columns {
     const u32* slot;  // a player's is its seat
 };
 
+// What is a zombie and has no mind here: its body is a zombie's all the same - it may be young, which is seen, and makes it
+// smaller and quicker (Zombie.setBaby). (The day one of them gets a mind, its row in the kept keys has to go, and it out of here:
+// server/save/entity_tags.cpp stops the build.)
+constexpr bool is_zombie_body(u32 type) {
+    return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
+}
+
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
 // it): a name, whether it is heard, an armor stand's pose. `bits` are cold::k*.
 namespace cold {

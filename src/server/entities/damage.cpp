@@ -179,8 +179,9 @@ void Game::knockback(u32 row, double power, double xd, double zd) {
     power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
     if (!(power > 0.0)) return;
     ents_.flags[row] |= flag::kNeedsSync;
-    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;  // (Shulker.setDeltaMovement: nothing)
-    while (xd * xd + zd * zd < 9.999999747378752E-6) {               // from nowhere: any way
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker || stays_put(row))) return;  // (Shulker.setDeltaMovement: nothing)
+    // (From nowhere: any way.)
+    while (xd * xd + zd * zd < 9.999999747378752E-6) {
         xd = (random_double() - random_double()) * 0.01;
         zd = (random_double() - random_double()) * 0.01;
     }
@@ -722,9 +723,10 @@ void Game::die(u32 row, const DamageSource& source) {
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)
     const entity::Handle self = ents_.handle(row);
-    // "if (sourceEntity != null && !sourceEntity.killedEntity(serverLevel, this, source))", first: who did it may give
-    // something of its own (a charged creeper: the head - server/mobs/mob_monsters.cpp).
-    killed_entity(row, source);
+    // "if (sourceEntity == null || sourceEntity.killedEntity(serverLevel, this, source)) {...}", first: who did it may give
+    // something of its own (a charged creeper: the head - server/mobs/mob_monsters.cpp), or make something else of the
+    // dead (a zombie, of a villager): then there is nobody left to drop anything, or to be seen to fall over.
+    if (!killed_entity(row, source)) return;
     if ((row = ents_.resolve(self)) == kNone) return;
     // "gameEvent(GameEvent.ENTITY_DIE)", before any of the rest: a sculk catalyst that hears it takes the
     // experience (LivingEntity.skipDropExperience; server/blocks/sculk.cpp).

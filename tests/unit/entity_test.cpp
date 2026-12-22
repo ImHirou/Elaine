@@ -1912,6 +1912,33 @@ TEST(Tracker, WhoStandsInAVillageIsShownAsWhatATagSaidOfThem) {
                                       as(ed::serializer::kZombieNautilusVariant, reg::zombie_nautilus_variant::kWarm)}}));
 }
 
+TEST(Tracker, AZombieVillagerIsShownYoungAndOnItsWayBack) {
+    // It has no mind, and a client draws it by what every zombie shows (Zombie.DATA_BABY_ID) and by its own
+    // (ZombieVillager.DATA_CONVERTING_ID: it shakes) - which is not the accessor by which a zombie shakes that drowns. Whoever
+    // comes later is shown the same, and what ends is told as ended. A drowned is a zombie without a mind too, and may be young.
+    namespace cold = entity::cold;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    const u32 young = w.add(et::kZombieVillager, 2, 64, 2), cured = w.add(et::kZombieVillager, 3, 64, 2);
+    const u32 drowned = w.add(et::kDrowned, 4, 64, 2), grown = w.add(et::kDrowned, 5, 64, 2);
+    w.store.set_monster(young, cold::kBabyZombie, true, ed::zombie::kBaby);
+    w.store.set_monster(drowned, cold::kBabyZombie, true, ed::zombie::kBaby);
+    entity::Cold& c = w.store.make_cold(cured);
+    c.villager_type = proto::gen::villager_type::kSnow, c.villager_level = 2;
+    w.store.set_monster(cured, cold::kConverting, true, ed::zombie_villager::kConverting);
+    w.ticks(2);
+    const double snow = proto::gen::villager_type::kSnow * 10000 + proto::gen::villager_profession::kNone * 100 + 2;
+    EXPECT_EQ(w.view(a, young).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
+    EXPECT_EQ(w.view(a, drowned).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
+    EXPECT_TRUE(w.view(a, grown).data.empty());
+    EXPECT_EQ(w.view(a, cured).data,
+              (std::map<u32, double>{{ed::zombie_villager::kConverting, 1.0}, {ed::zombie_villager::kVillagerData, snow}}));
+    w.store.set_monster(cured, cold::kConverting, false, ed::zombie_villager::kConverting);
+    w.ticks(2);
+    EXPECT_EQ(w.view(a, cured).data.at(ed::zombie_villager::kConverting), 0.0);
+}
+
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {
     // What a tag, a spawn or a hand made of an animal - entity::Cold - is its synchronized data: nothing where it
     // is what its kind is made as, and else the value under its class's accessor and serializer.
