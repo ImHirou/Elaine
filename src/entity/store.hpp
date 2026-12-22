@@ -244,6 +244,14 @@ struct Cold {
     // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
     // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
     double power = 0.1;
+    // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
+    // (villager_profession), and how far in it. Level 0: nothing was said, and it is as its kind is made.
+    u8 villager_type = 0, villager_profession = 0;
+    i32 villager_level = 0;
+    i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
+    // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
+    std::vector<u8> unread;
 };
 
 class Store {

@@ -2962,6 +2962,9 @@ struct Type {
     // EnvironmentAttributes.PIGLINS_ZOMBIFY of the dimension: a hoglin becomes a zoglin here (Hoglin.isConverting) - true
     // where a dimension type says nothing (the attribute's default), and no biome or timeline says anything
     bool piglins_zombify;
+    // EnvironmentAttributes.NETHER_PORTAL_SPAWNS_PIGLINS of the dimension: a zombified piglin comes out of a nether portal
+    // here now and then (NetherPortalBlock.randomTick) - of the overworld's types; false where one says nothing
+    bool nether_portal_spawns_piglins;
 };
 
 """]
@@ -2971,6 +2974,8 @@ struct Type {
             die(f"{path}: a biome says how lava flows or whether water stays - Type's two flags are a dimension's")
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"piglins_zombify" in vanilla.zip.read(path):
             die(f"{path} says where piglins become zombified: that is the dimension's here (dimension::Type::piglins_zombify)")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"nether_portal_spawns_piglin" in vanilla.zip.read(path):
+            die(f"{path} says where portals let piglins out: that is the dimension's here (dimension::Type::nether_portal_spawns_piglins)")
         # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
             die(f"{path} changes a bed rule: a bed's rule is its dimension's here (dimension::Type::bed_rules)")
@@ -3000,12 +3005,15 @@ struct Type {
         zombify = attributes.get("minecraft:gameplay/piglins_zombify", True)
         if not isinstance(zombify, bool):
             die(f"{name}: piglins_zombify is {zombify!r}, not a plain boolean - read EnvironmentAttributes again")
+        piglins = attributes.get("minecraft:gameplay/nether_portal_spawns_piglin", False)
+        if not isinstance(piglins, bool):
+            die(f"{name}: nether_portal_spawns_piglin is {piglins!r}, not a plain boolean - read EnvironmentAttributes again")
         fixed = j.get("has_fixed_time", False)
         if not isinstance(fixed, bool):
             die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
-                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}}},  // {name}\n")
+                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}, {str(piglins).lower()}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3260,6 +3268,16 @@ ENTITY_DATA_CLASSES = [
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
     ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
+    # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
+    # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
+    ("abstract_villager", "net.minecraft.world.entity.npc.villager.AbstractVillager", "ageable_mob"),
+    ("villager", "net.minecraft.world.entity.npc.villager.Villager", "abstract_villager"),
+    ("zombie_villager", "net.minecraft.world.entity.monster.zombie.ZombieVillager", "zombie"),
+    ("tamable_animal", "net.minecraft.world.entity.TamableAnimal", "ageable_mob"),
+    ("cat", "net.minecraft.world.entity.animal.feline.Cat", "tamable_animal"),
+    ("abstract_nautilus", "net.minecraft.world.entity.animal.nautilus.AbstractNautilus", "tamable_animal"),
+    ("zombie_nautilus", "net.minecraft.world.entity.animal.nautilus.ZombieNautilus", "abstract_nautilus"),
+    ("horse", "net.minecraft.world.entity.animal.equine.Horse", "abstract_horse"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

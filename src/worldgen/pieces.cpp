@@ -185,39 +185,6 @@ bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_vi
     return true;
 }
 
-// ---------------------------------------------------------------------------- entities
-
-// A mob a piece makes (EntityType.create, setPersistenceRequired, snapTo the middle of a block,
-// looking nowhere): the tag it is to be made of - what it is and where, and what `more` says of its
-// class; all else of it is the mob's own, once there are mobs. (The chunk keeps the tag -
-// Chunk::keep -, and nothing makes a mob of it yet.)
-void add_mob(Region& region, std::string_view id, Region::Pos at, void (*more)(nbt::Writer&)) {
-    base::ByteBuf tag;
-    nbt::Writer w(tag);
-    w.root(nbt::kCompound);
-    w.put_string("id", id);
-    w.begin_list("Pos", nbt::kDouble, 3);
-    w.put_double(static_cast<double>(at.x) + 0.5);
-    w.put_double(static_cast<double>(at.y));
-    w.put_double(static_cast<double>(at.z) + 0.5);
-    w.begin_list("Rotation", nbt::kFloat, 2);
-    w.put_float(0.0f);
-    w.put_float(0.0f);
-    w.put_byte("PersistenceRequired", 1);
-    if (more) more(w);
-    w.end_compound();
-    region.add_entity(at.x, at.z, {tag.data, tag.len});
-}
-
-// Mob.finalizeSpawn, as far as the region's source goes - which the next thing in the chunk that
-// asks it goes on from: how much further than its kind the mob follows (RandomSource.triangle:
-// two doubles), and whether it is left-handed.
-void finalize_mob(WorldRandom& region_random) {
-    region_random.next_double();
-    region_random.next_double();
-    region_random.next_float();
-}
-
 // ---------------------------------------------------------------------------- the pieces
 
 namespace {
@@ -282,18 +249,11 @@ void place_swamp_hut(Placing& p, const Piece& piece) {
     for (i32 z = 2; z <= 7; z += 5)
         for (i32 x = 1; x <= 5; x += 4) p.fill_column_down(ps::kOakLog, x, -1, z);
     // The witch and her cat, where the hut's middle lies in the chunk. (A piece that reached into two
-    // chunks would remember that they are there; this one stands in one.) What making them draws
-    // from the region's source is drawn here: the cat's look - one of the variants a cat in a hut
-    // can be - and its voice.
+    // chunks would remember that they are there; this one stands in one.)
     const Region::Pos at = p.world_pos(2, 2, 5);
     if (!p.chunk.contains(at.x, at.y, at.z)) return;
-    WorldRandom& region_random = p.region.random();
-    add_mob(p.region, "minecraft:witch", at);
-    finalize_mob(region_random);
-    add_mob(p.region, "minecraft:cat", at);
-    finalize_mob(region_random);
-    region_random.next_int(st::kHutCatVariants);
-    region_random.next_int(st::kCatSoundVariants);
+    add_mob(p.region, et::kWitch, at);
+    add_mob(p.region, et::kCat, at, {.in_hut = true});
 }
 
 // JungleTemplePiece.postProcess. (It stands in one chunk: that its chests and traps are set, it

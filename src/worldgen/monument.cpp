@@ -349,13 +349,11 @@ bool chunk_intersects(Placing& p, i32 x0, i32 z0, i32 x1, i32 z1) {
            p.chunk.z0 <= std::max(wz0, wz1);
 }
 
-// OceanMonumentPiece.spawnElder: an elder guardian, as the tag it is to be made of - and what
-// Mob.finalizeSpawn draws for it from the region's source.
+// OceanMonumentPiece.spawnElder: an elder guardian.
 void spawn_elder(Placing& p, i32 x, i32 y, i32 z) {
     const Region::Pos at = p.world_pos(x, y, z);
     if (!p.chunk.contains(at.x, at.y, at.z)) return;
-    add_mob(p.region, "minecraft:elder_guardian", at);
-    finalize_mob(p.region.random());
+    add_mob(p.region, et::kElderGuardian, at);
 }
 
 // MonumentBuilding.generateWing

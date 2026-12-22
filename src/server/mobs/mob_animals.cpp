@@ -55,8 +55,6 @@ namespace {
 constexpr i32 kParentAge = 6000;                  // Animal.PARENT_AGE_AFTER_BREEDING
 constexpr i32 kLoveTime = 600;                    // Animal.setInLove
 constexpr u8 kWoolColor = 15, kWoolSheared = 16;  // Sheep.DATA_WOOL_ID
-// DyeColor, of what SheepColorSpawnRules names.
-constexpr u8 kWhite = 0, kPink = 6, kGray = 7, kLightGray = 8, kBrown = 12, kBlack = 15;
 
 const mobs::Mob* mob_of(u32 type) {
     const u8 mi = mobs::kMobOf[type];
@@ -119,25 +117,9 @@ const mobs::SoundSet* Game::sound_set(u32 row) const {
     return &mobs::kSoundSets[mob->sounds + variant * per + (mob->young_sounds && c && c->age < 0 ? 1 : 0)];
 }
 
-// SheepColorSpawnRules.getSheepColor: by the biome - four colours in eighteen of a hundred, and else the common
-// one of its climate, but pink one time in five hundred (two draws of a WeightedList: nextInt of its weights).
+// SheepColorSpawnRules.getSheepColor, by the level's random (a structure's sheep have theirs of the chunk's: worldgen/mobs.cpp).
 u8 Game::random_sheep_color(u32 climate) {
-    struct Colors {
-        u8 rare[4];  // weights 5, 5, 5, 3
-        u8 common;   // 82 - of which pink is one part in five hundred
-    };
-    static constexpr Colors kColors[3] = {
-        /* temperate */ {{kBlack, kGray, kLightGray, kBrown}, kWhite},
-        /* warm */ {{kGray, kLightGray, kWhite, kBlack}, kBrown},
-        /* cold */ {{kLightGray, kGray, kWhite, kBrown}, kBlack},
-    };
-    const Colors& c = kColors[climate];
-    const u32 drawn = random_int(100);
-    if (drawn < 5) return c.rare[0];
-    if (drawn < 10) return c.rare[1];
-    if (drawn < 15) return c.rare[2];
-    if (drawn < 18) return c.rare[3];
-    return random_int(500) < 499 ? c.common : kPink;
+    return entity::sheep_color(climate, [this](u32 bound) { return static_cast<i32>(random_int(bound)); });
 }
 
 // The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a

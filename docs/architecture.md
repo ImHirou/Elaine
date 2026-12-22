@@ -305,7 +305,10 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
-a horse, when its pose changed and `InLove` are read, `LoveCause` is not.
+a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
+a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+`server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
+the coat of a cat and of a horse, a zombie nautilus's variant.
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
@@ -3452,7 +3455,8 @@ block state is saved as its block's name alone when it is the default one and as
   due so many ticks after the chunk ticks again - unless the list holds anything that is not a
   fluid's tick in this world, in which case it is kept as the tag it is.
 - **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
-  kept as tags, with the chunk. No entity of an imported world is in the game yet.
+  kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
+  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made.
 - **The generator**: a flat world goes on as it was made (its layers and biome are read from
   `world_gen_settings.dat`). For vanilla's terrain there is no generator here: beyond what was
   explored there, the world ends (`world::EmptyGenerator`). What a stand-in generates is marked as
@@ -4374,15 +4378,14 @@ not followed: a pyramid whose lowest ground lies under y 0 - over an open ravine
 finds its height anew in every chunk in vanilla, and gathers the sand of every height it had;
 here it finds the height anew too, and takes the sand of the last.)
 
-**Mobs.** A hut makes a witch and a cat. Nothing here makes an entity of them: each is put into
-its chunk as the tag it is to be made of - what it is, where it stands, that it stays
-(`Region::add_entity`, `GenChunk::entities`) - and goes with what the chunk keeps unread
-(`Chunk::keep`), as the entities of an imported world do, until mobs live. One thing of making
-them is done all the same: `Mob.finalizeSpawn` draws from the *region's* source - how far the
+**Mobs.** A hut makes a witch and a cat. Each is put into its chunk as the tag it is to be made
+of - what it is, where it stands, that it stays (`Region::add_entity`, `GenChunk::entities`) -, and
+the game makes the two when the chunk first ticks ("Who lives in a structure", below). What
+`Mob.finalizeSpawn` makes of them is in the tag: it draws from the *region's* source - how far the
 mob follows, whether it is left-handed; a cat then its look, among the variants a cat in a hut
 can be, and its voice - and that source is one for the whole decoration of a chunk. A patch of
-sculk under the swamp asks it later. So the draws are made where vanilla makes them
-(`finalize_mob`), and the script holds the source after every chunk to vanilla's.
+sculk under the swamp asks it later. So it is drawn where vanilla draws it
+(`worldgen/mobs.cpp`), and the script holds the source after every chunk to vanilla's.
 
 **Where a tree meets a wall.** A tree tells the blocks at its edge that it is there
 (`updateShapeAtEdge`), and so does a template. Until now nothing stood in a world that such a
@@ -4458,8 +4461,8 @@ this kind, each with what its class does around the template.
 `JigsawPlacement` statement for statement - the lists shuffled with the start's source in vanilla's order, room as a box less the
 boxes taken out of it, the expansion hack, pieces that lie on the ground, junctions, placement priorities, the pools a start's
 seed gives other names. A start saves each piece with its element's tag as the game wrote it. The mobs that stand in a village's
-templates are kept as tags, and what `Mob.finalizeSpawn` of each kind draws from the region's source is drawn, so that whatever
-asks that source next goes on as it does in vanilla.
+templates are put into the chunk as their tags, turned and moved with the template, and what `finalizeSpawn` of each kind draws from
+the region's source is put over what the template saved - so whatever asks that source next goes on as it does in vanilla.
 
 **The ocean monument** (`monument.cpp`) is one piece in a chunk's file; its rooms are made of the piece's source every time it
 is read (`OceanMonumentStructure.regeneratePiecesAfterLoad`). Here they are made once, with the start, and kept behind the piece
@@ -4476,12 +4479,25 @@ allays) and the cobblestone `afterPlace` sets under it.
 C++ statements by a script (loops and conditions put back from javac's patterns), then mended and named by hand. They read as
 vanilla's do, call for call, on purpose - a difference from the jar is a difference from a line that can be found.
 
+**Who lives in a structure** (`worldgen/mobs.*`, `server/mobs/structure_mobs.cpp`). A chunk in the making keeps the entities of its
+structures as tags in vanilla too - saved once their `finalizeSpawn` (`STRUCTURE`) is done -, and has them loaded when it becomes a
+chunk of the world (`ChunkStatusTasks.full`: `EntityType.loadEntitiesRecursive`, which finalizes nothing again). Here the generator
+writes the same tags, they go with the chunk as a part of its own (`Chunk::made_entities`, on disk since version 5 of its bytes), and
+the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
+is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
+finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
+Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, an elder guardian, a piglin - is a body that
+stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
+here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
+the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
+
 **Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
 every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk
 of the world. Where a chunk differs, `structure_probe.py window` asks whether the generator is wrong or the replay (it replays
 the server's steps around the chunk with the jar's own classes too): in the run that entered the villages eight chunks of 5545
 differed, and around all of them the jar's classes gave what `src/worldgen` gave - what the server did there its flight
-recording does not tell, and it is not known.
+recording does not tell, and it is not known. `structure_probe.py people` sends a bot to a village, a hut, an igloo, a mansion, a ruin
+and a monument on both servers: who stands there, where, and how each looks.
 
 ### What is there, and what is not
 
@@ -4513,8 +4529,8 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: what is in a structure's chest (it names its loot table and keeps its seed; nothing rolls it), the mobs of a
-structure as mobs (they are tags a chunk keeps), `/locate`. Beyond those: only the overworld, only the preset `normal`; an
+Not there yet: what of a structure is an entity and does not live - its minecarts with chests, its item frames: tags the chunk
+keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: only the preset `normal`; an
 imported vanilla world does not go on with this generator yet.
 
 ## NBT and text components (src/nbt/, src/text/)
@@ -4834,7 +4850,7 @@ None of it is touched unless a command runs.
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: what the
-  classes below those add where a type has no mind here (a cat's `variant`, a slime's `Size`); of a player
+  classes below those add where a type has no mind here (a slime's `Size`; a villager's `Offers` are, if a tag said them); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
