@@ -4007,8 +4007,11 @@ The final density is taken apart where it is *interpolated*:
 - **Under that**, functions sampled at the corners of cells of 4 x 8 x 4 blocks (`CornerGrid`), a
   column of 49 corners at a time, eight corners a vector. A choice (`range_choice`, a `min` whose left
   side cannot be beaten, a lerp whose weight is nothing or one) is made first, and each branch is
-  computed for the corners that take it. The corners are kept for the square of chunks: a chunk by
-  itself has 25 columns, a square of sixteen chunks 18 for each.
+  computed for the corners that take it. (What a left side cannot be beaten by is worked out from what
+  the noises on the right can come to, `CellPlans::least`. Vanilla has a figure of its own there, and it
+  is no bound: six deviations of a noise, beyond which that of the caves' entrances can go by half as
+  much again. Vanilla goes by it where it asks for one value, and never over a volume.) The corners are kept
+  for the square of chunks: a chunk by itself has 25 columns, a square of sixteen chunks 18 for each.
 - **Over it**, a dozen operations a block. What a cell can come to is bounded from its eight corners
   (`ChunkCells::bounds`: rounding keeps the order of numbers, so the operations on the bounds bound the
   operation) - and a cell that can only be above nothing is stone, one that can only be below is

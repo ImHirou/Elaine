@@ -4,11 +4,14 @@
 // recorded at. Here each such way is held to the plain one beside it, bit for bit, at many places more.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "world/block.hpp"
@@ -17,7 +20,9 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/locate.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/structure.hpp"
 #include "worldgen/terrain.hpp"
 
 namespace worldgen {
@@ -219,25 +224,253 @@ void expect_same(const Terrain& a, const Terrain& b) {
     for (u32 si = 0; si < a.sections; ++si) ASSERT_EQ(a.post_process[si], b.post_process[si]) << "marks of section " << si;
 }
 
-// A chunk's blocks by its cells, and in a square with others, are what they are if the density of each is sampled and each
-// is asked of the aquifer in vanilla's order.
+// The most that comes of one layer of a noise, whatever the seed: a cell of it is gone through, and at every point each of its
+// eight corners has that of the sixteen gradients which says the most there.
+double most_of_a_cell(double fudge_y_scale) {
+    Perlin p{};
+    p.fudge_y_scale = fudge_y_scale;
+    // A permutation by hand (sample_and_lerp): the corners of the cell at nought each read a number of their own.
+    p.perms[0] = 10, p.perms[1] = 20;
+    p.perms[10] = 40, p.perms[11] = 50, p.perms[20] = 60, p.perms[21] = 70;
+    static constexpr u32 kCorner[8] = {40, 41, 50, 51, 60, 61, 70, 71};
+    const auto at = [&](double x, double y, double z) {
+        return static_cast<double>(fudge_y_scale != 0.0 ? p.get_smeared(x, y, z) : p.get(x, y, z));
+    };
+    // (What a corner says is added to what the others say.)
+    const auto most = [&](double x, double y, double z) {
+        for (const u32 corner : kCorner) {
+            double best = -1e9;
+            u8 gradient = 0;
+            for (u8 g = 0; g < 16; ++g) {
+                p.perms[corner] = g;
+                if (const double v = at(x, y, z); v > best) best = v, gradient = g;
+            }
+            p.perms[corner] = gradient;
+        }
+        return at(x, y, z);
+    };
+    double found = 0.0, where[3] = {0.5, 0.5, 0.5}, half = 0.5;
+    for (const i32 steps : {8, 8, 8, 8, 8}) {  // (nearer and nearer around the best)
+        const double from[3] = {where[0] - half, where[1] - half, where[2] - half}, step = 2.0 * half / steps;
+        for (i32 i = 0; i <= steps; ++i)
+            for (i32 j = 0; j <= steps; ++j)
+                for (i32 k = 0; k <= steps; ++k) {
+                    const double x = from[0] + i * step, y = from[1] + j * step, z = from[2] + k * step;
+                    if (x < 0.0 || y < 0.0 || z < 0.0 || x >= 1.0 || y >= 1.0 || z >= 1.0) continue;
+                    if (const double v = most(x, y, z); v > found) found = v, where[0] = x, where[1] = y, where[2] = z;
+                }
+        half = step;
+    }
+    return found;
+}
+
 // What a noise can come to is what a noise in the terrain is left out by: nothing may ever lie beyond.
 TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
-    std::mt19937 random(11);
-    std::uniform_real_distribution<double> anywhere(-500.0, 500.0);
+    const double plain = most_of_a_cell(0.0), pulled_down = most_of_a_cell(1e-6);
+    EXPECT_NEAR(plain, 1.036354, 1e-4);
+    EXPECT_NEAR(pulled_down, 1.535276, 1e-3);  // (a smeared noise's worst: every point is taken for one at the cell's bottom)
+    std::map<double, double> by_scale;
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
-        float nearest = 0.0f;
+        u32 smeared = 0;
         for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
             const Noise& noise = world.noises().sampled(id);
-            for (u32 round = 0; round < 3000; ++round) {
-                const float v = std::fabs(noise.get(anywhere(random), anywhere(random), anywhere(random)));
-                ASSERT_LE(v, world.cells().noise_most(id)) << "noise " << id;
-                if (noise.count) nearest = std::max(nearest, v / world.cells().noise_most(id));
+            double most = 0.0, amplitudes = 0.0;
+            for (u32 i = 0; i < noise.count; ++i) {
+                const Layer& layer = noise.layers[i];
+                double of_the_cell = plain;
+                if (noise.smeared) {
+                    const auto [it, is_new] = by_scale.try_emplace(layer.noise.fudge_y_scale, 0.0);
+                    if (is_new) it->second = most_of_a_cell(layer.noise.fudge_y_scale);
+                    of_the_cell = it->second;
+                }
+                amplitudes += std::fabs(static_cast<double>(layer.amplitude));
+                most += std::fabs(static_cast<double>(layer.amplitude)) * of_the_cell;
             }
+            const double bound = static_cast<double>(world.cells().noise_most(id));
+            ASSERT_LE(most, bound) << "noise " << id;
+            ASSERT_LE(bound, amplitudes * (noise.smeared ? pulled_down : plain) * 1.005) << "noise " << id;  // (no idle bound)
+            smeared += noise.smeared;
         }
-        EXPECT_GT(nearest, 0.5f);  // (and it is no idle bound)
+        EXPECT_EQ(smeared, 3u);
     }
+}
+
+// What a function can come to that is sampled at the corners of cells, or lies over such: worked out here again from the noises,
+// for the ends the choices of those are made by. (`kAny`: of what depends on x and z alone nothing is said.)
+struct Ends {
+    double least, most;
+};
+constexpr double kAny = 1e30;
+Ends ends_of(const NoiseWorld& world, u32 node) {
+    const wg::Node& n = wg::kNodes[node];
+    const auto of = [&](u32 at) { return ends_of(world, at); };
+    const auto product = [](Ends a, Ends b) {
+        const double all[4] = {a.least * b.least, a.least * b.most, a.most * b.least, a.most * b.most};
+        return Ends{*std::min_element(all, all + 4), *std::max_element(all, all + 4)};
+    };
+    const auto each = [](Ends a, auto&& f) { return Ends{std::min(f(a.least), f(a.most)), std::max(f(a.least), f(a.most))}; };
+    const double f0 = static_cast<double>(n.f0), f1 = static_cast<double>(n.f1);
+    using Op = wg::Op;
+    switch (n.op) {
+        case Op::kConstant: return {f0, f0};
+        case Op::kNoise: {
+            const double most = static_cast<double>(world.cells().noise_most(n.noise));
+            return {-most, most};
+        }
+        case Op::kGradient: {
+            if (n.axis != 1) return {-kAny, kAny};
+            const auto at = [&](i32 y) { return f0 + (std::clamp(y, n.i1, n.i2) - n.i0) * f1; };
+            return {std::min(at(world.min_y()), at(world.min_y() + world.height())),
+                    std::max(at(world.min_y()), at(world.min_y() + world.height()))};
+        }
+        case Op::kInterpolated:
+        case Op::kBlendDensity:
+        case Op::kCache: return of(n.a);
+        case Op::kConstAdd: return each(of(n.a), [&](double v) { return v + f0; });
+        case Op::kConstSub: return each(of(n.a), [&](double v) { return f0 - v; });
+        case Op::kConstMul: return each(of(n.a), [&](double v) { return v * f0; });
+        case Op::kConstMin: return each(of(n.a), [&](double v) { return std::min(v, f0); });
+        case Op::kConstMax: return each(of(n.a), [&](double v) { return std::max(v, f0); });
+        case Op::kNegate: return each(of(n.a), [](double v) { return -v; });
+        case Op::kCube: return each(of(n.a), [](double v) { return v * v * v; });
+        case Op::kLeakyRelu: return each(of(n.a), [&](double v) { return v > 0.0 ? v : v * f0; });
+        case Op::kClamp: return each(of(n.a), [&](double v) { return std::clamp(v, f0, f1); });
+        case Op::kAbs: {
+            const Ends a = of(n.a);
+            return {std::max({0.0, a.least, -a.most}), std::max(a.most, -a.least)};
+        }
+        case Op::kAdd: return {of(n.a).least + of(n.b).least, of(n.a).most + of(n.b).most};
+        case Op::kSub: return {of(n.a).least - of(n.b).most, of(n.a).most - of(n.b).least};
+        case Op::kMul: return product(of(n.a), of(n.b));
+        case Op::kMin: return {std::min(of(n.a).least, of(n.b).least), std::min(of(n.a).most, of(n.b).most)};
+        case Op::kMax: return {std::max(of(n.a).least, of(n.b).least), std::max(of(n.a).most, of(n.b).most)};
+        case Op::kRangeChoice: return {std::min(of(n.b).least, of(n.c).least), std::max(of(n.b).most, of(n.c).most)};
+        case Op::kIntervalSelect: {
+            Ends all{kAny, -kAny};
+            for (u32 k = 0; k < n.count; ++k) {
+                const Ends one = of(wg::kSelect[n.list + k]);
+                all = {std::min(all.least, one.least), std::max(all.most, one.most)};
+            }
+            return all;
+        }
+        default: return {-kAny, kAny};
+    }
+}
+
+// Every min and max of a function, and whether it is sampled at the corners of cells.
+template <class F>
+void each_min(u32 node, bool at_corners, F&& f) {
+    const wg::Node& n = wg::kNodes[node];
+    using Op = wg::Op;
+    if (n.op == Op::kMin || n.op == Op::kMax) f(node, at_corners);
+    switch (n.op) {
+        case Op::kConstant:
+        case Op::kNoise:
+        case Op::kGradient:
+        case Op::kContextBound:
+        case Op::kSliceY:
+        case Op::kSliceXz: return;  // (of one layer or one column: sampled as such)
+        case Op::kInterpolated: return each_min(n.a, true, f);
+        case Op::kIntervalSelect:
+            for (u32 k = 0; k < n.count; ++k) each_min(wg::kSelect[n.list + k], at_corners, f);
+            return each_min(n.a, at_corners, f);
+        case Op::kRangeChoice:
+        case Op::kLerp: each_min(n.c, at_corners, f); [[fallthrough]];
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kLerpConstFirst: each_min(n.b, at_corners, f); [[fallthrough]];
+        default: return each_min(n.a, at_corners, f);
+    }
+}
+
+// The right side of a min is not asked for where the left one is no more than the least it can be. That is a bound here - which
+// the figure vanilla has for it (Node::f0) is not: of a noise it is six deviations, and some can come to half as much again.
+TEST(WorldgenWays, WhereAMinStopsAtItsLeftSideTheRightOneIsNoLess) {
+    for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
+        const NoiseWorld world(kSeed, preset);
+        const CellPlans& plans = world.cells();
+        u32 at_corners = 0, by_blocks = 0;
+        const auto look = [&](u32 node, bool corners) {
+            const wg::Node& n = wg::kNodes[node];
+            const bool min = n.op == wg::Op::kMin;
+            const Ends right = ends_of(world, n.b);
+            const double end = min ? right.least : right.most, room = 1e-5 * std::fabs(end);
+            // What CornerGrid::eval goes by, and what ChunkCells::bound does.
+            const double used = static_cast<double>(!corners ? n.f0 : min ? plans.least(n.b) : plans.most(n.b));
+            if (min) {
+                EXPECT_LE(used, std::max(end, -kAny) + room) << "node " << node << (corners ? ", at corners" : ", by blocks");
+            } else {
+                EXPECT_GE(used, std::min(end, kAny) - room) << "node " << node << (corners ? ", at corners" : ", by blocks");
+            }
+            ++(corners ? at_corners : by_blocks);
+        };
+        each_min(wg::kNodes[world.preset().final_density].a, false, look);
+        if (plans.veins)
+            for (const wg::OreVein& vein : wg::kOreVeins) {
+                each_min(vein.density, false, look);
+                each_min(vein.richness, false, look);
+            }
+        if (preset == settings::preset::kOverworld) {
+            EXPECT_GT(at_corners, 0u);
+            EXPECT_GT(by_blocks, 0u);
+        }
+    }
+}
+
+// An interpolated function at the corners of a chunk's cells is what a volume over just those has, which is how vanilla comes to
+// it: every part of it sampled everywhere.
+TEST(WorldgenWays, ACornerIsWhatAVolumeOfThemHas) {
+    struct Place {
+        i64 seed;
+        u32 preset;
+        i32 cx, cz;
+    };
+    // The first is a place where an entrance of the caves lies further down than vanilla's figure for its noise says there is
+    // (-0.87 of it): 23362464, 136, 127992. A sampler that stops at the figure has -1.67 there, a volume -1.74.
+    std::vector<Place> places = {{0, settings::preset::kOverworld, 23362464 >> 4, 127992 >> 4}};
+    std::mt19937 random(13);
+    for (u32 i = 0; i < 90; ++i)
+        places.push_back({kSeed + i / 30,
+                          i % 5 == 3   ? settings::preset::kNether
+                          : i % 5 == 4 ? settings::preset::kEnd
+                                       : settings::preset::kOverworld,
+                          between(random, i % 2 ? -1800000 : -3000, i % 2 ? 1800000 : 3000),
+                          between(random, i % 2 ? -1800000 : -3000, i % 2 ? 1800000 : 3000)});
+    bool beyond = false;
+    for (const Place& place : places) {
+        const NoiseWorld world(place.seed, place.preset);
+        const CellPlans& plans = world.cells();
+        ASSERT_TRUE(plans.whole);
+        Sampler sampler(world.noises()), by_volume(world.noises()), by_value(world.noises(), false);
+        TerrainArea area;
+        area.begin(world, sampler, place.cx, place.cz, 1);
+        const i32 around = area.corners.around(), count = area.corners.corners();
+        const std::vector<u64> need(static_cast<usize>(around * around), (u64{1} << count) - 1);
+        const Volume v{around,        count,         around,       place.cx * 16, world.min_y(),
+                       place.cz * 16, plans.cell_xz, plans.cell_y, plans.cell_xz};
+        for (u32 input = 0; input < plans.inputs; ++input) {
+            const u32 node = wg::kNodes[plans.input[input]].a;
+            area.corners.want(input, place.cx, place.cz, need.data());
+            std::vector<float> whole(v.size());
+            by_volume.volume(node, whole.data(), v);
+            for (i32 z = 0; z < around; ++z)
+                for (i32 x = 0; x < around; ++x)
+                    for (i32 y = 0; y < count; ++y) {
+                        const float want = whole[v.index(x, y, z)];
+                        ASSERT_EQ(bits(area.corners.column(input, place.cx, place.cz, x, z)[y]), bits(want))
+                            << "seed " << place.seed << ", preset " << place.preset << ", input " << input << ", corner "
+                            << v.block_x(x) << ", " << v.block_y(y) << ", " << v.block_z(z);
+                        if (&place == &places[0] && v.block_x(x) == 23362464 && v.block_y(y) == 136 && v.block_z(z) == 127992)
+                            beyond |= by_value.value(node, v.block_x(x), v.block_y(y), v.block_z(z)) - want > 0.01f;
+                    }
+        }
+    }
+    EXPECT_TRUE(beyond);  // (the place is still what it is here for)
 }
 
 TEST(WorldgenWays, ACornerIsWithinWhatItCanBe) {
@@ -275,6 +508,8 @@ TEST(WorldgenWays, ACornerIsWithinWhatItCanBe) {
     }
 }
 
+// A chunk's blocks by its cells, and in a square with others, are what they are if the density of each is sampled and each
+// is asked of the aquifer in vanilla's order.
 TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     std::mt19937 random(7);
     const auto by_blocks = std::make_unique<Terrain>(), by_cells = std::make_unique<Terrain>();
