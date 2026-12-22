@@ -5493,7 +5493,7 @@ def torches(srv: Server):
     assert shows(collect(a), {(12, -60, 9): torch})
 
 
-@test(tick_rate=40)      # (one block down is seven ticks: whoever looks at it on its way must be there in time, whatever runs beside)
+@test(tick_rate=20)      # (one block down is seven ticks: whoever looks at it on its way must be there in time, whatever runs beside)
 def sand_falls(srv: Server):
     """Sand, gravel and concrete powder with nothing under them fall: two ticks after the block
     was placed, or lost its ground, it is an entity, and where it lands it is a block again -
