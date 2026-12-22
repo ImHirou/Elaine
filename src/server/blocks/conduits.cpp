@@ -127,8 +127,8 @@ void Game::conduit_hunt(Conduit& c, bool may_hunt) {
         if (prey != kNone) c.hunting = true, c.target = ents_.uuid[prey];
     } else {
         // updateDestroyTarget: "targetEntity != null && targetEntity.isAlive() && pos.closerThan(blockPosition, 8)"
-        for (u32 row = static_cast<u32>(players_.size()); row < n && prey == kNone; ++row)
-            if (ents_.uuid[row] == c.target) prey = row;
+        // ("EntityReference.getLivingEntity(destroyTarget, level)": who is not here - its chunk is not - is let go of.)
+        prey = entity_with(c.target);
         if (prey == kNone || !living(prey) || dead_or_dying(prey) ||
             !closer_than(c, floor_i(ents_.x[prey]), floor_i(ents_.y[prey]), floor_i(ents_.z[prey]),
                          static_cast<double>(kKillRange)))

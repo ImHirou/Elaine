@@ -224,18 +224,20 @@ void Game::command_message(const cmd::Source& source, const Text& message) {
     }
 }
 
+// Player.getDisplayName, of one that is here or of the roster's row of one that is elsewhere: a click suggests a whisper.
+Text Game::player_display_name(const std::string& name, const Uuid& uuid) {
+    return Text::literal(name)
+        .suggest_command("/tell " + name + " ")
+        .hover_entity("minecraft:player", uuid, Text::literal(name))
+        .insertion(name);
+}
+
 // Entity.getDisplayName: the name with what a click on it does. A player's suggests a whisper;
 // anything else shows what it is.
 Text Game::display_name(u32 row) const {
     const Uuid uuid = ents_.uuid[row];
     const std::string_view type = world::entity_type_name(ents_.type[row]);
-    if (row < players_.size()) {
-        const std::string& name = players_[row].name;
-        return Text::literal(name)
-            .suggest_command("/tell " + name + " ")
-            .hover_entity(type, uuid, Text::literal(name))
-            .insertion(name);
-    }
+    if (row < players_.size()) return player_display_name(players_[row].name, uuid);
     // EntityType.getDescription: "entity.minecraft.zombie"; an item entity is named after its stack.
     std::string key;
     if (ents_.type[row] == entity_type::kItem) {
@@ -509,12 +511,9 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         return;
     }
     if (sel.by_uuid) {
-        const u32 n = players ? np : ents_.size();
-        for (u32 row = 0; row < n; ++row) {
-            if (!(ents_.uuid[row] == sel.uuid)) continue;
-            slots.push_back(ents_.slot[row]);
-            return;
-        }
+        // Of players, PlayerList.getPlayer(uuid) - one that waits to come back from death too; else ServerLevel.getEntity(uuid).
+        const u32 row = players ? ents_.find(sel.uuid) : entity_with(sel.uuid);
+        if (row != kNone && (!players || row < np)) slots.push_back(ents_.slot[row]);
         return;
     }
     // The point distances are taken from: the source's, or the selector's own x, y, z.
@@ -1743,7 +1742,9 @@ struct Game::Commands {
         if (tag) {  // SummonCommand.createEntity: the entity the tag describes, here
             if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
             std::string why;
-            const u32 slot = g.summon(type, at[0], at[1], at[2], tag, why);
+            const u32 slot = g.summon(type, at[0], at[1], at[2], tag, why, 0.0f, true);
+            // "if (!level.tryAddFreshEntityWithPassengers(entity)) throw ERROR_DUPLICATE_UUID.create()"
+            if (slot == kNone && why.empty()) return in.fail(tr("commands.summon.failed.uuid"));
             if (slot == kNone) return in.fail(Text::literal(why + " are not supported by this server yet"));
             in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
             return 1;
@@ -1941,10 +1942,7 @@ struct Game::Commands {
         std::vector<Listed> listed;
         const auto shown = [&](const std::string& name, Uuid uuid) {
             if (uuids) return tr("commands.list.nameAndId").arg(Text::literal(name)).arg(text::uuid_string(uuid));
-            return Text::literal(name)  // (Player.getDisplayName, as display_name makes it of one that is here)
-                .suggest_command("/tell " + name + " ")
-                .hover_entity("minecraft:player", uuid, Text::literal(name))
-                .insertion(name);
+            return player_display_name(name, uuid);
         };
         for (u32 pi = 0; pi < g.players_.size(); ++pi)
             listed.push_back({g.players_[pi].listed_ns, g.ents_.slot[pi], shown(g.players_[pi].name, g.players_[pi].uuid)});

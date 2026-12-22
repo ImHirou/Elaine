@@ -473,7 +473,9 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw);
+        // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it
+        // makes once, and not again while that one is here.
+        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw, true);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;

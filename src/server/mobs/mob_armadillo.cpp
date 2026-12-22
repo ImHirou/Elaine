@@ -86,7 +86,7 @@ void Game::armadillo_roll_out(u32 row) {
 
 // Armadillo.isScaredBy(entity): within seven blocks of its box, and two up and down - whatever is undead, whoever
 // hurt it last, and a player who sprints (or rides).
-bool Game::armadillo_scared_by(u32 row, u32 who) const {
+bool Game::armadillo_scared_by(u32 row, u32 who) {
     world::Aabb box = box_of(row);
     box.min[0] -= 7.0, box.min[1] -= 2.0, box.min[2] -= 7.0, box.max[0] += 7.0, box.max[1] += 2.0, box.max[2] += 7.0;
     if (!world::intersects(box, box_of(who))) return false;

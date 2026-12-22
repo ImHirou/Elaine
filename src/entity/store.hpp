@@ -38,6 +38,7 @@
 #include "base/types.hpp"
 #include "entity/attributes.hpp"
 #include "entity/effects.hpp"
+#include "entity/identity.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -61,6 +62,7 @@ inline constexpr u32 kDimensions = 3;                       // what the two bits
 inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of a handle's slot
 inline constexpr u32 kGenMask = (1u << kGenBits) - 1;
 static_assert(kSlotBits + kGenBits + kDimensionBits <= 53 && kDimensions <= 1u << kDimensionBits);
+static_assert(UuidIndex::kSlotBits == kSlotBits && UuidIndex::kNoSlot == kNone);
 
 // The dimension a handle names (its store's dimension()).
 inline constexpr u32 handle_dimension(Handle h) {
@@ -238,6 +240,9 @@ struct Cold {
     i16 fire = 0;
     u16 bits = 0;
     u8 posed = 0;  // which of the six poses a tag set (bit = index)
+    // ItemEntity.target (`Owner`): who alone may pick the item up - and it lies with none that is another's.
+    bool has_taker = false;
+    Uuid taker{};
     // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
     // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
     double power = 0.1;
@@ -306,6 +311,13 @@ class Store {
     u32 by_slot(u32 s) const { return s < slot_dense_.size() ? slot_dense_[s] : kNone; }
     // Slots ever handed out, the seats among them: seats() at the least.
     u32 slot_count() const { return static_cast<u32>(slot_dense_.size()); }
+    // The row of the entity that has this UUID (EntityLookup.getEntity), kNone if none here has: a hash and a look or
+    // two, whatever it is of - and from the first that is asked, a little for every entity that is made (identity.hpp).
+    // A player that is out of the level for now (flag::kGone) is found.
+    u32 find(const Uuid& id);
+    bool keeps_uuids() const { return by_uuid_.kept(); }  // whether an entity that is made is entered for find() just now
+    // Entity.setUUID, of one that was made a moment ago and that nobody has been shown.
+    void set_uuid(u32 ei, const Uuid& id);
 
     // ---- synchronized data (SynchedEntityData): a write that changes the value marks it dirty,
     // and the tracker sends dirty values to everyone who sees the entity.
@@ -583,7 +595,8 @@ class Store {
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
-    Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone
+    Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
+                                                         // for (find); written by create and set_uuid alone
 
   private:
     template <class F>
@@ -596,6 +609,7 @@ class Store {
     void grow(u32 cap);
     void move_row(u32 from, u32 to, Moves& moved);
     void clear_row(u32 i);
+    void enter_uuid(const Uuid& id, u32 s);
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
     u32 seats_;
@@ -605,6 +619,7 @@ class Store {
     std::vector<u32> free_slots_;  // freed slots from seats_ up: a seat is never on it
     std::vector<Cold> cold_;
     std::vector<u32> cold_of_slot_, cold_free_;  // slot -> index into cold_ + 1, 0 for none
+    UuidIndex by_uuid_;                          // what find() asks, kept while somebody does
 };
 
 }  // namespace entity

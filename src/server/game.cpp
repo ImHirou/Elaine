@@ -1035,9 +1035,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // is in the world already - of a file older than the chunk that kept it - is that one: no two of one UUID.)
     if (saved) {
         for (PlayerData::Pearl& pearl : saved->pearls) {
-            const bool there = std::any_of(shot_slots_.begin(), shot_slots_.end(),
-                                           [&](u32 slot) { return ents_.uuid[ents_.by_slot(slot)] == pearl.uuid; });
-            if (there || ents_.full()) continue;
+            if (ents_.full() || ents_.find(pearl.uuid) != kNone) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;

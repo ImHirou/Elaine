@@ -673,8 +673,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
             } else if (s.kind == kShotBullet) {
                 // A ShulkerBullet: whom it is after, the way it goes, its steps, what it steers for.
                 p = out.reserve(1 + 16 + 1 + 4 + 24);
-                p = put_u8(p, static_cast<u8>((s.has_target ? 1 : 0) | (s.dir != kNoBulletDir ? 2 : 0)));
-                if (s.has_target) p = put_uuid(p, s.target_uuid);
+                p = put_u8(p, static_cast<u8>((s.target.some ? 1 : 0) | (s.dir != kNoBulletDir ? 2 : 0)));
+                if (s.target.some) p = put_uuid(p, s.target.id);
                 p = put_u8(p, s.dir);
                 p = put_be32(p, static_cast<u32>(s.steps));
                 out.commit(put_f64(put_f64(put_f64(p, s.steer[0]), s.steer[1]), s.steer[2]));
@@ -686,7 +686,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf told;
         const bool living = entity_type::kInfo[type].living;
         if (ents_.cold(row) || ents_.effects.any(slot) || fire_of(row) != 0 || (living && max_health(row) != type_health(type)) ||
-            has_own_tag(row)) {
+            has_own_tag(row) || (living && slot < movers_.size() && movers_[slot].vitals.remembers())) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             write_cold_tag(row, w);
@@ -808,6 +808,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             LOG_DEBUG("an entity of type %u is not made in peace: passed over", type);
             return true;
         }
+        // PersistentEntitySectionManager.addEntity: "if (!addEntityUuid(entity)) return false" - a UUID is in the level once,
+        // and the second that comes with it is not added ("UUID of added entity already exists"): one that two chunks kept,
+        // as when a server ended between the writing of the one it left and of the one it went to.
+        if (UNLIKELY(ents_.find(uuid) != kNone)) {
+            LOG_WARN("an entity of type %u is here already (%s): passed over", type, text::uuid_string(uuid).c_str());
+            return true;
+        }
         if (record == kItem) {
             if (type != entity_type::kItem || stack.empty()) return true;
             slot =
@@ -854,7 +861,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 ents_.set_arrow_flag(row, entity::shot::kCritical, (shot_flags & kShotCritical) != 0);
             } else if (s.kind == kShotBullet) {
                 // (What its numbers say is held to what they can be: a way that is one, a steering that is a number.)
-                s.has_target = (bullet_flags & 1) != 0, s.target_uuid = bullet_target;
+                s.target = {bullet_target, 0, (bullet_flags & 1) != 0};
                 s.dir = (bullet_flags & 2) && bullet_dir < 6 ? bullet_dir : static_cast<u8>(kNoBulletDir);
                 s.steps = bullet_steps;
                 for (u32 a = 0; a < 3; ++a) s.steer[a] = std::isfinite(bullet_steer[a]) ? bullet_steer[a] : 0.0;

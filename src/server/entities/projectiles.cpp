@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "item/codec.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -145,27 +146,18 @@ void Game::remove_shot(u32 slot) {
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }
 
-// Projectile.getOwner: the row of who shot it - kNone for nobody, and for somebody who is not here.
-// (EntityReference: by the entity it has, else by the UUID - which finds a player that came back.)
-u32 Game::shot_owner(u32 slot) {
+// Projectile.getOwner: the row of who shot it - kNone for nobody, and for somebody who is not here. (An EntityReference,
+// as Game::referred reads one; its handle is in the entity table, where the tracker has it for the add_entity.) By the
+// UUID it finds whoever has it: a player that came back, and the skeleton whose chunk was loaded after its arrow's.
+// `though_dead`: a player whose death is over as well, who is out of the level
+// (ThrownEnderpearl.findOwnerIncludingDeadPlayer).
+u32 Game::shot_owner(u32 slot, bool though_dead) {
     const Shot& s = shots_[slot];
     if (!s.has_owner) return kNone;
     const u32 row = ents_.by_slot(slot);
-    if (const u32 owner = ents_.resolve(ents_.shot_owner(row)); owner != kNone) return owner;
-    for (u32 pi = 0, np = static_cast<u32>(players_.size()); pi < np; ++pi) {
-        if (!(ents_.uuid[pi] == s.owner_uuid)) continue;
-        ents_.set_shot_owner(row, ents_.handle(pi));
-        return pi;
-    }
-    return kNone;
-}
-
-// Projectile.setOwner
-void Game::set_shot_owner(u32 slot, u32 owner) {
-    Shot& s = shots_[slot];
-    s.has_owner = owner != kNone;
-    s.owner_uuid = owner == kNone ? Uuid{} : ents_.uuid[owner];
-    ents_.set_shot_owner(ents_.by_slot(slot), owner == kNone ? 0 : ents_.handle(owner));
+    u32 owner = ents_.resolve(ents_.shot_owner(row));
+    if (owner == kNone && (owner = ents_.find(s.owner_uuid)) != kNone) ents_.set_shot_owner(row, ents_.handle(owner));
+    return though_dead ? owner : in_level(owner);
 }
 
 // ---------------------------------------------------------------------------- thrown
@@ -251,12 +243,29 @@ void Game::release_using(u32 pi) {
     stop_using(pi);
 }
 
+// Entity.applyComponentsFromItemStack(stack), Entity's own part of it: an entity made of a stack that has a name goes by
+// it ("setCustomName(value)"), and keeps its custom data - a compound, as its type and its payload.
+void Game::name_after_stack(u32 row, const ItemStack& stack) {
+    if (LIKELY(!stack.patch())) return;  // (no item has either by itself)
+    using State = item::Patches::State;
+    const item::Patches::Found name = item::effective(stack, item::component::kCustomName);
+    if (name.state == State::kSet && !name.value.empty()) {
+        ents_.make_cold(row).name.assign(name.value.begin(), name.value.end());
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::entity::kCustomName;
+    }
+    const item::Patches::Found data = item::effective(stack, item::component::kCustomData);
+    if (data.state == State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
+        ents_.make_cold(row).data.assign(data.value.begin(), data.value.end());
+}
+
 // AbstractArrow's constructor for what a weapon shoots, on the arrow `slot` that was made of the stack it is
-// picked up as: by what, whether anybody may pick it up, whether it is critical - and its colour, if it carries
-// a potion (Arrow.updateColor). Then Projectile.applyOnProjectileSpawned: what the weapon's enchantments do to
-// what it shoots (flame: it burns). Returns its row.
+// picked up as: that one's name ("applyComponentsFromItemStack(pickupItemStack)" - what is thrown,
+// ThrowableItemProjectile, takes none), by what, whether anybody may pick it up, whether it is critical - and its
+// colour, if it carries a potion (Arrow.updateColor). Then Projectile.applyOnProjectileSpawned: what the weapon's
+// enchantments do to what it shoots (flame: it burns). Returns its row.
 u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical) {
     const u32 row = ents_.by_slot(slot);
+    name_after_stack(row, ents_.item[row]);
     Shot& s = shots_[slot];
     s.pickup = pickup;
     s.weapon = weapon;
@@ -472,7 +481,7 @@ void Game::tick_thrown(u32 slot, u32 row) {
     // which is as it is made).
     // (An owner that died in another dimension: its game says so - Note::kOwnerDied, Game::owner_died.)
     if (s.kind == kShotPearl) {
-        if (const u32 owner = shot_owner(slot); owner != kNone && owner < players_.size() && dead_or_dying(owner))
+        if (const u32 owner = shot_owner(slot, true); owner != kNone && owner < players_.size() && dead_or_dying(owner))
             return remove_shot(slot);
     }
     const phys::Kind& kind = s.kind == kShotPearl ? phys::kPearl : phys::kThrown;
@@ -636,10 +645,10 @@ void Game::pick_up_arrows(u32 pi) {
 
 // ---------------------------------------------------------------------------- what it hit
 
-// Projectile.deflect(REVERSE, by, newOwner, false, power): back the way it came, at half of `power` its speed
-// and turned about - and it is `new_owner`'s (kNone: nobody's). onDeflection(false), of a fireball: it speeds up by
-// half as much from now on ("accelerationPower *= 0.5").
-void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
+// Projectile.deflect(REVERSE, by, this.owner, false, power): back the way it came, at half of `power` its speed
+// and turned about - and whose it was, whether or not that one is here now. onDeflection(false), of a fireball: it
+// speeds up by half as much from now on ("accelerationPower *= 0.5").
+void Game::deflect_shot(u32 slot, double power) {
     const u32 row = ents_.by_slot(slot);
     phys::Motion m = motion_of(row);
     float rot[2] = {ents_.yaw[row], ents_.pitch[row]};
@@ -647,7 +656,6 @@ void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
     ents_.yaw[row] = rot[0];
     ents_.flags[row] |= flag::kNeedsSync;
-    set_shot_owner(slot, new_owner);
     if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) ents_.make_cold(row).power *= 0.5;
 }
 
@@ -660,7 +668,7 @@ bool Game::shot_deflected(u32 slot, u32 target) {
     if (s.deflected_by == by) return true;
     play_sound(gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, ents_.x[target], ents_.y[target],
                ents_.z[target], 1.0f, 1.0f);
-    deflect_shot(slot, 1.0, shot_owner(slot));
+    deflect_shot(slot, 1.0);
     shots_[slot].deflected_by = by;
     return true;
 }
@@ -706,7 +714,7 @@ void Game::pearl_hit(u32 slot) {
     const double to[3] = {shots_[slot].old_pos[0], shots_[slot].old_pos[1], shots_[slot].old_pos[2]};
     const u32 owner = shot_owner(slot);
     if (owner == kNone) return pull_owner(slot, to);
-    if (owner >= players_.size()) return;                            // (nothing but a player throws one here)
+    if (UNLIKELY(owner >= players_.size())) return pearl_takes_other(owner, to);
     if (dead_or_dying(owner) || sleeping(owner)) return;             // isAllowedToTeleportOwner
     const bool cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;  // "if (this.isOnPortalCooldown())"
     pearl_takes(owner, to, random_float() < 0.05f && spawning_monsters() && difficulty_ != Difficulty::kPeaceful, cooldown);
@@ -735,6 +743,18 @@ void Game::pearl_takes(u32 owner, const double to[3], bool mite, bool cooldown) 
     play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
 }
 
+// ...and for an owner that is no player - none throws one, but a tag may say so ("Owner"): it is there, still and turned
+// as it is, with no fall behind it, and is not hurt ("owner.teleport(new TeleportTransition(level, teleportPos, Vec3.ZERO,
+// owner.getYRot(), owner.getXRot(), ...))").
+void Game::pearl_takes_other(u32 owner, const double to[3]) {
+    if (!alive(owner)) return;  // isAllowedToTeleportOwner
+    static constexpr double kStill[3] = {0, 0, 0};
+    const u32 who = ents_.slot[owner];
+    teleport(owner, to[0], to[1], to[2], 0, ents_.yaw[owner], ents_.pitch[owner], false, kStill);
+    if (who < movers_.size()) movers_[who].body.fall_distance = 0;
+    play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
+}
+
 // What the pearl does to its owner once that stands where it landed - here, or having come from another
 // dimension for it (Game::arrive): "newOwner.resetFallDistance(); newOwner.resetCurrentImpulseContext();
 // newOwner.hurtServer(player.level(), this.damageSources().enderPearl(), 5.0F)", and the sound of it.
@@ -751,10 +771,7 @@ void Game::pearl_lands_with(u32 pi, const double at[3]) {
 // only then: one number of this level's random more, where the owner is dead).
 void Game::pull_owner(u32 slot, const double to[3]) {
     const Shot& s = shots_[slot];
-    if (!s.has_owner) return;
-    bool online = false;
-    others_.each_seat([&](u32, const Roster::Row& row) { online |= row.uuid == s.owner_uuid; });
-    if (!online) return;
+    if (!s.has_owner || !others_.who(s.owner_uuid)) return;
     Note note;
     note.kind = Note::kPull;
     note.to = Note::kWhoHas;
@@ -934,7 +951,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         if (vs < movers_.size() && (movers_[vs].kind != gp::kMoverNone || victim < players_.size()))
             movers_[vs].body.fire_ticks = fire_before;
     }
-    deflect_shot(slot, 0.2, shot_owner(slot));
+    deflect_shot(slot, 0.2);
     // "if (getDeltaMovement().lengthSqr() < 1.0E-7)": what has no speed left falls as the item it is, where it may be taken.
     if (ents_.vx[row] * ents_.vx[row] + ents_.vy[row] * ents_.vy[row] + ents_.vz[row] * ents_.vz[row] < 1.0E-7) {
         ItemStack stack = shots_[slot].pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};

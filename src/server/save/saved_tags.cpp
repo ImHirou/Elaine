@@ -1490,16 +1490,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (info.living) {  // ---- LivingEntity.addAdditionalSaveData
         const entity::Vitals hit = slot < movers_.size() ? movers_[slot].vitals : entity::Vitals{};
         w.put_float("Health", health(row));
-        // "if (lastHurtByMob != null) { lastHurtByMob.store(output, "last_hurt_by_mob"); output.putInt(
-        // "ticks_since_last_hurt_by_mob", tickCount - lastHurtByMobTimestamp); }"
-        if (const u32 by = last_hurt_by_mob(row); by != kNone) {
-            const Uuid id = ents_.uuid[by];
-            const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
-                                  static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
-            w.put_int_array("last_hurt_by_mob", parts);
-            // (Entity.tickCount between two ticks is the ticks it has had: one less than the next will count.)
-            w.put_int("ticks_since_last_hurt_by_mob", tick_count(row) - 1 - hit.by_mob_tick);
-        }
+        last_hurt_by_mob(row);  // (one that is dead by now is forgotten)
+        write_hurt_by(row, w);
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", ents_.absorption(row));
@@ -1586,6 +1578,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("Health", item_health_[k]);
         w.put_short("Age", static_cast<i16>(age));
         w.put_short("PickupDelay", static_cast<i16>(delay));
+        if (c.has_taker) put_uuid(w, "Owner", c.taker);
         if (!ents_.item[row].empty()) stack("Item", ents_.item[row]);
     } else if (is_falling) {  // ---- FallingBlockEntity
         const Falling& f = falling_[slot];

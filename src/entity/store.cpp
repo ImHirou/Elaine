@@ -112,7 +112,31 @@ u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, doubl
     slot[ei] = s;
     main_hand[ei] = kMainHandRight;
     uuid[ei] = id;
+    if (by_uuid_.kept()) enter_uuid(id, s);
     return ei;
+}
+
+// (An entity with that UUID is in the table already: a remade index has it.)
+void Store::enter_uuid(const Uuid& id, u32 s) {
+    if (LIKELY(by_uuid_.add(id, s))) return;
+    if (by_uuid_.asked())
+        by_uuid_.make(uuid, slot, n_);
+    else
+        by_uuid_.give_up();
+}
+
+u32 Store::find(const Uuid& id) {
+    if (UNLIKELY(!by_uuid_.kept())) by_uuid_.make(uuid, slot, n_);
+    const u32 s = by_uuid_.find(id, [&](u32 at) {
+        const u32 row = slot_dense_[at];
+        return row != kNone && uuid[row] == id;
+    });
+    return s == kNone ? kNone : slot_dense_[s];
+}
+
+void Store::set_uuid(u32 ei, const Uuid& id) {
+    uuid[ei] = id;
+    if (by_uuid_.kept()) enter_uuid(id, slot[ei]);  // (what stands there for the one it had is believed no more)
 }
 
 void Store::destroy(u32 ei, Moves& moved) {
