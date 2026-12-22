@@ -27541,6 +27541,18 @@ def mobs_spawn_by_themselves(srv: Server):
     step_game(a, 40)
     assert count(MONSTERS_THAT_SPAWN + ANIMALS_THAT_SPAWN) == 0
 
+    # ---- ...and whether monsters come is not asked of it as it is turned on again, but was when the difficulty was set last, or
+    # spawn_monsters (MinecraftServer.updateMobSpawningFlags): with it off, that is no - until one of the two is set anew. The
+    # rule goes by its name alone as well (GameRuleCommand).
+    run_command(a, "difficulty hard")
+    assert run_command(a, "gamerule spawn_mobs true")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "true")]
+    step_game(a, 60)
+    assert count(MONSTERS_THAT_SPAWN) == 0
+    assert run_command(a, "gamerule spawn_monsters")["said"] == [tr("commands.gamerule.query", "spawn_monsters", "true")]
+    run_command(a, "difficulty normal")
+    step_game(a, 20)
+    assert count(MONSTERS_THAT_SPAWN) > 0
+
 
 @test()
 def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
@@ -27792,7 +27804,10 @@ def mobs_spawn_in_the_nether(srv: Server):
     run_command(a, "setworldspawn 8 2 8")
     # Thirty-three blocks and more from where the floor will be (24 is too near), and three chunks.
     cross_over(a, "execute in minecraft:the_nether run tp @s 48.5 2 8.5", view=5)
+    # (A scenario's server is started with that rule off, and whether monsters come is settled there and then:
+    # MinecraftServer.updateMobSpawningFlags. A new difficulty settles it again.)
     run_command(a, "gamerule minecraft:spawn_mobs true")
+    run_command(a, "difficulty hard")
     collect(a, ticks=200)
     assert not a.entities, {e.type for e in a.entities.values()}
     # A floor a chunk wide, all of it within twelve blocks of 8 2 8: a third of the heights drawn in its columns is on it.

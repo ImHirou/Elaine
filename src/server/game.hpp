@@ -1686,6 +1686,11 @@ class Game {
     // The game rules spawn_mobs and spawn_monsters (/gamerule).
     bool spawn_mobs_ = true, spawn_monsters_ = true;
     bool spawning_monsters() const { return spawn_mobs_ && spawn_monsters_; }  // ServerLevel.isSpawningMonsters
+    // ServerChunkCache.spawnEnemies: do monsters come by themselves? The answer of the above as it was when
+    // MinecraftServer.updateMobSpawningFlags was called last - as the server starts, by a new difficulty and by the rule
+    // spawn_monsters, but not by spawn_mobs: turned off, and on again after the difficulty was set, that brings the animals only.
+    bool spawn_enemies_ = true;
+    void update_mob_spawning_flags() { spawn_enemies_ = spawning_monsters(); }
     template <class Selector>
     u32 nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
                    double x, double y, double z, Selector&& selector);

@@ -1343,6 +1343,7 @@ void Game::tick_player_health(u32 pi) {
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
     turned_peaceful_ = difficulty == Difficulty::kPeaceful;
+    update_mob_spawning_flags();
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
     tell_hub(Setting::kDifficulty, static_cast<i64>(difficulty));
 }

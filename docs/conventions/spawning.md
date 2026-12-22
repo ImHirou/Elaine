@@ -61,7 +61,7 @@ alone, as vanilla's do (`spawnMobsForChunkGeneration`).
 ```
 counts by category            NaturalSpawner.createState: every entity but a mob that is to stay (PersistenceRequired) -
                                 a pass over the table, not a count that is kept: a tag makes a mob persistent anywhere
-the categories that are open  getFilteredSpawningCategories: spawn_monsters; the animals (isPersistent) on one tick in 400;
+the categories that are open  getFilteredSpawningCategories: spawn_enemies_ (below); the animals (isPersistent) on one tick in 400;
                                 count < max * chunks / 289 - checked once, so a tick may overshoot
 (none open: nothing more - the state of a world that is full)
 who is near whom              the players by squares of 256 blocks; LocalMobCapCalculator: a mob counts for every player
@@ -73,6 +73,12 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
     three groups from it      spawnCategoryForPosition, step for step and draw for draw; what a group is of, by the list that
                                 holds there (spawns_at): a structure's own, or the biome's
 ```
+
+**Whether monsters come is not asked in the tick**: `Game::spawn_enemies_` is `spawn_mobs && spawn_monsters` as they were when that was
+settled last (`MinecraftServer.updateMobSpawningFlags`: as the server starts, by a new difficulty, by the rule `spawn_monsters`) - and not by
+`spawn_mobs`. A world whose difficulty is set while `spawn_mobs` is off, and which has it turned on again, gets its animals and no monster
+until one of the two others changes: vanilla's own, and a scenario or a probe that turns that rule on has to know it. A nether portal, a
+pearl's mite and a zombie's call ask the two rules themselves (`spawning_monsters()`).
 
 - **A dimension's own.** How dark a monster wants it is the dimension type's (`spawning::kMonsterLight`): in the nether up to
   seven of a block's light, in the end any light there is but none of a block's. The draw of thirty-two against the sky's

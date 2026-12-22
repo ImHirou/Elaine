@@ -207,6 +207,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     advance_weather_ = s.advance_weather;
     spawn_mobs_ = s.spawn_mobs, spawn_monsters_ = s.spawn_monsters;
+    update_mob_spawning_flags();
     look_at_the_date();
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
@@ -1795,6 +1796,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
             turned_peaceful_ = difficulty_ == Difficulty::kPeaceful;
+            update_mob_spawning_flags();
             broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
             break;
         case Setting::kDefaultGameMode:  // ...and, where the mode is forced, what everyone is (enforceGameTypeForPlayers)
@@ -1814,7 +1816,10 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kLogAdminCommands: log_admin_commands_ = on; break;
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
-        case Setting::kSpawnMonsters: spawn_monsters_ = on; break;
+        case Setting::kSpawnMonsters:  // MinecraftServer.onGameRuleChanged
+            spawn_monsters_ = on;
+            update_mob_spawning_flags();
+            break;
         case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
         case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;

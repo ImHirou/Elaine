@@ -215,6 +215,7 @@ def isolation_pack(ported: list[str]):
             file = path / "data" / "minecraft" / "tags" / "worldgen" / "biome" / f"{tag}.json"
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps({"replace": True, "values": []}))
+        path.mkdir(parents=True, exist_ok=True)     # (where every structure is ported there is no tag to empty)
         (path / "pack.mcmeta").write_text(json.dumps({"pack": {"description": "structure_probe.py: only some structures", "min_format": data, "max_format": data}}))
     return write
 
@@ -1024,7 +1025,9 @@ def came_up(bot: Bot, console, sites: list, rounds: int) -> dict[str, list]:
     """By structure, who came by itself about the bot over it, and where: (type, x, y, z)."""
     names = {v: k for k, v in mc.ENTITY_TYPE.items()}
     bot.c.send("player_loaded")
-    for line in (f"op {bot.name}", "tick freeze", "gamerule spawn_mobs false", "difficulty normal", "time set 18000"):
+    # (The difficulty while the rule still says that mobs come: whether monsters do is settled as it is set, and by spawn_mobs never -
+    # MinecraftServer.updateMobSpawningFlags. Both servers begin in peace, for to set what is so already is no change.)
+    for line in (f"op {bot.name}", "tick freeze", "difficulty normal", "gamerule spawn_mobs false", "time set 18000"):
         console(line)
     raw_pump(bot, 1.0)
     came = {}
@@ -1093,7 +1096,7 @@ def spawns(exe: str, seed: int, words: list[str], rounds: int, kept: str | None 
             boxes = {name: saved_boxes(world, dimension, name) for name, dimension, _ in sites}
         finally:
             shutil.rmtree(world, ignore_errors=True)
-    with our_server(exe, seed, "--generate-structures=true", "--spawn-mobs=false") as (proc, console):
+    with our_server(exe, seed, "--generate-structures=true", "--spawn-mobs=true", "--difficulty=peaceful") as (proc, console):
         bot = Bot(OUR_PORT, fresh_name("Sp"))
         bot.join()
         ours = came_up(bot, console, sites, rounds)

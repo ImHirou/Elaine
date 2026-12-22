@@ -2766,6 +2766,8 @@ struct Game::Commands {
             const bool on = value->flag;
             if (field == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(on)));
             field = on;
+            if (rule.setting == Setting::kSpawnMonsters)
+                in.game.update_mob_spawning_flags();  // MinecraftServer.onGameRuleChanged
             in.game.tell_hub(rule.setting, on);
             in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(on)));
             return on;
@@ -3060,18 +3062,21 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
-    // (In the order the client is sent vanilla's rules in: the tree is compared.)
-    r.add("gamerule minecraft:players_sleeping_percentage [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_sleeping);
-    r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
-    r.add("gamerule minecraft:random_tick_speed [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_random_ticks);
-    r.add("gamerule minecraft:advance_weather [<value:bool>]", cmd::kGamemasters, &C::gamerule_weather);
-    r.add("gamerule minecraft:fire_spread_radius_around_player [<value:int(-1)>]", cmd::kGamemasters, &C::gamerule_fire_spread);
+    // GameRuleCommand: a rule goes by its name, and by its name with the namespace. (In the order the client is sent vanilla's
+    // rules in: the tree is compared.)
+    const auto rule_named = [&r](std::string_view name, const char* value, auto run, void* user = nullptr) {
+        for (const char* space : {"", "minecraft:"})
+            r.add("gamerule " + std::string(space) + std::string(name) + value, cmd::kGamemasters, run, user);
+    };
+    rule_named("players_sleeping_percentage", " [<value:int(0)>]", &C::gamerule_sleeping);
+    rule_named("natural_health_regeneration", " [<value:bool>]", &C::gamerule_regeneration);
+    rule_named("random_tick_speed", " [<value:int(0)>]", &C::gamerule_random_ticks);
+    rule_named("advance_weather", " [<value:bool>]", &C::gamerule_weather);
+    rule_named("fire_spread_radius_around_player", " [<value:int(-1)>]", &C::gamerule_fire_spread);
     for (const C::BoolRule& rule : C::kBoolRules)
-        r.add("gamerule minecraft:" + std::string(rule.name) + " [<value:bool>]", cmd::kGamemasters, &C::gamerule_bool,
-              const_cast<C::BoolRule*>(&rule));
+        rule_named(rule.name, " [<value:bool>]", &C::gamerule_bool, const_cast<C::BoolRule*>(&rule));
     for (const C::IntRule& rule : C::kIntRules)
-        r.add("gamerule minecraft:" + std::string(rule.name) + " [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_int,
-              const_cast<C::IntRule*>(&rule));
+        rule_named(rule.name, " [<value:int(0)>]", &C::gamerule_int, const_cast<C::IntRule*>(&rule));
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
