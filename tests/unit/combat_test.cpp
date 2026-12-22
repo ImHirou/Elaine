@@ -177,6 +177,28 @@ TEST(Combat, WhatArmorKeepsOff) {
     EXPECT_FALSE(item::swappable(ItemStack(it::kCarvedPumpkin, 1)));
 }
 
+// LivingEntity.canGlideUsing: what has GLIDER, is worn where its EQUIPPABLE has it, and would not break with its next use
+// (ItemStack.nextDamageWillBreak: an elytra has 432, and one with 431 of them gone is folded).
+TEST(Combat, WhatOneGlidesWith) {
+    const auto elytra = [](std::initializer_list<std::pair<u32, std::vector<u8>>> set, u32 without = ~0u) {
+        item::PatchBuilder b;
+        for (const auto& [type, value] : set) b.set(type, value);
+        if (without != ~0u) b.remove(without);
+        item::PatchId id = 0;
+        EXPECT_EQ(b.build(id), item::Verdict::kOk);
+        return ItemStack(it::kElytra, 1, id);
+    };
+    EXPECT_TRUE(item::can_glide_with(ItemStack(it::kElytra, 1), equip::kChest));
+    EXPECT_FALSE(item::can_glide_with(ItemStack(it::kElytra, 1), equip::kMainhand));
+    EXPECT_FALSE(item::can_glide_with(ItemStack(it::kIronChestplate, 1), equip::kChest));
+    EXPECT_FALSE(item::can_glide_with(ItemStack(), equip::kChest));
+    // (Its damage as a VarInt: 430, 431.)
+    EXPECT_TRUE(item::can_glide_with(elytra({{comp::kDamage, {0xAE, 0x03}}}), equip::kChest));
+    EXPECT_FALSE(item::can_glide_with(elytra({{comp::kDamage, {0xAF, 0x03}}}), equip::kChest));
+    EXPECT_TRUE(item::can_glide_with(elytra({{comp::kDamage, {0xAF, 0x03}}, {comp::kUnbreakable, {}}}), equip::kChest));
+    EXPECT_FALSE(item::can_glide_with(elytra({}, comp::kGlider), equip::kChest));
+}
+
 // MaceItem.getAttackDamageBonus.
 TEST(Combat, AMaceIsHarderByTheFallBehindIt) {
     EXPECT_EQ(hit::smash_damage(2.0), 8.0);

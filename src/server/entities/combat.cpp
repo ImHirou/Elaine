@@ -187,9 +187,9 @@ entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const 
     return source;
 }
 
-// MaceItem.canSmashAttack: "attacker.fallDistance > 1.5f && !attacker.isFallFlying()" - it has
-// come down a block and a half. (Nothing glides here.)
-bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5; }
+// MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()" - it has
+// come down a block and a half, and not on its wings.
+bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5 && !players_[pi].own.glides; }
 
 // MaceItem.getAttackDamageBonus: what a mace adds for the fall behind it - four a block for the
 // first three, two a block up to eight, one a block from there - and what density adds a block.
@@ -260,7 +260,7 @@ bool Game::can_crit(u32 pi, u32 row) const {
     const phys::Body& body = movers_[ents_.slot[pi]].body;
     if (UNLIKELY(ents_.effects.has(ents_.slot[pi], gen::effect::kBlindness))) return false;
     if (!(body.fall_distance > 0.0) || (ents_.flags[pi] & flag::kOnGround)) return false;
-    if (climbable({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])})) return false;
+    if (on_climbable(pi)) return false;
     if (body.in_water) return false;
     if (!living(row)) return false;
     return !((ents_.shared_flags[pi] >> entity::shared_flag::kSprinting) & 1);
@@ -535,9 +535,9 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
             add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
         }
-        // ExplodeEffect (wind burst): for a dealer that has come down so far and does not fly, a burst
-        // of wind where the affected stands - it hurts nothing and breaks nothing, and throws what is
-        // about, the dealer first of all, by the enchantment's level.
+        // ExplodeEffect (wind burst): for a dealer that has come down so far and neither flies nor glides
+        // (EntityFlagsPredicate.isFlying is both), a burst of wind where the affected stands - it hurts nothing
+        // and breaks nothing, and throws what is about, the dealer first of all, by the enchantment's level.
         for (u32 i = 0; i < combat::kExplodesCount; ++i) {
             const combat::Explode& e = combat::kExplodes[i];
             if (e.enchanted != combat::kTargetAttacker || !item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;
@@ -545,7 +545,8 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             if (!level) continue;
             // (the requirement asks the direct attacker: of a blow by hand, the dealer)
             const u32 by = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            if (by == kNone || !living(by) || (by < players_.size() && players_[by].flying)) continue;
+            if (by == kNone || !living(by)) continue;
+            if (by < players_.size() && (players_[by].flying || players_[by].own.glides)) continue;
             if (!(movers_[ents_.slot[by]].body.fall_distance >= static_cast<double>(e.fall_min))) continue;
             const u32 at = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
             if (at == kNone) continue;
@@ -791,7 +792,7 @@ void Game::post_piercing_attack(u32 pi) {
         const i32 level = static_cast<i32>(weapon.enchantment_level(e.enchantment));
         if (!level) continue;
         Player& p = players_[pi];
-        if (movers_[ents_.slot[pi]].body.in_water) continue;
+        if (p.own.glides || movers_[ents_.slot[pi]].body.in_water) continue;
         if (p.mode != GameType::kCreative && p.food.level < e.min_food) continue;
         wear(pi, equip::kMainhand, static_cast<i32>(item::level_value(e.wear, level)));  // ChangeItemDamage
         cause_exhaustion(pi, item::level_value(e.exhaustion, level));                    // ApplyExhaustion

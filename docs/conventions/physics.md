@@ -115,5 +115,6 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
 - whether it stands is two flags. `flag::kOnGround` is its client's word, and what the game asks; `phys::OwnWay::on_ground` is
   the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask;
 - whatever but its client puts a player somewhere calls `Game::put_down` behind it: that gives it its velocity there (none, as a
-  rule), and leaves the ground for its next travel to find;
+  rule), and leaves the ground for its next travel to find. And `Game::reset_position`, where vanilla resets what the connection
+  holds for the player's place - or a tick of the player's own takes it back to where that began (`Game::go_back`);
 - its velocity is bounded where it is used (`phys::kFastest`), because a client can add to it as often as it likes.

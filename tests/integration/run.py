@@ -3966,6 +3966,12 @@ def crops_grow_on_farmland(srv: Server):
     seen = put((7, -60, 6), "oak_fence_gate")
     seen.update(collect(a, ticks=10))
     assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
+    # Whoever stands on farmland as it turns to dirt is lifted by the sixteenth that it was lower (Block.pushEntitiesUp:
+    # teleportRelative) - all of that an offset to its client, and how its way is turned too: Relative.ALL, nine bits.
+    run_command(a, "tp @s 9.5 -60.0625 12.5")
+    (lifted,) = run_command(a, "setblock 9 -61 12 farmland", ticks=40)["teleports"]
+    assert (lifted["pos"], lifted["delta"], lifted["rot"], lifted["relative"]) == \
+        ((0.0, 0.0625, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0), 511), lifted
     # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does) - and a calf does
     # not: it is too small (FarmlandBlock.fallOn: "getBbWidth() * getBbWidth() * getBbHeight() > 0.512f" - 0.14, a cow's 1.13).
     becomes((7, -61, 4), farmland + 7, put((7, -61, 4), "farmland"))
@@ -5515,6 +5521,66 @@ def a_night_is_slept_through(srv: Server):
     back = come_back(b)
     assert back["teleport"]["pos"] == (head[0] - 0.5, float(y), head[2] + 0.5), back["teleport"]
     assert back["teleport"]["rot"] == (-90.0, 0.0)
+
+
+@test(gamemode="survival")
+def who_rises_in_its_own_tick_is_there_when_it_has_answered(srv: Server):
+    """A sleeper whose bed is no place to sleep any more rises (Player.tick: BedRule.canSleep - it is day), and that is in the
+    middle of its own tick: its client is told that it stands beside the bed, and the tick ends with it where it began
+    (ServerGamePacketListenerImpl.tickPlayer: absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ...)). So it stands where it lay,
+    for whoever sees it, until its client has answered. Whom a hit wakes - a command's, in nobody's tick - is beside its bed
+    at once."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])       # Bob's block
+    foot, head = (x, y, z + 2), (x, y, z + 3)
+    lies, beside = (head[0] + 0.5, head[1] + 0.5625 + 0.125, head[2] + 0.5), (head[0] - 0.5, float(y), head[2] + 0.5)
+    seen = a.entities[idb]
+    at = lambda place: all(abs(p - q) < 1e-3 for p, q in zip(seen.pos, place))
+
+    def told(ticks: int = 4) -> list:
+        """Ticks pass for both: the teleports Bob is told of, which he does not answer."""
+        out = []
+        for i in range(ticks):
+            b.send("ping_request", struct.pack(">q", 0x51EE00 + i))
+            while True:
+                name, r = b.recv()
+                if name == "pong_response":
+                    break
+                if name == "keep_alive":
+                    b.send("keep_alive", r.take(8))
+                    continue
+                assert name == "player_position", name
+                out.append({"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                            "rot": (r.f32(), r.f32()), "relative": r.i32()})
+            settle(a, ticks=1)
+        return out
+
+    def lie_down(seq: int) -> None:
+        a.send("chat_command", mc.mc_str("time set midnight"))
+        settle(a)
+        click(b, foot, 1, seq=seq, cursor=(0.5, 0.5, 0.5))
+        (down,) = told()
+        assert down["pos"] == lies, down
+        accept_teleport(b, down)
+        assert told() == [] and at(lies) and seen.data[D_POSE] == (POSE_T, mc.POSE["kSleeping"]), (seen.pos, seen.data)
+
+    run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} red_bed[facing=south]")
+    run_command(a, f"setblock {head[0]} {head[1]} {head[2]} red_bed[facing=south,part=head]")
+    lie_down(1)
+    a.send("chat_command", mc.mc_str("time set noon"))
+    (up,) = told()
+    assert up["pos"] == beside and up["relative"] == 0, up
+    assert seen.data[D_POSE] == (POSE_T, mc.POSE["kStanding"]) and at(lies), (seen.pos, seen.data)
+    accept_teleport(b, up)
+    assert told() == [] and at(beside), seen.pos
+    # A hit from outside: there before he has said a word.
+    lie_down(2)
+    a.send("chat_command", mc.mc_str("damage Bob 1"))
+    (up,) = told()
+    assert up["pos"] == beside and at(beside), (up, seen.pos)
+    accept_teleport(b, up)
+    assert told() == [] and at(beside), seen.pos
 
 
 @test()
@@ -12136,6 +12202,7 @@ def hit_damage(base: float, ticker: int, attack_speed: float, magic: float = 0.0
 
 SWORD_SPEED = 4.0 + f32(-2.4)      # the attribute's 4 and what a sword takes off it (a float's -2.4)
 PIG_AT = (SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 1.5)
+START_FALL_FLYING = 6       # ServerboundPlayerCommandPacket.Action
 # A mob that a scenario only wants to stand there - to be hit, thrown, burnt, dropped on something: it has a mind
 # now, so its tag says that it has no speed. It turns and looks about, and goes nowhere. (The tag used to say
 # NoAI, which a vanilla server takes for more: such a mob is not moved at all - it neither falls nor is thrown
@@ -12498,7 +12565,7 @@ def a_mace_smashes(srv: Server):
     (four points a block for the first three), critical like any hit from the air - and it stops
     its dealer's fall: the ground shakes (level event 2013), who stands about the victim is thrown
     away from it, and where the dealer lands after it, it is not hurt. Wind burst is a burst of wind
-    there, which hurts nothing and throws the dealer up."""
+    there, which hurts nothing and throws the dealer up. Who comes down gliding does neither."""
     a, b, ida, idb, pig = fight_start(srv, "mace", "mace[enchantments={density:2}]", "mace[enchantments={wind_burst:1}]")
     T, S = mc.DAMAGE_TYPE, mc.SOUND
     bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
@@ -12506,14 +12573,17 @@ def a_mace_smashes(srv: Server):
     def pig_health() -> float:
         return a.entities[pig].data[D_HEALTH][1]
 
-    def smash(height: float, slot: int) -> None:
+    def smash(height: float, slot: int, glides: bool = False) -> None:
         """Bob, with what is in `slot` and a rested arm, comes down `height` blocks onto the pig -
-        to half a block over the ground - and then stands again."""
+        to half a block over the ground - and then stands again. `glides`: his client says that he does."""
         srv.console("tp @e[type=pig,tag=!side] {} {} {}".format(*PIG_AT))
         hold(b, slot)
         settle(a, b, ticks=45)      # (a mace's arm rests for a second and two thirds)
         b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + height + 0.5, bob_at[2], 0))
         settle(a, b, ticks=2)
+        if glides:
+            b.send("player_command", varint(idb) + varint(START_FALL_FLYING) + varint(0))
+            settle(a, b, ticks=1)
         b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)),
                         ("attack", varint(pig)), ("punch",))
         settle(a, b, ticks=2)
@@ -12575,6 +12645,23 @@ def a_mace_smashes(srv: Server):
     assert wind["radius"] == 3.5 and wind["sound"] == mc.SOUND["kEntityWindChargeWindBurst"] and not wind["block_particles"], wind
     assert [round(v, 4) for v in wind["knockback"]] == [0.0, 1.2, 0.0], wind
     assert b.health == 18.0 and a.health == 20.0
+    # ---- MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()", and the wind's enchantment asks
+    # that its dealer is not "flying", which gliding is too (EntityFlagsPredicate.isFlying). So the same blow of the same mace on
+    # wings is that of an arm, of six points and half as much again. Without wings there is no gliding, whatever a client says
+    # (Player.tryToStartFallFlying: canGlide): that is a smash.
+    left, blasts = pig_health(), len(b.explosions)
+    smash(2.0, 2, glides=True)
+    assert pig_health() == left - 21.0 and len(b.explosions) == blasts + 1, (left - pig_health(), b.explosions[blasts:])
+    run_command(a, "give Bob elytra")
+    hold(b, 3)
+    use(b, 1, 0.0, 0.0)
+    collect(b)
+    settle(a, b)
+    assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
+    left, shaken = pig_health(), len(a.level_events)
+    smash(2.0, 2, glides=True)
+    assert pig_health() == left - 9.0 and a.damage_events[-1][1] == T["minecraft:player_attack"], (left - pig_health(), a.damage_events[-1])
+    assert len(b.explosions) == blasts + 1 and not [e for e in a.level_events[shaken:] if e[0] == 2013], b.explosions[blasts:]
 
 
 @test(gamemode="survival")
@@ -12659,6 +12746,22 @@ def a_spear(srv: Server):
     assert abs(east) < 1e-4 and round(up, 4) == -0.0784 and abs(south - 0.458 * math.cos(math.radians(down))) < 1e-3, b.own_velocity
     assert S["kItemSpearLunge1"] in [s[0] for s in a.sounds[mark:]]
     assert b.slots[37][2]["kDamage"] == 2, "a point for the hit, a point for the lunge"
+    # ...in the air too, where there is nothing to hit - but not on wings (lunge.json: "is_fall_flying": false).
+    run_command(a, "give Bob elytra")
+    hold(b, 2)
+    use(b, 1, 0.0, down)
+    collect(b)
+    hold(b, 1)
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 20.0, bob_at[2], 0))
+    settle(a, b, ticks=30)
+    assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
+    stab()
+    assert b.slots[37][2]["kDamage"] == 3, b.slots[37]
+    b.send("player_command", varint(idb) + varint(START_FALL_FLYING) + varint(0))
+    settle(a, b, ticks=30)
+    mark = len(a.sounds)
+    stab()
+    assert b.slots[37][2]["kDamage"] == 3 and S["kItemSpearLunge1"] not in [s[0] for s in a.sounds[mark:]], b.slots[37]
 
 
 @test(gamemode="survival")
@@ -13626,7 +13729,6 @@ def a_player_eats(srv: Server):
             if name == "pong_response":
                 break
             seen.append((name, r))
-        settle(a, ticks=1)
         if finished() == 4:
             break
     moved = [r for name, r in seen if name == "player_position"]
@@ -13634,15 +13736,26 @@ def a_player_eats(srv: Server):
     r = moved[0]
     tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
     assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
+    # Turned as he is and going as he goes: "Relative.union(Relative.DELTA, Relative.ROTATION)", 480 and 24.
+    turned = (r.f64(), r.f64(), r.f64(), r.f32(), r.f32(), r.i32())
+    assert turned == (0.0, 0.0, 0.0, 0.0, 0.0, 504), turned
+    # He ate it in a tick of his own, which ends with him where it began (tickPlayer: absSnapTo(firstGoodX, ...)): there he is
+    # seen until he has answered, and then where the fruit has taken him.
+    settle(a, b, ticks=3)
+    assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (bx, by, bz))), a.entities[idb].pos
     b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
     eat()                                                               # (at once: long before the second is over)
     settle(a, b)
+    assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (x, y, z))), (a.entities[idb].pos, (x, y, z))
     assert b.cooldowns[0] == ("minecraft:chorus_fruit", 20), b.cooldowns
     assert a.sounds[-1][0] == mc.SOUND["kItemChorusFruitTeleport"]
     assert using() & 1 == 0, "on its cooldown: not begun"
+    # ItemCooldowns.tick is the end of Player.tick, so the tick he ate it in is the first of the twenty: its end is told
+    # nineteen later, and read a round after that. (No round is less than a tick. The one that brought the fruit's teleport was
+    # one tick behind it at the least, and seven have gone since.)
+    rounds = until(lambda: len(b.cooldowns) == 2, ticks=60)
+    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0) and rounds <= 12, rounds
     pace(TICK_RATE)
-    until(lambda: len(b.cooldowns) == 2, ticks=60)
-    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0)
     # ---- a creative player eats whatever it likes, and has as much as before
     a.ignore |= {"player_abilities", "game_event", "player_info_update"}
     said_one(a, "gamemode creative Bob")
@@ -13652,6 +13765,112 @@ def a_player_eats(srv: Server):
     until(lambda: finished() == 5, ticks=60)
     settle(a, b)
     assert server_menu(b)[HOTBAR] == plain("kApple", 2)
+
+
+@test(gamemode="survival")
+def a_fruit_ends_what_threw_its_eater(srv: Server):
+    """TeleportRandomlyConsumeEffect.apply ends with resetFallDistance() and resetCurrentImpulseContext(): whoever was falling
+    from a blow of its mace - and would come to no harm below where it struck - and eats a chorus fruit on the way falls from
+    there like anybody: eight blocks, of which three are safe."""
+    a, b, ida, idb, pig = fight_start(srv, "mace", "chorus_fruit 4")
+    b.ignore |= {"block_changed_ack"}
+    bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    hold(b, 0)
+    settle(a, b, ticks=45)
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 2.5, bob_at[2], 0))
+    settle(a, b, ticks=2)
+    b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)), ("attack", varint(pig)), ("punch",))
+    settle(a, b, ticks=2)
+    assert a.damage_events[-1][1] == mc.DAMAGE_TYPE["minecraft:mace_smash"], a.damage_events[-1]
+    # Half a block over the ground, and not on it - so that nothing else ends it -, he eats.
+    hold(b, 1)
+    use(b, 1, 0.0, 0.0)
+    moved = None
+    for i in range(200):
+        b.send("ping_request", struct.pack(">q", i))
+        while (got := b.recv())[0] != "pong_response":
+            if got[0] == "keep_alive":
+                b.send("keep_alive", got[1].take(8))
+                continue
+            assert got[0] == "player_position" and moved is None, got[0]
+            r = got[1]
+            moved = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                     "rot": (r.f32(), r.f32()), "relative": r.i32()}
+        if moved:
+            break
+    assert moved, "it took him nowhere"
+    accept_teleport(b, moved)
+    x, _, z = moved["pos"]      # (over the flat ground, by less than a block)
+    b.send("move_player_pos", struct.pack(">dddB", x, bob_at[1] + 8.0, z, 0))
+    settle(a, b, ticks=2)
+    assert b.health == 20.0, b.health
+    b.send("move_player_pos", struct.pack(">dddB", x, bob_at[1], z, 1))
+    settle(a, b)
+    assert b.health == 15.0 and b.damage_events[-1][:2] == (idb, mc.DAMAGE_TYPE["minecraft:fall"]), (b.health, b.damage_events)
+
+
+@test()
+def a_fruit_takes_nobody_onto_the_nethers_roof(srv: Server):
+    """TeleportRandomlyConsumeEffect.apply holds the height it draws to "level.getMinY() + level.getLogicalHeight() - 1", which in
+    the nether is 127: its chunks are twice as high. In rock on all sides and right under the bedrock there is no place to go
+    to, in any of the sixteen tries (nor is her own: she stands in water) - while on the roof there would be one, and five
+    tries in sixteen are drawn over it."""
+    a = srv.client()
+    ida = join(a, "Alice")["login"]["entity_id"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 125 8.5")
+    a.send("player_loaded")
+    settle(a)
+    run_command(a, "fill -2 115 -2 18 126 18 netherrack")
+    run_command(a, "fill -2 127 -2 18 127 18 bedrock")
+    run_command(a, "fill 8 125 8 8 126 8 air")
+    run_command(a, "setblock 8 125 8 water")
+    run_command(a, "give @s chorus_fruit 2")
+    a.ignore |= {"block_changed_ack"}
+    mark, heard = len(a.entity_log), len(a.sounds)
+    use(a, 1, 0.0, 0.0)
+    eaten = lambda: ("entity_event", ida, 9) in a.entity_log[mark:]
+    for _ in range(200):
+        if eaten():
+            break
+        settle(a, ticks=1)          # (a teleport would be no answer to a ping)
+    settle(a)
+    assert eaten() and mc.SOUND["kItemChorusFruitTeleport"] not in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    got = run_command(a, "data get entity @s Pos")
+    assert got["teleports"] == [] and "125" in mc.snbt(got["said"][0]["with"][-1]), got
+
+
+@test(gamemode="survival")
+def who_dies_of_its_drink_burns_no_more(srv: Server):
+    """ServerPlayer.die puts the fire out (clearFire, setSharedFlagOnFire(false)), and it is Entity.baseTick alone that says
+    whether anybody burns: of whoever dies further on in its own tick, of what it has just drunk, nobody is told that it
+    burns again. What is told of the death tells that it does not."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    at = (int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]))          # Bob's block
+    run_command(a, 'give Bob potion[potion_contents={potion:"minecraft:strong_harming"}]')
+    run_command(a, "effect give Bob minecraft:fire_resistance infinite 0 true")     # (it hurts nobody, and burns all the same)
+    run_command(a, "damage Bob 10")             # ten points are left, and the potion takes twelve
+    run_command(a, "setblock {} {} {} netherrack".format(at[0], at[1] - 1, at[2]))
+    run_command(a, "setblock {} {} {} fire".format(*at))
+    hold(b, 0)
+    burns = lambda: a.entities[idb].data.get(D_FLAGS, (BYTE, 0))[1] & 1
+    for _ in range(200):
+        if burns():
+            break
+        settle(a, b, ticks=1)
+    assert burns() and b.health == 10.0, (a.entities[idb].data, b.health)
+    mark = len(a.entity_log)
+    use(b, 1, 0.0, 0.0)
+    for _ in range(200):
+        if b.health == 0.0:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    died = [what for name, what in log_of(a, idb, mark) if name == "set_entity_data" and what.get(D_HEALTH, (FLOAT, 1.0))[1] == 0.0]
+    assert died and died[0].get(D_FLAGS) == (BYTE, 0), log_of(a, idb, mark)
 
 
 @test(gamemode="survival")

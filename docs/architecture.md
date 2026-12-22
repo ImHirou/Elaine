@@ -2555,9 +2555,8 @@ latter, and one cache miss an item was two thirds of the pass.
   on a vanilla server, so there is nothing to record), are among those that are not moved.
   What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
-  (`block_probe.py`, `afloat`) - but not a player's splash, which is as loud as a velocity the
-  server does not know, nor its strokes and its footsteps (a mob's are: `docs/conventions/physics.md`). Particles: none
-  anywhere.
+  (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
+  ("A player's body"). Particles: none anywhere.
 - A fall that is faster than a block a tick looks ahead for what breaks it, and water does
   (`ClipContext.Fluid.WATER`). Vanilla keeps the shape of each fluid state as it was first
   asked for (`FlowingFluid.getShape`, a map by state): whether a cell under more water counts
@@ -2720,7 +2719,9 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   sees it. Whether it stood is a flag of the server's own body, so a second one before that is down
   again is none, and costs nothing;
 - who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
-  under it: that travel is a handful of compares, and asks nothing of the world;
+  under it: that travel is a handful of compares, and asks nothing of the world.
+- who sneaks is thrown over no edge (`Player.maybeBackOffFromEdge`: a part of `phys::move`), and who
+  glides goes on through a vine, and no further than a ladder, the ground, or the end of its wings;
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
   (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
 
@@ -2732,10 +2733,16 @@ What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Gam
   climb (`handleOnClimbable`), in water, in a cobweb, half as long in lava;
 - its own tick, which is a loop of the server and goes on while the game is frozen, is the base
   ticks and `applyEffectsFromBlocks` over the legs its packets made;
-- the ground is where the client says, to everything but that velocity and the steps that are heard.
+- the ground is where the client says, to everything but that velocity and the steps that are heard;
+- its tick ends with it where it began (`tickPlayer`: `absSnapTo(firstGoodX, ...)`; `Player::first_good`),
+  or where a command, a portal or a pearl has put it since, which tell the connection so
+  (`Game::reset_position`). A chorus fruit does not, nor does whoever rises from its bed in its own tick:
+  that one's client is told where it is to be, and it is there when it has answered (`Player::awaited`,
+  `Game::go_back`).
 
-Left out: what one that glides runs into (`fly_into_wall`), and its velocity told with every update
-of it; the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
+Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and its velocity told
+with every update of it; a teleport told again to a client that has not answered it for twenty ticks
+(`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
 had taken it, which is from where its client has it here.
 
 ### Compared with vanilla
@@ -2959,9 +2966,8 @@ are read (`/data get`), and every `set_health` is compared with its saturation. 
 
 `swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
 not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
-fruit with its teleport and cooldown - and what gives effects (below). No step differs but one that
-is told there. (Vanilla swings the arm twice for a slice
-of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
+fruit with its teleport and cooldown - and what gives effects (below). No step differs. (Vanilla swings the arm
+twice for a slice of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
 
 ## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)
 

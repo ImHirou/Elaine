@@ -108,7 +108,11 @@ void Game::push_entities_up(const world::Aabb& gained) {
         const double feet = ents_.y[row], top = gained.max[1];
         const double down = feet + 1.0 >= top ? std::max(-1.0, -((feet + 1.0) - top)) : -1.0;
         const double up = 1.0 + (std::abs(down) < 1.0e-7 ? 0.0 : down);
-        if (up != 0.0) teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false);
+        if (up == 0.0) continue;
+        // (ServerPlayer.teleportRelative does not reset where its connection has a player, as a command's teleport does.)
+        const std::array<double, 3> began = row < np ? players_[row].first_good : std::array<double, 3>{};
+        teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false);
+        if (row < np) players_[row].first_good = began;
     }
 }
 

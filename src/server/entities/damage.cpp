@@ -1239,8 +1239,10 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     }
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
-    phys::Body& body = movers_[ents_.slot[pi]].body;  // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false)
-    body.fire_ticks = 0;
+    // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
+    // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
+    phys::Body& body = movers_[ents_.slot[pi]].body;
+    body.fire_ticks = 0, body.shows_fire = false;
     ents_.set_frozen(pi, 0);
     ents_.set_shared_flag(pi, entity::shared_flag::kOnFire, false);
     recheck_combat(pi);
@@ -1373,6 +1375,21 @@ bool Game::climbable(proto::BlockPos pos) const {
                (in - info.first_state) / props::trapdoor::kFacingStride;
 }
 
+// ...and Player's: not of who flies or watches - nor of who glides, if it is a vine (#can_glide_through).
+bool Game::on_climbable(u32 pi) const {
+    const Player& p = players_[pi];
+    const proto::BlockPos feet{floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])};
+    if (p.flying || p.spectator() || !climbable(feet)) return false;
+    return !(p.own.glides && phys::glides_through(world_.block(feet.x, feet.y, feet.z)));
+}
+
+// LivingEntity.canGlide, of what it asks of the equipment: something of it that one can glide with, and is worn where it belongs.
+bool Game::has_wings(u32 pi) const {
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        if (item::can_glide_with(equipment(pi, slot), slot)) return true;
+    return false;
+}
+
 void Game::tick_player_body(u32 pi) {
     Player& p = players_[pi];
     const u32 slot = ents_.slot[pi];
@@ -1411,6 +1428,7 @@ void Game::tick_player_body(u32 pi) {
         look(true);
     }
     phys::Body& body = movers_[slot].body;
+    if (UNLIKELY(p.own.glides)) p.own.wings = has_wings(pi);
     {
         phys::World w = phys_world();
         if (LIKELY(!uses))

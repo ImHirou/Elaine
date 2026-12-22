@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -198,7 +199,7 @@ class Game {
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
-    static constexpr u32 kRelAll = 255;
+    static constexpr u32 kRelAll = 511;                       // Relative.ALL
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventExtinguishFire = 1009;    // LevelEvent.SOUND_EXTINGUISH_FIRE: a fire is put out
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
@@ -213,6 +214,7 @@ class Game {
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
+        std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;
@@ -329,10 +331,10 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
-        // ItemCooldowns: the items it may not use until its tick `end` (a group is its item here).
+        // ItemCooldowns: the items it may not use for so many more of its ticks (a group is its item here).
         struct Cooldown {
             u16 item;
-            u32 end;
+            u32 left;
         };
         std::vector<Cooldown> cooldowns;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
@@ -356,6 +358,10 @@ class Game {
         u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
+        // ServerGamePacketListenerImpl.firstGoodX: where its last tick began - or where it was put since by what says so
+        // (Game::reset_position). There its tick ends as well, wherever that took it (`goes_back`: Game::go_back).
+        std::array<double, 3> first_good{};
+        bool goes_back = false;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -3001,6 +3007,9 @@ class Game {
     void tick_sleep(u32 pi);
     bool sleeping(u32 row) const { return ents_.sleeping(row); }
     void resend_position(u32 pi);
+    void await_answer(u32 pi);
+    void reset_position(u32 pi);
+    void go_back(u32 pi);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
@@ -3011,6 +3020,8 @@ class Game {
     void tick_sleep_status();
     bool can_sleep_through_nights() const { return sleep::can_sleep_through_nights(sleeping_percentage_); }
     bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/entities/damage.cpp)
+    bool on_climbable(u32 pi) const;            // ...of a player: not of who flies, or watches, or glides through a vine
+    bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void simulate_adopted(world::Chunk& c);

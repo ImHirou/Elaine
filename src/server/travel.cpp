@@ -674,8 +674,8 @@ void Game::arrive(Traveller& t) {
         // oldLevel.removePlayerImmediately: what leaving that level told it - of what it saw, of its menus.
         if (!t.before_position.empty()) out(pi).append(t.before_position.data(), t.before_position.size());
         // connection.teleport(PositionMoveRotation.of(transition), transition.relatives())
-        if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
-        p.awaiting_teleport = true;
+        await_answer(pi);
+        reset_position(pi);
         send(pi, cb::PlayerPosition{p.teleport_id, a.x, a.y, a.z, 0, 0, 0, a.told_yaw, a.told_pitch, a.relatives});
         // newLevel.addDuringTeleport -> ChunkMap.addEntity: the view is the player's from here on
         // (updatePlayerStatus), and it is shown to whoever is to see it, and shown what it is to see, at once -
