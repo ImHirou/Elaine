@@ -69,35 +69,43 @@ std::vector<u32> hash_map_order(std::span<const u32> hashes, usize most) {
 }
 
 CustomBar* CustomBars::find(std::string_view id) {
-    for (CustomBar& bar : bars_)
-        if (bar.id == id) return &bar;
-    return nullptr;
+    const auto at = bars_.find(std::string(id));
+    return at == bars_.end() ? nullptr : &at->second;
 }
 
 CustomBar* CustomBars::find(const Uuid& uuid) {
-    for (CustomBar& bar : bars_)
-        if (bar.uuid == uuid) return &bar;
-    return nullptr;
+    const auto at = ids_.find(uuid);
+    return at == ids_.end() ? nullptr : find(std::string_view(at->second));
 }
 
 CustomBar& CustomBars::put(CustomBar bar) {
     take(bar.id);
-    bars_.push_back(std::move(bar));
+    bar.made = ++made_;
+    ids_[bar.uuid] = bar.id;
+    CustomBar& now = bars_.emplace(bar.id, std::move(bar)).first->second;
     most_ = std::max(most_, size());
-    return bars_.back();
+    return now;
 }
 
 bool CustomBars::take(std::string_view id) {
-    return std::erase_if(bars_, [&](const CustomBar& bar) { return bar.id == id; }) != 0;
+    const auto at = bars_.find(std::string(id));
+    if (at == bars_.end()) return false;
+    ids_.erase(at->second.uuid);
+    bars_.erase(at);
+    return true;
 }
 
-std::vector<const CustomBar*> CustomBars::in_order() const {
+std::vector<const CustomBar*> CustomBars::in_order(const Uuid* of) const {
+    std::vector<const CustomBar*> bars, out;
+    each([&](const CustomBar& bar) {
+        if (!of || bar.has(*of)) bars.push_back(&bar);
+    });
+    std::sort(bars.begin(), bars.end(), [](const CustomBar* a, const CustomBar* b) { return a->made < b->made; });
     std::vector<u32> hashes;
-    hashes.reserve(bars_.size());
-    for (const CustomBar& bar : bars_) hashes.push_back(identifier_hash(bar.id));
-    std::vector<const CustomBar*> out;
-    out.reserve(bars_.size());
-    for (const u32 i : hash_map_order(hashes, most_)) out.push_back(&bars_[i]);
+    hashes.reserve(bars.size());
+    for (const CustomBar* bar : bars) hashes.push_back(identifier_hash(bar->id));
+    out.reserve(bars.size());
+    for (const u32 i : hash_map_order(hashes, most_)) out.push_back(bars[i]);
     return out;
 }
 
@@ -112,7 +120,7 @@ std::vector<u8> CustomBars::made(const CustomBar& bar) {
 
 std::vector<u8> CustomBars::gone(std::string_view id) { return bar_word({0, {}, static_cast<u32>(id.size())}, id, {}); }
 
-CustomBar* CustomBars::apply(Setting setting, const Uuid& key, std::span<const u8> value) {
+CustomBar* CustomBars::apply(Setting setting, const Uuid& key, std::span<const u8> value, Uuid* gone) {
     if (setting == Setting::kBossBar) {
         BarWord word;
         if (value.size() < sizeof word) return nullptr;
@@ -120,6 +128,7 @@ CustomBar* CustomBars::apply(Setting setting, const Uuid& key, std::span<const u
         const std::span<const u8> rest = value.subspan(sizeof word);
         if (word.id_len > rest.size()) return nullptr;
         const std::string_view id(reinterpret_cast<const char*>(rest.data()), word.id_len);
+        if (const CustomBar* was = find(id); was && gone) *gone = was->uuid;
         if (!word.there) {
             take(id);
             return nullptr;

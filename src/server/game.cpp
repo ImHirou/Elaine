@@ -570,6 +570,7 @@ void Game::read_mail() {
                               hear_chat(bytes);
                           if (UNLIKELY(!arrivals_.empty())) owed_.push_back({kind, {bytes.begin(), bytes.end()}});
                           break;
+                      case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
                       case MailKind::kStop: hub_stop_ = true; break;
@@ -1735,7 +1736,6 @@ void Game::hear_setting(std::span<const u8> record) {
     if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];
     if (!unheard_.heard(h.setting, h.key_hi, h.key_lo, h.from == owner_)) return;
     const std::span<const u8> value = record.subspan(sizeof h);
-    if (of_a_bar(h.setting)) return hear_bar(h.setting, {h.key_hi, h.key_lo}, value);
     switch (h.setting) {
         case Setting::kClock: {  // ServerClockManager.modifyClock, in another game: everyone is told of the clock
             ClockWord word;

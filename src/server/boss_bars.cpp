@@ -57,7 +57,10 @@ void Game::bar_add(BossBar& bar, u32 pi) {
 bool Game::bar_joins(BossBar& bar, u32 pi) {
     const entity::Handle who = ents_.handle(pi);
     if (std::find(bar.players.begin(), bar.players.end(), who) != bar.players.end()) return false;
-    if (bar.players.empty()) shown_bars_.push_back(&bar);
+    if (bar.players.empty()) {
+        bar.shown_at = static_cast<u32>(shown_bars_.size());
+        shown_bars_.push_back(&bar);
+    }
     bar.players.push_back(who);
     return true;
 }
@@ -68,7 +71,7 @@ bool Game::bar_parts(BossBar& bar, u32 pi) {
     if (at == bar.players.end()) return false;
     *at = bar.players.back();
     bar.players.pop_back();
-    if (bar.players.empty()) std::erase(shown_bars_, &bar);
+    if (bar.players.empty()) bar_unseen(bar);
     return true;
 }
 
@@ -81,14 +84,19 @@ void Game::bar_remove_all(BossBar& bar) {
     if (bar.players.empty()) return;
     bar_tell(bar, BossEvent::kRemove);
     bar.players.clear();
-    std::erase(shown_bars_, &bar);
+    bar_unseen(bar);
 }
 
-// "if (progress != this.progress)", of floats: a NaN is another every time, and -0 is 0.
+// Nobody sees it any more: the last of the list takes its place. (Who walks the list from its end meets every other all the
+// same: leave_bars and its like.)
+void Game::bar_unseen(const BossBar& bar) {
+    shown_bars_[bar.shown_at] = shown_bars_.back();
+    shown_bars_[bar.shown_at]->shown_at = bar.shown_at;
+    shown_bars_.pop_back();
+}
+
 void Game::bar_progress(BossBar& bar, float progress) {
-    if (progress == bar.progress) return;
-    bar.progress = progress;
-    bar_tell(bar, BossEvent::kProgress);
+    set_progress(bar, progress, [&](u8 what) { bar_tell(bar, what); });
 }
 
 // "if (!Objects.equal(name, this.name))". (Equal components are equal bytes: text::transcode, text::Text::encode.)
@@ -98,28 +106,12 @@ void Game::bar_name(BossBar& bar, std::span<const u8> name) {
     bar_tell(bar, BossEvent::kName);
 }
 
-// setColor, then setOverlay: each says both, so one that changes both is told twice.
 void Game::bar_style(BossBar& bar, u8 color, u8 overlay) {
-    if (color != bar.color) {
-        bar.color = color;
-        bar_tell(bar, BossEvent::kStyle);
-    }
-    if (overlay != bar.overlay) {
-        bar.overlay = overlay;
-        bar_tell(bar, BossEvent::kStyle);
-    }
+    set_style(bar, color, overlay, [&](u8 what) { bar_tell(bar, what); });
 }
 
-// setDarkenScreen, setPlayBossMusic, setCreateWorldFog: each says all three.
 void Game::bar_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog) {
-    const auto set = [&](bool& now, bool to) {
-        if (now == to) return;
-        now = to;
-        bar_tell(bar, BossEvent::kProperties);
-    };
-    set(bar.darkens_screen, darkens_screen);
-    set(bar.plays_music, plays_music);
-    set(bar.makes_fog, makes_fog);
+    set_properties(bar, darkens_screen, plays_music, makes_fog, [&](u8 what) { bar_tell(bar, what); });
 }
 
 // setVisible: a bar that is seen again is added to its players' screens whole, one that is hidden is taken off them.

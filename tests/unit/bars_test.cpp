@@ -56,6 +56,7 @@ TEST(CustomBars, ComeInTheOrderOfAHashMap) {
                                                    "minecraft:second", "minecraft:sixth"}));
     EXPECT_TRUE(bars.take("a:b"));
     EXPECT_FALSE(bars.take("a:b"));
+    EXPECT_EQ(bars.find(Uuid{5, 7}), nullptr);
     EXPECT_EQ(ids(bars), (std::vector<std::string>{"probe:fourth", "minecraft:first", "probe:bars/third", "minecraft:second",
                                                    "minecraft:sixth"}));
 }
@@ -153,6 +154,51 @@ TEST(CustomBars, AWordThatIsNoneDoesNothing) {
     EXPECT_EQ(bars.apply(Setting::kBossBar, {}, long_id), nullptr);
     EXPECT_EQ(bars.apply(Setting::kBossBarValue, {9, 9}, few), nullptr);  // of a bar that is not there
     EXPECT_EQ(bars.size(), 1u);
+    // ...and one that is a word: another bar of that id, and which one that had it is gone.
+    Uuid gone{};
+    CustomBar* anew = bars.apply(Setting::kBossBar, {}, CustomBars::made(made("a:a", 3, "C")), &gone);
+    ASSERT_NE(anew, nullptr);
+    EXPECT_TRUE(gone == (Uuid{1, 7}) && bars.find(gone) == nullptr && bars.find(Uuid{3, 7}) == anew && bars.size() == 1);
+    EXPECT_EQ(bars.apply(Setting::kBossBar, {}, CustomBars::gone("a:a"), &gone), nullptr);
+    EXPECT_TRUE(gone == (Uuid{3, 7}) && bars.size() == 0 && bars.find(gone) == nullptr);
+}
+
+// ServerBossEvent.setProgress, setColor, setOverlay, setDarkenScreen, setPlayBossMusic, setCreateWorldFog: one packet for each
+// that changes something, saying the bar as it is by then.
+TEST(BossBar, ASetterTellsWhatIsAnotherThanItWas) {
+    using proto::cb::BossEvent;
+    BossBar bar;
+    std::vector<std::vector<float>> told;  // {operation, what it says}
+    const auto tell = [&](u8 what) {
+        std::vector<float> said = {static_cast<float>(what)};
+        if (what == BossEvent::kProgress) said.push_back(bar.progress);
+        if (what == BossEvent::kStyle) said.insert(said.end(), {static_cast<float>(bar.color), static_cast<float>(bar.overlay)});
+        if (what == BossEvent::kProperties)
+            said.push_back(static_cast<float>(bar.darkens_screen + 2 * bar.plays_music + 4 * bar.makes_fog));
+        told.push_back(std::move(said));
+    };
+    const auto expect = [&](std::vector<std::vector<float>> what) {
+        EXPECT_EQ(told, what);
+        told.clear();
+    };
+    set_properties(bar, false, false, false, tell);
+    set_style(bar, bar_color::kPink, bar_overlay::kProgress, tell);
+    set_progress(bar, 1.0f, tell);
+    expect({});
+    set_properties(bar, true, true, true, tell);  // (the dragon's bar: EnderDragonFight's three setters)
+    expect({{BossEvent::kProperties, 1}, {BossEvent::kProperties, 3}, {BossEvent::kProperties, 7}});
+    set_properties(bar, true, false, true, tell);
+    expect({{BossEvent::kProperties, 5}});
+    set_style(bar, bar_color::kRed, bar_overlay::kNotched12, tell);
+    expect({{BossEvent::kStyle, 2, 0}, {BossEvent::kStyle, 2, 3}});
+    set_style(bar, bar_color::kRed, bar_overlay::kNotched6, tell);
+    expect({{BossEvent::kStyle, 2, 1}});
+    set_progress(bar, 0.0f, tell);
+    set_progress(bar, -0.0f, tell);
+    expect({{BossEvent::kProgress, 0.0f}});
+    set_progress(bar, std::nanf(""), tell);
+    set_progress(bar, std::nanf(""), tell);
+    EXPECT_EQ(told.size(), 2u);
 }
 
 // Three dimensions write what they like of a few bars, each into its own copy, and hear the others' words a while later in the
@@ -241,10 +287,10 @@ TEST(CustomBars, CopiesThatHearTheSameWordsEndTheSame) {
         for (const Copy& c : copies) {
             EXPECT_TRUE(c.unheard.settled());
             ASSERT_EQ(c.bars.size(), hub.size()) << round;
-            for (const CustomBar& bar : hub.all()) {
+            hub.each([&](const CustomBar& bar) {
                 const CustomBar* other = c.bars.find(bar.id);
-                ASSERT_TRUE(other && same(*other, bar)) << round << " " << bar.id;
-            }
+                EXPECT_TRUE(other && same(*other, bar) && other == c.bars.find(bar.uuid)) << round << " " << bar.id;
+            });
         }
     }
 }

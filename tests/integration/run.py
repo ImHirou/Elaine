@@ -19070,6 +19070,71 @@ def a_boss_bar_goes_along_to_the_nether_and_back(srv: Server):
 
 
 @test()
+def a_bar_is_there_before_it_is_changed():
+    """Two are sent to the nether at once, are made players of a bar while they are on their way, and what one of them typed
+    behind the line that sent her changes the bar - or takes it away - where they arrive, before the other has been told all
+    of his arrival: each is shown the bar and then what becomes of it. (A client throws over a change of a bar it does not
+    have, and keeps for good one that is taken away before it comes: BossHealthOverlay.)"""
+    for line, left in (("value 50", [bar("X", 0.5)]), ("remove", [])):
+        # (Five ticks a second: what is sent together behind a ping's answer is read in one loop.)
+        srv = Server(EXE, tick_rate=5)
+        try:
+            a, b, c = srv.client(), srv.client(), srv.client()
+            join(a, "Alice"), join(b, "Bob"), join(c, "Carol")
+            for cl in (a, b, c):
+                cl.send("player_loaded")
+            pass_ticks((a, b, c), lambda got: True)
+            srv.console("op Alice")
+            srv.console("op Carol")
+            srv.console('bossbar add x "X"')
+            srv.wait_log("Created custom bossbar", clients=(a, b, c))
+            pass_ticks((a, b, c), lambda got: c.permission_level == 4)
+            typed = "bossbar remove x" if line == "remove" else "bossbar set x " + line
+            a.send_together(*(("chat_command", mc.mc_str(x)) for x in ("execute in minecraft:the_nether run tp @a[name=!Carol] 8.5 70 8.5", typed)))
+            c.send("chat_command", mc.mc_str("bossbar set x players @a"))
+            pass_ticks((a, b, c), lambda got: all(len(cl.respawns) == 1 and cl.bar_log for cl in (a, b)) and bars_of(b) == left)
+            pass_ticks((a, b, c), lambda got: bars_of(c) == left)
+            for cl in (a, b):
+                assert cl.bar_log[0][0] == "add" and bars_of(cl) == left, cl.bar_log
+        finally:
+            assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+
+@test(heavy=True, generate_nether_and_end="true", generate_structures="false")
+def who_waits_for_a_portals_other_side_is_online(srv: Server):
+    """A player that a portal takes is in PlayerList all the while; here it is nobody's until the other side is found, which waits for
+    the nether's terrain to be made (Game::admit_arrivals). `/bossbar set ... players @a` names it all the same - by the roster,
+    where the selector asks for nothing but what that knows - and it is shown the bar when it is there."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    assert run_command(a, 'bossbar add x "X"')["said"]
+    x, alice, bob = bar_name("minecraft:x", "X"), player_name("Alice"), player_name("Bob")
+    both = {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, bob]}
+    a.send("chat_command", mc.mc_str("tp Bob 20.5 -60 8.5"))
+    pass_ticks((a, b), lambda got: any(cl is b and name == "player_position" for cl, name, _ in got))
+    a.mark_chat_read()
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("setblock 20 -60 8 nether_portal"))
+    # (Bob is not asked for a ping's answer: nobody has him who would give it.)
+    pass_ticks((a,), lambda got: not of_type(a, "kPlayer") and a.said(mark))
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert reaches(a, "bossbar set x players @a[gamemode=survival]") == [tr("commands.bossbar.set.players.success.none", x)]
+    assert reaches(a, "bossbar set x players @a[gamemode=creative,name=Bob]") == [tr("commands.bossbar.set.players.success.some", x, 1, bob)]
+    assert reaches(a, "bossbar set x players Bob") == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert reaches(a, "bossbar set x players @a[limit=1]") == [tr("commands.bossbar.set.players.success.some", x, 1, alice)]
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert "Bob arrives" not in srv.read_log(), "the other side was there at once: this says nothing"
+    pass_ticks((a, b), lambda got: bool(b.bars), ticks=6000)
+    assert len(b.respawns) == 1 and bars_of(b) == bars_of(a) == [bar("X", 0.0)], (b.respawns, b.bar_log)
+
+
+@test()
 def boss_bars_are_kept():
     """The bars of /bossbar are the world's (CustomBossEvents: SavedData; here in world.json): a server that is started again
     has each with all it was - and with the players it was shown to, who are shown it as they join."""
@@ -19095,7 +19160,13 @@ def boss_bars_are_kept():
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         with open(os.path.join(world, "world.json")) as f:
-            assert sorted(json.load(f)["boss_bars"]) == ["minecraft:first", "minecraft:nobody", "probe:hidden"]
+            kept = json.load(f)
+        assert sorted(kept["boss_bars"]) == ["minecraft:first", "minecraft:nobody", "probe:hidden"]
+        # By hand: one whose name is no text (a colour alone) is shown by its id, and one that is no bar is gone.
+        players = "Players:[[I;" + ",".join(map(str, struct.unpack(">4i", bytes.fromhex(mc.offline_uuid("Alice"))))) + "]]"
+        kept["boss_bars"] |= {"a:odd": '{Name:{color:"red"},Visible:1b,' + players + "}", "a:none": "{Value:1," + players + "}"}
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(kept, f)
 
         srv = Server(EXE, world=world)
         a, b = srv.client(), srv.client()
@@ -19104,12 +19175,14 @@ def boss_bars_are_kept():
         for cl in (a, b):
             cl.send("player_loaded")
         settle(a, b)
-        assert bars_of(a) == first and not b.bar_log, (a.bars, b.bars)
+        assert [x["name"] for x in bars_of(a)] == [first[0]["name"], "a:odd"] and bars_of(a)[0] == first[0] and not b.bar_log, (a.bars, b.bars)
+        log = srv.read_log()
+        assert "the boss bar a:odd has a name that is no text" in log and "the boss bar a:none cannot be read" in log, log
         make_op(srv, a, "Alice")
-        assert run_command(a, "bossbar list")["said"][0]["with"][0] == 3
+        assert run_command(a, "bossbar list")["said"][0]["with"][0] == 4
         assert run_command(a, "bossbar get first max")["said"][0]["with"][1] == 7
         run_command(a, "bossbar set probe:hidden visible true")
-        assert bars_of(a)[1] == bar("Hidden", 0.0)
+        assert bars_of(a)[2] == bar("Hidden", 0.0)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
     finally:

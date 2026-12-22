@@ -1700,17 +1700,20 @@ class Game {
     void bar_tell(const BossBar& bar, u8 operation);
     bool bar_joins(BossBar& bar, u32 pi);
     bool bar_parts(BossBar& bar, u32 pi);
+    void bar_unseen(const BossBar& bar);
     void leave_bars(u32 pi);
     void drop_from_bars(u32 pi);
     std::vector<BossBar*> shown_bars_;  // those that somebody sees: who goes is taken off each
     // ---- the bars of /bossbar (server/commands/bossbar.cpp): this game's copy of them all (server/custom_bars.hpp; docs/
     // conventions/dimensions.md, "What everyone hears"), and each as its own players are shown it.
     CustomBars custom_bars_;
-    std::vector<std::unique_ptr<BossBar>> custom_shown_;
+    std::unordered_map<Uuid, std::unique_ptr<BossBar>, UuidHash> custom_shown_;
     void load_bars(const CustomBars& kept);
     BossBar& shown_of(const CustomBar& bar);
-    void bar_changed(const CustomBar* bar, Setting what);
-    void hear_bar(Setting what, const Uuid& key, std::span<const u8> value);
+    void bar_gone(const Uuid& uuid);
+    void bar_changed(const CustomBar& bar, Setting what);
+    void hear_bar(std::span<const u8> record);
+    void tell_bar(Setting what, const Uuid& key, std::span<const u8> value);
     void write_bar(CustomBar& bar, Setting what, i64 number);
     void bars_for(u32 pi);
     void bars_seen(u32 pi, std::vector<BarSeen>& out);
@@ -2102,6 +2105,8 @@ class Game {
         // The command is about whom it names: it is run where they are. Else it reads them - where a destination
         // stands, the names in a message - and whoever runs it is handed that (cmd::Named).
         bool about = false;
+        // It reads no more of them than who they are, and what the roster knows of who is between two games does (name_listed).
+        bool listed = false;
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
     struct Share {
@@ -2143,6 +2148,7 @@ class Game {
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const;
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
     void run_errands();

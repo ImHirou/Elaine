@@ -13,6 +13,7 @@
 // while the other dimensions hold nothing are this game's alone, in the tick they are typed.
 #include <algorithm>
 #include <bit>
+#include <unordered_set>
 
 #include "base/log.hpp"
 #include "server/commands/errand.hpp"
@@ -28,6 +29,13 @@ namespace {
 constexpr u64 kErrandWaitsMs = 5000;  // an answer that has not come by then is none (a game that stopped)
 
 constexpr u32 bit(u32 dimension) { return 1u << dimension; }
+
+// String.equalsIgnoreCase (names are ASCII).
+bool same_name(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
+           });
+}
 
 }  // namespace
 
@@ -53,11 +61,12 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   (root == "spectate" && name == "target") || root == "bossbar";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
-                               s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read});
+                               s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
+                               root == "bossbar"});
                 break;
             }
             case cmd::Type::kMessage:
-                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false});
+                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, false});
                 break;
             default: break;
         }
@@ -82,11 +91,6 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
         std::vector<u32> slots;
         select(sel, now, players_only, slots);
         if (!slots.empty()) return 0;
-        const auto same_name = [](std::string_view a, std::string_view b) {  // String.equalsIgnoreCase (names are ASCII)
-            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-                       return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
-                   });
-        };
         others_.each([&](const Roster::Row& row) {
             if (row.dimension != dimension_ && (sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid))
                 where |= bit(row.dimension);
@@ -129,6 +133,56 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     out.all.clear();
     out.all.reserve(slots.size());
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
+}
+
+// Who is online and in no game just now - it waits for a portal's other side, or its traveller is in the mail - is in
+// PlayerList.players all the while. No game has it to say that a selector names it, but this one's roster has its row: added
+// to those `list` has already, where the selector asks for nothing that a row does not say. (For a command that reads who
+// they are and no more: where such a one stands nobody knows.)
+void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const {
+    using Test = cmd::Selector::Test;
+    constexpr u32 kPlayer = proto::entity_type::kPlayer;
+    // (Who crossed between two games' answers is named by both.)
+    std::unordered_set<Uuid, UuidHash> there;
+    std::erase_if(list.all, [&](const cmd::Named& n) { return !there.insert(n.uuid).second; });
+    if (others_.count() == 0) return;
+    if (sel.current_entity && !(remote(now) && now.player != cmd::kNone)) return;
+    const bool whole = sel.current_entity || sel.by_name || sel.by_uuid;  // (these name one, and test nothing)
+    if (!whole) {
+        const bool nearest = sel.order == cmd::Selector::kNearest || sel.order == cmd::Selector::kFurthest;
+        if (sel.world_limited || sel.has_level || sel.has_rot_x || sel.has_rot_y || (nearest && sel.max_results != INT32_MAX) ||
+            (sel.type != cmd::kNone && sel.type != kPlayer))
+            return;
+        for (const Test& t : sel.tests)
+            if (t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive) return;
+    }
+    const auto names = [&](const Roster::Row& row) {
+        if (sel.current_entity) return row.uuid == now.uuid;
+        if (sel.by_name) return same_name(row.name, sel.name);
+        if (sel.by_uuid) return row.uuid == sel.uuid;
+        for (const Test& t : sel.tests) {
+            const bool is = t.kind == Test::kName       ? row.name == t.text
+                            : t.kind == Test::kGamemode ? t.id == row.mode
+                            : t.kind == Test::kType     ? t.id == kPlayer
+                            : t.kind == Test::kTypeTag  ? std::find(t.ids.begin(), t.ids.end(), kPlayer) != t.ids.end()
+                                                        : t.text.empty();  // kTeam: nobody is in one
+            if (is == t.inverted) return false;
+        }
+        return true;
+    };
+    others_.each_seat([&](u32 seat, const Roster::Row& row) {
+        if (there.contains(row.uuid) || !names(row)) return;
+        cmd::Named& n = list.all.emplace_back();
+        n.uuid = row.uuid;
+        n.game = row.dimension;
+        n.player = true;
+        n.slot = seat;
+        n.order = row.listed_ns;
+        n.type = kPlayer;
+        base::ByteBuf shown;
+        player_display_name(row.name, row.uuid).encode(shown);
+        n.shown.assign(shown.data, shown.data + shown.len);
+    });
 }
 
 // `list`: whom the selector names in each game, one game's behind the other's in the order of the dimensions
@@ -298,6 +352,7 @@ void Game::run_found(Held& held) {
             if (!from) continue;
             for (cmd::Named& n : *from) named[i].all.push_back(std::move(n));
         }
+        if (s.listed) name_listed(*s.sel, now, named[i]);
         choose(*s.sel, now, s.players_only, named[i]);
         // (EntityArgument.getEntity: more than one is an error, which is said once - here.)
         if (s.single && named[i].all.size() > 1) here = true;

@@ -597,7 +597,14 @@ back in the next; here it is always the next.
   order and ends the same (`tests/unit/bars_test.cpp`). Whom a bar is shown to is a list of UUIDs; each game shows
   it to those of them it has. **A player takes its bars along**: vanilla tells it nothing of them when it changes its
   dimension, so what its client had is in the traveller (`Traveller::bars`), and the game it arrives in says what is
-  otherwise by then, behind the burst (`Game::follow_bars`) - once, not every step of it.
+  otherwise by then, as it says what is otherwise in the tab list (`Game::follow_bars`): once, not every step of it, and before
+  anything else that is done in the loop it arrives in may change a bar - a change of a bar its client does not have yet
+  makes that throw. The words have a mail kind of their own (`MailKind::kBar`) and are not among what is counted and kept for
+  whoever is on the way (`Hub::Said`, `Game::said_log_`): command blocks may write a bar every tick, and would push what was
+  said out of it. **Whom `players <selector>` names is read, not acted on**, so who is between two games just then - for the
+  whole of a wait for a portal's other side - is named by the roster (`Game::name_listed`), as `PlayerList` has it in
+  vanilla: where the selector asks for a name, a game mode, a type or a team. What asks for more (a tag, a level, who is
+  nearest) finds only who is some game's.
 - **What is one game's and is asked for from another** - `/weather` in the nether, `/time set` of a clock the
   dimension does not own - is a setting like the others (built: `Setting::kClock`, a `ClockWord` by the clock's
   index; `Setting::kWeather`, a `WeatherWord`), and `set_weather` / `clock_changed` stay the one way each is written

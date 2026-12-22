@@ -223,6 +223,7 @@ void Hub::read_mail(u32 game) {
                 break;
             }
             case MailKind::kSet: on_set(game, bytes); break;
+            case MailKind::kBar: on_bar(game, bytes); break;
             case MailKind::kLeft: {
                 Left left;
                 if (bytes.size() != sizeof left) break;
@@ -653,7 +654,6 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     if (record.size() < sizeof h) return;
     std::memcpy(&h, record.data(), sizeof h);
     const std::span<const u8> value = record.subspan(sizeof h);
-    if (of_a_bar(h.setting)) kept_.bars.apply(h.setting, {h.key_hi, h.key_lo}, value);  // (written with the rest: on_world)
     switch (h.setting) {
         case Setting::kWorldSpawn:
             // (world.json has it when the game next hands over what it keeps there, as level.dat has.)
@@ -685,6 +685,22 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     std::vector<u8> word(record.begin(), record.end());
     std::memcpy(word.data(), &h, sizeof h);
     say(from, MailKind::kSet, word, true);
+}
+
+// A game changed one of the bars of /bossbar: the hub's copy is what world.json is written from (on_world), and every game is
+// told, the one that said it too - as of a setting. But it is none of what is counted and kept for who is on its way (say):
+// what a player's client has of the bars goes along with it, and where it arrives it is told what is otherwise
+// (Game::follow_bars).
+void Hub::on_bar(u32 from, std::span<const u8> record) {
+    SetHeader h;
+    if (record.size() < sizeof h) return;
+    std::memcpy(&h, record.data(), sizeof h);
+    kept_.bars.apply(h.setting, {h.key_hi, h.key_lo}, record.subspan(sizeof h));
+    h.from = static_cast<u8>(from);
+    std::vector<u8> word(record.begin(), record.end());
+    std::memcpy(word.data(), &h, sizeof h);
+    for (u32 game = 1; game <= games(); ++game)
+        if (!loops_[game].stopped) box_.send(game, MailKind::kBar, word);
 }
 
 // A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, and - of

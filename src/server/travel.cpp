@@ -677,12 +677,9 @@ void Game::arrive(Traveller& t) {
     // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).
     tell_tab(pi, t);
-    // ...and what changed of the bars it sees: with what is said behind its arrival (settle), for it was said behind it.
-    {
-        base::ByteBuf bars;
-        follow_bars(pi, t.bars, bars);
-        t.after.insert(t.after.end(), bars.data, bars.data + bars.len);
-    }
+    // ...and what changed of the bars it sees. At once: it is a player of its bars from here on, and a line that somebody who
+    // arrives with it typed on the way may change one before this one is settled. (A client keeps its bars over a `respawn`.)
+    follow_bars(pi, t.bars, out(pi));
 
     if (t.goes_on) {
         // Its place turned out to be in yet another dimension (a respawn anchor that is no more, and the world's

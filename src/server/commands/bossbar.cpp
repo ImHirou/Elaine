@@ -14,6 +14,7 @@
 // Hud.onDisconnected's alone).
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 #include "base/log.hpp"
 #include "crypto/auth.hpp"
@@ -31,8 +32,6 @@ using text::Text;
 namespace {
 
 Text tr(std::string_view key) { return Text::translatable(key); }
-
-std::span<const u8> bytes_of(const std::vector<u8>& v) { return {v.data(), v.size()}; }
 
 // CustomBossEvent.getDisplayName: the name in brackets, in the bar's colour (BossBarColor.getFormatting), with its id.
 Text bar_display_name(const CustomBar& bar) {
@@ -64,28 +63,26 @@ Text format_list(std::vector<Text> each) {
 // components (text::transcode). One that is none - somebody wrote world.json by hand - is the bar's id.
 void Game::load_bars(const CustomBars& kept) {
     custom_bars_ = kept;
-    for (CustomBar& bar : custom_bars_.all()) {
+    custom_bars_.each([&](CustomBar& bar) {
         nbt::Doc doc;
         base::ByteBuf name;
-        if (bar.name.size() <= CustomBars::kMostName &&
-            doc.parse(bar.name, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-            text::transcode(doc.root(), name) == text::Result::kOk) {
-            bar.name.assign(name.data, name.data + name.len);
-        } else {
+        if (bar.name.size() > CustomBars::kMostName ||
+            doc.parse(bar.name, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+            text::transcode(doc.root(), name) != text::Result::kOk) {
             LOG_WARN("the boss bar %s has a name that is no text this server reads: it is shown by its id", bar.id.c_str());
             name.clear();
             Text::literal(bar.id).encode(name);
-            bar.name.assign(name.data, name.data + name.len);
         }
-        shown_of(bar);
-    }
+        bar.name.assign(name.data, name.data + name.len);
+    });
 }
 
 // The bar as it is shown here: made of the copy, which nobody sees yet, when it is first asked for.
 BossBar& Game::shown_of(const CustomBar& bar) {
-    for (const std::unique_ptr<BossBar>& shown : custom_shown_)
-        if (shown->id == bar.uuid) return *shown;
-    BossBar& shown = *custom_shown_.emplace_back(std::make_unique<BossBar>());
+    std::unique_ptr<BossBar>& made = custom_shown_[bar.uuid];
+    if (made) return *made;
+    made = std::make_unique<BossBar>();
+    BossBar& shown = *made;
     shown.id = bar.uuid;
     shown.name = bar.name;
     shown.progress = bar.progress();
@@ -96,52 +93,64 @@ BossBar& Game::shown_of(const CustomBar& bar) {
     return shown;
 }
 
-// A word has been applied to the copy: `bar` is what it was about as it is now, null for one that is gone.
-void Game::bar_changed(const CustomBar* bar, Setting what) {
-    if (what == Setting::kBossBar) {  // one is gone, or another has taken its id: "bossBar.removeAllPlayers()"
-        std::erase_if(custom_shown_, [&](const std::unique_ptr<BossBar>& shown) {
-            if (custom_bars_.find(shown->id)) return false;
-            bar_remove_all(*shown);
-            return true;
-        });
-        if (bar) shown_of(*bar);
-        return;
-    }
-    if (!bar) return;
-    BossBar& shown = shown_of(*bar);
+// A bar is no more, or another has its id: "bossBar.removeAllPlayers()".
+void Game::bar_gone(const Uuid& uuid) {
+    const auto at = custom_shown_.find(uuid);
+    if (at == custom_shown_.end()) return;
+    bar_remove_all(*at->second);
+    custom_shown_.erase(at);
+}
+
+// Something of `bar` is written into the copy: who sees it is told.
+void Game::bar_changed(const CustomBar& bar, Setting what) {
+    BossBar& shown = shown_of(bar);
     switch (what) {
-        case Setting::kBossBarName: bar_name(shown, bar->name); break;
+        case Setting::kBossBarName: bar_name(shown, bar.name); break;
         case Setting::kBossBarColor:
-        case Setting::kBossBarStyle: bar_style(shown, bar->color, bar->overlay); break;
+        case Setting::kBossBarStyle: bar_style(shown, bar.color, bar.overlay); break;
         case Setting::kBossBarValue:
-        case Setting::kBossBarMax: bar_progress(shown, bar->progress()); break;
-        case Setting::kBossBarVisible: bar_visible(shown, bar->visible); break;
+        case Setting::kBossBarMax: bar_progress(shown, bar.progress()); break;
+        case Setting::kBossBarVisible: bar_visible(shown, bar.visible); break;
         case Setting::kBossBarPlayers:  // CustomBossEvent.setPlayers: who is none any more, then who is new
             for (u32 pi = 0; pi < players_.size(); ++pi)
-                if (!bar->has(players_[pi].uuid)) bar_remove(shown, pi);
+                if (!bar.has(players_[pi].uuid)) bar_remove(shown, pi);
             for (u32 pi = 0; pi < players_.size(); ++pi)
-                if (bar->has(players_[pi].uuid)) bar_add(shown, pi);
+                if (bar.has(players_[pi].uuid)) bar_add(shown, pi);
             break;
-        default: break;
+        default: break;  // (kBossBar: a new one, which nobody sees)
     }
 }
 
-// The hub's word of a bar (hear_setting): another game's.
-void Game::hear_bar(Setting what, const Uuid& key, std::span<const u8> value) {
-    bar_changed(custom_bars_.apply(what, key, value), what);
+// The hub's word of a bar (MailKind::kBar): another game's, or this game's own come back - as of a setting (hear_setting).
+void Game::hear_bar(std::span<const u8> record) {
+    SetHeader h;
+    if (record.size() < sizeof h) return;
+    std::memcpy(&h, record.data(), sizeof h);
+    if (!unheard_.heard(h.setting, h.key_hi, h.key_lo, h.from == owner_)) return;
+    Uuid gone{};
+    const CustomBar* bar = custom_bars_.apply(h.setting, {h.key_hi, h.key_lo}, record.subspan(sizeof h), &gone);
+    if (h.setting == Setting::kBossBar) bar_gone(gone);
+    if (bar) bar_changed(*bar, h.setting);
 }
 
-// ...and this game's own: what it has written into its copy is shown here, and told the hub.
+// ...and this game's own, which is in its copy already.
+void Game::tell_bar(Setting what, const Uuid& key, std::span<const u8> value) {
+    SetHeader h{};
+    h.setting = what;
+    h.from = static_cast<u8>(owner_);
+    h.key_hi = key.hi, h.key_lo = key.lo;
+    box_.send(kHub, MailKind::kBar, word_with(h, value));
+    unheard_.changed(what, key.hi, key.lo);
+}
 void Game::write_bar(CustomBar& bar, Setting what, i64 number) {
-    bar_changed(&bar, what);
-    tell_hub(what, {reinterpret_cast<const u8*>(&number), sizeof number}, bar.uuid);
+    bar_changed(bar, what);
+    tell_bar(what, bar.uuid, {reinterpret_cast<const u8*>(&number), sizeof number});
 }
 
 // CustomBossEvents.onPlayerConnect: somebody joined, whom these bars were shown to when it left.
 void Game::bars_for(u32 pi) {
     if (custom_bars_.size() == 0) return;
-    for (const CustomBar* bar : custom_bars_.in_order())
-        if (bar->has(players_[pi].uuid)) bar_add(shown_of(*bar), pi);
+    for (const CustomBar* bar : custom_bars_.in_order(&players_[pi].uuid)) bar_add(shown_of(*bar), pi);
 }
 
 // It leaves for another dimension: what its client has of the bars that go with it - and it is a player of none here.
@@ -157,36 +166,38 @@ void Game::bars_seen(u32 pi, std::vector<BarSeen>& out) {
 void Game::follow_bars(u32 pi, std::span<const BarSeen> seen, base::ByteBuf& to) {
     if (seen.empty() && custom_bars_.size() == 0) return;
     const i32 threshold = players_[pi].threshold;
-    std::vector<const BarSeen*> kept(seen.size(), nullptr);
-    std::vector<const CustomBar*> bars;
-    for (const CustomBar* bar : custom_bars_.in_order())
-        if (bar->has(players_[pi].uuid)) bars.push_back(bar);
-    for (const BarSeen& had : seen) {
-        const bool stays =
-            std::any_of(bars.begin(), bars.end(), [&](const CustomBar* b) { return b->uuid == had.id && b->visible; });
-        if (!stays) try_write_packet(to, threshold, BossEvent{had.id, BossEvent::kRemove, {}});
+    const Uuid who = players_[pi].uuid;
+    std::unordered_map<Uuid, const BarSeen*, UuidHash> had;
+    for (const BarSeen& s : seen) {
+        const CustomBar* bar = custom_bars_.find(s.id);
+        if (bar && bar->visible && bar->has(who))
+            had[s.id] = &s;
+        else
+            try_write_packet(to, threshold, BossEvent{s.id, BossEvent::kRemove, {}});
     }
-    for (const CustomBar* b : bars) {
-        BossBar& bar = shown_of(*b);
+    for (const CustomBar* one : custom_bars_.in_order(&who)) {
+        BossBar& bar = shown_of(*one);
         bar_joins(bar, pi);
         if (!bar.visible) continue;
-        const auto had = std::find_if(seen.begin(), seen.end(), [&](const BarSeen& s) { return s.id == bar.id; });
         const auto say = [&](BossEvent::Operation what) { try_write_packet(to, threshold, bar_event(bar, what)); };
-        if (had == seen.end()) {
+        const auto at = had.find(bar.id);
+        if (at == had.end()) {
             say(BossEvent::kAdd);
             continue;
         }
-        if (had->progress != bar.progress) say(BossEvent::kProgress);
-        if (had->name != bar.name) say(BossEvent::kName);
-        if (had->color != bar.color || had->overlay != bar.overlay) say(BossEvent::kStyle);
-        if (had->properties != bar_properties_of(bar)) say(BossEvent::kProperties);
+        const BarSeen& was = *at->second;
+        if (was.progress != bar.progress) say(BossEvent::kProgress);
+        if (was.name != bar.name) say(BossEvent::kName);
+        if (was.color != bar.color || was.overlay != bar.overlay) say(BossEvent::kStyle);
+        if (was.properties != bar_properties_of(bar)) say(BossEvent::kProperties);
     }
 }
 
 // SUGGEST_BOSS_BAR: "suggestResource(getCustomBossEvents().getIds(), b)"
 void Game::suggest_bars(std::string_view typed, std::vector<std::string>& out) const {
-    for (const CustomBar& bar : custom_bars_.all())
+    custom_bars_.each([&](const CustomBar& bar) {
         if (cmd::suggests_resource(typed, bar.id)) out.push_back(bar.id);
+    });
 }
 
 // ---------------------------------------------------------------------------- the command
@@ -243,17 +254,17 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
         made.uuid = crypto::random_uuid();
         made.name = name;
         const CustomBar& now = custom_bars_.put(std::move(made));
-        bar_changed(&now, Setting::kBossBar);
-        tell_hub(Setting::kBossBar, bytes_of(CustomBars::made(now)), CustomBars::key_of(id));
+        tell_bar(Setting::kBossBar, CustomBars::key_of(id), CustomBars::made(now));
         in.success(tr("commands.bossbar.create.success").arg(bar_display_name(now)));
         return static_cast<i32>(custom_bars_.size());
     }
     if (!bar) return in.fail(tr("commands.bossbar.unknown").arg(id));  // getBossBar
     if (what == "remove") {                                            // removeBar
         const Text shown = bar_display_name(*bar);
+        const Uuid uuid = bar->uuid;
         custom_bars_.take(id);
-        bar_changed(nullptr, Setting::kBossBar);
-        tell_hub(Setting::kBossBar, bytes_of(CustomBars::gone(id)), CustomBars::key_of(id));
+        bar_gone(uuid);
+        tell_bar(Setting::kBossBar, CustomBars::key_of(id), CustomBars::gone(id));
         in.success(tr("commands.bossbar.remove.success").arg(shown));
         return static_cast<i32>(custom_bars_.size());
     }
@@ -285,8 +296,8 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
         if (bar->name == name) return in.fail(tr("commands.bossbar.set.name.unchanged"));
         if (refused(name)) return 0;
         bar->name = name;
-        bar_changed(bar, Setting::kBossBarName);
-        tell_hub(Setting::kBossBarName, bytes_of(name), bar->uuid);
+        bar_changed(*bar, Setting::kBossBarName);
+        tell_bar(Setting::kBossBarName, bar->uuid, name);
         in.success(tr("commands.bossbar.set.name.success").arg(bar_display_name(*bar)));
         return 0;
     }
@@ -332,24 +343,25 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
     std::vector<Uuid> players;
     std::vector<Text> names;
     if (const cmd::Value* targets = in.value("targets")) {
-        const auto take = [&](const cmd::Named& n) {
+        cmd::NamedList here;
+        const cmd::NamedList* list = in.named_for(targets->selector);
+        if (!list) {
+            name_here(targets->selector, in.source, true, here);
+            name_listed(targets->selector, in.source, here);
+            choose(targets->selector, in.source, true, here);
+            list = &here;
+        }
+        for (const cmd::Named& n : list->all) {
             players.push_back(n.uuid);
             names.push_back(Text::encoded(n.shown));
-        };
-        if (const cmd::NamedList* list = in.named_for(targets->selector)) {
-            for (const cmd::Named& n : list->all) take(n);
-        } else {
-            std::vector<u32> slots;
-            select(targets->selector, in.source, true, slots);
-            for (const u32 slot : slots) take(named(ents_.by_slot(slot)));
         }
     }
     sort_players(players);
     if (players == bar->players) return in.fail(tr("commands.bossbar.set.players.unchanged"));
     bar->players = std::move(players);
-    bar_changed(bar, Setting::kBossBarPlayers);
-    tell_hub(Setting::kBossBarPlayers, {reinterpret_cast<const u8*>(bar->players.data()), bar->players.size() * sizeof(Uuid)},
-             bar->uuid);
+    bar_changed(*bar, Setting::kBossBarPlayers);
+    tell_bar(Setting::kBossBarPlayers, bar->uuid,
+             {reinterpret_cast<const u8*>(bar->players.data()), bar->players.size() * sizeof(Uuid)});
     const i32 n = static_cast<i32>(names.size());
     if (n == 0)
         in.success(tr("commands.bossbar.set.players.success.none").arg(bar_display_name(*bar)));

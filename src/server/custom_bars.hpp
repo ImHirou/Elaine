@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "base/types.hpp"
@@ -33,7 +34,8 @@ struct CustomBar {
     u8 color = bar_color::kWhite, overlay = bar_overlay::kProgress;
     // (No command writes these; a vanilla world may have them.)
     bool darkens_screen = false, plays_music = false, makes_fog = false;
-    std::vector<Uuid> players;  // CustomBossEvent.players: online or not; sorted (set_players)
+    std::vector<Uuid> players;  // CustomBossEvent.players: online or not; sorted (sort_players)
+    u64 made = 0;               // the how-manieth of its CustomBars it is: of two in one bucket the elder comes first
 
     bool has(const Uuid& who) const;
     float progress() const;  // "Mth.clamp((float)value / (float)max, 0, 1)": what setValue and setMax each leave it at
@@ -48,24 +50,34 @@ class CustomBars {
     CustomBar* find(std::string_view id);
     CustomBar* find(const Uuid& uuid);
     const CustomBar* find(std::string_view id) const { return const_cast<CustomBars*>(this)->find(id); }
-    std::vector<CustomBar>& all() { return bars_; }
-    const std::vector<CustomBar>& all() const { return bars_; }
+    const CustomBar* find(const Uuid& uuid) const { return const_cast<CustomBars*>(this)->find(uuid); }
     u32 size() const { return static_cast<u32>(bars_.size()); }
+    // fn(CustomBar&), of each in no order - which may write everything of one but its id and its UUID.
+    template <class F>
+    void each(F&& fn) {
+        for (auto& [id, bar] : bars_) fn(bar);
+    }
+    template <class F>
+    void each(F&& fn) const {
+        for (const auto& [id, bar] : bars_) fn(bar);
+    }
 
-    // CustomBossEvents.create, remove. A bar of that id that is there already goes for the new one.
+    // CustomBossEvents.create, remove. A bar of that id that is there already goes for the new one. A bar stays where it is in
+    // memory until it goes itself.
     CustomBar& put(CustomBar bar);
     bool take(std::string_view id);
 
     // The bars in the order CustomBossEvents hands them out, that of a HashMap by their ids: what `/bossbar list` says them
-    // in, and the order in which they come onto a player's screen when it joins.
-    std::vector<const CustomBar*> in_order() const;
+    // in, and the order in which they come onto a player's screen when it joins. `of`: only those this one is a player of.
+    std::vector<const CustomBar*> in_order(const Uuid* of = nullptr) const;
 
     // ---- words. `key`: the word's (Unheard goes by it too).
     static Uuid key_of(std::string_view id);  // of kBossBar
     static std::vector<u8> made(const CustomBar& bar);
     static std::vector<u8> gone(std::string_view id);
-    // A word applied. The bar it is about as it is now; null: it is gone, or there is none of that UUID.
-    CustomBar* apply(Setting setting, const Uuid& key, std::span<const u8> value);
+    // A word applied. The bar it is about as it is now; null: it is gone, or there is none of that UUID. `gone`: the UUID of the
+    // bar that had the id of a kBossBar, and is no more; as it was where there was none.
+    CustomBar* apply(Setting setting, const Uuid& key, std::span<const u8> value, Uuid* gone = nullptr);
 
     // ---- as they are kept: CustomBossEvent.Packed, the tag vanilla has it as. `bar.id` and `bar.uuid` are the reader's
     // caller's. False: the codec would not have it.
@@ -77,8 +89,11 @@ class CustomBars {
     bool put_kept(std::string_view id, std::string_view snbt);
 
   private:
-    std::vector<CustomBar> bars_;  // in the order they were made
-    u32 most_ = 0;                 // how many there ever were at once: a HashMap's table grows and does not shrink
+    // By their ids, and the id of each UUID: a server may have thousands of them, and every word names one. (Cold: a command.)
+    std::unordered_map<std::string, CustomBar> bars_;
+    std::unordered_map<Uuid, std::string, UuidHash> ids_;
+    u64 made_ = 0;  // how many there ever were: CustomBar::made
+    u32 most_ = 0;  // how many there ever were at once: a HashMap's table grows and does not shrink
 };
 
 // Sorted, each once: CustomBar::players.
