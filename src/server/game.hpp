@@ -355,6 +355,9 @@ class Game {
         u8 leg_count = 0;
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
+        // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
+        // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
+        phys::OwnWay own;
         bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
@@ -362,7 +365,6 @@ class Game {
         // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
         // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
         u8 sleep_counter = 0;
-        u64 woke_tick = kNever;  // the loop it last rose in: it has had no tick of its own on its feet since
         // ServerPlayer.respawnConfig: where it comes back to - the bed it last lay down in, or
         // where a command said (`forced`: whatever stands there).
         struct Respawn {
@@ -419,6 +421,12 @@ class Game {
         };
         std::vector<Transient> transients;
         u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
+        // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
+        // walking where it left off.
+        float move_dist = 0, next_step = 1;
+        bool in_water = false;
+        i32 chimed = 0;
+        float chime = 0;
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
@@ -994,8 +1002,12 @@ class Game {
         float fire_damage(u32 i) const { return (soul >> i & 1) ? 2.0f : 1.0f; }  // BaseFireBlock.fireDamage
     };
     Burnt took_fire(u32 row, phys::Body& b, const double before[3], bool living);
-    // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp).
+    // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp). A player's own client
+    // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
+    void play_player_step(u32 pi, phys::Body& b);
+    void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
+    void splash(u32 row, double x, double y, double z, float volume);
     void hiss(u32 row, phys::Body& b);
     // play_sound, of what many make in a tick and few hear: asked are the players near its chunk (players_near), not
     // all there are. A volume over kNearVolume carries further than that list goes: of one it is play_sound.
@@ -1015,6 +1027,11 @@ class Game {
     void push(u32 row, double x, double y, double z);
     void add_delta_movement(u32 row, double x, double y, double z);
     phys::Motion motion_of(u32 row) const;
+    // What moved a player on the server - its client's packet, its own travel (phys::player_tick), a piston - leaves it a
+    // velocity and no place: that is its client's to say. And what a teleport gives it: none, as a rule.
+    void keep_velocity(u32 pi, const phys::Motion& m);
+    void put_down(u32 pi, double vx = 0, double vy = 0, double vz = 0);
+    void moving_effects(u32 slot, phys::Body& b, bool ticked = false) const;
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
@@ -1554,6 +1571,7 @@ class Game {
     void stop_using(u32 pi);
     void use_sound(u32 pi, const item::Edible& e);
     void tick_use(u32 pi);
+    void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
@@ -1571,14 +1589,14 @@ class Game {
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
-    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);
+    bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
+    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
-    void rest_velocity(u32 pi);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
@@ -3597,8 +3615,9 @@ class Game {
     std::vector<Collected> collected_;
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
-    struct Knock {                  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
-        bool hit = false;
+    struct Knock {                  // what an explosion gives a player's velocity:
+        bool pushed = false;        // it was in reach (Entity.pushFromExplosion), and
+        bool told = false;          // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;
