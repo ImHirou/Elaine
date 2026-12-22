@@ -11,12 +11,16 @@
 //              survive once mobs exist.
 //   steps      500 players within hearing of one another - sixteen blocks - who all walk: the
 //              tracker alone, then what each packet and each tick asks of a player's body as well,
-//              then with their steps told, each to 499 others.
+//              then with their steps told, each to 499 others. And the same of 500 who stand, who
+//              sprint and jump, and who climb stairs: the tracker alone, and all of it.
 // For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8 as the
 // flush would do in online mode - the number that says where the time really goes.
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -152,13 +156,21 @@ void scenario(const char* name, Sim& sim, u32 mob_every) {
     report((base + ": + AES-CFB8").c_str(), with_aes / kTicks * 1e3, "ms");
 }
 
-// The crowd that walks, on the ground of a flat world: what Game::on_move and Game::tick_player_body ask of a player's body -
+// A crowd that goes about within hearing of one another: what Game::on_move and Game::tick_player_body ask of a player's body -
 // the move its packet tells of (phys::player_moved), and in its tick the travel that is its own (phys::player_tick) - and
-// what comes of that: a step every eight or nine ticks of each, written once and appended for the 499 others
-// (Game::play_player_step, Game::sound_to). Not here, for there is no Game: the Kind made of a player's state, the effects
-// it is under, the list of who is near a chunk.
+// what comes of that: each one's steps, written once and appended for the 499 others (Game::play_player_step, Game::sound_to),
+// who are found by the list of who is near a chunk (Game::players_near). They go about the corner of four chunks: a dozen of
+// them and more cross a border in every tick, and the lists are void again each time (Game::forget_near).
+// Not here, for there is no Game: the Kind made of a player's state, the effects it is under, and what else a border costs.
+enum class Goes : u8 {
+    kStands,  // its client says so once a second (LocalPlayer.sendPosition), and its body has no velocity but a tick of gravity
+    kWalks,   // on the flat, in a circle: its packets take the steps, and its own travel is nothing
+    kJumps,   // ...sprinting, off the ground again as soon as it is down: its own travel is a whole one in every tick
+    kClimbs,  // to and fro, up four stairs and down four: a tick in three goes up or down by half a block, and falls after it
+};
 struct Walkers : Sim {
-    static constexpr double kGround = -60.0;
+    static constexpr double kGround = -60.0, kAbout = 16.0;
+    static constexpr u32 kLeapTicks = 12;  // LivingEntity.travelInAir, from 0.42 up: down with the twelfth
     world::FlatGenerator gen{-64, 24, world::FlatGenerator::default_layers(), 39};
     world::Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
     phys::Scratch scratch;
@@ -167,22 +179,106 @@ struct Walkers : Sim {
         phys::Body body;
         phys::OwnWay own;
         phys::Movement leg{};
-        double vel[3] = {0, 0, 0};
-        double from[3] = {0, kGround, 0};
+        double from[3] = {0, 0, 0};
+        u32 legs = 0;
+        i32 chunk[2] = {0, 0};
+        bool on_ground = true;
     };
     std::vector<Walker> walkers;
+    double leap[kLeapTicks];
     base::ByteBuf sound{256};
-    u64 steps = 0;
+    Goes goes = Goes::kWalks;
+    u64 steps = 0, lists = 0;
     bool bodies = false, told = false;
+    // Game::near_cells_, near_players_, near_made_ - and whether they are void.
+    struct NearCell {
+        i32 cx = INT32_MIN, cz = 0;
+        u64 made = 0;
+        u32 first = 0, count = 0;
+    };
+    std::vector<NearCell> cells = std::vector<NearCell>(1024);
+    std::vector<u32> listed;
+    u64 made = 0;
+    bool stale = true;
 
     template <class F>
     explicit Walkers(F&& uniform) {
-        for (i32 x = -1; x <= 1; ++x)
-            for (i32 z = -1; z <= 1; ++z) dim.ticking(x, z);
+        for (i32 x = -1; x <= 2; ++x)
+            for (i32 z = -1; z <= 2; ++z) dim.ticking(x, z);
         kind.player = kind.steps = true;
-        // (Circles of two blocks about places seven apart at the most: nobody is sixteen from anybody.)
-        for (u32 i = 0; i < 500; ++i) store.y[add(et::kPlayer, true, 8.0 + uniform(7), 8.0 + uniform(7))] = kGround;
+        // (Circles of two blocks, and ways of six, about places seven apart at the most: nobody is sixteen from anybody.)
+        for (u32 i = 0; i < 500; ++i) add(et::kPlayer, true, kAbout + uniform(7), kAbout + uniform(7));
         walkers.resize(store.players());
+        double y = 0, vy = 0.42;
+        for (double& up : leap) y += vy, up = y, vy = (vy - 0.08) * 0.98;
+        leap[kLeapTicks - 1] = 0;
+    }
+
+    // Flights along x, over all of z: how high the half of a block at x is.
+    static double stair(double x) {
+        const i32 half = static_cast<i32>(std::floor(x * 2.0)), k = (half >> 1) & 7;
+        return k < 4 ? k + (half & 1 ? 1.0 : 0.5) : (7 - k) + (half & 1 ? 0.5 : 1.0);
+    }
+    void build_stairs() {
+        namespace blk = proto::gen::block;
+        const u32 stairs = blk::kStoneStairs, facing = proto::gen::props::stairs::kFacingStride;  // (north, south, west, east)
+        for (i32 x = 6; x < 27; ++x)
+            for (i32 z = 9; z < 24; ++z) {
+                const i32 k = x & 7, up = k < 4 ? k : 7 - k, y = static_cast<i32>(kGround);
+                for (i32 i = 0; i < up; ++i) dim.set_block(x, y + i, z, static_cast<world::BlockState>(blk::kStone));
+                dim.set_block(x, y + up, z, static_cast<world::BlockState>(stairs + (k < 4 ? 3 : 2) * facing));
+            }
+    }
+
+    // Where this tick's packet has each of them.
+    void clients_move() {
+        if (goes == Goes::kWalks || goes == Goes::kJumps) input(0);
+        for (u32 e = 0; e < store.players(); ++e) {
+            Walker& w = walkers[e];
+            w.legs = 1;
+            store.y[e] = kGround;
+            if (goes == Goes::kStands) {
+                store.x[e] = cx[e], store.z[e] = cz[e];
+                w.legs = (tick_no + e) % 20 == 0;
+            } else if (goes == Goes::kJumps) {
+                const u32 i = (tick_no + e * 5) % kLeapTicks;
+                store.y[e] = kGround + leap[i];
+                w.on_ground = i == kLeapTicks - 1;
+            } else if (goes == Goes::kClimbs) {
+                const u32 i = (tick_no + e * 7) % 64;
+                const double x = cx[e] + (static_cast<double>(i < 32 ? i : 64 - i) - 16.0) * 0.1875;
+                store.x[e] = x, store.z[e] = cz[e];
+                store.y[e] = kGround + std::max({stair(x - 0.3), stair(x), stair(x + 0.3)});
+            }
+            if (w.legs) store.flags[e] |= flag::kMoved;
+        }
+    }
+    // Another crowd, each of whom has done nothing yet.
+    void begin(Goes how) {
+        goes = how;
+        kind.sprints = how == Goes::kJumps;
+        for (Walker& w : walkers) w = {};
+        clients_move();
+        for (u32 e = 0; e < store.players(); ++e) {
+            Walker& w = walkers[e];
+            w.from[0] = store.x[e], w.from[1] = store.y[e], w.from[2] = store.z[e];
+            w.chunk[0] = floor_div16(store.x[e]), w.chunk[1] = floor_div16(store.z[e]);
+            store.vx[e] = store.vy[e] = store.vz[e] = 0;
+        }
+    }
+    static i32 floor_div16(double v) { return static_cast<i32>(std::floor(v / 16.0)); }
+
+    std::span<const u32> players_near(i32 x, i32 z) {
+        if (stale) stale = false, ++made, listed.clear();
+        NearCell& c = cells[(static_cast<u32>(x) * 0x9E3779B1u ^ static_cast<u32>(z) * 0x85EBCA6Bu) >> 22 & (cells.size() - 1)];
+        if (c.made != made || c.cx != x || c.cz != z) {
+            c = {x, z, made, static_cast<u32>(listed.size()), 0};
+            for (u32 p = 0; p < store.players(); ++p)
+                if (std::max(std::abs(walkers[p].chunk[0] - x), std::abs(walkers[p].chunk[1] - z)) <= 2) listed.push_back(p);
+            c.count = static_cast<u32>(listed.size()) - c.first;
+            ++lists;
+        }
+        return {listed.data() + c.first, c.count};
     }
 
     void step(u32 e) {
@@ -196,7 +292,7 @@ struct Walkers : Sim {
         proto::write_packet(sound, 256,
                             proto::cb::Sound{on.step_sound, proto::cb::Sound::kSourcePlayers, x, y, z, on.sound_volume * 0.15f,
                                              on.sound_pitch, steps});
-        for (u32 p = 0; p < store.players(); ++p) {
+        for (const u32 p : players_near(floor_div16(x), floor_div16(z))) {
             const double dx = x - store.x[p], dy = y - store.y[p], dz = z - store.z[p];
             if (p != e && dx * dx + dy * dy + dz * dz < 16.0 * 16.0) outs[p]->append(sound.data, sound.len);
         }
@@ -205,13 +301,18 @@ struct Walkers : Sim {
     void tick(bool encrypt) {
         const u32 np = store.players();
         phys::World world{dim, scratch};
-        input(0);
+        clients_move();
+        stale = true;  // (the lists are a tick's)
         if (bodies) {
             for (u32 e = 0; e < np; ++e) {
                 Walker& w = walkers[e];
-                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {w.vel[0], w.vel[1], w.vel[2]}};
-                phys::player_moved(world, kind, m, w.body, w.own, w.from, true, store.yaw[e], w.leg);
-                for (u32 a = 0; a < 3; ++a) w.vel[a] = m.vel[a], w.from[a] = m.pos[a];
+                if (!w.legs) continue;
+                const i32 to[2] = {floor_div16(store.x[e]), floor_div16(store.z[e])};
+                if (to[0] != w.chunk[0] || to[1] != w.chunk[1]) w.chunk[0] = to[0], w.chunk[1] = to[1], stale = true;
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+                phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg);
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+                for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
                 if (w.body.heard) step(e);
             }
         }
@@ -220,10 +321,10 @@ struct Walkers : Sim {
         if (bodies) {
             for (u32 e = 0; e < np; ++e) {
                 Walker& w = walkers[e];
-                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {w.vel[0], w.vel[1], w.vel[2]}};
-                const double known[3] = {w.leg.to[0] - w.leg.from[0], 0.0, w.leg.to[2] - w.leg.from[2]};
-                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, 1, known, 0.0f);
-                for (u32 a = 0; a < 3; ++a) w.vel[a] = m.vel[a];
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+                const double known[3] = {w.leg.to[0] - w.leg.from[0], w.leg.to[1] - w.leg.from[1], w.leg.to[2] - w.leg.from[2]};
+                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, w.legs, known, 0.0f);
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
                 if (w.body.heard) step(e);
             }
         }
@@ -231,30 +332,45 @@ struct Walkers : Sim {
     }
 };
 
-void step_benchmarks(Walkers& crowd) {
+template <class F>
+void step_benchmarks(F&& uniform) {
     const struct {
         const char* name;
+        Goes goes;
         bool bodies, told;
-    } runs[] = {{"steps: 500 in hearing walk, the tracker", false, false},
-                {"steps: ...and their bodies", true, false},
-                {"steps: ...and their steps", true, true}};
+    } runs[] = {{"steps: 500 in hearing walk, the tracker", Goes::kWalks, false, false},
+                {"steps: ...and their bodies", Goes::kWalks, true, false},
+                {"steps: ...and their steps", Goes::kWalks, true, true},
+                {"steps: 500 stand, the tracker", Goes::kStands, false, false},
+                {"steps: 500 stand, all of it", Goes::kStands, true, true},
+                {"steps: 500 sprint and jump, the tracker", Goes::kJumps, false, false},
+                {"steps: 500 sprint and jump, all of it", Goes::kJumps, true, true},
+                {"steps: 500 climb stairs, the tracker", Goes::kClimbs, false, false},
+                {"steps: 500 climb stairs, all of it", Goes::kClimbs, true, true}};
+    std::unique_ptr<Walkers> made;
+    bool stairs = false;
     for (const auto& run : runs) {
         const std::string base = run.name;
         if (!selected(base.c_str())) continue;
+        if (!made) made = std::make_unique<Walkers>(uniform);
+        Walkers& crowd = *made;
+        if (run.goes == Goes::kClimbs && !stairs) crowd.build_stairs(), stairs = true;  // (the last: on the ground of the others)
         crowd.bodies = run.bodies, crowd.told = run.told;
+        crowd.begin(run.goes);
         for (int i = 0; i < 40; ++i) crowd.tick(false);
-        constexpr int kTicks = 200;
-        crowd.bytes = crowd.steps = 0;
-        const double plain = best_seconds(5, [&] {
+        constexpr int kTicks = 100, kPlain = 5, kSealed = 3;
+        crowd.bytes = crowd.steps = crowd.lists = 0;
+        const double plain = best_seconds(kPlain, [&] {
             for (int i = 0; i < kTicks; ++i) crowd.tick(false);
         });
-        const double sent = static_cast<double>(crowd.bytes) / (5.0 * kTicks),
-                     steps = static_cast<double>(crowd.steps) / (5.0 * kTicks);
-        const double with_aes = best_seconds(3, [&] {
+        const auto a_tick = [](u64 all) { return static_cast<double>(all) / (kPlain * kTicks); };
+        const double sent = a_tick(crowd.bytes), steps = a_tick(crowd.steps), lists = a_tick(crowd.lists);
+        const double with_aes = best_seconds(kSealed, [&] {
             for (int i = 0; i < kTicks; ++i) crowd.tick(true);
         });
         report(base.c_str(), plain / kTicks * 1e3, "ms");
-        report((base + ": taken").c_str(), steps, "a tick");
+        if (run.bodies) report((base + ": taken").c_str(), steps, "a tick");
+        if (run.told) report((base + ": lists of who is near").c_str(), lists, "a tick");
         report((base + ": sent").c_str(), sent / 1024.0, "KiB/tick");
         report((base + ": + AES-CFB8").c_str(), with_aes / kTicks * 1e3, "ms");
     }
@@ -367,11 +483,7 @@ void entity_benchmarks() {
         for (u32 i = 0; i < 500; ++i) mobs.add(et::kPlayer, true, uniform(5000), uniform(5000));
         scenario("500 players + 20000 mobs", mobs, 3);
     }
-    if (selected("steps: 500 in hearing walk, the tracker") || selected("steps: ...and their bodies: + AES-CFB8") ||
-        selected("steps: ...and their steps: + AES-CFB8")) {
-        const auto crowd = std::make_unique<Walkers>(uniform);
-        step_benchmarks(*crowd);
-    }
+    step_benchmarks(uniform);
 }
 
 }  // namespace benchmark
