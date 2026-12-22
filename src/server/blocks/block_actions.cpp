@@ -325,6 +325,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_map(held, pos);  // server/items/maps.cpp
             } else if (held.info().kind == gen::item_kind::kCompass) {
                 used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
+            } else if (held.info().kind == gen::item_kind::kShears) {
+                used = use_shears(pi, u);  // server/blocks/growers.cpp (what they stopped wore them)
+                if (used == Used::kPass) used = transform_block(pi, u, held);  // "return super.useOn(context)"
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);

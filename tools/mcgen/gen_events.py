@@ -152,7 +152,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "MinecartItem.useOn": ("ENTITY_PLACE", "left out: no boat, no minecart"),
     "MobBucketItem.checkExtraContent": ("ENTITY_PLACE", "left out: its item does nothing here"),
     "PotionItem.useOn": ("FLUID_PLACE", "server/items/bottles.cpp"),
-    "ShearsItem.useOn": ("BLOCK_CHANGE", "left out: its item does nothing here"),
+    "ShearsItem.useOn": ("BLOCK_CHANGE", "server/blocks/growers.cpp"),
     "SolidBucketItem.emptyContents": ("FLUID_PLACE", "left out: a dispenser does nothing with a full bucket"),
     "SpawnEggItem.useOn": ("BLOCK_CHANGE", "server/blocks/spawners.cpp"),
     "SpawnEggItem.spawnMob": ("ENTITY_PLACE", "server/items/spawn_eggs.cpp"),

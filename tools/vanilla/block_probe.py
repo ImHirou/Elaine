@@ -1197,6 +1197,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (fill(at(-4, 1, 1), at(5, 30, 5), "minecraft:air"), fill(at(-4, 0, 1), at(5, 0, 5), "minecraft:grass_block"),
                              fill(at(-4, -2, 1), at(5, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+        # Shears on a head that may still grow (ShearsItem.useOn), and on one that may not.
+        heads = {"weeping vines": at(0, 2, 3), "a cave vine": at(-2, 2, 3), "twisting vines": at(2, 1, 3)}
+        step("the console hangs vines from stones, and sets one on the ground", ticks=4,
+             action=lambda: (setblock(at(0, 3, 3), "minecraft:stone"), setblock(at(-2, 3, 3), "minecraft:stone"),
+                             setblock(heads["weeping vines"], "minecraft:weeping_vines[age=3]"),
+                             setblock(heads["a cave vine"], "minecraft:cave_vines[age=24]"),
+                             setblock(heads["twisting vines"], "minecraft:twisting_vines")))
+        hotbar("kShears")
+        for name, pos in heads.items():
+            step(f"B's shears on {name}", lambda pos=pos: (b.select(0), against(pos, NORTH)), ticks=4)
+            step(f"...once more on {name}", lambda pos=pos: against(pos, NORTH), ticks=4)
+        step("the console clears the place of them", ticks=6, loose=True, action=lambda: fill(at(-4, 1, 1), at(5, 5, 5), "minecraft:air"))
         speed(rest_speed)
 
     # ---- trees in the live world (server/blocks/trees.cpp): leaves and their log, saplings, the mangrove's propagule. Which

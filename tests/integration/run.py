@@ -5949,6 +5949,63 @@ def bushes_cocoa_and_vines(srv: Server):
     assert put((8, -60, 10), "air").get((9, -60, 10)) == AIR
 
 
+@test()
+def shears_stop_what_grows(srv: Server):
+    """Shears used on the head of kelp or of a vine that grows on make it as old as one gets (ShearsItem.useOn): it grows no more, what
+    a cave vine bears stays, the others hear it cut and see the arm swing, and the shears wear. On one that is as old already, on
+    another plant and in an adventurer's hand they do nothing."""
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for c in (a, b):
+        c.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    cut = mc.SOUND["kBlockGrowingPlantCrop"]
+    head = {"weeping_vines": (4, -58, 6), "twisting_vines": (6, -60, 6), "cave_vines[age=3,berries=true]": (8, -58, 6), "kelp[age=24]": (10, -61, 6)}      # (kelp is water: in the ground)
+    grown = {"weeping_vines": B["kWeepingVines"] + 25, "twisting_vines": B["kTwistingVines"] + 25,
+             "cave_vines[age=3,berries=true]": B["kCaveVines"] - 1 + 25 * 2, "kelp[age=24]": B["kKelp"] + 25}
+    for x in (4, 8):
+        run_command(a, f"setblock {x} -57 6 stone")
+    for name, pos in head.items():
+        assert pos in run_command(a, "setblock %d %d %d " % pos + name)["blocks"], name
+    run_command(a, "setblock 12 -60 6 short_grass")
+    give(a, 36, I["kShears"])
+    change_mode(a, "gamemode survival")
+    a.send("player_input", bytes([INPUT_SHIFT]))        # (or a click on the cave vine picks its berries)
+    collect(b)
+    seq = itertools.count(1)
+
+    def snips(pos: tuple, hand: int = 0) -> tuple:
+        """Used on it: the blocks that changed, what Bob heard of it, whether he saw the arm, the wear."""
+        sounds, log = len(b.sounds), len(b.entity_log)
+        click(a, pos, 2, seq=next(seq), hand=hand, cursor=(0.5, 0.5, 0.0))
+        changed = {p: state for p, state in collect(a).items() if p == pos}
+        collect(b)
+        swung = any(eid == ja["login"]["entity_id"] and name == "swing_animation" for name, eid, _ in b.entity_log[log:])
+        return changed, [(snd[0], snd[1], snd[2]) for snd in b.sounds[sounds:] if snd[0] == cut], swung, server_menu(a)[36][2].get("kDamage", 0)
+
+    for worn, (name, pos) in enumerate(head.items(), 1):
+        middle = tuple(v + 0.5 for v in pos)
+        assert snips(pos) == ({pos: grown[name]}, [(cut, 4, middle)], True, worn), name
+        assert not any(snd[0] == cut for snd in a.sounds), "its own client makes the sound itself"
+        changed, heard_, swung, wear = snips(pos)
+        assert changed in ({}, {pos: grown[name]}) and heard_ == [] and not swung and wear == worn, (name, changed, heard_, swung, wear)
+    # What is no head, and a head in the hands of who may not build.
+    changed, heard_, swung, wear = snips((12, -60, 6))
+    assert heard_ == [] and not swung and wear == 4, (changed, heard_, swung, wear)
+    run_command(a, "setblock 6 -60 6 twisting_vines")
+    change_mode(a, "gamemode adventure")
+    changed, heard_, swung, wear = snips((6, -60, 6))
+    assert changed in ({}, {(6, -60, 6): B["kTwistingVines"]}) and heard_ == [] and not swung and wear == 4, (changed, heard_, swung, wear)
+    # It has done with growing: at every cell's tick a tick, the ones that were cut are what they were, and one that was not goes on.
+    run_command(a, "gamerule random_tick_speed 4096")
+    seen = until(a, lambda ch: ch.get((6, -60, 6)) == B["kTwistingVinesPlant"], ticks=2000)
+    assert not any(seen.get(pos, grown[name]) != grown[name] for name, pos in head.items() if pos != (6, -60, 6)), seen
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def a_stem_bears_its_fruit(srv: Server):
     """A pumpkin's stem grows on farmland, puts a pumpkin beside it and is the attached stem that

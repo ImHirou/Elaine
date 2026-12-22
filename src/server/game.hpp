@@ -3528,6 +3528,7 @@ class Game {
     world::BlockState grower_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                     world::BlockState neighbour);
     void tick_grower(world::BlockState state, proto::BlockPos pos);
+    Used use_shears(u32 pi, const proto::sb::UseItemOn& u);  // ShearsItem.useOn
     bool meal_grower(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool sugar_cane_survives(proto::BlockPos pos) const;
     bool cactus_survives(proto::BlockPos pos) const;
