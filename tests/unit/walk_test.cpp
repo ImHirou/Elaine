@@ -177,6 +177,7 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
     ai::PathPool pool;
     usize ticks = 0, failed = 0, jumps = 0, turned = 0;
     usize led_walks = 0, led_steps = 0;  // of what a Brain leads: how many, and the ticks in which one of them went on
+    usize led_looks = 0;                 // ...and in which it looked at who leads it
     for (const Walk& walk : walks) {
         SCOPED_TRACE(walk.name);
         for (const BlockAtPos& b : walk.blocks) dim.set_block(b.x, b.y, b.z, state_of(b.block));
@@ -261,8 +262,14 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
                 ai::nav_tick(mind, self, env);
                 const double dx = self.x - walk.lure[0], dy = self.y - walk.lure[1], dz = self.z - walk.lure[2];
                 if (dx * dx + dy * dy + dz * dz < close_enough * close_enough) ai::nav_stop(mind.nav, pool);
-                ai::set_look_at(mind, walk.lure[0], eye, walk.lure[2], static_cast<float>(led->head_rot_speed),
-                                static_cast<float>(led->max_head_x));
+                // LookAtTargetSink, for as long as it sees who leads it (EntityTracker.isVisibleBy) - and that is as its sensor
+                // found it at its last turn, whose phase is drawn: behind a wall it is the recording that says when. A head that
+                // looks at nothing is level (LookControl.resetXRotOnTick), and what was looked at is for one tick more.
+                const auto level = [&](usize at) { return at < walk.states.size() && walk.states[at].pitch == 0.0f; };
+                if (!level(t) && !level(t + 1))
+                    ai::set_look_at(mind, walk.lure[0], eye, walk.lure[2], static_cast<float>(led->head_rot_speed),
+                                    static_cast<float>(led->max_head_x));
+                led_looks += !level(t);
             } else if ((static_cast<i32>(t) + walk.id) % 2 == 0 || t <= 1) {
                 // GoalSelector.tick with TemptGoal alone: it starts as it sees the player, and ticks from then on.
                 tempted = true;
@@ -332,11 +339,9 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
     EXPECT_GT(ticks, 1500u);
     EXPECT_GE(jumps, 5u);
     EXPECT_GT(turned, 30u);
-    // ...and of what a Brain leads, once any of it is recorded: the probe has six walks of a camel, each of fifty steps or more
-    // (nine blocks less three and a half, at a ninth of one a tick).
-    std::printf("            %zu walks of a mob its Brain leads, %zu steps\n", led_walks, led_steps);
-    if (led_walks != 0) {
-        EXPECT_GE(led_walks, 6u);
-        EXPECT_GE(led_steps, 45 * led_walks);
-    }
+    // ...and of what a Brain leads: six walks of a camel, each of fifty steps or more (nine blocks less three and a half, at a
+    // ninth of one a tick), its head at who leads it for most of them.
+    EXPECT_GE(led_walks, 6u);
+    EXPECT_GE(led_steps, 45 * led_walks);
+    EXPECT_GE(led_looks, 40 * led_walks);
 }

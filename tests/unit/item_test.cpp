@@ -1009,7 +1009,8 @@ TEST(ComponentCodec, NumbersNamesAndUnits) {
     EXPECT_EQ(through(comp::kUnbreakable, "{a:1}"), "{}");
     EXPECT_EQ(through(comp::kUnbreakable, "1b"), "malformed");
     EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "true"), "1b");
-    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "256"), "0b");  // Number.byteValue()
+    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "0"), "0b");
+    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "256"), "1b");  // NbtOps.getBooleanValue: "doubleValue() != 0.0"
     EXPECT_EQ(through(comp::kMinimumAttackCharge, "0.5"), "0.5f");
     EXPECT_EQ(through(comp::kMinimumAttackCharge, "1.5f"), "malformed");
     EXPECT_EQ(through(comp::kRarity, "epic"), "\"epic\"");

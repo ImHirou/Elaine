@@ -7163,8 +7163,11 @@ def _normalise(rec: dict) -> dict[str, list]:
         # Counts of what is drawn (ABOUT): compared as numbers, by `_same`.
         out["idle: a herd of forty for six hundred ticks"] = [(key, json.dumps(value)) for key, value in sorted(rec["idle"].items())]
     for sc in rec.get("walks", []):
-        # A walk, tick by tick: the doubles as they are (repr names them), the two angles as floats.
-        out[sc["name"]] = [(f"tick {i}", f"at {tuple(st['pos'])} moving {tuple(st['vel'])} turned {tuple(st['rot'])}"
+        # A walk, tick by tick: the doubles as they are (repr names them), the two angles as floats. (Of what its Brain leads the
+        # first alone: whether it sees its leader over a wall, and holds its head up to them, is asked at the turns of a sensor,
+        # whose phase is drawn. tests/unit/walk_test.cpp has the head as it was recorded.)
+        led = "follows" in MOBS.get(sc["mob"].removeprefix("minecraft:"), {})
+        out[sc["name"]] = [(f"tick {i}", f"at {tuple(st['pos'])} moving {tuple(st['vel'])} turned {st['rot'][0] if led else tuple(st['rot'])}"
                             f"{' on the ground' if st['ground'] else ''} fallen {st['fall']!r}") for i, st in enumerate(sc["states"])] \
             or [("walk", "none")]
     return out
