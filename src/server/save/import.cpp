@@ -46,7 +46,7 @@ bool read_file(const std::string& path, std::vector<u8>& out) {
 
 std::string_view text(nbt::Tag t) { return t.type == nbt::kString ? t.str() : std::string_view{}; }
 // CompoundTag.getIntOr(name, 0): a number as an int, 0 for anything else - or for nothing.
-i32 num(nbt::Tag t) { return t.numeric() ? t.as_int() : 0; }
+i32 num(nbt::Tag t) { return t.numeric() ? t.int_value() : 0; }
 
 // The tag in network form: its type, then the bytes nbt::Doc::write gives it.
 void append_tag(nbt::Doc& doc, nbt::Tag t, base::ByteBuf& out) {
@@ -310,23 +310,23 @@ void convert_block_entity(nbt::Doc& doc, nbt::Tag tag, const world::Chunk& c, co
             if (key == "Items" && plain_items(e, stacks, chest ? 27 : 3)) continue;
             if (furnace && is_number(e)) {
                 if (key == "lit_time_remaining") {
-                    timers[0] = e.as_int();
+                    timers[0] = e.int_value();
                     continue;
                 }
                 if (key == "lit_total_time") {
-                    timers[1] = e.as_int();
+                    timers[1] = e.int_value();
                     continue;
                 }
                 if (key == "cooking_time_spent") {
-                    timers[2] = e.as_int();
+                    timers[2] = e.int_value();
                     continue;
                 }
                 if (key == "cooking_total_time") {
-                    timers[3] = e.as_int();
+                    timers[3] = e.int_value();
                     continue;
                 }
                 if (key == "speed_multiplier") {  // ValueInput.getFloatOr: any number, as a float
-                    speed = static_cast<float>(e.as_double());
+                    speed = e.as_float();
                     continue;
                 }
             }

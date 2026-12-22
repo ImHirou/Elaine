@@ -226,10 +226,8 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
             w.put_byte("powered", bool_or(in, "powered", false));
             w.put_byte("showair", bool_or(in, "showair", false));
             w.put_byte("showboundingbox", bool_or(in, "showboundingbox", true));
-            const nbt::Tag integrity = in.get("integrity");
-            w.put_float("integrity", integrity.numeric() ? static_cast<float>(integrity.as_double()) : 1.0f);
-            const nbt::Tag seed = in.get("seed");
-            w.put_long("seed", seed.numeric() ? seed.as_long() : 0);
+            w.put_float("integrity", float_or(in, "integrity", 1.0f));
+            w.put_long("seed", long_or(in, "seed", 0));
             return true;
         }
         case block_kind::kTestBlock: {  // (`powered` is the Gadget's: load_game_master)
@@ -259,7 +257,7 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
         const i32 status = index_of(kStatuses, str_or(data, "status", ""));
         if (rotation < 0 || !ignore.numeric() || status < 0) return false;
         d.put_string("rotation", kRotationNames[rotation]);
-        d.put_byte("ignore_entities", ignore.as_double() != 0.0);  // (Codec.BOOL)
+        d.put_byte("ignore_entities", ignore.as_bool());
         d.put_string("status", kStatuses[status]);
         if (const nbt::Tag error = data.get("error_message")) {
             base::ByteBuf text;

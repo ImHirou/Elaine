@@ -18,6 +18,7 @@
 // turtle). What is fed to one to grow sooner, what keeps one from growing, and breeding are an animal's
 // (server/mobs/mob_animals.cpp).
 #include <algorithm>
+#include <utility>
 
 #include "item/codec.hpp"
 #include "server/mobs/goals.hpp"
@@ -112,7 +113,9 @@ i32 Game::age_of(u32 row) const {
 // nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
 // can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
@@ -126,15 +129,10 @@ void Game::set_age(u32 row, i32 age) {
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
-    // (What has a mind is come by in every pass, at rest too, and waits as the pass finds it: passed_by.)
-    if (const u32 slot = ents_.slot[row];
-        UNLIKELY(!mind_of(slot)) && c.grows_at != entity::kNotGrowing && slot < movers_.size() && !movers_[slot].ages_apart) {
-        movers_[slot].ages_apart = true;
-        ages_apart_.push_back(ents_.handle(row));
-    }
+    if (c.grows_at != entity::kNotGrowing) count_apart(row);
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }
@@ -163,7 +161,8 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     const i32 delta = age - old;
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;
@@ -175,8 +174,16 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
 }
 
 // The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast), and of what rests and
-// has no mind (a horse a tag gave one). They wait like the others' where their chunk does not tick. Few, nearly always
-// none: who thinks is not among them, nor is anybody whose age is nought.
+// has no mind (a horse a tag gave one; a camel husk's love, the same). Few, nearly always none: who thinks is not among
+// them - it is come by in every pass, at rest too, and waits as the pass finds it (passed_by) -, nor is anybody whose age
+// is nought.
+void Game::count_apart(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (mind_of(slot) || slot >= movers_.size() || std::exchange(movers_[slot].ages_apart, true)) return;
+    ages_apart_.push_back(ents_.handle(row));
+}
+
+// ...and they wait like the others' where their chunk does not tick.
 void Game::ages_apart_wait() {
     usize kept = 0;
     for (usize i = 0; i < ages_apart_.size(); ++i) {
@@ -185,12 +192,12 @@ void Game::ages_apart_wait() {
         if (row == kNone) continue;
         const u32 slot = ents_.slot[row];
         const entity::Cold* c = ents_.cold(row);
-        if (!c || c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) {  // (it is over)
-            movers_[slot].ages_apart = false;
+        if (!c || ((c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) && c->love_until <= entity_tick_)) {
+            movers_[slot].ages_apart = false;  // (it is over)
             continue;
         }
         if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row)))
-            ++ents_.make_cold(row).grows_at;
+            cold_waits(row);
         ages_apart_[kept++] = who;
     }
     ages_apart_.resize(kept);

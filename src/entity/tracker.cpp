@@ -187,6 +187,15 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     return e;
 }
 
+void Tracker::created_as_it_is(u32 e) {
+    Sent& t = sent_[e];
+    DCHECK(t.viewers == 0);
+    t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
+    created_turned(e);
+    created_with_velocity(e);
+    created_on_ground(e);
+}
+
 // A non-player entity crossed into another section: keep it in the Grid cell it stands in.
 void Tracker::regrid(u32 e, u64 from, u64 to) {
     const i32 fx = cell_x(from), fz = cell_z(from), tx = cell_x(to), tz = cell_z(to);

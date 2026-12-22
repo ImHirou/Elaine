@@ -56,15 +56,13 @@ void Game::frog_step(MobTick& t) {
 }
 
 // FrogAi.initMemories, of one that is made in the world: "setMemory(LONG_JUMP_COOLDOWN_TICKS,
-// TIME_BETWEEN_LONG_JUMPS.sample(random))" - UniformInt.of(100, 140). (What a tag said of it stays: a spawn egg's is on the
-// entity already, where vanilla puts it over this.)
+// TIME_BETWEEN_LONG_JUMPS.sample(random))" - UniformInt.of(100, 140).
 void Game::frog_memories(u32 row) {
     const i32 ticks = 100 + static_cast<i32>(random_int(41));
     ai::Brain* brain;
     const ai::BrainDef* def;
     if (!Behaviors::brain_at(*this, row, brain, def)) return;
-    if (!ai::has_memory(*brain, *def, mobs::kMemoryLongJumpCooldownTicks))
-        ai::set_number(*brain, *def, mobs::kMemoryLongJumpCooldownTicks, ticks);
+    ai::set_number(*brain, *def, mobs::kMemoryLongJumpCooldownTicks, ticks);
 }
 
 // Frog.canEat: "if (entity instanceof AbstractCubeMob cubeMob && cubeMob.getSize() != 1) return false; return

@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 
 #include "world/block.hpp"
 #include "world/fluid.hpp"
@@ -926,69 +927,92 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
+    out.clear();
+    if (!(radius > 0.0f)) return;  // (no ray gets anywhere - a creeper's radius is what its tag says -, and there is no cube)
     // What the rays take is a set (a HashSet<BlockPos> in vanilla): here a bit per block of the
-    // cube a ray can reach - it loses 0.225 of at most 1.3 radii every 0.3 blocks. Next to it,
-    // what each of those blocks resists with, looked up when a ray first comes by: the rays
-    // pass some 25 000 points, three to a block and many rays through the same block near the
-    // centre. Asking the world at every point instead costs 227 us for a TNT on flat ground,
-    // this 175 (bench "blast", release, i5-9300H).
+    // cube a ray can reach - it loses 0.225 of at most 1.3 radii every 0.3 blocks -, as much of it
+    // as is inside the world. Next to it, what each of those blocks resists with, looked up when a
+    // ray first comes by: the rays pass some 25 000 points, three to a block and many rays through
+    // the same block near the centre. Asking the world at every point instead costs 227 us for a TNT
+    // on flat ground, this 175 (bench "blast", release, i5-9300H).
+    // (Only a tag asks for more than a few blocks: a charged creeper's radius may be 254, whose cube
+    // is 300 million blocks. Beyond kMostKept the world is asked at every point, and the bits are not
+    // kept for the next blast.)
+    constexpr usize kMostKept = usize{1} << 21;
     const i32 reach = static_cast<i32>(radius * 1.3f / kLoss * kStep) + 2;
-    const i32 side = 2 * reach + 1;
-    const i32 cx = floor_i(x) - reach, cy = floor_i(y) - reach, cz = floor_i(z) - reach;
+    const i32 cx = floor_i(x) - reach, cy = std::max(floor_i(y) - reach, w.min_y()), cz = floor_i(z) - reach;
+    const i32 top = std::min(floor_i(y) + reach, w.max_y());
+    if (top < cy) return;  // (it is so far above or below the world that no ray begins in it)
+    const usize side = 2 * static_cast<usize>(reach) + 1, high = static_cast<usize>(top - cy) + 1, cells = side * high * side;
     constexpr float kUnknown = -2.0f, kNoResistance = -1.0f;  // air: Optional.empty()
-    scratch.reached.assign(static_cast<usize>(side * side * side + 63) / 64, 0);
-    scratch.resistance.assign(static_cast<usize>(side * side * side), kUnknown);
-    u32 ray = 0;
-    for (i32 xx = 0; xx < 16; ++xx) {
-        for (i32 yy = 0; yy < 16; ++yy) {
-            for (i32 zz = 0; zz < 16; ++zz) {
-                if (xx != 0 && xx != 15 && yy != 0 && yy != 15 && zz != 0 && zz != 15) continue;
-                double xd = static_cast<double>(static_cast<float>(xx) / 15.0f * 2.0f - 1.0f);
-                double yd = static_cast<double>(static_cast<float>(yy) / 15.0f * 2.0f - 1.0f);
-                double zd = static_cast<double>(static_cast<float>(zz) / 15.0f * 2.0f - 1.0f);
-                const double d = std::sqrt(xd * xd + yd * yd + zd * zd);
-                xd /= d, yd /= d, zd /= d;
-                float power = radius * (0.7f + strengths[ray++] * 0.6f);
-                double xp = x, yp = y, zp = z;
-                for (; power > 0; power -= kLoss) {
-                    const i32 bx = floor_i(xp), by = floor_i(yp), bz = floor_i(zp);
-                    // Level.isInWorldBounds
-                    if (by < w.min_y() || by > w.max_y() || std::fabs(static_cast<double>(bx)) >= kHorizontalLimit ||
-                        std::fabs(static_cast<double>(bz)) >= kHorizontalLimit)
-                        break;
-                    const u32 cell = static_cast<u32>(((bx - cx) * side + (by - cy)) * side + (bz - cz));
-                    DCHECK(cell < static_cast<u32>(side * side * side));
-                    // ExplosionDamageCalculator.getBlockExplosionResistance: air does not resist; a
-                    // block resists as itself or as the fluid in it, whichever is more (a slab in
-                    // water as water does). A fluid's resistance is its block's: mcgen checks.
-                    float resistance = scratch.resistance[cell];
-                    if (resistance == kUnknown) {
-                        const BlockState state = w.block(bx, by, bz);
-                        resistance = state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
-                        if (wind)  // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
-                            resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
-                        else if (flags_of(state) & state::kHasFluid)
-                            resistance = std::max(
-                                resistance,
-                                block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);
-                        scratch.resistance[cell] = resistance;
+    DCHECK(cells <= 0xFFFFFFFFu);  // (a radius of a thousand; what a tag says is a byte, twice, or 128)
+    scratch.reached.assign((cells + 63) / 64, 0);
+    const auto trace = [&](auto keeps) {
+        constexpr bool kept = decltype(keeps)::value;
+        u32 ray = 0;
+        for (i32 xx = 0; xx < 16; ++xx) {
+            for (i32 yy = 0; yy < 16; ++yy) {
+                for (i32 zz = 0; zz < 16; ++zz) {
+                    if (xx != 0 && xx != 15 && yy != 0 && yy != 15 && zz != 0 && zz != 15) continue;
+                    double xd = static_cast<double>(static_cast<float>(xx) / 15.0f * 2.0f - 1.0f);
+                    double yd = static_cast<double>(static_cast<float>(yy) / 15.0f * 2.0f - 1.0f);
+                    double zd = static_cast<double>(static_cast<float>(zz) / 15.0f * 2.0f - 1.0f);
+                    const double d = std::sqrt(xd * xd + yd * yd + zd * zd);
+                    xd /= d, yd /= d, zd /= d;
+                    float power = radius * (0.7f + strengths[ray++] * 0.6f);
+                    double xp = x, yp = y, zp = z;
+                    for (; power > 0; power -= kLoss) {
+                        const i32 bx = floor_i(xp), by = floor_i(yp), bz = floor_i(zp);
+                        // Level.isInWorldBounds
+                        if (by < w.min_y() || by > w.max_y() || std::fabs(static_cast<double>(bx)) >= kHorizontalLimit ||
+                            std::fabs(static_cast<double>(bz)) >= kHorizontalLimit)
+                            break;
+                        const usize cell = (static_cast<usize>(bx - cx) * high + static_cast<usize>(by - cy)) * side +
+                                           static_cast<usize>(bz - cz);
+                        DCHECK(cell < cells);
+                        // ExplosionDamageCalculator.getBlockExplosionResistance: air does not resist; a
+                        // block resists as itself or as the fluid in it, whichever is more (a slab in
+                        // water as water does). A fluid's resistance is its block's: mcgen checks.
+                        float resistance = kUnknown;
+                        if constexpr (kept) resistance = scratch.resistance[cell];
+                        if (resistance == kUnknown) {
+                            const BlockState state = w.block(bx, by, bz);
+                            resistance =
+                                state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
+                            if (wind)  // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
+                                resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
+                            else if (flags_of(state) & state::kHasFluid)
+                                resistance = std::max(
+                                    resistance,
+                                    block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);
+                            if constexpr (kept) scratch.resistance[cell] = resistance;
+                        }
+                        if (resistance >= 0) power -= (resistance + kStep) * kStep;
+                        if (power > 0) scratch.reached[cell >> 6] |= 1ull << (cell & 63);  // air too: it counts in the packet
+                        xp += xd * kStepD;
+                        yp += yd * kStepD;
+                        zp += zd * kStepD;
                     }
-                    if (resistance >= 0) power -= (resistance + kStep) * kStep;
-                    if (power > 0) scratch.reached[cell >> 6] |= 1ull << (cell & 63);  // air too: it counts in the packet
-                    xp += xd * kStepD;
-                    yp += yd * kStepD;
-                    zp += zd * kStepD;
                 }
             }
         }
+    };
+    if (LIKELY(cells <= kMostKept)) {
+        scratch.resistance.assign(cells, kUnknown);
+        trace(std::true_type{});
+    } else {
+        trace(std::false_type{});
     }
-    out.clear();
-    for (u32 word = 0; word < scratch.reached.size(); ++word) {
+    for (usize word = 0; word < scratch.reached.size(); ++word) {
         for (u64 bits = scratch.reached[word]; bits; bits &= bits - 1) {
-            const i32 bit = static_cast<i32>(word * 64 + static_cast<u32>(std::countr_zero(bits)));
-            out.push_back({cx + bit / (side * side), cy + bit / side % side, cz + bit % side});
+            const u32 bit = static_cast<u32>(word) * 64 + static_cast<u32>(std::countr_zero(bits));
+            const u32 row = bit / static_cast<u32>(side);  // (a division of 32 bits: of 64 it takes twice as long, or more)
+            out.push_back({cx + static_cast<i32>(row / static_cast<u32>(high)),
+                           cy + static_cast<i32>(row % static_cast<u32>(high)),
+                           cz + static_cast<i32>(bit % static_cast<u32>(side))});
         }
     }
+    if (UNLIKELY(cells > kMostKept)) scratch.reached = {};
 }
 
 }  // namespace world

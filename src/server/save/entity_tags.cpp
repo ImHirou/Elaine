@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, and what a chunk kept
-// of an entity. The keys are those of Entity.load and of
+// An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, what a chunk kept
+// of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
-// FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3); what a
-// class below those saves (a pig's variant, a villager's trades) is not read, and is nobody's here.
+// FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
+// them of what thinks here (a pig's variant) and of a camel husk; what the others save (a villager's trades) is not read,
+// and is nobody's here.
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
 // is cold (entity::Cold): few entities have any, and it is read when one is shown or saved.
 //
-// A tag is read whole before anything is made of it: what this server cannot do - a baby, whose
-// size the physics does not know; a small armor stand or a marker; a text it does not read - is
-// refused in words of our own, and no entity appears.
+// A tag is read whole before anything is made of it: what this server cannot do - a young one of a type whose young have
+// no size here (can_be_baby); a small armor stand or a marker; a text it does not read - is refused in words of our own,
+// and no entity appears.
 #include <algorithm>
 #include <cmath>
 
@@ -81,23 +82,21 @@ constexpr std::string_view kPoseNames[6] = {"Head", "Body", "LeftArm", "RightArm
 // ArmorStand.DEFAULT_*_POSE, in that order.
 constexpr float kDefaultPose[6][3] = {{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-15, 0, 10}, {-1, 0, -1}, {1, 0, 1}};
 
-bool flag(nbt::Tag tag, std::string_view name) {  // getBooleanOr(name, false): a number that is not 0
-    const nbt::Tag t = tag.get(name);
-    return t.numeric() && t.as_int() != 0;
-}
-i32 number(nbt::Tag tag, std::string_view name, i32 fallback) {  // getIntOr / getShortOr
-    const nbt::Tag t = tag.get(name);
-    return t.numeric() ? t.as_int() : fallback;
-}
-// A list of exactly `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC).
+bool flag(nbt::Tag tag, std::string_view name) { return bool_or(tag, name, false); }  // getBooleanOr(name, false)
+// getIntOr - and, its low bits, getShortOr and getByteOr.
+i32 number(nbt::Tag tag, std::string_view name, i32 fallback) { return int_or(tag, name, fallback); }
+// A list of `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC), as TagValueInput.read takes one: where the codec complains
+// it takes what the codec got all the same ("error.partialValue()") - without what of the list is no number (ListCodec), and
+// of more than `n` the first (Util.fixedSize). False: there are fewer.
 bool numbers(nbt::Tag t, u32 n, double* out) {
-    if (!t.collection() || t.size() != n) return false;
+    if (!t.collection()) return false;
     u32 i = 0;
     for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) return false;
-        out[i++] = e.as_double();
+        if (!e.numeric()) continue;
+        out[i] = e.as_double();
+        if (++i == n) return true;
     }
-    return true;
+    return false;
 }
 
 // NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin, a polar bear and an iron golem: "anger_end_time" -
@@ -105,9 +104,9 @@ bool numbers(nbt::Tag t, u32 n, double* out) {
 template <class Tag>
 void read_anger(nbt::Tag tag, Tag& out) {
     if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
-        out.anger_end = end.as_long(), out.has_anger_end = true;
+        out.anger_end = end.long_value(), out.has_anger_end = true;
     else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
-        out.anger_time = time.as_int(), out.has_anger_time = true;
+        out.anger_time = time.int_value(), out.has_anger_time = true;
     out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
 }
 
@@ -121,13 +120,17 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     entity::Cold& c = out.cold;
     // ---- Entity.load
     double v[3];
-    if (numbers(tag.get("Motion"), 3, v)) {  // more than ten blocks a tick is none
+    // (More than ten blocks a tick is none; and "setDeltaMovement" takes nothing of three one of which is no number.)
+    if (numbers(tag.get("Motion"), 3, v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
         for (u32 i = 0; i < 3; ++i) out.motion[i] = std::fabs(v[i]) <= 10.0 ? v[i] : 0.0;
         out.has_motion = true;
     }
-    if (numbers(tag.get("Rotation"), 2, v)) {
+    // "read("Rotation", Vec2.CODEC).orElse(Vec2.ZERO)" - and neither setYRot nor setXRot takes a float that is not finite
+    // ("logAndPauseIfInIde(..); return"): that way the entity stays turned as it was, the other way as the tag says.
+    if (const nbt::Tag turned = tag.get("Rotation")) {
+        if (!numbers(turned, 2, v)) v[0] = v[1] = 0.0;
         out.yaw = static_cast<float>(v[0]), out.pitch = static_cast<float>(v[1]);
-        out.has_rotation = std::isfinite(out.yaw) && std::isfinite(out.pitch);
+        out.has_yaw = std::isfinite(out.yaw), out.has_pitch = std::isfinite(out.pitch);
     }
     if (const nbt::Tag t = tag.get("fall_distance"); t.numeric()) out.fall_distance = t.as_double();
     out.on_ground = flag(tag, "OnGround");
@@ -136,6 +139,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (out.glowing) c.bits |= cold::kGlowing;  // Entity.hasGlowingTag: what an effect leaves alone when it ends
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
     c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
+    if (c.air == entity::Store::max_air_of(type)) c.air = entity::kFullAir;
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
@@ -182,8 +186,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
-        if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric())
-            c.absorption = static_cast<float>(absorbed.as_double());
+        if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric()) c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
@@ -195,7 +198,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
-            out.health = static_cast<float>(health.as_double());
+            out.health = health.as_float();
             out.has_health = true;
         }
         if (const nbt::Tag worn = tag.get("equipment"); worn.type == nbt::kCompound) {  // EntityEquipment.CODEC
@@ -229,8 +232,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
     }
-    if (info.ageable || type == entity_type::kFrog) {  // (a frog is an animal too, and never young: no age is read of it)
-        // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
+    const bool husk = type == entity_type::kCamelHusk;
+    if (const u8 mob = mobs::kMobOf[type]; husk || (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal))) {
+        // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
+        // each that is one here - a frog and a camel husk too, which are never young and have no age read of them.
         out.in_love = number(tag, "InLove", 0);
         if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
             u32 parts[4], i = 0;
@@ -245,16 +250,21 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const bool mooshroom = type == entity_type::kMooshroom;
         c.variant = named_entry(tag, mooshroom ? "Type" : "variant", v.names, !mooshroom);
         if (v.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", v.sound_names, true);
+        // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
+        out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
+        // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
+        if (c.variant == v.standard + 1) c.variant = 0;
+        if (c.sound == v.sound_standard + 1) c.sound = 0;
     }
     if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
         c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
-        if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
+        if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.int_value(), out.has_egg_time = true;
     } else if (type == entity_type::kArmadillo) {  // Armadillo's: "state" (ArmadilloState.CODEC: a name), "scute_time"
         if (const nbt::Tag state = tag.get("state"); state.type == nbt::kString)
             c.state = static_cast<u8>(armadillo_state_named(nbt::to_utf8(state.str())));
         if (const nbt::Tag scute = tag.get("scute_time"); scute.numeric())
-            out.scute_time = scute.as_int(), out.has_scute_time = true;
+            out.scute_time = scute.int_value(), out.has_scute_time = true;
     } else if (type == entity_type::kPolarBear) {  // PolarBear.readAdditionalSaveData: "readPersistentAngerSaveData"
         read_anger(tag, out);
     } else if (type == entity_type::kGoat) {
@@ -265,25 +275,19 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
-        const i32 face = static_cast<i8>(number(tag, "AttachFace", 0)) % 6;
+        const nbt::Tag at = tag.get("AttachFace");
+        const i32 face = at.numeric() ? static_cast<i8>(at.as_int()) % 6 : 0;
         c.attach = static_cast<u8>(face < 0 ? -face : face);
         c.state = static_cast<u8>(number(tag, "Peek", 0));
         const i32 colour = static_cast<i8>(number(tag, "Color", 16));
         c.variant = colour >= 0 && colour <= 15 ? static_cast<u8>(colour + 1) : u8{0};
     } else if (type == entity_type::kSnowGolem) {
-        // SnowGolem.readAdditionalSaveData: "setPumpkin(input.getBooleanOr("Pumpkin", true))" - a number whose
-        // byteValue is nought says no (NumericTag.byteValue: the low eight bits, of a float or a double Mth.floor's).
-        if (const nbt::Tag t = tag.get("Pumpkin"); t.numeric()) {
-            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
-            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) == 0) c.monster |= cold::kSheared;
-        }
+        // SnowGolem.readAdditionalSaveData: "setPumpkin(input.getBooleanOr("Pumpkin", true))".
+        if (!bool_or(tag, "Pumpkin", true)) c.monster |= cold::kSheared;
     } else if (type == entity_type::kIronGolem) {
-        // IronGolem.readAdditionalSaveData: "setPlayerCreated(input.getBooleanOr("PlayerCreated", false))" - a number
-        // whose byteValue is not nought says yes -, then "readPersistentAngerSaveData".
-        if (const nbt::Tag t = tag.get("PlayerCreated"); t.numeric()) {
-            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
-            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) != 0) c.monster |= cold::kPlayerCreated;
-        }
+        // IronGolem.readAdditionalSaveData: "setPlayerCreated(input.getBooleanOr("PlayerCreated", false))", then
+        // "readPersistentAngerSaveData".
+        if (bool_or(tag, "PlayerCreated", false)) c.monster |= cold::kPlayerCreated;
         read_anger(tag, out);
     } else if (entity::is_camel(type)) {
         // AbstractHorse.readAdditionalSaveData: "setEating(getBooleanOr("EatingHaystack", false))", "Bred", "Temper",
@@ -292,7 +296,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                                   (bool_or(tag, "Bred", false) ? entity::horse::kBred : 0) |
                                   (bool_or(tag, "Tame", false) ? entity::horse::kTame : 0));
         c.temper = number(tag, "Temper", 0);
-        if (const nbt::Tag at = tag.get("LastPoseTick"); at.numeric()) c.last_pose_tick = at.as_long();
+        if (const nbt::Tag at = tag.get("LastPoseTick"); at.numeric()) c.last_pose_tick = at.long_value();
     } else if (type == entity_type::kHoglin) {
         // Hoglin.readAdditionalSaveData: "getBooleanOr("IsImmuneToZombification", false)", "getIntOr("TimeInOverworld", 0)",
         // "getBooleanOr("CannotBeHunted", false)".
@@ -334,7 +338,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
             out.creeper_fuse = static_cast<i16>(number(tag, "Fuse", 30));
-            out.creeper_radius = static_cast<u8>(number(tag, "ExplosionRadius", 3));
+            out.creeper_radius = static_cast<i8>(number(tag, "ExplosionRadius", 3));  // (getByteOr: of 200, -56)
         } else if (classes & mobs::kClassEndermite) {  // Endermite.readAdditionalSaveData: "getIntOr("Lifetime", 0)"
             out.lifetime = number(tag, "Lifetime", 0);
         }
@@ -356,6 +360,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (const nbt::Tag pose = tag.get("Pose"); pose.type == nbt::kCompound) {
             for (u32 i = 0; i < 6; ++i) {
                 if (!numbers(pose.get(kPoseNames[i]), 3, v)) continue;
+                for (double& d : v) {  // Rotations' constructor: "Float.isInfinite(x) || Float.isNaN(x) ? 0.0f : x % 360.0f"
+                    const float f = static_cast<float>(d);
+                    d = std::isfinite(f) ? std::fmod(f, 360.0f) : 0.0f;
+                }
                 // (A rotation that is the one a stand has anyway is no news to anybody.)
                 if (static_cast<float>(v[0]) == kDefaultPose[i][0] && static_cast<float>(v[1]) == kDefaultPose[i][1] &&
                     static_cast<float>(v[2]) == kDefaultPose[i][2])
@@ -372,9 +380,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                 return false;
             }
         }
-        out.item_age = number(tag, "Age", 0);
-        out.pickup_delay = number(tag, "PickupDelay", 0);
-        out.item_health = number(tag, "Health", 5);
+        out.item_age = short_or(tag, "Age", 0);  // ItemEntity.readAdditionalSaveData: three shorts
+        out.pickup_delay = short_or(tag, "PickupDelay", 0);
+        out.item_health = short_or(tag, "Health", 5);
     } else if (type == entity_type::kExperienceOrb) {
         // ExperienceOrb.readAdditionalSaveData: three shorts, and a count that is one where it is no positive number.
         out.orb_health = static_cast<i16>(number(tag, "Health", 5));
@@ -383,14 +391,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const nbt::Tag count = tag.get("Count");
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
-        out.fuse = number(tag, "fuse", 80);
+        out.fuse = short_or(tag, "fuse", 80);
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
             out.has_falling = true;
         }
         out.falling_time = number(tag, "Time", 0);
-        out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
+        out.drop_item = bool_or(tag, "DropItem", true);
         out.cancel_drop = flag(tag, "CancelDrop");
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
@@ -437,11 +445,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_in_ground = flag(tag, "inGround");
             out.arrow_crit = flag(tag, "crit");
             if (const nbt::Tag damage = tag.get("damage"); damage.numeric()) out.arrow_damage = damage.as_double();
-            // Pickup.LEGACY_CODEC: the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
-            out.arrow_pickup = number(tag, "pickup", 0);
+            // Pickup.LEGACY_CODEC (Codec.BYTE): the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
+            const nbt::Tag pickup = tag.get("pickup");
+            out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
             if (out.arrow_pickup < kPickupDisallowed || out.arrow_pickup > kPickupCreativeOnly)
                 out.arrow_pickup = kPickupDisallowed;
-            if (number(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
+            if (byte_or(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
                 why = "Arrows that pierce";
                 return false;
             }
@@ -462,27 +471,35 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   c.horse || c.temper || c.last_pose_tick ||
+                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love > 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance);
     return true;
 }
 
-// What a tag said, onto the entity that was made for it.
+// What a tag said, onto the entity that was made for it - or onto one that is more than made: a spawn egg's mob, which
+// finalizeSpawn has drawn over and dressed (load_over). What the tag's keys are the whole of is replaced: its Cold, its
+// effects, its own state behind its mind; and what is put over what is there, as vanilla puts it, stays under that: its
+// attributes.
 void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const u32 row = ents_.by_slot(slot);
     if (t.has_motion) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
         tracker_.created_with_velocity(row);
     }
-    if (t.has_rotation) {
-        ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch;
-        set_head_yaw(row, t.yaw);  // (before its body is: a goat's head goes only so far from where that was)
-        tracker_.created_turned(row);
+    // Entity.load: "setYRot(rotation.x); setXRot(rotation.y)" - whose pitch is held to a quarter turn -, "setYHeadRot(getYRot());
+    // setYBodyRot(getYRot())" - in this order: a goat's head goes only so far from where its body was - and in the end
+    // "setRot(getYRot(), getXRot())": of its own yaw what whole turns leave of it.
+    if (t.has_pitch) ents_.pitch[row] = phys::clamp_pitch(t.pitch);
+    if (t.has_yaw) {
+        ents_.yaw[row] = t.yaw;
+        set_head_yaw(row, t.yaw);
     }
-    // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
+    if (t.has_yaw) ents_.yaw[row] = std::fmod(t.yaw, 360.0f);
+    if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
+    tracker_.created_on_ground(row);
     if (t.no_gravity) {  // ...and for what moves here, its body: Entity.getGravity is 0 for it
         ents_.set_no_gravity(row, true);
         if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) movers_[slot].body.no_gravity = true;
@@ -507,10 +524,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
             attributes_loaded(row);
         }
         const float most = max_health(row);
-        if (t.has_health)
-            health = std::clamp(t.health, 0.0f, most), healthy = true;
-        else if (most != type_health(ents_.type[row]))
-            health = most, healthy = true;
+        health = t.has_health ? std::clamp(t.health, 0.0f, most) : most;
+        healthy = health != type_health(ents_.type[row]);  // (else it is as its type is made: nothing to keep)
     }
     // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
     std::vector<entity::Active> effects = std::move(t.effects);
@@ -526,7 +541,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // in its own ticks ("tickCount - input.getIntOr(...)": of which one that is read has had none).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = static_cast<i32>(static_cast<u32>(tick_count(row)) - static_cast<u32>(t.hurt_by_ticks));  // (any int)
+        v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         if (t.has_hurt_by)
             for (u32 other = 0; other < ents_.size(); ++other)
                 if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {
@@ -549,21 +564,28 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
     };
-    if (!t.has_cold && !healthy) {
-        if (!effects.empty()) load_effects(row, std::move(effects));
+    // "activeEffects.clear()", then each of them put.
+    const bool affected = !effects.empty() || ents_.effects.any(slot);
+    if (!t.has_cold && !healthy && !ents_.cold(row)) {
+        if (affected) load_effects(row, std::move(effects));
         of_its_class();
         return;
     }
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
+    if (const entity::Cold* had = ents_.cold(row)) {
+        if (t.no_variant) t.cold.variant = had->variant;
+        if (t.no_sound) t.cold.sound = had->sound;
+    }
+    const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
-    // down - and what a farm animal is one of, to whoever sees it already.
-    if (c.age != 0) {
-        const i32 age = c.age;
-        c.age = 0;
-        set_age(row, age);
+    // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
+    // old) - and what a farm animal is one of, to whoever sees it already.
+    if (const i32 age = c.age; age != 0 || age_before != 0) {
+        c.age = age_before;
+        set_age(row, age, true);
     }
     if (const entity::Cold& now = *ents_.cold(row); now.variant | now.sound | now.wool) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);
@@ -578,6 +600,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
+        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) {
+            c.love_until = next_pass() + static_cast<u64>(t.in_love);
+            count_apart(row);
+        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
@@ -592,11 +618,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
-    if (worn) {
+    if (worn || tracker_.shown_equipment(row)) {
         equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (its attributes, as with its first tick)
-        tracker_.show_equipment(row, c.worn, out_.data());
+        if (!tracker_.show_equipment(row, c.worn, out_.data())) worn_pending_.push_back(ents_.handle(row));
     }
-    if (!effects.empty()) load_effects(row, std::move(effects));
+    if (affected) load_effects(row, std::move(effects));
     of_its_class();
     wake(slot);
 }
@@ -646,7 +672,7 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         const u64 delay = read.pickup_delay == 32767 ? kNever : static_cast<u64>(std::max(read.pickup_delay, 0));
         slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, delay, static_cast<u64>(std::max(read.item_age, 0)),
-                        static_cast<i8>(read.item_health));
+                        static_cast<i8>(std::clamp(read.item_health, -128, 127)));  // (kept in a byte: held to it)
     } else if (type == entity_type::kFallingBlock && read.has_falling) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);
@@ -664,22 +690,71 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     return slot;
 }
 
+// Entity.load's "Pos": "read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)" - what has no three numbers is (0, 0, 0) - held to
+// the world: "Mth.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to 2.0E7, an infinite one at its edge. `at` is where the tag has
+// it, and as it was where the tag has none. False: one of the three is no number, which no clamp makes one ("throw new
+// IllegalStateException("Entity has invalid position")") - it is nowhere, and nothing is made.
+bool Game::place_in_tag(nbt::Tag tag, double at[3]) {
+    const nbt::Tag pos = tag.get("Pos");
+    if (!pos) return true;
+    double v[3];
+    if (!numbers(pos, 3, v)) v[0] = v[1] = v[2] = 0.0;
+    if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return false;
+    at[0] = std::clamp(v[0], -3.0000512E7, 3.0000512E7), at[1] = std::clamp(v[1], -2.0E7, 2.0E7);
+    at[2] = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
+    return true;
+}
+
+// TypedEntityData.loadInto(entity), of a mob that was made in this loop and that nobody has been shown yet: what it saves
+// (saveWithoutId: every key, as `/data get` shows them) with `over` merged over it (CompoundTag.merge), loaded into it again
+// (Entity.load). It is the same entity, so what no save holds is as it was: its id, the tick it was made in, the attributes
+// and the modifiers `over` does not name, what its finalizeSpawn did to its navigation - and its UUID, which vanilla puts
+// back whatever `over` says of it ("setUUID(uuid)"). `Passengers` is not Entity.load's to read. With nothing in `over` it is
+// saved and loaded all the same, and not everything comes back as it was: a camel says that it is tame, and is shown so from
+// then on; the tracker of a husk in the dry, or of a skeleton in the warm, counts from -1.
+// False, and `why`: `over` asks for what this server cannot do, and the mob is what it was.
+bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
+    const u32 row = ents_.by_slot(slot), type = ents_.type[row];
+    base::ByteBuf saved, merged;
+    nbt::Doc saved_doc, merged_doc;
+    save_entity(row, saved);
+    if (saved_doc.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    nbt::Tag tag = saved_doc.root();
+    if (over) {
+        nbt::Writer(merged).root(nbt::kCompound);
+        nbt::merge(tag, over, merged);
+        if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+        tag = merged_doc.root();
+    }
+    EntityTag read;
+    if (!read_entity_tag(type, tag, read, why)) return false;
+    double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+    if (!place_in_tag(tag, at)) {
+        why = "Entities that are nowhere";
+        return false;
+    }
+    if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
+        if (type == entity_type::kShulker)
+            shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)
+        else
+            snap_mob(row, at[0], at[1], at[2]);
+    }
+    apply_entity_tag(slot, std::move(read));
+    tracker_.created_as_it_is(row);
+    return true;
+}
+
 // What a tag said of an entity, as a tag again: the keys read_entity_tag reads of what is cold.
 // For the chunk's bytes - and so in no order but this one.
 void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (const i32 fire = fire_of(row)) w.put_short("Fire", static_cast<i16>(fire));
     const entity::Cold* c = ents_.cold(row);
-    // What its classes keep behind its mind (Animal: "InLove", "LoveCause"; Chicken: "EggLayTime").
-    if (const i32 love = love_time(row); love > 0) {
-        w.put_int("InLove", love);
-        if (Uuid cause; love_cause(row, cause)) {
-            const i32 parts[4] = {
-                static_cast<i32>(static_cast<u32>(cause.hi >> 32)), static_cast<i32>(static_cast<u32>(cause.hi)),
-                static_cast<i32>(static_cast<u32>(cause.lo >> 32)), static_cast<i32>(static_cast<u32>(cause.lo))};
-            w.put_int_array("LoveCause", parts);
-        }
-    }
-    if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
+    // What its classes keep behind its mind (Animal: "InLove", and "LoveCause" - of a love that is over, too; Chicken:
+    // "EggLayTime", which one that is read without it draws).
+    if (const i32 love = love_time(row); love > 0) w.put_int("InLove", love);
+    if (Uuid cause; love_cause(row, cause)) put_uuid(w, "LoveCause", cause);
+    if (const ai::Mind* m = mind_of(ents_.slot[row]); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassChicken))
+        w.put_int("EggLayTime", egg_time(row));
     write_armadillo_tag(row, w, false);
     write_shulker_tag(row, w, false);
     write_snow_golem_tag(row, w, false);

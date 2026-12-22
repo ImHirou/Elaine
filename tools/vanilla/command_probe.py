@@ -654,6 +654,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Health")
     run("data get entity @e[tag=probe,limit=1] PersistenceRequired")
     run("kill @e[tag=probe]")
+    # Numbers of another kind, or larger, than the field they are for: what a getter reads (a fraction goes down, a boolean is
+    # the low byte), and what a codec does (a fraction goes toward zero, a boolean is any number but nought).
+    horns = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
+    for mob, tag, paths in (
+            ("goat", "HasLeftHorn:-0.5d,HasRightHorn:0.5d,IsScreamingGoat:256", horns),
+            ("goat", "HasLeftHorn:-0.5f,HasRightHorn:0.9f,IsScreamingGoat:4294967296L", horns),
+            ("goat", "HasLeftHorn:-1e300d,HasRightHorn:1e300d,IsScreamingGoat:4294967297L", horns),
+            ("cow", "ForcedAge:-2.5d,AgeLocked:-0.5f", ("ForcedAge", "AgeLocked")),
+            ("cow", "ForcedAge:2147483648.5d,AgeLocked:300", ("ForcedAge", "AgeLocked")),
+            ("sheep", "Color:257,Sheared:256", ("Color", "Sheared")),
+            ("sheep", "Color:1.9d,Sheared:-0.5d", ("Color", "Sheared")),
+            ("pig", 'active_effects:[{id:"minecraft:speed",duration:-1,ambient:256,show_icon:0.5d}]',
+             ("active_effects[0].ambient", "active_effects[0].show_icon")),
+            ("armadillo", 'Brain:{memories:{"minecraft:danger_detected_recently":{value:0.5d},"minecraft:gaze_cooldown_ticks":{value:-2.9d}}}',
+             ('Brain.memories."minecraft:danger_detected_recently".value', 'Brain.memories."minecraft:gaze_cooldown_ticks".value')),
+            ("item", 'PickupDelay:32767,Item:{id:"firework_star",components:{firework_explosion:{shape:"star",has_trail:256,has_twinkle:0.5d}}}',
+             ("Item.components",))):
+        run(f'summon {mob} ~ ~ ~3 {{Tags:["probe"],{"" if mob == "item" else "NoAI:1b,"}{tag}}}')
+        for path in paths:
+            run(f"data get entity @e[tag=probe,limit=1] {path}")
+        run("kill @e[tag=probe]")
+    for tag in ("-0.5d", "256", "0.9f"):
+        run(f"setblock ~ ~ ~3 oak_sign{{is_waxed:{tag}}}")
+        run("data get block ~ ~ ~3 is_waxed")
+        run("setblock ~ ~ ~3 air")
     run("summon pig ~ ~ ~3 {")
     run("summon pig ~ ~ ~3 {a:}")
 

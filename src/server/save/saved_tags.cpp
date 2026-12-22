@@ -165,8 +165,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
             if (!any) w.root(nbt::kCompound);
             any = true;
             w.put_string("LootTable", std::string(id.ns) + ":" + std::string(id.path));
-            const nbt::Tag seed = tag.get("LootTableSeed");
-            if (seed.numeric() && seed.as_long() != 0) w.put_long("LootTableSeed", seed.as_long());
+            if (const i64 seed = long_or(tag, "LootTableSeed", 0); seed != 0) w.put_long("LootTableSeed", seed);
         }
     }
     if (const nbt::Tag items = tag.get("Items"); !loot && items.type == nbt::kList) {
@@ -211,7 +210,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
     }
     // ChiseledBookShelfBlockEntity.loadAdditional: "input.getIntOr("last_interacted_slot", -1)".
     if (const nbt::Tag last = tag.get("last_interacted_slot"); kind == gen::block_kind::kChiseledBookshelf && last.numeric())
-        out.num[Chest::kLastSlot] = last.as_int();
+        out.num[Chest::kLastSlot] = last.int_value();
     // JukeboxBlockEntity.loadAdditional: `RecordItem`, a stack, and - where the tag says it - how long its song
     // has played.
     if (kind == gen::block_kind::kJukebox) {
@@ -225,22 +224,16 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
             if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
         }
         if (const nbt::Tag ticks = tag.get("ticks_since_song_started"); ticks.numeric())
-            out.resume = true, out.song_ticks = ticks.as_long();
+            out.resume = true, out.song_ticks = ticks.long_value();
     }
     // BrewingStandBlockEntity.loadAdditional: how far the brew is and how long it takes, the brews left in its fuel
     // and how many that fuel was good for, and its speed.
     if (kind == gen::block_kind::kBrewingStand) {
-        const auto number = [&](std::string_view name, i32 fallback) {  // getIntOr
-            const nbt::Tag t = tag.get(name);
-            return t.numeric() ? t.as_int() : fallback;
-        };
-        out.num[Chest::kBrewTime] = number("BrewTime", 0);
-        out.num[Chest::kBrewTotal] = number("total_brew_time", 400);
-        out.num[Chest::kBrewFuel] = number("Fuel", 0);
-        out.num[Chest::kBrewFuelTotal] = number("total_fuel", 20);
-        const nbt::Tag speed = tag.get("speed_multiplier");
-        out.num[Chest::kBrewSpeed] =
-            static_cast<i32>(std::bit_cast<u32>(speed.numeric() ? static_cast<float>(speed.as_double()) : 1.0f));
+        out.num[Chest::kBrewTime] = int_or(tag, "BrewTime", 0);
+        out.num[Chest::kBrewTotal] = int_or(tag, "total_brew_time", 400);
+        out.num[Chest::kBrewFuel] = int_or(tag, "Fuel", 0);
+        out.num[Chest::kBrewFuelTotal] = int_or(tag, "total_fuel", 20);
+        out.num[Chest::kBrewSpeed] = static_cast<i32>(std::bit_cast<u32>(float_or(tag, "speed_multiplier", 1.0f)));
         // ("if (this.brewTime > 0) this.ingredient = this.items.get(3).getItem()")
         if (out.num[Chest::kBrewTime] > 0) out.num[Chest::kBrewReagent] = static_cast<i32>(out.items[3].item());
     }
@@ -255,7 +248,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
             }
             if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
         }
-        if (const nbt::Tag page = tag.get("Page"); page.numeric()) out.num[Chest::kPage] = page.as_int();
+        if (const nbt::Tag page = tag.get("Page"); page.numeric()) out.num[Chest::kPage] = page.int_value();
     }
     // CampfireBlockEntity.loadAdditional: `CookingTimes` and `CookingTotalTimes`, int arrays - as many of each as
     // there are, four at most; none where the tag has no such array.
@@ -273,22 +266,17 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
         ints("CookingTotalTimes", out.num + Chest::kCookTotal);
     }
     // ShelfBlockEntity.loadAdditional: "input.getBooleanOr("align_items_to_bottom", false)" - kept where it is true.
-    if (const nbt::Tag align = tag.get("align_items_to_bottom"); shelf && align.numeric() && align.as_int() != 0) {
+    if (shelf && bool_or(tag, "align_items_to_bottom", false)) {
         if (!any) w.root(nbt::kCompound);
         any = true;
         w.put_byte("align_items_to_bottom", 1);
     }
     if (furnace) {
-        const auto number = [&](std::string_view name, i32 fallback) {  // getIntOr
-            const nbt::Tag t = tag.get(name);
-            return t.numeric() ? t.as_int() : fallback;
-        };
-        out.cook = number("cooking_time_spent", 0);
-        out.cook_total = number("cooking_total_time", 0);
-        out.lit_remaining = number("lit_time_remaining", 0);
-        out.lit_total = number("lit_total_time", 0);
-        if (const nbt::Tag speed = tag.get("speed_multiplier"); speed.numeric())
-            out.speed = static_cast<float>(speed.as_double());
+        out.cook = int_or(tag, "cooking_time_spent", 0);
+        out.cook_total = int_or(tag, "cooking_total_time", 0);
+        out.lit_remaining = int_or(tag, "lit_time_remaining", 0);
+        out.lit_total = int_or(tag, "lit_total_time", 0);
+        out.speed = float_or(tag, "speed_multiplier", out.speed);
         // RecipesUsed: recipes and how often - the experience it owes. Nothing here reads it.
         if (const nbt::Tag used = tag.get("RecipesUsed"); used.type == nbt::kCompound && used.size()) {
             bool ok = true;
@@ -415,8 +403,7 @@ bool read_brushable_tag(nbt::Tag tag, bool with_components, nbt::Tag components,
     u32 n = 0;
     if (const nbt::Tag table = tag.get("LootTable"); table.type == nbt::kString) {
         w.put_raw("LootTable", table.type, table.bytes());
-        if (const nbt::Tag seed = tag.get("LootTableSeed"); seed.numeric() && seed.as_long() != 0)
-            w.put_long("LootTableSeed", seed.as_long());
+        if (const i64 seed = long_or(tag, "LootTableSeed", 0); seed != 0) w.put_long("LootTableSeed", seed);
         ++n;
     } else if (const nbt::Tag held = tag.get("item"); held.type == nbt::kCompound) {
         ItemStack stack;
@@ -452,12 +439,8 @@ struct SignTag {
     bool waxed = false, allow_op = false;
 };
 bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
-    const auto flag = [&](std::string_view name) {  // getBooleanOr: a number that is not 0
-        const nbt::Tag t = tag.get(name);
-        return t.numeric() && t.as_int() != 0;
-    };
-    out.allow_op = flag("allow_op_features");
-    out.waxed = flag("is_waxed");
+    out.allow_op = bool_or(tag, "allow_op_features", false);
+    out.waxed = bool_or(tag, "is_waxed", false);
     for (u32 side = 0; side < 2; ++side) {
         const nbt::Tag text = tag.get(side == 0 ? "front_text" : "back_text");
         if (!text) continue;
@@ -484,22 +467,18 @@ bool read_target(nbt::Tag tag, Uuid& out) {
 
 // HopperBlockEntity / CrafterBlockEntity.loadAdditional, what they read beyond a container's: a hopper's cooldown;
 // of a crafter how long it still shows that it made something, the empty slots that are shut, and whether a signal
-// holds it. (ValueInput.getIntOr: a number of any kind, else the default.)
+// holds it.
 void machine_from_tag(Chest& c, nbt::Tag tag) {
     if (tag.type != nbt::kCompound) return;
-    const auto int_or = [&](std::string_view name, i32 otherwise) {
-        const nbt::Tag t = tag.get(name);
-        return t.numeric() ? t.as_int() : otherwise;
-    };
-    if (c.hopper) c.timer = int_or("TransferCooldown", -1);
+    if (c.hopper) c.timer = int_or(tag, "TransferCooldown", -1);
     if (!c.crafter) return;
-    c.crafting = static_cast<u8>(std::clamp(int_or("crafting_ticks_remaining", 0), 0, 255));
+    c.crafting = static_cast<u8>(std::clamp(int_or(tag, "crafting_ticks_remaining", 0), 0, 255));
     c.disabled = 0;
     if (const nbt::Tag shut = tag.get("disabled_slots"); shut.type == nbt::kIntArray)
         for (const nbt::Tag v : shut.elements())
             if (const i32 slot = v.as_int(); slot > -1 && slot < 9 && c.items[slot].empty())
                 c.disabled |= static_cast<u16>(1u << slot);
-    c.triggered = int_or("triggered", 0) == 1;
+    c.triggered = int_or(tag, "triggered", 0) == 1;
 }
 
 }  // namespace
@@ -864,8 +843,7 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         drop_kept(g.keep);
         g.keep = keep_tag({keep.data, keep.len});
         // TestBlockEntity.loadAdditional: "powered = input.getBooleanOr("powered", false)"
-        if (const nbt::Tag powered = tag.get("powered"); kind == gen::block_kind::kTestBlock)
-            g.value = (g.value & ~1) | (powered.numeric() && static_cast<u8>(powered.as_long()) != 0 ? 1 : 0);
+        if (kind == gen::block_kind::kTestBlock) g.value = (g.value & ~1) | (bool_or(tag, "powered", false) ? 1 : 0);
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         // StructureBlockEntity.loadAdditional ends with updateBlockState: its block takes its mode (UPDATE_CLIENTS).
@@ -918,11 +896,10 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         Gadget& g = gadgets_[ref->data];
         const i32 before = g.value;
-        if (const nbt::Tag output = tag.get("OutputSignal"); kind == gen::block_kind::kComparator)
-            g.value = output.numeric() ? output.as_int() : 0;
+        if (kind == gen::block_kind::kComparator) g.value = int_or(tag, "OutputSignal", 0);
         // PotentSulfurBlockEntity.loadAdditional: "input.getInt("countdown").ifPresent(...)"
         if (const nbt::Tag countdown = tag.get("countdown"); kind == gen::block_kind::kPotentSulfur && countdown.numeric())
-            g.value = countdown.as_int();
+            g.value = countdown.int_value();
         if (with_components) {
             drop_kept(g.keep);
             g.keep = keep_tag({rest.data, rest.len});
@@ -1091,8 +1068,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         w.end_compound();
         const u32 data = new_gadget(pos);
         gadgets_[data].keep = keep_tag({keep.data, keep.len});
-        if (const nbt::Tag powered = doc.root().get("powered"); info.kind == gen::block_kind::kTestBlock && powered.numeric())
-            gadgets_[data].value = static_cast<u8>(powered.as_long()) != 0 ? 1 : 0;
+        if (info.kind == gen::block_kind::kTestBlock) gadgets_[data].value = bool_or(doc.root(), "powered", false) ? 1 : 0;
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
@@ -1102,11 +1078,10 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_gadget(pos);
-        if (const nbt::Tag output = doc.root().get("OutputSignal"); info.kind == gen::block_kind::kComparator && output.numeric())
-            gadgets_[data].value = output.as_int();
+        if (info.kind == gen::block_kind::kComparator) gadgets_[data].value = int_or(doc.root(), "OutputSignal", 0);
         if (const nbt::Tag countdown = doc.root().get("countdown");
             info.kind == gen::block_kind::kPotentSulfur && countdown.numeric())
-            gadgets_[data].value = countdown.as_int();
+            gadgets_[data].value = countdown.int_value();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
         if (info.kind == gen::block_kind::kSculkCatalyst) load_sculk_cursors(data, doc.root().get("cursors"));
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
@@ -1497,8 +1472,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
                                   static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
             w.put_int_array("last_hurt_by_mob", parts);
-            w.put_int("ticks_since_last_hurt_by_mob",
-                      static_cast<i32>(static_cast<u32>(tick_count(row)) - static_cast<u32>(hit.by_mob_tick)));
+            w.put_int("ticks_since_last_hurt_by_mob", java_sub(tick_count(row), hit.by_mob_tick));
         }
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);

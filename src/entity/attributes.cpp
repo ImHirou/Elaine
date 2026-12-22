@@ -406,6 +406,13 @@ bool Attributes::remove_modifier(u32 slot, u32 a, std::string_view id) {
 
 void Attributes::apply(u32 slot, u32 a, double base, std::span<const Modifier> modifiers) {
     touch(slot, a);
+    // Its own bonus said back to it - an egg's mob is saved and loaded where it stands - is that bonus still.
+    if (a == attr::kFollowRange && head_[slot].implicit_bonus && same_bits(base, attr::kBase[head_[slot].supplier][a]) &&
+        modifiers.size() == 1 && modifiers[0].id() == attr::kRandomSpawnBonus && modifiers[0].op == attr::kAddMultipliedBase &&
+        same_bits(modifiers[0].amount, bonus_of(slot))) {
+        dirty(slot, a);
+        return;
+    }
     // What says nothing but what the supplier says needs no instance of its own to say it.
     if (!modifiers.empty() || instance(slot, a) || (a == attr::kFollowRange && head_[slot].implicit_bonus) ||
         !same_bits(base, attr::kBase[head_[slot].supplier][a])) {
