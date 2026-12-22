@@ -411,6 +411,39 @@ TEST(PlayerSteps, UpAStepItIsHeardInItsOwnTick) {
     }
 }
 
+// A flight of stairs is half a block up every second or third tick. What is due in a tick that goes up is heard in the travel
+// behind the packet, so of the stairs it is heard in the very ticks of the flat.
+TEST(PlayerSteps, UpStairsInTheTicksOfTheFlat) {
+    Goer w;
+    const BlockState stairs = state_of("minecraft:stone_stairs[facing=east]");
+    for (i32 i = 0; i < 9; ++i) w.dim.set_block(4 + i, -60 + i, 5, stairs);
+    w.stand(2.5, -60.0, 5.5);
+    for (u32 n = 0; n < 40; ++n) {
+        // It is as high as the half of a stair that its side has come over.
+        const double side = w.m.pos[0] + 0.22 + 0.3;
+        const double y = side > 4.0 ? -60.0 + 0.5 * std::floor((side - 4.0) * 2.0 + 1.0) : -60.0;
+        w.go(0.22, y - w.m.pos[1], 0);
+    }
+    ASSERT_EQ(w.when(), (Ticks{8, 16, 23, 31, 38}));
+    EXPECT_TRUE(w.heard[0].by_itself);   // 4.34 to 4.56: over the middle of the first stair, and up
+    EXPECT_FALSE(w.heard[1].by_itself);  // 6.10 to 6.32: along the lower half of the third
+    for (const Goer::Heard& h : w.heard) EXPECT_EQ(h.on, stairs) << h.tick;
+}
+
+// What is heard is a fifth of a block down: where nothing is there the step is taken, and nobody hears it.
+TEST(PlayerSteps, OverNothingItIsTakenUnheard) {
+    Goer w;
+    for (i32 x = 1; x < 15; ++x) {
+        w.dim.set_block(x, -62, 5, state_of("minecraft:air"));
+        w.dim.set_block(x, -61, 5, state_of("minecraft:oak_trapdoor[half=bottom]"));
+    }
+    w.stand(2.5, -61.0 + 0.1875, 5.5);
+    w.go(0.22, 0, 0, 16);
+    EXPECT_TRUE(w.heard.empty());
+    EXPECT_NEAR(w.b.move_dist, 16 * 0.132, 1e-5);
+    EXPECT_EQ(w.b.next_step, 3.0f);  // the first at 1.056, the second at 2.112
+}
+
 TEST(PlayerSteps, OnACarpetItIsOnWhatThatLiesOn) {
     Goer w;
     for (i32 x = 1; x < 15; ++x) w.dim.set_block(x, -60, 5, state_of("minecraft:white_carpet"));
