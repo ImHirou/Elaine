@@ -540,6 +540,7 @@ if(MC_TESTS)
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp
       tests/unit/worldgen_test.cpp
+      tests/unit/worldgen_ways_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
@@ -590,7 +591,8 @@ mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
-    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp)
+    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
+    bench/gen_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

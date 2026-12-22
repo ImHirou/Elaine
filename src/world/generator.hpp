@@ -39,6 +39,11 @@ class ChunkGenerator {
     // The chunk at (cx, cz) as it is before any feature: version 0. `around`: what starts within
     // reach of it (all null for a generator without starts).
     virtual void make_base(i32 /*cx*/, i32 /*cz*/, const GenAround& /*around*/, GenChunk& /*out*/) {}
+    // ...and those of an area of 4 x 4, by x + z * 4, the first at (x0, z0): what the pipeline asks for. Each is what make_base
+    // makes of it; a generator that finds things out once for all sixteen does so here. `around`: the area's.
+    virtual void make_bases(i32 x0, i32 z0, const GenAround& around, GenChunk* const* area) {
+        for (i32 i = 0; i < 16; ++i) make_base(x0 + (i & 3), z0 + (i >> 2), around, *area[i]);
+    }
     // One step of the features (world/gen_pipeline.hpp): `area` is 4 x 4 chunks, by x + z * 4, the
     // first at (x0, z0), all at version `pass` - 1. The four in the middle are decorated - (1, 1),
     // (2, 1), (1, 2), (2, 2), in that order, each reading and writing the nine around it - and all

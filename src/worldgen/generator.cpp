@@ -38,6 +38,10 @@ struct Work {
     // the search for a stronghold's place has its own, and may come between two such questions.
     Sampler starts, column;
     RingSearch rings;
+    // What the chunks of an area are made from together, and the one that is being made.
+    TerrainArea area;
+    BiomeColumns columns;
+    CarverArea carvers;
     Terrain terrain;
     References references;  // what a chunk's terrain gives way to: the starts it refers to...
     Beard beard;            // ...as a density
@@ -64,18 +68,25 @@ Work& work_for(const NoiseWorld& world) {
     return *work;
 }
 
+// The chunks (cx, cz) .. `chunks` a side are made next, from here on.
+void begin_area(Work& w, const NoiseWorld& world, i32 cx, i32 cz, i32 chunks) {
+    w.biomes.reset();
+    w.columns.begin(w.biomes, world.preset(), cx, cz, chunks, world.level_min_y(), world.level_sections());
+    w.area.begin(world, w.terrain_sampler, cx, cz, chunks);
+    w.carvers.begin(world, cx, cz, chunks);
+}
+
 // A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
 // terrain.
 Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Beard* beard) {
-    w.biomes.reset();
-    fill_biome_grid(w.biomes, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), w.grid, w.biome);
+    w.columns.grid(w.biomes, cx, cz, w.grid, w.biome);
     Terrain& t = w.terrain;
     t.begin(world, cx, cz);
-    NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard);
+    NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);
     CarverBiomes carver_biomes{w.uncached, world.preset()};
-    carve(world, chunk, carver_biomes, w.mask, t);
+    carve(world, chunk, w.carvers, carver_biomes, w.mask, t);
     return t;
 }
 
@@ -304,18 +315,21 @@ void NoiseGenerator::locate(Search& search) {
     if (any || ++search.radius > search.max_radius) finish();
 }
 
-void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
+namespace {
+
+// A chunk of the area that was begun.
+void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, const world::GenAround& around,
+             world::GenChunk& out) {
     namespace wg = proto::gen::worldgen;
     namespace hm = world::heightmap;
-    Work& w = work_for(world_);
     // (NoiseBasedChunkGenerator.createNoiseChunk: the terrain gives way to what stands in the chunk.)
     const Beard* beard = nullptr;
-    if (placements_.any()) {
+    if (structures) {
         w.references.collect(around, cx, cz);
         collect_beard(w.references, cx, cz, w.beard);
         beard = &w.beard;
     }
-    const Terrain& t = make_terrain(w, world_, cx, cz, beard);
+    const Terrain& t = make_terrain(w, world, cx, cz, beard);
     out.x = cx;
     out.z = cz;
     const u32 sections = t.sections;
@@ -359,6 +373,20 @@ void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, w
     out.entities.clear();
     out.entity_count = 0;
     out.structure_boxes.clear();
+}
+
+}  // namespace
+
+void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
+    Work& w = work_for(world_);
+    begin_area(w, world_, cx, cz, 1);
+    base_of(w, world_, placements_.any(), cx, cz, around, out);
+}
+
+void NoiseGenerator::make_bases(i32 x0, i32 z0, const world::GenAround& around, world::GenChunk* const* area) {
+    Work& w = work_for(world_);
+    begin_area(w, world_, x0, z0, 4);
+    for (i32 i = 0; i < 16; ++i) base_of(w, world_, placements_.any(), x0 + (i & 3), z0 + (i >> 2), around, *area[i]);
 }
 
 void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) {

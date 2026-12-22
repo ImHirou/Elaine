@@ -28,6 +28,7 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // The `structure_starts` status of the square's 256 chunks (ChunkGenerator.createStructures).
     world::GenStarts* make_starts(i32 sx, i32 sz) override;
     void make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) override;
+    void make_bases(i32 x0, i32 z0, const world::GenAround& around, world::GenChunk* const* area) override;
     // ChunkGenerator.applyBiomeDecoration for the four chunks in the middle of the area.
     void decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) override;
     // (Drawn from the source a chunk's decoration has, begun anew: the same whenever the chunk is read.)
