@@ -356,7 +356,8 @@ TEST(NbtOps, Equal) {
     EXPECT_FALSE(eq("{a:1}", "{a:1,b:2}"));
     EXPECT_FALSE(eq("[1,2]", "[2,1]"));
     EXPECT_TRUE(eq("[1,a]", "[1,a]"));
-    EXPECT_FALSE(eq("0.0", "-0.0"));
+    EXPECT_TRUE(eq("0.0", "-0.0"));  // DoubleTag.valueOf: a nought is ZERO, whatever its sign
+    EXPECT_TRUE(eq("0.0f", "-0.0f"));
     EXPECT_TRUE(eq("[I;1,2]", "[I;1,2]"));
     EXPECT_FALSE(eq("[I;1,2]", "[1,2]"));
 }

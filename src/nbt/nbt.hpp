@@ -275,14 +275,16 @@ class Writer {
     void put_short(std::string_view name, i16 v) { fixed<u16>(name, kShort, static_cast<u16>(v)); }
     void put_int(std::string_view name, i32 v) { fixed<u32>(name, kInt, static_cast<u32>(v)); }
     void put_long(std::string_view name, i64 v) { fixed<u64>(name, kLong, static_cast<u64>(v)); }
-    void put_float(std::string_view name, float v) { fixed<u32>(name, kFloat, std::bit_cast<u32>(v)); }
-    void put_double(std::string_view name, double v) { fixed<u64>(name, kDouble, std::bit_cast<u64>(v)); }
+    // (A nought has no sign in a tag - DoubleTag.valueOf, FloatTag.valueOf: "data == 0.0 ? ZERO : new DoubleTag(data)" -, and
+    // what adding 0.0 changes is that sign alone.)
+    void put_float(std::string_view name, float v) { fixed<u32>(name, kFloat, std::bit_cast<u32>(v + 0.0f)); }
+    void put_double(std::string_view name, double v) { fixed<u64>(name, kDouble, std::bit_cast<u64>(v + 0.0)); }
     void put_byte(i8 v) { fixed<u8>(static_cast<u8>(v)); }
     void put_short(i16 v) { fixed<u16>(static_cast<u16>(v)); }
     void put_int(i32 v) { fixed<u32>(static_cast<u32>(v)); }
     void put_long(i64 v) { fixed<u64>(static_cast<u64>(v)); }
-    void put_float(float v) { fixed<u32>(std::bit_cast<u32>(v)); }
-    void put_double(double v) { fixed<u64>(std::bit_cast<u64>(v)); }
+    void put_float(float v) { fixed<u32>(std::bit_cast<u32>(v + 0.0f)); }
+    void put_double(double v) { fixed<u64>(std::bit_cast<u64>(v + 0.0)); }
 
     // UTF-8 in, modified UTF-8 out. A string that does not fit 65535 bytes is written empty.
     void put_string(std::string_view name, std::string_view utf8);
