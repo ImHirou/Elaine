@@ -2584,10 +2584,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # What flies is taken by a portal ahead of what it hit behind it (ThrowableProjectile.tick: applyEffectsFromBlocks,
     # super.tick - handlePortal -, isAlive; AbstractArrow.stepMoveAndHit the same): with its second tick it comes to the
     # portal and to a wall that touches it, and is gone without having been heard to hit that (entity event 3, an arrow's
-    # sound). Where it comes out is the nether's own wall, and neither lasts there (life: a minute in the ground is over).
+    # sound). (The portal's block begins at -2.5. A snowball from -4.35 reaches to -2.74 with its first tick, an arrow to -2.60:
+    # an eighth and a quarter of a block ahead of its middle.) Where it comes out is the nether's own wall, and neither lasts
+    # there (life: a minute in the ground is over).
     run("fill ~-2 ~ ~-1 ~2 ~2 ~-1 minecraft:stone")
-    run("summon minecraft:snowball ~ ~1.5 ~-4.1 {Motion:[0.0d,0.0d,1.5d]}", ticks=6)
-    run("summon minecraft:arrow ~ ~1.5 ~-4.1 {Motion:[0.0d,0.0d,1.5d],life:1199s}", ticks=6)
+    run("summon minecraft:snowball ~ ~1.5 ~-4.35 {Motion:[0.0d,0.0d,1.5d]}", ticks=6)
+    run("summon minecraft:arrow ~ ~1.5 ~-4.35 {Motion:[0.0d,0.0d,1.5d],life:1199s}", ticks=6)
     run("fill ~-2 ~ ~-1 ~2 ~2 ~-1 minecraft:air")
     # What is no player goes through at once, and what lives comes out in the middle of the portal's plane
     # (LivingEntity.getRelativePortalPosition) - or as near it as it has room: an iron golem is wider than a block,
