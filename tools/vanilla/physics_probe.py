@@ -1097,7 +1097,7 @@ def scenarios() -> list[Sc]:
         S.append(Sc("boat_" + name, kind, pos, motion, **kw))
 
     kerb = tuple((x, 0, z, stone) for x in range(-3, 4) for z in range(-3, 4) if max(abs(x), abs(z)) == 3)
-    on_water = 2.0 + 0.8888889 - 0.35
+    on_water = 1.0 + 0.8888889 - 0.35      # in a pool two deep, nearly as it comes to lie
     # ---- on land
     bo("drop", (0.5, 3.0, 0.5), ticks=50)
     bo("drop_offcentre", (0.31, 2.7, 0.83), (0.01, 0.0, -0.02), ticks=50)
@@ -1128,7 +1128,7 @@ def scenarios() -> list[Sc]:
     bo("ground_goes", (0.5, 0.0, 0.5), blocks=tuple((x, -4, z, stone) for x in range(-2, 3) for z in range(-2, 3)), ticks=60,
        events=tuple((20, x, -1, z, "minecraft:air") for x in range(-1, 2) for z in range(-1, 2)))
     bo("no_gravity", (-0.8, 3.0, 0.5), (0.1, 0.02, 0.01), nbt="NoGravity:1b", ticks=60)
-    bo("cactus", (-0.5, 0.0, 0.5), (0.3, 0.0, 0.0), blocks=((1, 0, 0, "minecraft:cactus strict"),), ticks=20)        # it breaks
+    bo("cactus", (0.1, 0.0, 0.5), (0.3, 0.0, 0.0), blocks=((1, 0, 0, "minecraft:cactus strict"),), ticks=20)        # it breaks
     bo("burning", (0.5, 0.0, 0.5), nbt="Fire:70s", ticks=80)
     bo("in_fire", (0.5, 1.5, 0.5), blocks=((0, 0, 0, "minecraft:fire"),), floor="minecraft:netherrack", ticks=30)
     bo("lily_pads_on_stone", (0.5, 2.0, 0.5), blocks=tuple((x, 0, 0, "minecraft:lily_pad strict") for x in (-1, 0, 1)), ticks=40)
@@ -1144,7 +1144,7 @@ def scenarios() -> list[Sc]:
     bo("fluid_afloat_slides", (-0.4, on_water, 0.3), (0.3, 0.0, 0.06), blocks=calm, ticks=100)
     bo("fluid_chest_boat", (-0.4, on_water, 0.3), (-0.2, 0.0, 0.1), "oak_chest_boat", blocks=calm, ticks=60)
     bo("fluid_afloat_no_gravity", (0.5, on_water, 0.5), blocks=calm, nbt="NoGravity:1b", ticks=80)
-    bo("fluid_deep", (0.5, 0.3, 0.5), blocks=pool(2, 3), ticks=200)                                  # (it comes up from the bottom)
+    bo("fluid_deep", (0.5, 0.3, 0.5), blocks=pool(2, 3), ticks=200)                                  # (it goes down, and stays there)
     bo("fluid_deep_slides", (-0.4, 0.8, 0.5), (0.3, 0.1, 0.05), blocks=pool(2, 3), ticks=120)
     bo("fluid_off_the_shore", (-1.8, 1.0, 0.5), (0.35, 0.0, 0.0), blocks=pool(2, 1), ticks=80)
     bo("fluid_against_the_shore", (0.2, 0.6, 0.5), (0.4, 0.0, 0.0), blocks=pool(2, 1), ticks=80)

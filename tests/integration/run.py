@@ -32513,7 +32513,7 @@ def a_chest_boat_comes_back_as_it_was():
         (a,) = boat_pond(srv)
         run_command(a, f'summon oak_chest_boat 12.5 -60.3 8.5 {{Tags:["held"],Rotation:[30f,0f],{items}}}')
         run_command(a, 'summon bamboo_chest_raft 12.5 -60 14.5 {Tags:["loot"],LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:77L}')
-        step_game(a, 200)
+        step_game(a, 400)       # (it is some two hundred ticks in coming to rest: unit test Boat.ComesOutOfTheAirOntoTheWater)
         one, other = "@e[tag=held,limit=1]", "@e[tag=loot,limit=1]"
         lies, kept = _entity_tag(a, one, "Pos"), _entity_tag(a, one, "Items")
         assert abs(float(lies.split(",")[1].strip().rstrip("d")) - AFLOAT) < 2e-3, lies

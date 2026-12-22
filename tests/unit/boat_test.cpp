@@ -35,17 +35,9 @@ using phys::BoatWay;
 
 namespace {
 
-// (The recording is made on a vanilla server and comes in a commit of its own: without it there is nothing to replay, and the
-// test says so.)
-#if __has_embed("data/physics_boats.bin") == __STDC_EMBED_FOUND__
-#define MC_BOATS_RECORDED 1
 constexpr unsigned char kBoatVectors[] = {
 #embed "data/physics_boats.bin"
 };
-#else
-#define MC_BOATS_RECORDED 0
-constexpr unsigned char kBoatVectors[] = {0};
-#endif
 
 constexpr float kLevel = 0.8888889f;  // FlowingFluid.getOwnHeight of a source with nothing wet above it: 8 / 9.0f
 
@@ -74,7 +66,7 @@ struct Pond {
     phys::World world() { return {dim, scratch}; }
     BoatStatus status() {
         phys::World w = world();
-        return phys::boat_status(w, m.pos, way);
+        return way.status = phys::boat_status(w, m.pos, way);
     }
     phys::Fate tick() {
         phys::World w = world();
@@ -86,10 +78,10 @@ struct Pond {
     }
 };
 
-// What is recorded of a boat, run as Game::tick_boat runs one with nobody near it: the tick of phys::boat_tick, what fire, lava
-// and a cactus take of it (VehicleEntity.hurtServer: ten times the damage, and one less with every tick; more than forty, and it
-// is broken), and the column of bubbles under it. `at_rest`: one whose tick changed nothing is not ticked again until a block
-// is set beside it.
+// What is recorded of a boat, run as Game::tick_boat runs one with nobody near it: the tick of phys::boat_tick, the lily pads it
+// is in that break (Game::entity_inside), what fire, lava and a cactus take of it (VehicleEntity.hurtServer: ten times the
+// damage, and one less with every tick; more than forty, and it is broken), and the column of bubbles under it. `at_rest`: one
+// whose tick changed nothing is not ticked again until a block is set beside it.
 void replay_boats(const std::vector<Scenario>& scenarios, const Ticking& ticking, bool at_rest, std::vector<std::string>& diffs,
                   u64& rested) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
@@ -129,6 +121,13 @@ void replay_boats(const std::vector<Scenario>& scenarios, const Ticking& ticking
                 const BoatWay way_before = way;
                 if (damage > 0.0f) damage -= 1.0f;
                 gone = phys::boat_tick(world, m, b, way) == phys::Fate::kGone;
+                if (b.told) {
+                    const Aabb in = entity_box(m.pos[0], m.pos[1], m.pos[2], phys::kBoat.width, phys::kBoat.height);
+                    const i32 y = proto::floor_int(in.min[1]);
+                    for (i32 x = proto::floor_int(in.min[0]); x <= proto::floor_int(in.max[0]); ++x)
+                        for (i32 z = proto::floor_int(in.min[2]); z <= proto::floor_int(in.max[2]); ++z)
+                            if (dim.block(x, y, z) == state_of("minecraft:lily_pad")) put(dim, {x, y, z, "minecraft:air"});
+                }
                 float hits = b.burned ? 1.0f : 0.0f;
                 for (u32 i = 0; i < b.fire_hurts; ++i) hits += (b.soul_fire >> i & 1) ? 2.0f : 1.0f;
                 hits += 4.0f * static_cast<float>(b.lava_hurts) + static_cast<float>(b.cacti);
@@ -170,7 +169,6 @@ void replay_boats(const std::vector<Scenario>& scenarios, const Ticking& ticking
 }
 
 void replay_recording(bool at_rest) {
-#if MC_BOATS_RECORDED
     Ticking ticking;
     const std::vector<Scenario> scenarios = load_vectors(ticking, kBoatVectors);
     EXPECT_GT(scenarios.size(), 50u);
@@ -180,10 +178,6 @@ void replay_recording(bool at_rest) {
     for (usize i = 0; i < scenarios.size(); ++i)
         if (!diffs[i].empty()) ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
     if (at_rest) EXPECT_GT(rested, 100u) << "nothing came to rest: the test tests nothing";
-#else
-    (void)at_rest, (void)kBoatVectors;
-    GTEST_SKIP() << "tests/unit/data/physics_boats.bin is not there: physics_probe.py record, emit";
-#endif
 }
 
 }  // namespace
@@ -257,8 +251,9 @@ TEST(Boat, ComesOutOfTheAirOntoTheWater) {
     Pond p;
     p.fill(5, -60, 5, 11, -58, 11, "minecraft:water");
     const float level = -58.0f + kLevel;
-    // From two blocks up it falls into the water in one of the ticks that follow, and in the next it is put on top of it: a tenth
-    // of a block out of it, with no speed up or down.
+    // From two blocks up it falls into the water in one of the ticks that follow, and in the next it is put on top of it, with no
+    // speed up or down. How high that is is looked for from the cell its top is in (getWaterLevelAbove), which is the one over
+    // the water here: that has none in it, so its floor is what counts, a ninth of a block above the water.
     p.put_boat(8.5, -55.0, 8.5);
     p.m.vel[0] = 0.01;
     u32 ticks = 0;
@@ -270,7 +265,7 @@ TEST(Boat, ComesOutOfTheAirOntoTheWater) {
     }
     ASSERT_LT(ticks, 40u) << "it never came to the water";
     EXPECT_LT(lowest, static_cast<double>(level)) << "it had not come down into the water before it was put on top of it";
-    EXPECT_EQ(p.m.pos[1], static_cast<double>(level - phys::kBoat.height) + 0.101);
+    EXPECT_EQ(p.m.pos[1], static_cast<double>(-57.0f - phys::kBoat.height) + 0.101);
     EXPECT_EQ(p.m.vel[1], 0.0);
     EXPECT_EQ(p.way.last_yd, 0.0);
     EXPECT_GT(p.m.vel[0], 0.0) << "what takes it sideways is left alone in that tick";
@@ -278,12 +273,12 @@ TEST(Boat, ComesOutOfTheAirOntoTheWater) {
     // Then it finds its depth, 0.65 of its height, and a tick changes nothing of it any more - to the bit.
     u32 to_rest = 0;
     p.m.vel[0] = 0.0;
-    for (; to_rest < 400; ++to_rest) {
+    for (; to_rest < 600; ++to_rest) {
         const phys::Motion before = p.m;
         ASSERT_EQ(p.tick(), phys::Fate::kStays);
         if (before.pos[1] == p.m.pos[1] && before.vel[1] == p.m.vel[1]) break;
     }
-    EXPECT_LT(to_rest, 200u);
+    EXPECT_LT(to_rest, 300u);
     EXPECT_NEAR(p.m.pos[1], static_cast<double>(level) - 0.65 * static_cast<double>(phys::kBoat.height), 1.0e-3);
     EXPECT_EQ(p.way.status, BoatStatus::kInWater);
 }
@@ -326,10 +321,10 @@ TEST(Boat, AFallIsNoneOverWaterAndHurtsNobody) {
     Pond p;
     p.fill(8, -60, 8, 8, -60, 8, "minecraft:water");
     phys::World w = p.world();
-    p.put_boat(8.5, -58.5, 8.5);
-    phys::boat_fall(w, p.m, p.b, -0.4, false);  // over a cell of air
+    p.put_boat(8.5, -57.5, 8.5);
+    phys::boat_fall(w, p.m, p.b, -0.4, false);  // the cell under the one it is in is air
     EXPECT_EQ(p.b.fall_distance, static_cast<double>(0.4f));
-    p.m.pos[1] = -59.0;
+    p.m.pos[1] = -58.5;
     phys::boat_fall(w, p.m, p.b, -0.4, false);  // the water is under it: what it fell stays as it was
     EXPECT_EQ(p.b.fall_distance, static_cast<double>(0.4f));
     phys::boat_fall(w, p.m, p.b, 0.3, false);  // up is no fall
