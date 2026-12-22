@@ -499,6 +499,34 @@ TEST(MenuClick, DragOverOneSlotIsAClickAndAStrayClickCancels) {
     EXPECT_FALSE(f.click(-1, 1, C::kQuickCraft));
 }
 
+// Of a drag that is not over any other click does nothing but end it (doClick: resetQuickCraft). A click that was refused was
+// none, so the drag it was of ends there and then (Menu::end_drag), and the next click is a click.
+TEST(MenuClick, ARefusedClickEndsItsDrag) {
+    Fixture f;
+    const auto begin = [&f] {
+        f.m.carried = stone(4);
+        EXPECT_TRUE(f.click(ms::kOutside, 0, C::kQuickCraft));
+        EXPECT_TRUE(f.click(9, 1, C::kQuickCraft));
+        EXPECT_TRUE(f.click(10, 1, C::kQuickCraft));
+    };
+    begin();
+    EXPECT_TRUE(f.left(11));  // swallowed
+    EXPECT_EQ(f.at(11), kNothing);
+    EXPECT_EQ(f.cursor(), is(it::kStone, 4));
+    begin();
+    f.m.end_drag();
+    EXPECT_TRUE(f.left(11));
+    EXPECT_EQ(f.at(11), is(it::kStone, 4));
+    EXPECT_EQ(f.cursor(), kNothing);
+    // What comes of a drag behind the click that was refused does nothing either.
+    begin();
+    f.m.end_drag();
+    EXPECT_TRUE(f.click(12, 1, C::kQuickCraft));
+    EXPECT_TRUE(f.click(ms::kOutside, 2, C::kQuickCraft));
+    for (const i32 slot : {9, 10, 12}) EXPECT_EQ(f.at(slot), kNothing);
+    EXPECT_EQ(f.cursor(), is(it::kStone, 4));
+}
+
 TEST(MenuClick, MiddleDragIsCreativeOnlyAndGivesFullStacks) {
     Fixture f;
     f.m.carried = stone(3);
@@ -981,6 +1009,20 @@ TEST(MenuSync, ADebtIsOfOneMenu) {
     m.close({false, f.fx});
     m.send_changes(out, kNoCompression);
     EXPECT_EQ(packets(out).size(), 1u);
+
+    // All of a beacon's menu is owed, and the beacon is gone before it is told: the slots are, and no numbers.
+    i32 numbers[3] = {4, 1, 10};
+    server::Containers beacon;
+    beacon.numbers = numbers;
+    m.open(Menu::Kind::kBeacon, 3);
+    m.send_all(out, kNoCompression, beacon);
+    EXPECT_EQ(packets(out).size(), 4u);
+    m.owe_all();
+    m.send_changes(out, kNoCompression);
+    EXPECT_EQ(packets(out).size(), 1u);
+    m.close({false, f.fx});
+    m.send_changes(out, kNoCompression);
+    out.clear();
 
     // What a client is told is counted until time has forgiven it (Game::menu_in_time).
     EXPECT_GT(m.told(0), 0u);

@@ -12,7 +12,8 @@ whichever that is, without which it has no slots to look at. Vanilla answers eac
 menu; here the first of a loop is, and the others with one more when the loop ends (`Menu::owe_all`, paid by
 `Game::sync_menus`): nothing leaves before that, and a client is left with the last whole menu it is told. What
 is made of the stacks in a menu is counted where it is made (`Menu::works`: a new result slot calls it), and a
-click, a button or a name asks `Game::may_work` first.
+click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
+is shown its menu (`Game::owe_menu`).
 
 A menu whose block keeps nothing is a **station** (`Menu::station`: the stonecutter, the loom, the grindstone,
 the smithing table, the cartography table): its inputs are `table_`, its result `table_result_`, its one

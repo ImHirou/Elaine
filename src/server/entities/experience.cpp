@@ -408,7 +408,7 @@ void Game::touch_orb(u32 pi, u32 slot) {
     write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(row), ents_.net_id(pi), 1});
     tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
     // ServerPlayer.take: ...and the menu is synchronised at once.
-    p.menu.send_changes(out(pi), p.threshold, containers(p));
+    tell_menu(pi);
     const i32 remaining = repair_player_items(pi, ents_.fuse[row]);
     if (remaining > 0) give_experience_points(pi, remaining);
     // "count = count - 1; if (count == 0) discard()" (a tag's Count is any above nought, and two of them merged may be below)

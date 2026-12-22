@@ -316,6 +316,8 @@ class Menu {
     u32 at_work(i32 slot, const Containers& c = {}) const;
     u32 own_at_work(i32 slot) const;  // ...of the player's own menu, whichever is open
     u64 worked() { return std::exchange(worked_, 0); }
+    // A click that is not done ends the drag it is of: what is left of that would swallow the next one (click: resetQuickCraft).
+    void end_drag() { reset_quickcraft(); }
     // The same for the player's own menu while another one is open (handleSetCreativeModeSlot).
     void send_own_changes(base::ByteBuf& out, i32 threshold);
     // RemoteSlot.force / receive: the client now holds `stack` there - or, after a click it

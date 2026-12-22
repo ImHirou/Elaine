@@ -171,9 +171,9 @@ class Game {
     static constexpr u32 kOutInitial = 8192;  // first size of a player's per-tick output buffer
     static constexpr u64 kNever = ~0ull;      // a tick that does not come
 
-    // dirty_ bits: what a player's tick has to look at again.
+    // dirty_ bits: what a player's tick has to look at again. (A new one is named in the assertion beside dirty_ as well.)
     static constexpr u8 kMenuDirty = 1;   // slots may differ from what the client was told (Menu::send_changes)
-    static constexpr u8 kMenuTold = 64;   // a packet of this loop has had all of a menu told: the next waits for the loop's end
+    static constexpr u8 kMenuTold = 128;  // a packet of this loop has had all of a menu told: the next waits for the loop's end
     static constexpr u8 kEquipDirty = 2;  // hands or armour may differ from what viewers were told
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
@@ -736,8 +736,9 @@ class Game {
     // block in four ticks: stacks of half a mebibyte, for ever; a shulker box of enchanted gear is two kilobytes.)
     static constexpr u64 kCopiedAtOnce = 16u << 20, kCopiedPerTick = 128u << 10;
     // What a menu makes is copied and not read, and made anew with every change of what it is made of: it counts for an
-    // eighth. (An anvil makes its result once for each letter of a name. One shift-click copies sixteen books of a hundred
-    // full pages eight times over, 48 MiB: the most that is honest, and three such clicks may come at once.)
+    // eighth. (An anvil makes its result once for each letter of a name: fifty of them, for a box of 700 KiB, are 34 MiB in
+    // as long as it takes to type them. That is the most an honest client brings: to dye the same box is two, and the
+    // shift-click that copies a full book eight times over is three.)
     static constexpr u64 kMadeShare = 8;
     bool admit_copy(Player& p, u64 bytes) { return LIKELY(bytes == 0) || count_copy(p, bytes); }
     bool count_copy(Player& p, u64 bytes);
@@ -751,10 +752,12 @@ class Game {
     // end. And of heavy stacks a client is told so much at once, so much more with every tick, and the rest later.
     static constexpr u64 kMenuAtOnce = 16u << 20, kMenuPerTick = 128u << 10;  // (8 MiB: the most it may come to carry)
     bool menu_in_time(Player& p);                                             // it has not been told more than that
-    bool tells_menu(u32 pi);   // what changed may go out now; else it does with sync_menus, in this loop or a later one
-    void tell_menu(u32 pi);    // broadcastChanges
-    void send_menu(u32 pi);    // sendAllDataToRemote, of a menu that opens
-    void resend_menu(u32 pi);  // ...and of one that is open: broadcastFullState
+    void owe_menu(u32 pi);       // all of the one that is open is to be told, when the loop ends or later
+    bool tells_menu(u32 pi);     // what changed may go out now; else it does with sync_menus, in this loop or a later one
+    void tell_menu(u32 pi);      // broadcastChanges
+    void tell_own_menu(u32 pi);  // ...of the player's own, whichever is open
+    void send_menu(u32 pi);      // sendAllDataToRemote, of a menu that opens
+    void resend_menu(u32 pi);    // ...and of one that is open: broadcastFullState
     // The menus without a block entity: server/blocks/stations.cpp.
     static constexpr u32 kStationCount = 5;
     void on_container_button(u32 pi, const proto::sb::ContainerButtonClick& c);
@@ -3463,6 +3466,9 @@ class Game {
     std::vector<u32> chat_index_;
     std::vector<u8> chat_visibility_;
     std::vector<u8> dirty_;            // k*Dirty bits: almost always 0, so a tick skips the inventories
+    // (A bit each: two branches that take the same one for two things merge without a word.)
+    static_assert(kMenuDirty + kEquipDirty + kAttrDirty + kAttrFresh + kLeaving + kMenuTold ==
+                  (kMenuDirty | kEquipDirty | kAttrDirty | kAttrFresh | kLeaving | kMenuTold));
     std::vector<base::ByteBuf*> out_;  // this tick's output, never null
     // cold, same index
     std::vector<ChunkSender> senders_;

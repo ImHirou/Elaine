@@ -77,8 +77,7 @@ bool Game::count_copy(Player& p, u64 bytes) {
 bool Game::may_use(u32 pi, const ItemStack& held) {
     Player& p = players_[pi];
     if (LIKELY(admit_copy(p, item::patch_bytes(held)))) return true;
-    p.menu.owe_all();
-    dirty_[pi] |= kMenuDirty;
+    owe_menu(pi);
     return false;
 }
 
@@ -87,6 +86,11 @@ bool Game::menu_in_time(Player& p) {
     const u64 forgiven = (tick_ - p.menu_told_tick) * kMenuPerTick;
     p.menu_told_tick = tick_;
     return LIKELY(p.menu.told(forgiven) <= kMenuAtOnce);
+}
+
+void Game::owe_menu(u32 pi) {
+    players_[pi].menu.owe_all();
+    dirty_[pi] |= kMenuDirty;
 }
 
 bool Game::tells_menu(u32 pi) {
@@ -99,11 +103,18 @@ void Game::tell_menu(u32 pi) {
     Player& p = players_[pi];
     if (tells_menu(pi)) p.menu.send_changes(out(pi), p.threshold, containers(p));
 }
+// (Not now: beneath a menu that is open the player's own is looked at where it owes, and only there - sync_menus.)
+void Game::tell_own_menu(u32 pi) {
+    Player& p = players_[pi];
+    if (tells_menu(pi))
+        p.menu.send_own_changes(out(pi), p.threshold);
+    else if (p.menu.kind() != Menu::Kind::kInventory)
+        p.menu.owe_all(Menu::kContainerId);
+}
 void Game::send_menu(u32 pi) {
     Player& p = players_[pi];
     if (LIKELY(menu_in_time(p))) return p.menu.send_all(out(pi), p.threshold, containers(p));
-    p.menu.owe_all();
-    dirty_[pi] |= kMenuDirty;
+    owe_menu(pi);
 }
 // Between the first answer of a loop and its end nothing goes out: every packet that comes in that time was sent before its
 // client had seen the first. In vanilla it is sent an answer to each, and each puts another state in the place of the one
@@ -113,8 +124,7 @@ void Game::resend_menu(u32 pi) {
         dirty_[pi] |= kMenuTold;
         return send_menu(pi);
     }
-    players_[pi].menu.owe_all();
-    dirty_[pi] |= kMenuDirty;
+    owe_menu(pi);
 }
 
 // handleSetCreativeModeSlot. The creative inventory lives on the client; this is how the server
@@ -134,7 +144,7 @@ void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported)
         LOG_DEBUG("%s: an item stack with components that are not supported yet was refused", p.name.c_str());
         if (valid_slot) {
             p.menu.own_remote_is_unknown(slot);
-            if (tells_menu(pi)) p.menu.send_own_changes(out(pi), p.threshold);
+            tell_own_menu(pi);
         }
         return;
     }
@@ -142,8 +152,7 @@ void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported)
     if (valid_slot) {
         p.menu.set_creative(slot, std::move(stack), menu_ctx(pi));
         apply_effects(pi);
-        // broadcastChanges: nothing, unless something else was pending
-        if (tells_menu(pi)) p.menu.send_own_changes(out(pi), p.threshold);
+        tell_own_menu(pi);  // broadcastChanges: nothing, unless something else was pending
         dirty_[pi] |= kEquipDirty;
     } else if (slot < 0) {
         p.drop_spam -= static_cast<u32>(std::min<u64>(p.drop_spam, tick_ - p.drop_spam_tick));  // TickThrottler.tick, caught up
@@ -177,7 +186,10 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     bool ok = decodable(c.carried);
     for (u32 i = 0; i < c.changed_count; ++i) ok &= decodable(c.changed[i].stack);
     // (A click that would have something heavy made too often does nothing, and its client is shown that.)
-    if (UNLIKELY(ok && !may_work(p, c.slot))) return resend_menu(pi);
+    if (UNLIKELY(ok && !may_work(p, c.slot))) {
+        menu.end_drag();
+        return resend_menu(pi);
+    }
     const bool resync = c.state_id != menu.state_id();  // the client clicked on something older than what it was sent
     if (ok) ok = menu.click(c.slot, c.button, c.input, menu_ctx(pi));
     if (!ok) {
@@ -287,6 +299,10 @@ void Game::sync_menus() {
             p.menu.send_changes(out(pi), p.threshold, containers(p));
         }
         if (p.menu.kind() == Menu::Kind::kInventory) continue;
+        // What a crafter's screen shows was made anew if its nine changed, whoever changed them: paid for as it is made, and not
+        // an hour of it at the next click. And beneath the menu that is open the player's own may owe.
+        if (const u64 bytes = p.menu.worked(); UNLIKELY(bytes)) pay_copy(p, bytes / kMadeShare);
+        if (UNLIKELY(p.menu.owed()) && menu_in_time(p)) p.menu.send_own_changes(out(pi), p.threshold);
         if (menu_still_valid(pi))
             dirty_[pi] |= kMenuDirty;
         else

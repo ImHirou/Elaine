@@ -336,7 +336,9 @@ Game::Used Game::use_anvil(u32 pi, BlockPos pos, u32 hand) {
 void Game::on_rename_item(u32 pi, std::string_view name) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kAnvil || !menu_still_valid(pi)) return;
-    if (!may_work(p, -1)) return;  // (each name makes the result anew, with all its components)
+    // Each name makes the result anew, with all its components. (Not this one: its client has made it for itself, AnvilMenu's
+    // setItemName, and is shown what there is.)
+    if (!may_work(p, -1)) return owe_menu(pi);
     if (!p.menu.rename(name, menu_ctx(pi))) return;
     apply_effects(pi);
     tell_menu(pi);

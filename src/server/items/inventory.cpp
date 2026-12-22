@@ -1315,8 +1315,9 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
                          cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(enchant_[i])});
         }
     }
-    // (BrewingStandMenu's four numbers, LecternMenu's page.)
-    for (u32 i = 0; i < numbers_shown(); ++i) {
+    // (BrewingStandMenu's four numbers, LecternMenu's page. None: as in send_changes, which may have come here for a menu
+    // that was owed.)
+    for (u32 i = 0; c.numbers && i < numbers_shown(); ++i) {
         open_.remote_data[i] = c.numbers[i];
         write_packet(out, threshold,
                      cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(open_.remote_data[i])});
