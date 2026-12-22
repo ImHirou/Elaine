@@ -36589,6 +36589,39 @@ def a_potion_breaks_on_a_part_of_a_dragon(srv: Server):
 
 
 @test()
+def a_brush_goes_through_the_box_of_a_dragon(srv: Server):
+    """BrushItem.calculateHitResult asks for what can be picked, and a dragon cannot (EnderDragon.isPickable): what is in the way of a
+    brush is a part of it."""
+    a, put, hit, hold = block_start(srv)
+    spot, sand = (8, -60, 11), mc.BLOCK["kSuspiciousSand"]
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kBrush"], 1))
+    hold(0)
+
+    def brushed() -> bool:
+        """She holds it to the sand for three strokes: whether it shows."""
+        put(spot, 'suspicious_sand{item:{id:"minecraft:diamond",count:3}}')
+        look(a, 0.0, math.degrees(math.atan2(1.12, 2.5)))
+        hit.seq += 1
+        click(a, spot, 2, hit.seq, cursor=(0.5, 0.5, 0.0))
+        seen = {}
+        for _ in range(60):
+            seen.update(collect(a, ticks=1))
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+        put(spot, "air")
+        return any(sand < state <= sand + 3 for where, state in seen.items() if where == spot)
+
+    assert brushed()
+    # Its box - sixteen blocks each way - is about her and the sand, and nothing of it is.
+    run_command(a, "summon ender_dragon 15.5 -60 15.5 {NoAI:1b,Silent:1b}")
+    assert brushed()
+    run_command(a, "kill @e[type=ender_dragon]")
+    # ...and one that hovers with its head between the two.
+    run_command(a, "summon ender_dragon 8.5 -58.6 16.7 {DragonPhase:10,Silent:1b}")
+    collect(a, ticks=5)
+    assert not brushed()
+
+
+@test()
 def a_blast_hurts_a_dragon_by_its_hardest_hit_part(srv: Server):
     """A blast is one to the dragon and to each of its parts (Level.getEntities): the hardest of them is what it takes, and that
     is what reaches its head, which takes it whole."""
