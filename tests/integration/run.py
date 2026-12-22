@@ -5894,8 +5894,9 @@ def attributes_are_told(srv: Server):
     # Another game mode: she reaches less far, and both are told what each of them reads.
     mark_a, mark_b = len(a.attribute_log), len(b.attribute_log)
     def mode(line: str) -> None:        # (camera_packets: ticks that may bring what a game mode brings)
+        since = len(srv.read_log())     # (before it is asked: the answer may be there by the next line)
         srv.console(line)
-        srv.wait_log("game mode to", since=len(srv.read_log()))
+        srv.wait_log("game mode to", since=since)
         for cl in (a, b):
             camera_packets(cl, 6)
 
@@ -12854,8 +12855,10 @@ def a_player_hungers(srv: Server):
     said_one(a, f"gamerule minecraft:{rule} true")
     told = len(b.health_log)
     until(lambda: b.health == 20.0)
-    healed = [round(h, 3) for h, _food, _sat in b.health_log[told:]]
-    assert healed[:3] == [17.833, 18.5, 19.0] and b.food == 20 and b.saturation == 0.0, b.health_log[told:]
+    healed = b.health_log[told:]
+    assert [round(h, 3) for h, _food, _sat in healed[:3]] == [17.833, 18.5, 19.0], healed
+    # (What it was told as it was whole, and not what it knows now: with the very next tick the last point costs it food.)
+    assert next(was for was in healed if was[0] == 20.0) == (20.0, 20, 0.0), healed
     # ---- on and on: the saturation goes - the client is told when none is left - and then the food
     sprint(True)
     told = len(b.health_log)
@@ -12882,6 +12885,7 @@ def a_player_hungers(srv: Server):
     settle(a, b)
     assert a.difficulty == b.difficulty == (3, False), (a.difficulty, b.difficulty)
     until(lambda: b.health == 0.0, ticks=400)
+    settle(a, b)        # (one round of two clients is answered in two ticks: what Bob has read, Alice may have yet to)
     assert any("death.attack.starve" in mc.snbt(m) for m in a.said(0)), a.chat
     settle(a, b, ticks=30)
     come_back(b)
@@ -13111,6 +13115,19 @@ def a_player_eats(srv: Server):
     def using():
         return a.entities[idb].data.get(D_USING, (BYTE, 0))[1]
 
+    def pace(rate: int) -> None:
+        """How many ticks a second the server has. A player's own are its loops - the ones of a game that stands still too -,
+        and at a hundred a second a meal of thirty-two is over in a third of one: less than a client may have to wait for its
+        turn on a machine that is busy. So what is asked of a meal while it lasts is asked at twenty."""
+        assert said_one(a, f"tick rate {rate}") == tr("commands.tick.rate.success", f"{rate}.0")
+
+    def begin(hand: int = 0) -> None:
+        """Bob begins to eat, and is seen to."""
+        pace(20)
+        eat(hand)
+        settle(a, b, ticks=3)
+        assert using() & 1, "LivingEntity's flags: using an item"
+
     for line in ("give Bob apple 3", "give Bob suspicious_stew", "give Bob golden_apple 2", "give Bob chorus_fruit 2"):
         said_one(a, line)
     settle(a, b)
@@ -13132,12 +13149,14 @@ def a_player_eats(srv: Server):
     settle(a, b)
     assert (b.food, b.saturation) == (19, 0.0)
     heard_a, heard_b, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
-    eat()
-    settle(a, b, ticks=3)
-    assert using() == 1, "LivingEntity's flags: using an item, with the main hand"
+    begin()
+    assert using() == 1, "...with the main hand"
     assert ("set_equipment", {0: plain("kApple", 3)}) in log_of(a, idb, shown), log_of(a, idb, shown)
-    took = 3 + until(lambda: finished() == 1, ticks=60)
-    assert 30 <= took <= 36, took
+    pace(TICK_RATE)
+    # (No round trip is less than a tick, so there are no more of them than ticks: three since it began to eat, three for the
+    # pace, and the rest. How long it takes at the least the munches below say: one with every fourth tick.)
+    took = 6 + until(lambda: finished() == 1, ticks=60)
+    assert took <= 36, took
     settle(a, b)
     assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
     assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
@@ -13158,30 +13177,29 @@ def a_player_eats(srv: Server):
     assert said_one(a, "data get entity Bob foodSaturationLevel")["with"][1]["extra"][0]["text"] == "9.6"
     # ---- another slot ends it, and so do the Q key, the F key and letting go
     b.send("set_carried_item", struct.pack(">h", 2))
-    eat()
-    settle(a, b, ticks=10)
-    assert using() == 1
+    begin()
     b.send("set_carried_item", struct.pack(">h", 0))
+    pace(TICK_RATE)
     settle(a, b, ticks=40)
     assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 2] == plain("kGoldenApple", 2)
     b.send("set_carried_item", struct.pack(">h", 2))
     for stop in (varint(6), varint(5), varint(7)):               # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
-        eat(1 if server_menu(b)[HOTBAR + 2] is None else 0)
-        settle(a, b, ticks=10)
-        assert using() & 1
+        begin(1 if server_menu(b)[HOTBAR + 2] is None else 0)
         b.send("player_action", stop + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        pace(TICK_RATE)
         settle(a, b, ticks=40)
         assert not using() & 1 and finished() == 2
     # (One was thrown away, the other is in the off hand now: eaten from there, the flags name that hand.)
     assert server_menu(b)[45] == plain("kGoldenApple", 1)
-    eat(1)
-    settle(a, b, ticks=3)
+    begin(1)
     assert using() == 3
+    pace(TICK_RATE)
     until(lambda: finished() == 3, ticks=60)
     settle(a, b)
     assert server_menu(b)[45] is None and using() == 2, "the hand it used stays the one the flags name"
-    # ---- chorus fruit: somewhere else within eight blocks, and not again for a second
+    # ---- chorus fruit: somewhere else within eight blocks, and not again for a second (which is one, at this pace)
     b.send("set_carried_item", struct.pack(">h", 3))
+    pace(20)
     eat()
     seen = []
     for _ in range(60):
@@ -13200,12 +13218,12 @@ def a_player_eats(srv: Server):
     tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
     assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
     b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+    eat()                                                               # (at once: long before the second is over)
     settle(a, b)
-    assert b.cooldowns == [("minecraft:chorus_fruit", 20)], b.cooldowns
+    assert b.cooldowns[0] == ("minecraft:chorus_fruit", 20), b.cooldowns
     assert a.sounds[-1][0] == mc.SOUND["kItemChorusFruitTeleport"]
-    eat()
-    settle(a, b, ticks=8)
     assert using() & 1 == 0, "on its cooldown: not begun"
+    pace(TICK_RATE)
     until(lambda: len(b.cooldowns) == 2, ticks=60)
     assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0)
     # ---- a creative player eats whatever it likes, and has as much as before
@@ -14632,6 +14650,7 @@ def a_chest_is_filled_from_its_loot_table():
 
         # A spectator is told that it cannot look, and the chest stays as it was.
         srv.console("gamemode spectator Bob")
+        srv.wait_log("game mode to")
         mode_packets(a), mode_packets(b)
         settle(a, b)
         mark = len(b.chat)
@@ -14659,7 +14678,10 @@ def a_chest_is_filled_from_its_loot_table():
         assert holds(w, DUNGEON_BY_SEQUENCE[0]), w["slots"][:27]
         close_window(a)
 
-        # Broken unopened, it spills what the table made (Containers.dropContents asks for each stack).
+        # Broken unopened, it spills what the table made (Containers.dropContents asks for each stack). In a game that stands: of
+        # two stacks that become one as they lie together the one that goes is told a tick or two before what the other holds.
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
         a.send("player_action", varint(0) + mc.pack_block_pos(*spilled) + b"\x01" + varint(3))
         collect(a, ticks=4)
         lying: dict = {}
@@ -14671,11 +14693,11 @@ def a_chest_is_filled_from_its_loot_table():
             want[I[item]] = want.get(I[item], 0) + count
         assert lying == want, (lying, want)
         srv.console("kill @e[type=item]")
-        collect(a)
 
-        # An item that names a table (CONTAINER_LOOT) makes a chest that names it.
+        # An item that names a table (CONTAINER_LOOT) makes a chest that names it. (What the console is told goes through the hub:
+        # no round trip of hers says that it is done.)
         srv.console('give Alice chest[container_loot={loot_table:%s,seed:%dL}]' % (table, DUNGEON_SEED))
-        collect(a)
+        until(a, lambda _: a.slots[36] is not None, ticks=1000)
         click(a, (placed[0], placed[1] - 1, placed[2]), 1, seq=4)
         collect(a)
         said = said_of(placed)
@@ -18503,8 +18525,9 @@ def jukebox(srv: Server):
 def campfire(srv: Server):
     """A campfire cooks what lies on it, each thing for itself, and drops it when its time is up; what lives is
     burnt in one that is lit - twice as much by a soul campfire; a shovel puts it out and what burns lights it
-    (server/blocks/campfires.cpp)."""
+    (server/blocks/campfires.cpp). The game stands still and is stepped: what cooks, cools and burns does so by its ticks."""
     a, put, hit, hold = block_start(srv)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     B, BE = mc.BLOCK, mc.BLOCK_ENTITY
     lit = B["kCampfire"]            # facing north, lit, no signal fire, dry; out: + 4; signal fire: - 2; wet: - 1
     fire = (8, -60, 11)
@@ -18529,44 +18552,46 @@ def campfire(srv: Server):
         hit(fire, face=2, cursor=(0.5, 0.2, 0.0))
     assert shown(fire) == [(n, "minecraft:beef") for n in range(4)], shown(fire)
     assert block_data(srv, fire, "CookingTotalTimes") == "[I; 600, 600, 600, 600]"
-    # A shovel puts it out - what lay on it cools - and flint and steel light it again.
+    step_game(a, 10)
+    assert block_data(srv, fire, "CookingTimes") == "[I; 10, 10, 10, 10]"
+    # A shovel puts it out - what lay on it cools, by two ticks a tick - and flint and steel light it again.
     hold(2, "kIronShovel", 1)
     settle(a)
     mark = len(a.level_events)
     assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8 + 4
     assert [e[:2] for e in a.level_events[mark:]] == [(1009, fire)], a.level_events[mark:]
-    settle(a, ticks=10)
+    step_game(a, 4)
+    assert block_data(srv, fire, "CookingTimes") == "[I; 2, 2, 2, 2]"
+    step_game(a, 1)
     assert block_data(srv, fire, "CookingTimes") == "[I; 0, 0, 0, 0]"
     hold(3, "kFlintAndSteel", 1)
     settle(a)
     assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8
-    # One whose beef is nearly done: it drops as steak, and is seen to be gone.
+    # One whose beef is nearly done: it drops as steak with its last tick, and is seen to be gone.
     done = (8, -60, 14)
     put(done, 'campfire{Items:[{Slot:1b,id:"minecraft:beef",count:1}],CookingTimes:[I;0,592,0,0],CookingTotalTimes:[I;0,600,0,0]}')
-    assert shown(done) == [(1, "minecraft:beef")]
-    until(a, lambda c: bool(items_of(a, "kCookedBeef")), ticks=20)
-    assert shown(done) == []
-    # What lives is burnt: one point every half second by a campfire, two by a soul campfire.
+    step_game(a, 7)
+    assert shown(done) == [(1, "minecraft:beef")] and not items_of(a, "kCookedBeef")
+    step_game(a, 1)
+    assert shown(done) == [] and len(items_of(a, "kCookedBeef")) == 1
+    # What lives is burnt: one point every half second by a campfire, two by a soul campfire. (Both fall onto theirs in one
+    # tick, and a hit is one in ten ticks: two or three of them in twenty-five.)
     put((12, -60, 14), "soul_campfire")
-    srv.console('summon pig 8.5 -59.5 14.5 {CustomName:"Warm",' + NO_SPEED + '}')
-    srv.console('summon pig 12.5 -59.5 14.5 {CustomName:"Hot",' + NO_SPEED + '}')
-    settle(a, ticks=25)
-    health = {}
-    for name in ("Warm", "Hot"):
-        srv.console(f"data get entity @e[name={name},limit=1] Health")
-        told = srv.wait_log(f"{name} has the following entity data: ")
-        health[name] = float(re.search(name + r" has the following entity data: ([\d.]+)f", told).group(1))
-    assert health["Hot"] < health["Warm"] < 10.0, health
+    for name, x in (("Warm", 8.5), ("Hot", 12.5)):
+        run_command(a, f'summon pig {x} -59.5 14.5 {{CustomName:"{name}",{NO_SPEED}}}')
+    step_game(a, 25)
+    lost = {name: 10.0 - float(_entity_tag(a, f"@e[name={name},limit=1]", "Health").rstrip("f")) for name in ("Warm", "Hot")}
+    assert lost["Warm"] in (2.0, 3.0) and lost["Hot"] == 2 * lost["Warm"], lost
     # What burns as it flies lights one that is out; water puts one out for good.
     out = (14, -60, 11)
     put(out, "campfire[lit=false]")
-    srv.console("summon arrow 14.5 -57 11.5 {Fire:300s}")
-    until(a, lambda c: c.get(out) == lit, ticks=30)
-    # It spills what lay on it.
+    run_command(a, "summon arrow 14.5 -57 11.5 {Fire:300s}")
+    assert step_game(a, 30).get(out) == lit
+    # It spills what lay on it: four stacks of one. (They become fewer as they lie together: not in a game that stands.)
     run_command(a, "kill @e[type=item]")
     put(fire, "air destroy")
-    # (Four stacks of one - or fewer of more, where two that lie together have become one.)
-    until(a, lambda c: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kBeef")) == 4, ticks=10)
+    until(a, lambda c: len(items_of(a, "kBeef")) == 4, ticks=10)
+    assert [e.data[D_ITEM][1][1] for e in items_of(a, "kBeef")] == [1] * 4, [e.data for e in items_of(a, "kBeef")]
     # One that is wet is not lit by anything.
     wet = lit + 4 - 1
     assert put(out, "campfire[lit=false,waterlogged=true]").get(out) == wet
