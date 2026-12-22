@@ -516,8 +516,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
                     std::string why;
                     if (Hive* h = kind == block_kind::kBeehive ? hive_of(data) : nullptr) read_hive_tag(doc.root(), *h);
-                    if (CommandBlockState* c = kind == block_kind::kCommandBlock ? command_block_of(data) : nullptr)
-                        if (read_command_block_tag(doc.root(), *c, why)) c->automatic = bool_or(doc.root(), "auto", false);
+                    if (CommandBlockState* b = kind == block_kind::kCommandBlock ? command_block_of(data) : nullptr)
+                        if (read_command_block_tag(doc.root(), *b, why)) b->automatic = bool_or(doc.root(), "auto", false);
                     if (SpawnerState* s = kind == block_kind::kSpawner ? spawner_of(data) : nullptr)
                         read_spawner_tag(doc.root(), *s, pos, false);
                     if (Gateway* g = kind == block_kind::kEndGateway ? gateway_of(data) : nullptr)

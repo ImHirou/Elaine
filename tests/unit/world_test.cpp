@@ -1133,7 +1133,9 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             ASSERT_TRUE(block_of(info.alt[0]) == b || block_of(info.alt[1]) == b) << block_name(b);
             ASSERT_EQ(block_info_of(info.alt[0]).state_count, 2u) << block_name(b);
             ASSERT_EQ(block_info_of(info.alt[1]).state_count, 8u) << block_name(b);
-            if (info.alt[2]) ASSERT_EQ(block_info_of(info.alt[2]).state_count, info.state_count) << block_name(b);
+            if (info.alt[2]) {
+                ASSERT_EQ(block_info_of(info.alt[2]).state_count, info.state_count) << block_name(b);
+            }
         } else if (kind == block_flag::kPlaceHead || kind == block_flag::kPlaceBanner) {
             // A head and its wall block share an item, and so do a banner's two: the standing block's first
             // state and the wall block's - sixteen turns (a head's with and without a signal), four walls.
@@ -1163,17 +1165,19 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
                         (item_info(info.item).kind == proto::gen::item_kind::kScaffolding &&
                          info.kind == proto::gen::block_kind::kScaffolding))
                 << block_name(b);
-            if (item_info(info.item).flags & item_flag::kDoubleHigh)
+            if (item_info(info.item).flags & item_flag::kDoubleHigh) {
                 ASSERT_TRUE(kind == block_flag::kPlaceDoor || kind == block_flag::kPlaceDoublePlant ||
                             kind == block_flag::kPlaceDripleaf)
                     << block_name(b);
+            }
         }
         // (A block of a game master is placed only of a class that is ported, by a game master: Game::game_master.)
-        if (info.flags & block_flag::kGameMaster)
+        if (info.flags & block_flag::kGameMaster) {
             ASSERT_TRUE(info.kind == proto::gen::block_kind::kJigsaw || info.kind == proto::gen::block_kind::kStructureBlock ||
                         info.kind == proto::gen::block_kind::kTestBlock || info.kind == proto::gen::block_kind::kTestInstance ||
                         info.kind == proto::gen::block_kind::kCommandBlock)
                 << block_name(b);
+        }
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
         // that of what lies four to a block (SegmentableBlock: Game::can_be_replaced), the vine's, the sea pickle's
         // and the candle's (there too), and those of layers of snow, the blocks of faces and scaffolding

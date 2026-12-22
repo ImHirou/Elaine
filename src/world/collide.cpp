@@ -865,8 +865,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
             const bool picked = fluid == ClipFluid::kAny || (fluid == ClipFluid::kSourceOnly && fluid_source(f)) ||
                                 (fluid == ClipFluid::kWater && fluid_family(f) == fluid::kWaterFamily);
             if (picked) {
-                const Box shape{{0.0, 0.0, 0.0}, {1.0, static_cast<double>(fluid_height(w, f, x, y, z)), 1.0}};
-                clip_shape({&shape, 1}, x, y, z, from, to, liquid);
+                const Box surface{{0.0, 0.0, 0.0}, {1.0, static_cast<double>(fluid_height(w, f, x, y, z)), 1.0}};
+                clip_shape({&surface, 1}, x, y, z, from, to, liquid);
             }
         }
         if (!block.hit && !liquid.hit) return false;

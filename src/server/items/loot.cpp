@@ -232,7 +232,7 @@ struct Run {
     struct Funcs {
         u32 first, n;
     };
-    Funcs chain[8];
+    Funcs chain[8] = {};
     u32 depth = 0;
 
     float next_float() { return ctx.next_float(ctx.user); }
@@ -413,13 +413,13 @@ struct Run {
                     const bool book = d.item == gen::item::kBook;
                     const bool check = !book && f.add;  // "shouldCheckCompatibility": Enchantment.canEnchant
                     u16 fits[Enchantments::kMost];
-                    u32 n = 0;
-                    for (u32 k = 0; k < options.n && n < Enchantments::kMost; ++k) {
+                    u32 many = 0;
+                    for (u32 k = 0; k < options.n && many < Enchantments::kMost; ++k) {
                         const u16 e = rows::kRefs[options.first + k];
-                        if (!check || (d.item != 0 && in_set(rows::kEnchantments[e].supported, d.item))) fits[n++] = e;
+                        if (!check || (d.item != 0 && in_set(rows::kEnchantments[e].supported, d.item))) fits[many++] = e;
                     }
-                    if (n == 0) break;  // Util.getRandomSafe: of nothing, nothing - and no draw
-                    const u32 e = fits[next_int(static_cast<i32>(n))];
+                    if (many == 0) break;  // Util.getRandomSafe: of nothing, nothing - and no draw
+                    const u32 e = fits[next_int(static_cast<i32>(many))];
                     const i32 lv = next_between(1, rows::kEnchantments[e].max_level);
                     ItemStack stack = take(d);
                     if (book) {  // "new ItemStack(Items.ENCHANTED_BOOK)": one, whatever the book was
@@ -436,13 +436,13 @@ struct Run {
                     const Draws draws{this, [](void* u, i32 bound) { return static_cast<Run*>(u)->next_int(bound); },
                                       [](void* u) { return static_cast<Run*>(u)->next_float(); }};
                     const u32 value = d.item < std::size(rows::kEnchantable) ? rows::kEnchantable[d.item] : 0;
-                    const u32 n = select_enchantments(draws, d.item, value, cost, f.c, chosen);
+                    const u32 got = select_enchantments(draws, d.item, value, cost, f.c, chosen);
                     ItemStack stack = take(d);
                     if (d.item == gen::item::kBook) {
                         stack = ItemStack(gen::item::kEnchantedBook, 1);
                         d.count = 1;
                     }
-                    for (u32 k = 0; k < n; ++k) enchant(stack, chosen[k].enchantment, chosen[k].level);
+                    for (u32 k = 0; k < got; ++k) enchant(stack, chosen[k].enchantment, chosen[k].level);
                     put(d, std::move(stack));
                     break;
                 }

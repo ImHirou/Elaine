@@ -302,7 +302,7 @@ bool Game::dispense_shulker_box(BlockPos pos, u32 facing, ItemStack& stack) {
     const BlockPos at{pos.x + world::kStepX[facing], pos.y + world::kStepY[facing], pos.z + world::kStepZ[facing]};
     if (at.y < world_.min_y() || at.y > world_.max_y()) return false;
     // "level.isEmptyBlock(relativePos.below()) ? facing : Direction.UP"
-    const u32 clicked = world::is_air(state_for_client({at.x, at.y - 1, at.z})) ? facing : world::kUp;
+    const u32 clicked = world::is_air(state_for_client({at.x, at.y - 1, at.z})) ? facing : u32{world::kUp};
     // DirectionalPlaceContext.canPlace: what is there gives way (BlockState.canBeReplaced, of a block that asks
     // nothing of who places).
     const BlockState there = world_.block(at.x, at.y, at.z);

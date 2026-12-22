@@ -428,7 +428,7 @@ void Behaviors::sense_players(T& t) {
         for (u32 pi = 0; pi < np; ++pi) look(pi);
     }
     std::stable_sort(found.begin(), found.end(),
-                     [](const Game::Sensed& a, const Game::Sensed& b) { return a.distance < b.distance; });
+                     [](const Game::Sensed& one, const Game::Sensed& other) { return one.distance < other.distance; });
     const u32 n = static_cast<u32>(found.size());
     if (ai::EntityList* list = ai::list_memory(b, d, mobs::kMemoryNearestPlayers, n)) {
         for (u32 i = 0; i < n; ++i) list->items[i] = g.ents_.handle(found[i].row);

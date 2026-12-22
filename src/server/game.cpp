@@ -2019,8 +2019,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kRenameItem: {
-            const auto n = sb::RenameItem::decode(rd);
-            if (rd.done()) on_rename_item(pi, n.name);
+            const auto typed = sb::RenameItem::decode(rd);
+            if (rd.done()) on_rename_item(pi, typed.name);
             break;
         }
         case sbid::kPlaceRecipe: {  // handlePlaceRecipe: the recipe book is not here, but it is a thing the player did

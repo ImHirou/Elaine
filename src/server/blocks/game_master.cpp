@@ -220,7 +220,7 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
             const i32 mode = index_of(kStructureModes, str_or(in, "mode", ""));
             w.put_string("rotation", kRotations[rotation >= 0 ? rotation : 0]);
             w.put_string("mirror", kMirrors[mirror >= 0 ? mirror : 0]);
-            w.put_string("mode", kStructureModes[mode >= 0 ? mode : kData]);
+            w.put_string("mode", kStructureModes[mode >= 0 ? mode : i32{kData}]);
             w.put_byte("ignoreEntities", bool_or(in, "ignoreEntities", true));
             w.put_byte("strict", bool_or(in, "strict", false));
             w.put_byte("powered", bool_or(in, "powered", false));
@@ -232,7 +232,7 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
         }
         case block_kind::kTestBlock: {  // (`powered` is the Gadget's: load_game_master)
             const i32 mode = index_of(kTestModes, str_or(in, "mode", ""));
-            w.put_string("mode", kTestModes[mode >= 0 ? mode : kFail]);
+            w.put_string("mode", kTestModes[mode >= 0 ? mode : i32{kFail}]);
             w.put_string_raw("message", str_or(in, "message", ""));
             return true;
         }

@@ -66,7 +66,7 @@ struct Drop {
     bool dynamic = false;           // DynamicLoot: no item - what the block entity makes (a pot's sherds: Game::block_drops)
     // What else the functions of a container's table gave it - enchantments, wear, a name: one of
     // the item with those components. Empty: nothing.
-    item::ItemStack shaped;
+    item::ItemStack shaped = {};
 };
 // One of what a drop is, with all it carries.
 item::ItemStack stack_of(const Drop& d);

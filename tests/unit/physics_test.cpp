@@ -385,9 +385,9 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         float life = 0, most = 0;
         i32 air = 300;
         i32 frozen = 0;  // Entity.ticksFrozen
-        entity::Vitals vitals;
-        std::vector<entity::Active> effects;  // LivingEntity.activeEffects
-        float rot[2] = {0, 0};                // what flies: how it is turned, and what an arrow keeps
+        entity::Vitals vitals = {};
+        std::vector<entity::Active> effects = {};  // LivingEntity.activeEffects
+        float rot[2] = {0, 0};                     // what flies: how it is turned, and what an arrow keeps
         phys::Arrow arrow{};
     };
     std::vector<Live> live;

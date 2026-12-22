@@ -42,7 +42,7 @@ struct World {
     std::vector<u32> ints;  // what nextInt(bound) answers; checked against the bound
     world::BlockState above = world::kAir, below = world::kAir;
     usize float_at = 0, int_at = 0;
-    std::vector<u32> bounds;
+    std::vector<u32> bounds = {};
 };
 
 float next_float(void* user) {

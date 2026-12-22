@@ -113,9 +113,10 @@ TEST(WorldgenRegion, WritesMoveTheHeightmapsAChunkKeeps) {
                                 : kMinY + static_cast<i32>(rng() % static_cast<u32>(kHeight));
         const u16 state = kinds[rng() % std::size(kinds)];
         ASSERT_TRUE(r.set_block(x, y, z, state));
-        if (n % 97 == 0)
+        if (n % 97 == 0) {
             for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
                 ASSERT_EQ(r.height(type, x, z), counted(r, type, x, z)) << "write " << n << ", heightmap " << type;
+        }
     }
     for (i32 x = 10 * 16; x < 13 * 16; ++x)
         for (i32 z = -7 * 16; z < -4 * 16; ++z)

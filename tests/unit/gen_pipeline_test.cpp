@@ -55,8 +55,8 @@ class Mixer final : public ChunkGenerator {
         i32 height = 0, flag = 0;
     };
 
-    explicit Mixer(bool structures = false, std::map<std::pair<i32, i32>, Knows>* shared = nullptr)
-        : structures(structures), shared(shared) {}
+    explicit Mixer(bool with_structures = false, std::map<std::pair<i32, i32>, Knows>* one_object = nullptr)
+        : structures(with_structures), shared(one_object) {}
 
     static bool starts_at(i32 cx, i32 cz, Piece& p) {
         const u64 h = mix(mix(0x57a27, static_cast<u32>(cx)), static_cast<u32>(cz));
@@ -216,7 +216,7 @@ using Numbers = std::array<u16, Mixer::kNumbers>;
 // through all four is what a chunk is.
 // What starts around, for whoever makes chunks without a pipeline: every square, made when it is first needed.
 struct Squares {
-    explicit Squares(Mixer& gen) : gen(gen) {}
+    explicit Squares(Mixer& of) : gen(of) {}
     GenAround around(i32 x0, i32 z0) {  // of the area of 4 x 4 that begins there (or of a chunk)
         GenAround out;
         if (!gen.has_starts()) return out;
@@ -351,7 +351,7 @@ TEST(GenPipeline, OneChunkIsMadeOfItsCone) {
 
 class GenPipelineOf : public testing::TestWithParam<bool> {};  // (whether the world has structures)
 INSTANTIATE_TEST_SUITE_P(Worlds, GenPipelineOf, testing::Bool(),
-                         [](const auto& info) { return info.param ? "WithStructures" : "Plain"; });
+                         [](const auto& world) { return world.param ? "WithStructures" : "Plain"; });
 
 TEST_P(GenPipelineOf, AWorldIsTheSameWhoeverMakesIt) {
     const bool structures = GetParam();

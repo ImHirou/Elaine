@@ -142,7 +142,7 @@ BlockState Game::shaped_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
             static constexpr u8 kIndex[6] = {5, 4, 0, 2, 3, 1};  // facing: north, east, south, west, up, down
             const BlockState behind = neighbour(world::opposite(u.direction));
             const bool same = world::block_of(behind) == world::block_of(block.first_state) &&
-                              behind - block.first_state == kIndex[u.direction] * props::end_rod::kFacingStride;
+                              static_cast<u32>(behind - block.first_state) == kIndex[u.direction] * props::end_rod::kFacingStride;
             return static_cast<BlockState>(block.first_state + kIndex[same ? world::opposite(u.direction) : u.direction] *
                                                                    props::end_rod::kFacingStride);
         }

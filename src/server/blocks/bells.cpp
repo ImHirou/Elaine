@@ -44,7 +44,7 @@ u32 axis(u32 dir) { return dir < world::kNorth ? 1 : dir < world::kWest ? 2 : 0;
 // BellBlock.getConnectedDirection: of one on the floor up, under a ceiling down, on a wall away from it.
 u32 connected(BlockState s, const BlockInfo& info) {
     const u32 a = attachment(s, info);
-    return a == kFloor ? world::kUp : a == kCeiling ? world::kDown : world::opposite(facing(s, info));
+    return a == kFloor ? u32{world::kUp} : a == kCeiling ? u32{world::kDown} : world::opposite(facing(s, info));
 }
 
 }  // namespace

@@ -365,7 +365,7 @@ void cave_air(Placing& p, i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {
 // StrongholdPiece.generateSmallDoor
 void small_door(Placing& p, i32 door, i32 x, i32 y, i32 z) {
     const auto frame = [&] {
-        for (const auto [dx, dy] : {std::pair{0, 0}, {0, 1}, {0, 2}, {1, 2}, {2, 2}, {2, 1}, {2, 0}})
+        for (const auto& [dx, dy] : {std::pair{0, 0}, {0, 1}, {0, 2}, {1, 2}, {2, 2}, {2, 1}, {2, 0}})
             p.place_block(ps::kStoneBricks, x + dx, y + dy, z);
     };
     switch (door) {

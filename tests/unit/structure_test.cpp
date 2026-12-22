@@ -599,9 +599,10 @@ void expect_entities(In& in, const world::GenChunk& c, const std::string& where,
         for (const nbt::Tag v : tag.get("Rotation").elements()) {
             const float want_turn = in.num<float>();
             // (NaN: a turn the entity drew from a source of its own, which no seed makes - an end city's shulker)
-            if (!std::isnan(want_turn))
+            if (!std::isnan(want_turn)) {
                 EXPECT_EQ(static_cast<float>(v.as_double()), want_turn)
                     << where << ": how the " << id << " is turned (" << at << ")";
+            }
             ++at;
         }
         EXPECT_EQ(at, 2u);

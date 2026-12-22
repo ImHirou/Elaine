@@ -300,7 +300,6 @@ TEST(Menu, BrewingStand) {
     m.inv.items[3] = bottle_of(it::kPotion, 0);
     m.inv.items[4] = ItemStack(it::kGlassBottle, 3);
     m.inv.items[5] = ItemStack(it::kDirt, 7);
-    using C = sb::ContainerClick;
     ASSERT_TRUE(m.click(32, 0, C::kQuickMove, cx));  // fuel: all of it
     EXPECT_EQ(stand.items[4].count(), 5u);
     EXPECT_TRUE(m.inv.items[0].empty());

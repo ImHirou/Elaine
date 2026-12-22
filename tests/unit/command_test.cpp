@@ -807,7 +807,9 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
         EXPECT_EQ(rd.u8v(), flags);
         ASSERT_EQ(rd.varint(), children.size());
         for (const u32 c : children) EXPECT_EQ(rd.varint(), c);
-        if (!name.empty()) EXPECT_EQ(rd.str(99), name);
+        if (!name.empty()) {
+            EXPECT_EQ(rd.str(99), name);
+        }
     };
     constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRestricted = 32;
     node(0, {1}, "");

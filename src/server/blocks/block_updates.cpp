@@ -550,7 +550,8 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kLeaves: return tree_update(state, info, pos, dir, neighbour);  // server/blocks/trees.cpp
         case block_kind::kHangingRoots: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kAttachedStem:  // AttachedStemBlock: its fruit gone, it is a grown stem again
-            if (dir == world::kNorth + (state - info.first_state) && world::block_of(neighbour) != world::block_of(info.alt[0]))
+            if (dir == world::kNorth + static_cast<u32>(state - info.first_state) &&
+                world::block_of(neighbour) != world::block_of(info.alt[0]))
                 return info.alt[1];
             return can_survive(state, pos) ? state : world::kAir;
         case block_kind::kFarmland:  // FarmlandBlock: under what is solid it is dirt again, a tick on

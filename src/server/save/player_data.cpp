@@ -162,8 +162,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         const u32 k = r.u8v();
         if (!r.ok || k > entity::fx::kCount || !(out.absorption >= 0.0f && out.absorption <= 2048.0f)) return false;
         u64 seen = 0;
-        const auto shown = [](u8 flags) {
-            return (flags & ~(entity::Effect::kAmbient | entity::Effect::kVisible | entity::Effect::kShowIcon)) == 0;
+        const auto shown = [](u8 how) {
+            return (how & ~(entity::Effect::kAmbient | entity::Effect::kVisible | entity::Effect::kShowIcon)) == 0;
         };
         for (u32 i = 0; i < k; ++i) {
             entity::Active a;
