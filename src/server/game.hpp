@@ -353,12 +353,14 @@ class Game {
         // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
+        u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
-        bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's
@@ -1011,6 +1013,7 @@ class Game {
     // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
     void play_player_step(u32 pi, phys::Body& b);
+    bool may_be_heard(u32 pi);
     void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
     void splash(u32 row, double x, double y, double z, float volume);
     void hiss(u32 row, phys::Body& b);
@@ -1441,7 +1444,8 @@ class Game {
     // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
     // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
     // asks, and whether any is within eight. It holds at whatever time of a loop it is asked for: a player who comes,
-    // goes or enters another chunk makes every list void (forget_near).
+    // goes, enters another chunk, is out of the level (flag::kGone), is back in it or changes its game mode makes every
+    // list void (forget_near).
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
@@ -1912,7 +1916,8 @@ class Game {
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
-                  const double* moves = nullptr);
+                  const double* moves = nullptr, bool lands = false);
+    bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);

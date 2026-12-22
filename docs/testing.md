@@ -10,6 +10,9 @@ The whole of them; AGENTS.md has the gate.
   `c.cursor`), written from the vanilla client's handlers; scenarios assert on that model, and `settle()`
   waits whole server ticks. `server_menu()` in run.py makes the server send its whole menu (a click with
   a stale state id): the way to see what the server holds rather than what the client believes.
+  It has no ticks, and a client that says twice in one of its ticks where it is is put out: every place it sends is the last
+  word of a tick (`Client.ends_ticks`: `client_tick_end` goes out behind it), and a scenario sends one by itself where a tick
+  without a move matters (what a player is known to move by is nothing then). A probe's bot says itself when its tick ends (`Bot.tick_end`).
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

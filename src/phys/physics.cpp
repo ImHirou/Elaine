@@ -1873,7 +1873,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
                 step_due(w, k, m, b, 0);
                 for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a];
             }
-            m.vel[1] = (0.0 - k.gravity) * static_cast<double>(0.98f);
+            m.vel[1] = (0.0 - k.gravity) * static_cast<double>(modified_friction(0.98f, static_cast<float>(k.air_drag_modifier)));
             return;
         }
     }

@@ -11160,7 +11160,6 @@ def things_are_thrown(srv: Server):
     # (Bob stands: a client tick in which he did not move, and what he is known to move by is nothing - it was the
     # two blocks he came here by, which a throw would have had added to it: Projectile.shootFromRotation.)
     b.send("client_tick_end")
-    b.send("client_tick_end")
     settle(a, b)
 
     # ---- a snowball, east and a little up: it is Bob's, appears a tenth of a block under his eyes, and flies the
@@ -11198,6 +11197,7 @@ def things_are_thrown(srv: Server):
     throw(yaw=-90.0, pitch=30.0)
     settle(a, b, ticks=2)
     assert len(of_type(a, "kEnderPearl")) == 1 and server_menu(b)[HOTBAR + 1] == plain("kEnderPearl", 1), "on its cooldown: not thrown"
+    b.send("move_player_status_only", b"\x00")     # (he is off the ground, says his client)
     moved = []
     for _ in range(12):
         step_game(a, 1)
@@ -11216,7 +11216,10 @@ def things_are_thrown(srv: Server):
     delta, rot, relative = (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32()), r.i32()
     assert bx + 1.0 < x < bx + 4.0 and by <= y < by + 1.0 and abs(z - bz) < 0.2, (x, y, z)
     assert delta == (0.0, 0.0, 0.0) and rot == (0.0, 0.0) and relative == 8 | 16, (delta, rot, relative)   # still, and turned as he was
+    settle(a, b, ticks=3)
+    assert math.dist(a.entities[idb].pos, (x, y, z)) < 1e-3 and not a.entities[idb].on_ground, "only a command puts whom it moves on the ground"
     b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, -90.0, 30.0))
+    b.send("move_player_status_only", b"\x01")
     settle(a, b, ticks=3)
     assert b.health == 15.0 and a.damage_events[hits:] == [(idb, mc.DAMAGE_TYPE["minecraft:ender_pearl"], None, None, None)], (
         b.health, a.damage_events[hits:])
@@ -11339,7 +11342,6 @@ def a_bow_shoots(srv: Server):
 
     assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
     b.send("client_tick_end")
-    b.send("client_tick_end")
     # A wall six blocks east of Bob, for what he shoots to stay in.
     wall = int(bx) + 6
     said_one(a, f"fill {wall} {int(by)} {int(bz) - 1} {wall} {int(by) + 3} {int(bz) + 1} stone")
@@ -11381,7 +11383,6 @@ def a_bow_shoots(srv: Server):
     assert not arrows() and [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
     assert server_menu(b)[HOTBAR + 1] == plain("kArrow", 16)
     b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
-    b.send("client_tick_end")
     b.send("client_tick_end")
     settle(a, b, ticks=3)
 
@@ -12634,8 +12635,7 @@ def a_spear(srv: Server):
     assert pig_health() == 197.0 and a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 1)
     b.send("move_player_pos_rot", struct.pack(">dddffB", bob_at[0], bob_at[1], bob_at[2] + 0.5, 0.0, down, 1))
     settle(a, b, ticks=2)
-    # (The client's ticks end: one in which it moved, one in which it did not - it stands again.)
-    b.send("client_tick_end")
+    # (The client's next tick ends, in which it did not move: it stands again.)
     b.send("client_tick_end")
     settle(a, b, ticks=4)
     assert pig_health() == 197.0 - 9.0, 197.0 - pig_health()
@@ -12643,7 +12643,6 @@ def a_spear(srv: Server):
     b.send("player_action", varint(RELEASE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
     b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
     settle(a, b, ticks=4)
-    b.send("client_tick_end")
     b.send("client_tick_end")
     assert a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 0)
 
@@ -22536,9 +22535,22 @@ def amethyst_rings_under_a_player(srv: Server):
         step, rung = b.heard[mark:]
         assert step == _step("kBlockAmethystBlockStep", at) and rung[:3] == (chime, PLAYERS, step[2]), (step, rung)
         louder.append((rung[3] - 0.1) / 1.2)
+        assert len(louder) == 2 or abs(louder[0] - 0.07) < 1e-6, louder
         assert 0.5 <= rung[4] <= 0.5 + louder[-1] * 1.2 + 1e-6, rung
+        # The next step, six moves on and all of them in one write, does not ring again. (Unless the machine stood still: twenty
+        # ticks later it may, and says so itself - by how much of the last chime, 0.997 of it a tick, is left in it.)
+        mark = len(b.heard)
+        way = [(at[0] + WALKS * i, *at[1:]) for i in range(1, 7)]
+        a.send_together(*(("move_player_pos", struct.pack(">dddB", *place, 1)) for place in way))
+        settle(a, b, ticks=2)
+        at = way[-1]
+        step, *again = b.heard[mark:]
+        assert step == _step("kBlockAmethystBlockStep", at), step
+        assert all(math.log(((late[3] - 0.1) / 1.2 - 0.07) / louder[-1]) / math.log(0.997) > 19.9 for late in again), again
+        if again:
+            louder[-1] = (again[0][3] - 0.1) / 1.2
     # 0.07 a chime, of which 0.997 a tick are left with the next - twenty-four ticks of that and more here.
-    assert abs(louder[0] - 0.07) < 1e-6 and 0.07 < louder[1] < 0.07 + 0.07 * 0.997 ** 24 + 1e-6, louder
+    assert 0.07 < louder[1] < 0.07 + louder[0] * 0.997 ** 24 + 1e-6, louder
     assert not a.heard, a.heard
 
 
@@ -22583,7 +22595,8 @@ def a_player_is_heard_in_the_water(srv: Server):
     at, heard = _goes(a, b, at, 6, ground=0)
     assert not any(heard[:5]), heard
     (stroke,) = heard[5]
-    assert stroke[:3] == (mc.STEP["kEntityPlayerSwim"], PLAYERS, place(at)) and 0.0 < stroke[3] <= 0.025 * 0.35 + 1e-6, stroke
+    # (0.005 more a tick, of which eight tenths are left: 0.0208 with the eighth, and it has had more than those.)
+    assert stroke[:3] == (mc.STEP["kEntityPlayerSwim"], PLAYERS, place(at)) and 0.02 * 0.35 < stroke[3] <= 0.025 * 0.35 + 1e-6, stroke
 
     # Forty ticks in the air are 2.2 blocks a tick: hard. (Her client says that she is in the air: on the ground she would not fall.)
     at = (4.5, y + 6.0, 10.5)
@@ -22594,6 +22607,30 @@ def a_player_is_heard_in_the_water(srv: Server):
     at, _ = _goes(a, b, at, 1, (0.0, -8.0, 0.0), ground=0)
     (splash,) = splashes(mark)
     assert splash[:3] == (mc.SOUND["kEntityPlayerSplashHighSpeed"], PLAYERS, place(at)) and 0.4 < splash[3] < 0.785, splash
+
+    # Who glides does not fall like that, and a command that moves who does not end it: "if (!living.isFallFlying())" is what
+    # TeleportCommand.performTeleport takes the fall and puts on the ground.
+    at = (4.5, y + 6.0, 10.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    at, _ = _goes(a, b, at, 1, (0.0, 0.0, 0.0), ground=0)
+    a.send("player_command", varint(a.entity_id) + varint(6) + varint(0))       # START_FALL_FLYING
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b, ticks=40)
+    mark = len(b.sounds)
+    at, _ = _goes(a, b, at, 1, (0.0, -8.0, 0.0), ground=0)
+    (splash,) = splashes(mark)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplash"], PLAYERS, place(at)) and splash[3] < 0.25, splash
+
+    # Her travel goes by her attributes: of who has twice the air's drag, 0.96 of a tick of gravity is left - and of the fifth of it
+    # that is how hard she comes in.
+    run_command(a, "attribute @s minecraft:air_drag_modifier base set 2")
+    at = (3.5, y, 4.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b)
+    mark = len(b.sounds)
+    at, _ = _goes(a, b, at, 5)
+    (splash,) = splashes(mark)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplash"], PLAYERS, place(at)) and abs(splash[3] - 0.08 * 0.96 * 0.2) < 1e-7, splash
     assert not a.step_sounds and not a.sounds, (a.step_sounds, a.sounds)
 
 
@@ -22633,6 +22670,149 @@ def a_player_walks_on_where_it_is_taken(srv: Server):
     at, heard = _goes(b, a, (2.5, 70.0, 8.5), 3)
     assert heard == [[], [], [_step("kBlockNetherrackStep", at)]], heard
     assert not b.step_sounds, b.step_sounds
+
+
+@test()
+def a_client_says_where_it_is_once_a_tick(srv: Server):
+    """A client that names two places in one tick of its own is put out (ServerGamePacketListenerImpl.handleMovePlayer,
+    receivedPositionThisTick), and so is one that is nowhere. The tick is the client's and over when it says so (client_tick_end):
+    ten of them in one write, read in one loop of the server, are ten moves. All ten count towards the next step, and eight
+    are heard: as many as this server plays of one player in one of its ticks (Game::may_be_heard; vanilla plays them all)."""
+    a, b = _walkers(srv)
+    x, y, z = SPAWN
+    b.ends_ticks = False
+    ended, turns, stands = ("client_tick_end",), ("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1)), ("move_player_status_only", b"\x01")
+    reason = tr("multiplayer.disconnect.invalid_player_movement")
+
+    def place(at: tuple) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", *at, 1)
+
+    def taken_to(at: tuple) -> tuple:
+        """Bob is sent somewhere by a command: what he has to answer."""
+        run_command(a, "tp Bob {} {} {}".format(*at))
+        while True:
+            name, r = b.recv()
+            if name == "player_position":
+                return "accept_teleportation", varint(r.varint()) + struct.pack(">dddff", *at, 0.0, 0.0)
+
+    def put_out(c: Client) -> dict:
+        while True:
+            name, r = c.recv()
+            assert name != "pong_response", "it is still there"
+            if name == "disconnect":
+                why = r.nbt()
+                c.expect_closed()
+                return why
+
+    # To and fro by a block and three quarters: 1.05 of the way that counts, so each of the ten is a step - 1.05, 2.1 ... 10.5.
+    # How he is turned and that he stands he says as often as he likes, before the place and behind it.
+    way = [(x, y, z + (1.75 if i % 2 == 0 else 0.0)) for i in range(10)]
+    mark = len(a.step_sounds)
+    b.send_together(*[packet for at in way for packet in (turns, stands, place(at), stands, turns, ended)])
+    settle(a, b)
+    assert a.step_sounds[mark:] == [_step("kBlockGrassStep", at) for at in way[:8]], a.step_sounds[mark:]
+    # The eleventh is due behind 11: after three of his usual moves, of 0.16875 each.
+    b.ends_ticks = True
+    at, heard = _goes(b, a, way[-1], 3)
+    assert heard == [[], [], [_step("kBlockGrassStep", at)]], heard
+    b.ends_ticks = False
+
+    # The place in the answer to a teleport is not one he says by himself: another may follow in the same tick.
+    answer = taken_to((x, y, z + 4.0))
+    b.send_together(answer, place((x + 1.0, y, z + 4.0)), ended)
+    settle(a, b)
+    assert a.entities[b.entity_id].pos == (x + 1.0, y, z + 4.0), a.entities[b.entity_id].pos
+    # It is a way like any other, and one of nothing: what he throws behind it goes as he looks, to the west, and no more by the two
+    # blocks east of his last move besides (handlePlayerKnownMovement; Projectile.shootFromRotation adds that).
+    run_command(a, "tick freeze")
+    run_command(a, "give Bob snowball")
+    b.send(*place((x + 3.0, y, z + 4.0)))
+    settle(b)       # (read, before the command that she types)
+    answer = taken_to((x, y, z + 4.0))
+    b.send_together(answer, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 90.0, 0.0)), ended)
+    settle(a, b)
+    (ball,) = of_type(a, "kSnowball").values()
+    assert abs(ball.spawned[1][0] + 1.5) < 0.1, ball.spawned
+    # One that he says before he has answered is not where he is, and counts all the same: the next - in the same tick of his,
+    # however many the server has had meanwhile - is one too many.
+    answer = taken_to((x, y, z + 2.0))
+    b.send_together(place((x + 2.0, y, z + 4.0)), answer)
+    settle(a, b)
+    assert a.entities[b.entity_id].pos == (x, y, z + 2.0), a.entities[b.entity_id].pos
+    b.send_together(place((x + 1.0, y, z + 2.0)), ("ping_request", struct.pack(">q", 7)))
+    assert put_out(b) == reason
+
+    c = srv.client()
+    join(c, "Carol")
+    c.send_together(place((math.nan, y, z)), ("ping_request", struct.pack(">q", 7)))
+    assert put_out(c) == reason
+
+
+@test()
+def who_climbs_is_nobodys_to_push(srv: Server):
+    """LivingEntity.isPushable: "isAlive() && !isSpectator() && !onClimbable()". A pig that stands in a player pushes the two apart in
+    its tick, and the player does in its own, each time by 0.05 x sqrt(distance) - from where its body has been thrown by then,
+    which is put back behind that. One whose feet are in a vine is passed over by the pig, and not thrown by its own push
+    either: the pig has that one alone, and nobody hears of a player that moves."""
+    a, b = _walkers(srv)
+    x, y, z = 8.9, SPAWN[1], SPAWN[2]           # (in the cell of the vine: the pigs' feet are in the next one)
+    run_command(a, f"fill 8 {int(y)} 9 8 {int(y) + 1} 9 stone")
+    run_command(a, f"setblock 8 {int(y)} 8 vine[south=true]")
+    run_command(a, "tick freeze")
+    for who, at in ((a, z), (b, z - 4.0)):
+        who.send("move_player_pos", struct.pack(">dddB", x, y, at, 1))
+    settle(a, b)
+    for tag, at in (("vine", z), ("open", z - 4.0)):
+        run_command(a, f'summon pig {x + 0.3} {y} {at} {{{NO_SPEED},Tags:["{tag}"]}}')
+    settle(b)
+    mark_a, mark_b = len(a.entity_log), len(b.entity_log)
+    step_game(a, 4)
+    settle(b)
+    # How far from the player the pig is in each of its ticks. The air leaves 0.91 of its speed, and the ground, which it is on behind
+    # the second, 0.546 - as much as of the player's, who goes the other way by the same pushes. In the vine 0.3, 0.327386,
+    # 0.380916, 0.441003; in the open 0.3, 0.355995, 0.469547, 0.603777.
+    off = {tag: tag_numbers(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[0]"))[0] - x for tag in ("vine", "open")}
+    assert abs(off["vine"] - 0.441003) < 1e-5 and abs(off["open"] - 0.603777) < 1e-5, off
+    thrown = lambda ear, who, mark: [what for name, what in log_of(ear, who.entity_id, mark) if name == "set_entity_motion"]
+    assert thrown(a, b, mark_a) and not thrown(b, a, mark_b), (thrown(a, b, mark_a), thrown(b, a, mark_b))
+
+
+@test()
+def mobs_stay_when_the_last_player_is_gone(srv: Server):
+    """Mob.checkDespawn does nothing where the level has no player but those who only watch (Level.getNearestPlayer is null): what
+    was about stays. So it does when the last one's client brings two things in one tick: a step, for which the server looks
+    up who is near enough to hear it, and behind it what takes the player out of that count - a change of its mode, or a way to
+    another dimension. Bob watches all the while."""
+    a = monster_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    b.ignore |= PASSED_BY
+    settle(a, b)
+    change_mode(a, "gamemode spectator Bob")
+    x, y, z = SPAWN
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 2)
+    run_command(a, "tick unfreeze")     # (the entities tick in the loop that reads the packets)
+
+    def goes(z: float) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", x, y, z, 1)
+
+    # A block and three quarters are 1.05 of her way, and a step; as much again is 2.1, and the next.
+    a.send_together(goes(z + 1.75), ("chat_command", mc.mc_str("gamemode spectator")))
+    assert ("event", 3, 3.0) in mode_packets(a, ticks=6)
+    settle(b)
+    assert zombie.id in a.entities and zombie.id in b.entities, "removed, as if everybody were infinitely far"
+    change_mode(a, "gamemode creative")
+    a.send("player_abilities", b"\x00")      # (who watched flies on, until its client says that it does not)
+    a.send(*goes(z + 1.75))
+    settle(a, b)
+    a.order = []
+    a.send_together(goes(z), ("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 8.5 70 8.5")))
+    crossed(a)
+    settle(b)
+    assert a.entity_id not in b.entities and zombie.id in b.entities, "removed, as if everybody were infinitely far"
 
 
 def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:

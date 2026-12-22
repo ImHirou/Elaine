@@ -1264,6 +1264,7 @@ void Game::player_gone(u32 pi) {
     }
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    forget_near();                  // (players_near: it is nobody's nearest player any more)
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 
@@ -1419,6 +1420,7 @@ void Game::tick_player_body(u32 pi) {
         keep_velocity(pi, m);
     }
     p.leg_count = 0;
+    p.heard = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
     if (const u64 effects = ents_.effects.mask(slot);
         UNLIKELY(effects & ((1ull << fx::kSlowFalling) | (1ull << fx::kLevitation))))

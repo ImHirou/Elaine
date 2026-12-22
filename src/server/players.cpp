@@ -22,8 +22,6 @@
 
 #include "server/game.hpp"
 
-#include PROTO_GEN_PHYSICS_HPP
-
 namespace server {
 
 using namespace proto;
@@ -78,6 +76,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     // spectator that stands still is still there for those who saw it, invisible.
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kSpectator) |
                                        (mode == GameType::kSpectator ? entity::flag::kSpectator : 0));
+    forget_near();  // (players_near: a step in this very loop may have asked whether anybody is there who is no spectator)
     // Whoever flew and may go on flying comes down if it is at the ground.
     if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
     send_abilities(pi);
@@ -126,9 +125,19 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     Player& p = players_[pi];
     if (UNLIKELY((has_pos && (std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z))) ||
                  (has_rot && !(std::isfinite(m.yaw) && std::isfinite(m.pitch))))) {
-        kick(pi, "Invalid move player packet received");
+        kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
         return;
     }
+    // "if (packet.hasPosition()) { if (receivedPositionThisTick) { disconnect(...); return; } receivedPositionThisTick = true;
+    // }": a client says where it is once in a tick of its own, and says when that tick is over (client_tick_end). Whatever else
+    // there is to a place - its client is dead, asleep, or has yet to answer a teleport - it counts; the one in that answer
+    // (on_accept_teleport) does not.
+    if (has_pos && body) {
+        if (UNLIKELY(p.placed_this_tick))
+            return kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
+        p.placed_this_tick = true;
+    }
+    if (UNLIKELY(p.won_game) && body) return;  // "if (player.wonGame) return": it watches the credits, and is in no level
     const float yaw_before = ents_.yaw[pi], pitch_before = ents_.pitch[pi];
     if (has_rot) {  // absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot)); Entity.setXRot clamps
         ents_.yaw[pi] = wrap_degrees(m.yaw);
@@ -168,7 +177,13 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         const i32 cx = chunk_of(x), cz = chunk_of(z);
         if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);
     }
-    if (!body) return;
+    if (!body) {
+        // The answer to a teleport is handled as a way like any other (handleAcceptTeleportPacket: handlePlayerPositionChange),
+        // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
+        p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
+        p.moved_this_tick = true;
+        return;
+    }
 
     // handlePlayerPositionChange, from player.move(MoverType.PLAYER, ...) on - of a packet that
     // names no place too, which is a movement of nothing: one that says "on the ground" ends a fall.
@@ -283,7 +298,7 @@ phys::Kind Game::player_kind(u32 pi) const {
     const PoseSize size = pose_size(ents_.pose[pi]);
     const u32 slot = ents_.slot[pi];
     phys::Kind k = phys::living_kind(size.width, size.height, 0.6f, ents_.attrs.value(slot, attr::kGravity));
-    k.eye_height = size.eyes;
+    phys::resize(k, size.width, size.height, size.eyes);
     k.carefully = p.shift;  // Entity.isSteppingCarefully: isShiftKeyDown
     k.player = true;
     k.burning_time = ents_.attrs.value(slot, attr::kBurningTime);
@@ -295,13 +310,14 @@ phys::Kind Game::player_kind(u32 pi) const {
     k.swims = ((flags >> shared_flag::kSwimming) & 1) && !p.flying && !p.spectator();  // Player.isSwimming
     k.crouches = ents_.pose[pi] == pose::kCrouching;
     k.water_slow_down = k.sprints ? 0.9f : 0.8f;  // travelInWater: "isSprinting() ? 0.9f : getWaterSlowDown()"
-    k.jump_threshold = gen::physics::kEntity[entity_type::kPlayer].jump_threshold;
     // What else its travel asks of its attributes is what a Kind has by itself, until one of them is a player's own.
-    static constexpr u64 kTravels = (1ull << attr::kFrictionModifier) | (1ull << attr::kAirDragModifier) |
-                                    (1ull << attr::kBounciness) | (1ull << attr::kWaterMovementEfficiency) |
-                                    (1ull << attr::kMovementEfficiency) | (1ull << attr::kJumpStrength);
+    static constexpr u64 kTravels = (1ull << attr::kStepHeight) | (1ull << attr::kFrictionModifier) |
+                                    (1ull << attr::kAirDragModifier) | (1ull << attr::kBounciness) |
+                                    (1ull << attr::kWaterMovementEfficiency) | (1ull << attr::kMovementEfficiency) |
+                                    (1ull << attr::kJumpStrength);
     if (UNLIKELY(ents_.attrs.touched(slot) & kTravels)) {
         const phys::AttributeValues v = physics_values(slot);
+        k.max_up_step = static_cast<float>(v.step_height);
         k.friction_modifier = v.friction_modifier, k.air_drag_modifier = v.air_drag_modifier, k.bounciness = v.bounciness;
         k.water_efficiency = v.water_movement_efficiency, k.movement_efficiency = v.movement_efficiency;
         k.jump_strength = static_cast<float>(v.jump_strength);
