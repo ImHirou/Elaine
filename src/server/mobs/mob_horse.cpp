@@ -27,8 +27,8 @@
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
 //   * /item and /loot into what one wears and carries (AbstractHorse.getSlot);
-//   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), the game events (nothing listens), and what is a client's:
-//     the tail, the mouth, the head that goes down to the grass, the particles of taming.
+//   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
+//     goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"
 
 #include <algorithm>
@@ -542,6 +542,7 @@ bool Game::horse_eats(u32 row, u32 pi, u32 item) {
     const u32 sound = voice_of(type, age_of(row) < 0).eats;
     if (const entity::Cold* c = ents_.cold(row); sound && !(c && (c->bits & entity::cold::kSilent)))
         mob_play_sound(row, sound, 1.0f, 1.0f + (random_float() - random_float()) * 0.2f);
+    if (!entity::is_llama(type)) game_event_of(events::kEat, row);  // (Llama.handleEating, all its own, tells nobody)
     return true;
 }
 
@@ -706,13 +707,15 @@ bool Game::mount_menu_valid(u32 pi) {
 }
 
 // Another stack lies in one of the two slots of what it wears: Mob.createEquipmentSlotContainer's setItem. ArmorSlot.setByPlayer
-// says "owner.onEquipItem" before it, and setItemSlot says it again: what is put on is heard twice.
-void Game::mount_gear_changed(u32 pi, u32 slot, bool put_on) {
+// says "owner.onEquipItem" before it, and setItemSlot says it again: what is put on is heard twice, and told of twice. Of what is
+// taken by a click the first alone finds another stack there than there was: UNEQUIP, once.
+void Game::mount_gear_changed(u32 pi, u32 slot, u32 how) {
     const Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kMount) return;
     const u32 row = ents_.resolve(p.open_entity);
     if (row == kNone) return;
-    if (put_on) {
+    if (how == Effect::kGearOff) equip_heard(row, slot, {});
+    if (how == Effect::kGearOn) {
         const ItemStack now = equipment(row, slot);
         equip_heard(row, slot, now);
         equip_heard(row, slot, now);

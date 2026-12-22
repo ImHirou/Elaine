@@ -11,7 +11,9 @@
 //
 // AmphibiousNodeEvaluator, which extends it, is this one with a flag (Walker::amphibious): a cell of water is a
 // node like one it walks on, the cells right over and right below are neighbours where they are water, and a
-// cell of water beside a solid block is WATER_BORDER. A frog's own class of it (Walker::frog) is two lines more.
+// cell of water beside a solid block is WATER_BORDER. A frog's own class of it (Walker::frog) is two lines more. A
+// creaking's class of WalkNodeEvaluator, HomeNodeEvaluator (Walker::bound), is a question before the rest: how far a cell is
+// from its heart.
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -45,7 +47,20 @@ PathType amphibious_type(Search& q, i32 x, i32 y, i32 z) {
         if (state_type(q.cells.block(x + d[0], y + d[1], z + d[2])) == path::kBlocked) return path::kWaterBorder;
     return path::kWater;
 }
+// Vec3i.distSqr(other): between the low corners of two blocks.
+double block_distance_sqr(const i32 a[3], i32 x, i32 y, i32 z) {
+    const double dx = static_cast<double>(a[0]) - static_cast<double>(x), dy = static_cast<double>(a[1]) - static_cast<double>(y),
+                 dz = static_cast<double>(a[2]) - static_cast<double>(z);
+    return dx * dx + dy * dy + dz * dz;
+}
+// Creaking.HomeNodeEvaluator.getPathType: "if (homeDistance > 1024.0 && !(homeDistance < homePos.distSqr(context.mobPosition())))
+// return PathType.BLOCKED" - one that is further off than it may be still goes back.
+bool too_far_from_home(const Walker& who, i32 x, i32 y, i32 z) {
+    const double distance = block_distance_sqr(who.home, x, y, z);
+    return distance > 1024.0 && !(distance < who.home_sqr);
+}
 ALWAYS_INLINE PathType own_type(Search& q, i32 x, i32 y, i32 z) {
+    if (UNLIKELY(q.who.bound) && too_far_from_home(q.who, x, y, z)) return path::kBlocked;
     return UNLIKELY(q.who.amphibious) ? amphibious_type(q, x, y, z) : cell_type(q.cells, x, y, z);
 }
 
@@ -380,6 +395,12 @@ u32 walk_neighbors(Search& q, u32 current, u32* out) {
 }
 
 }  // namespace ai::detail
+
+void ai::bind_to_home(Walker& who, const i32 home[3]) {
+    who.bound = true;
+    std::copy_n(home, 3, who.home);
+    who.home_sqr = detail::block_distance_sqr(home, detail::floor_i(who.x), detail::floor_i(who.y), detail::floor_i(who.z));
+}
 
 void ai::swimming_malus(const float* own, float out[path::kTypeCount]) {
     std::copy_n(own, path::kTypeCount, out);

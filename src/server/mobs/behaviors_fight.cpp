@@ -7,6 +7,8 @@
 //   StopAttackingIfTargetInvalid                         one it may not attack, cannot get to, or that is dead, it lets be
 // Whom a class finds is a finder the generator names (gen::mobs::kFinder*: the class's own lambda). The blow is
 // Mob.doHurtTarget - Game::mob_attack, where a class's own is too.
+#include <algorithm>
+
 #include "server/mobs/behaviors.hpp"
 
 namespace server {
@@ -54,6 +56,12 @@ bool Behaviors::start_attacking_trigger(T& t, const Row& row, void*) {
             if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestAttackable))
                 target = g.ents_.resolve(m->v.entity);
             break;
+        case mobs::kFinderCreaking:
+            // CreakingAi.initIdleActivity's two lambdas: "mob.isActive()" - and its NEAREST_VISIBLE_ATTACKABLE_PLAYER.
+            if (!g.ents_.creaking(t.row, entity::creaking::kActive)) return false;
+            if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleAttackablePlayer))
+                target = g.ents_.resolve(m->v.entity);
+            break;
         default: break;
     }
     if (target == kNone || !g.can_attack(t.row, target)) return false;
@@ -96,15 +104,26 @@ bool Behaviors::melee_trigger(T& t, const Row& row, void*) {
 }
 
 // Its trigger: "if (!body.canAttack(target) || isTiredOfTryingToReachTarget || !target.isAlive() || target.level()
-// != body.level()) attackTarget.erase()" - tired: it could not reach where it walks for more than two hundred ticks.
-bool Behaviors::stop_attacking_trigger(T& t, const Row&, void*) {
+// != body.level() || stopAttackingWhen.test(level, target)) attackTarget.erase()" - tired: it could not reach where it walks for
+// more than two hundred ticks. When a class lets one be besides is a word of the row (gen::mobs::kStop*).
+bool Behaviors::stop_attacking_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
     const u32 target = attack_target(t, g.ents_);
     const ai::Memory* since = ai::memory_of(b, d, mobs::kMemoryCantReachWalkTargetSince);
     const bool tired = since && t.env.game_time - since->v.time > 200;
-    if (target == kNone || !g.can_attack(t.row, target) || tired || !(g.health(target) > 0.0f))
+    // CreakingAi.isAttackTargetStillReachable: a player who is one of those it sees and may attack, as its sensor last found
+    // them.
+    const auto out_of_reach = [&] {
+        if (target >= g.players_.size()) return true;
+        const ai::Memory* seen = ai::memory_of(b, d, mobs::kMemoryNearestVisibleAttackablePlayers);
+        if (!seen) return true;
+        const u64* const items = seen->v.list.items;
+        return std::find(items, items + seen->v.list.count, g.ents_.handle(target)) == items + seen->v.list.count;
+    };
+    if (target == kNone || !g.can_attack(t.row, target) || tired || !(g.health(target) > 0.0f) ||
+        (UNLIKELY(row.n[0] == mobs::kStopCreaking) && out_of_reach()))
         ai::erase_memory(b, d, mobs::kMemoryAttackTarget);
     return true;
 }

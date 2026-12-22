@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/noise.hpp"
 
+#include <immintrin.h>
+
+#include <algorithm>
+#include <bit>
 #include <string>
 
 namespace worldgen {
@@ -54,36 +58,235 @@ ALWAYS_INLINE double compute_fudge_y(double fudge_y_scale, double original_y, do
     return static_cast<double>(floor_int(limit / fudge_y_scale + 1.0000000116860974E-7)) * fudge_y_scale;
 }
 
-// The gradients of a cell as PerlinNoise.addToVolume keeps them along a column: the x and z part
-// of each corner's dot product, and the corner's y component by itself.
-struct Cell {
-    float xz[8];  // d000xz, d100xz, d010xz, d110xz, d001xz, d101xz, d011xz, d111xz
-    float gy[8];
+// ---- the same, eight at a time -------------------------------------------------------------------
+//
+// Every lane goes through the operations of the one that is alone, in their order: the same bits. (The one liberty: a
+// gradient's dot product is a sum of three of which one is nothing, and vanilla adds them up in two orders - which can
+// differ in the sign of a nought and in nothing else.)
 
-    ALWAYS_INLINE void load(const u8* perms, i32 x0, i32 x1, i32 fy, i32 fz, float rx, float rz) {
-        const i32 xy00 = permute(perms, x0 + fy), xy01 = permute(perms, x0 + fy + 1);
-        const i32 xy10 = permute(perms, x1 + fy), xy11 = permute(perms, x1 + fy + 1);
-        const auto corner = [&](u32 i, i32 hash, float x, float z) {
-            const float* g = kGradient[permute(perms, hash) & 15];
-            xz[i] = g[0] * x + g[2] * z;  // Gradient.dotXz
-            gy[i] = g[1];
-        };
-        corner(0, xy00 + fz, rx, rz);
-        corner(1, xy10 + fz, rx - 1.0f, rz);
-        corner(2, xy01 + fz, rx, rz);
-        corner(3, xy11 + fz, rx - 1.0f, rz);
-        corner(4, xy00 + fz + 1, rx, rz - 1.0f);
-        corner(5, xy10 + fz + 1, rx - 1.0f, rz - 1.0f);
-        corner(6, xy01 + fz + 1, rx, rz - 1.0f);
-        corner(7, xy11 + fz + 1, rx - 1.0f, rz - 1.0f);
-    }
-    // The value at `ry` up the cell (`ry - 1` down from its top), weighted by the three alphas.
-    ALWAYS_INLINE float at(float alpha_x, float alpha_y, float alpha_z, float ry) const {
-        return lerp3(alpha_x, alpha_y, alpha_z, xz[0] + gy[0] * ry, xz[1] + gy[1] * ry, xz[2] + gy[2] * (ry - 1.0f),
-                     xz[3] + gy[3] * (ry - 1.0f), xz[4] + gy[4] * ry, xz[5] + gy[5] * ry, xz[6] + gy[6] * (ry - 1.0f),
-                     xz[7] + gy[7] * (ry - 1.0f));
-    }
+// wrap() of each. (Its condition is whether the floor here is nought: x / 2^25 + 0.5 lies in [0, 1) for exactly the numbers
+// it leaves alone, with the rounding of the sum; and x less nothing is x.)
+ALWAYS_INLINE __m256d wrap4(__m256d x) {
+    const __m256d turns =
+        _mm256_floor_pd(_mm256_add_pd(_mm256_mul_pd(x, _mm256_set1_pd(1.0 / 3.3554432E7)), _mm256_set1_pd(0.5)));
+    return _mm256_sub_pd(x, _mm256_mul_pd(turns, _mm256_set1_pd(3.3554432E7)));
+}
+ALWAYS_INLINE __m256 smoothstep8(__m256 x) {
+    const __m256 inner = _mm256_sub_ps(_mm256_mul_ps(x, _mm256_set1_ps(6.0f)), _mm256_set1_ps(15.0f));
+    return _mm256_mul_ps(_mm256_mul_ps(_mm256_mul_ps(x, x), x), _mm256_add_ps(_mm256_mul_ps(x, inner), _mm256_set1_ps(10.0f)));
+}
+ALWAYS_INLINE __m256 lerp8(__m256 alpha, __m256 p0, __m256 p1) {
+    return _mm256_add_ps(p0, _mm256_mul_ps(alpha, _mm256_sub_ps(p1, p0)));
+}
+ALWAYS_INLINE __m256 join(__m128 low, __m128 high) { return _mm256_insertf128_ps(_mm256_castps128_ps256(low), high, 1); }
+ALWAYS_INLINE __m256i join(__m128i low, __m128i high) { return _mm256_inserti128_si256(_mm256_castsi128_si256(low), high, 1); }
+
+// kGradient by component.
+struct GradientAxes {
+    alignas(32) float x[16];
+    alignas(32) float y[16];
+    alignas(32) float z[16];
 };
+constexpr GradientAxes kAxes = [] {
+    GradientAxes a{};
+    for (u32 i = 0; i < 16; ++i) a.x[i] = kGradient[i][0], a.y[i] = kGradient[i][1], a.z[i] = kGradient[i][2];
+    return a;
+}();
+
+// The gradients of a cell's eight corners, four bits each (Perlin::corners): from the bottom up those of d000, d001, d100,
+// d101, d010, d011, d110, d111 - z first, then x, then y.
+ALWAYS_INLINE u32 cell_corners(const Perlin& p, u32 x0, u32 x1, i32 fy, i32 fz) {
+    const u32 a = load_le<u16>(p.perms + ((x0 + static_cast<u32>(fy)) & 255));  // x0: at fy, and at fy + 1 above it
+    const u32 b = load_le<u16>(p.perms + ((x1 + static_cast<u32>(fy)) & 255));  // x1
+    const u32 z = static_cast<u32>(fz);
+    return static_cast<u32>(p.corners[((a & 255) + z) & 255]) | static_cast<u32>(p.corners[((b & 255) + z) & 255]) << 8 |
+           static_cast<u32>(p.corners[((a >> 8) + z) & 255]) << 16 | static_cast<u32>(p.corners[((b >> 8) + z) & 255]) << 24;
+}
+constexpr u32 kD000 = 0, kD001 = 1, kD100 = 2, kD101 = 3, kD010 = 4, kD011 = 5, kD110 = 6, kD111 = 7;
+
+// One of sixteen floats for each lane: by the four bits from `4 * kCorner` up of what the lane has in `cells`.
+template <u32 kCorner>
+ALWAYS_INLINE __m256 pick(__m256 low, __m256 high, __m256i cells) {
+    const __m256i index = _mm256_srli_epi32(cells, 4 * kCorner);       // (a permutation reads three bits of it...)
+    const __m256i upper = _mm256_slli_epi32(cells, 28 - 4 * kCorner);  // (...and a blend the topmost)
+    return _mm256_blendv_ps(_mm256_permutevar8x32_ps(low, index), _mm256_permutevar8x32_ps(high, index),
+                            _mm256_castsi256_ps(upper));
+}
+
+// What a layer makes of the heights of a column's points - the same for every column there is. A cell of the noise is
+// high, as a rule, and the points of a column few blocks apart: mostly eight points in a row are in one.
+struct Heights {
+    static constexpr i32 kMost = Columns::kHeights;
+    alignas(32) float alpha[kMost];  // the weight of the cell's upper corners
+    alignas(32) float up[kMost];     // how far over its lower ones the point is taken to lie (a smeared noise's: pulled down)
+    alignas(32) float down[kMost];   // ...and over its upper ones: one less
+    alignas(32) i32 cell[kMost];     // which cell it is in, counted from the one the first of its eight is in
+    i32 floor[kMost];                // the cells there are, from the first point's on: each one's height
+    u8 first[kMost / 8], last[kMost / 8];  // of every eight points, the cells the first and the last are in
+};
+
+// (Of the vectors of eight `from` .. `to` - 1, where not all of a column is wanted of any.)
+template <bool kSmeared>
+void find_heights(const Perlin& p, i32 min_y, i32 step_y, i32 count, double y_scale, Heights& h, i32 from = 0, i32 to = 8) {
+    alignas(32) i32 fy[Heights::kMost];
+    const __m256d scale = _mm256_set1_pd(y_scale), offset = _mm256_set1_pd(p.offset_y);
+    const __m256d fudge = _mm256_set1_pd(p.fudge_y_scale);
+    const __m128i step = _mm_set1_epi32(step_y);
+    const i32 begin = from * 8, lanes = std::min((count + 7) & ~7, to * 8);
+    __m128i block = _mm_add_epi32(_mm_set1_epi32(min_y + begin * step_y), _mm_mullo_epi32(step, _mm_setr_epi32(0, 1, 2, 3)));
+    for (i32 i = begin; i < lanes; i += 4) {
+        const __m256d original = _mm256_mul_pd(_mm256_cvtepi32_pd(block), scale);
+        block = _mm_add_epi32(block, _mm_slli_epi32(step, 2));
+        const __m256d y = _mm256_add_pd(wrap4(original), offset);
+        const __m256d floor = _mm256_floor_pd(y);
+        const __m256d r = _mm256_sub_pd(y, floor);
+        _mm_store_si128(reinterpret_cast<__m128i*>(fy + i), _mm256_cvttpd_epi32(floor));
+        const __m128 plain = _mm256_cvtpd_ps(r);
+        __m128 up = plain;
+        if constexpr (kSmeared) {
+            // compute_fudge_y
+            const __m256d below =
+                _mm256_and_pd(_mm256_cmp_pd(original, _mm256_setzero_pd(), _CMP_GE_OQ), _mm256_cmp_pd(original, r, _CMP_LT_OQ));
+            const __m256d limit = _mm256_blendv_pd(r, original, below);
+            const __m256d steps =
+                _mm256_floor_pd(_mm256_add_pd(_mm256_div_pd(limit, fudge), _mm256_set1_pd(1.0000000116860974E-7)));
+            up = _mm256_cvtpd_ps(_mm256_sub_pd(r, _mm256_mul_pd(steps, fudge)));
+        }
+        _mm_store_ps(h.up + i, up);
+        _mm_store_ps(h.alpha + i, plain);
+    }
+    for (i32 i = begin; i < lanes; i += 8) {
+        _mm256_store_ps(h.down + i, _mm256_sub_ps(_mm256_load_ps(h.up + i), _mm256_set1_ps(1.0f)));
+        _mm256_store_ps(h.alpha + i, smoothstep8(_mm256_load_ps(h.alpha + i)));
+    }
+    i32 cells = 0;
+    for (i32 g = from; g < lanes / 8; ++g) {
+        i32 i = g * 8;
+        const i32 end = std::min(i + 8, count);
+        if (cells == 0 || h.floor[cells - 1] != fy[i]) h.floor[cells++] = fy[i];
+        const i32 first = cells - 1;
+        for (; i < end; ++i) {
+            if (h.floor[cells - 1] != fy[i]) h.floor[cells++] = fy[i];
+            h.cell[i] = cells - 1 - first;
+        }
+        for (; i < g * 8 + 8; ++i) h.cell[i] = cells - 1 - first;  // (points beyond the column's end: anything)
+        h.first[g] = static_cast<u8>(first);
+        h.last[g] = static_cast<u8>(cells - 1);
+    }
+}
+
+// PerlinNoise.addToVolume and SmearedPerlinNoise.addToVolume. `kPacked`: a Volume's buffer, whose columns lie one right behind
+// the other - all of it is wanted, and nothing beside it is touched; else Columns'.
+template <bool kPacked>
+void add_columns(const Perlin& p, float* buffer, const Columns& c, double xz_scale, const Heights& h, float amplitude) {
+    const __m256 gxl = _mm256_load_ps(kAxes.x), gxh = _mm256_load_ps(kAxes.x + 8);
+    const __m256 gyl = _mm256_load_ps(kAxes.y), gyh = _mm256_load_ps(kAxes.y + 8);
+    const __m256 gzl = _mm256_load_ps(kAxes.z), gzh = _mm256_load_ps(kAxes.z + 8);
+    const __m256 weight = _mm256_set1_ps(amplitude);
+    const i32 groups = (c.size_y + 7) >> 3;
+    const u64 all = c.size_y == 64 ? ~u64{0} : (u64{1} << c.size_y) - 1;
+    __m256i tail = _mm256_setzero_si256();
+    if (kPacked && (c.size_y & 7))
+        tail = _mm256_cmpgt_epi32(_mm256_set1_epi32(c.size_y & 7), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+    // (What a column's x says is said once for all the rows, for so many columns of a row at a time.)
+    constexpr i32 kRow = 32;
+    struct Along {
+        u32 x0, x1;  // the permutation's numbers of the cell's two sides
+        float r, alpha;
+    } along[kRow];
+    for (i32 begin = 0; begin < c.size_x; begin += kRow) {
+        const i32 end = std::min(c.size_x, begin + kRow);
+        for (i32 ix = begin; ix < end; ++ix) {
+            const double x = wrap(static_cast<double>(c.min_x + ix * c.step_x) * xz_scale) + p.offset_x;
+            const i32 fx = floor_int(x);
+            const float rx = static_cast<float>(x - static_cast<double>(fx));
+            const u32 sides = load_le<u16>(p.perms + (fx & 255));
+            along[ix - begin] = {sides & 255, sides >> 8, rx, smoothstep(rx)};
+        }
+        for (i32 iz = 0; iz < c.size_z; ++iz) {
+            const double z = wrap(static_cast<double>(c.min_z + iz * c.step_z) * xz_scale) + p.offset_z;
+            const i32 fz = floor_int(z);
+            const float rz = static_cast<float>(z - static_cast<double>(fz));
+            const __m256 alpha_z = _mm256_set1_ps(smoothstep(rz));
+            const __m256 near_z = _mm256_set1_ps(rz), far_z = _mm256_set1_ps(rz - 1.0f);
+            const __m256 z0l = _mm256_mul_ps(gzl, near_z), z0h = _mm256_mul_ps(gzh, near_z);
+            const __m256 z1l = _mm256_mul_ps(gzl, far_z), z1h = _mm256_mul_ps(gzh, far_z);
+            for (i32 ix = begin; ix < end; ++ix) {
+                const usize column = static_cast<usize>(ix) + static_cast<usize>(iz) * static_cast<usize>(c.size_x);
+                const u64 need = kPacked ? all : c.need[column];
+                if (need == 0) continue;
+                float* const out = buffer + column * c.stride;
+                const Along& a = along[ix - begin];
+                const i32 g0 = std::countr_zero(need) >> 3, g1 = (63 - std::countl_zero(need)) >> 3;
+                u32 corners[Heights::kMost + 8];
+                for (i32 k = h.first[g0]; k <= h.last[g1]; ++k) corners[k] = cell_corners(p, a.x0, a.x1, h.floor[k], fz);
+
+                // Gradient.dotXz of each of the sixteen, from each of a cell's four sides.
+                const __m256 alpha_x = _mm256_set1_ps(a.alpha);
+                const __m256 near_x = _mm256_set1_ps(a.r), far_x = _mm256_set1_ps(a.r - 1.0f);
+                const __m256 x0l = _mm256_mul_ps(gxl, near_x), x0h = _mm256_mul_ps(gxh, near_x);
+                const __m256 x1l = _mm256_mul_ps(gxl, far_x), x1h = _mm256_mul_ps(gxh, far_x);
+                alignas(32) float side[4][16];  // (x0, z0), (x0, z1), (x1, z0), (x1, z1): as the corners come
+                _mm256_store_ps(side[0], _mm256_add_ps(x0l, z0l));
+                _mm256_store_ps(side[0] + 8, _mm256_add_ps(x0h, z0h));
+                _mm256_store_ps(side[1], _mm256_add_ps(x0l, z1l));
+                _mm256_store_ps(side[1] + 8, _mm256_add_ps(x0h, z1h));
+                _mm256_store_ps(side[2], _mm256_add_ps(x1l, z0l));
+                _mm256_store_ps(side[2] + 8, _mm256_add_ps(x1h, z0h));
+                _mm256_store_ps(side[3], _mm256_add_ps(x1l, z1l));
+                _mm256_store_ps(side[3] + 8, _mm256_add_ps(x1h, z1h));
+
+                alignas(32) float xz[8], gy[8];  // of the cell that eight points were last in all
+                i32 held = -1;
+                for (i32 g = g0; g <= g1; ++g) {
+                    if (!(need >> (8 * g) & 255)) continue;
+                    const __m256 up = _mm256_load_ps(h.up + 8 * g), down = _mm256_load_ps(h.down + 8 * g);
+                    const __m256 alpha_y = _mm256_load_ps(h.alpha + 8 * g);
+                    __m256 low, high;  // lerp2 of the four corners at z0, and at z1
+                    if (h.first[g] == h.last[g]) {
+                        if (held != h.first[g]) {
+                            held = h.first[g];
+                            const u32 cell = corners[held];
+                            for (u32 i = 0; i < 8; ++i) {
+                                const u32 gradient = cell >> (4 * i) & 15;
+                                xz[i] = side[i & 3][gradient];
+                                gy[i] = kAxes.y[gradient];
+                            }
+                        }
+                        const auto corner = [&](u32 i, __m256 y) {
+                            return _mm256_add_ps(_mm256_broadcast_ss(xz + i), _mm256_mul_ps(_mm256_broadcast_ss(gy + i), y));
+                        };
+                        low = lerp8(alpha_y, lerp8(alpha_x, corner(kD000, up), corner(kD100, up)),
+                                    lerp8(alpha_x, corner(kD010, down), corner(kD110, down)));
+                        high = lerp8(alpha_y, lerp8(alpha_x, corner(kD001, up), corner(kD101, up)),
+                                     lerp8(alpha_x, corner(kD011, down), corner(kD111, down)));
+                    } else {
+                        const __m256i cells = _mm256_permutevar8x32_epi32(
+                            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(corners + h.first[g])),
+                            _mm256_load_si256(reinterpret_cast<const __m256i*>(h.cell + 8 * g)));
+                        const auto corner = [&]<u32 kCorner>(__m256 y) {
+                            const float* const from = side[kCorner & 3];
+                            return _mm256_add_ps(pick<kCorner>(_mm256_load_ps(from), _mm256_load_ps(from + 8), cells),
+                                                 _mm256_mul_ps(pick<kCorner>(gyl, gyh, cells), y));
+                        };
+                        low = lerp8(
+                            alpha_y, lerp8(alpha_x, corner.template operator()<kD000>(up), corner.template operator()<kD100>(up)),
+                            lerp8(alpha_x, corner.template operator()<kD010>(down), corner.template operator()<kD110>(down)));
+                        high = lerp8(
+                            alpha_y, lerp8(alpha_x, corner.template operator()<kD001>(up), corner.template operator()<kD101>(up)),
+                            lerp8(alpha_x, corner.template operator()<kD011>(down), corner.template operator()<kD111>(down)));
+                    }
+                    const __m256 value = _mm256_mul_ps(weight, lerp8(alpha_z, low, high));
+                    if (kPacked && g == groups - 1 && (c.size_y & 7)) {
+                        _mm256_maskstore_ps(out + 8 * g, tail, _mm256_add_ps(_mm256_maskload_ps(out + 8 * g, tail), value));
+                    } else {
+                        _mm256_storeu_ps(out + 8 * g, _mm256_add_ps(_mm256_loadu_ps(out + 8 * g), value));
+                    }
+                }
+            }
+        }
+    }
+}
 
 }  // namespace
 
@@ -106,66 +309,102 @@ float Perlin::get_smeared(double _x, double _y, double _z) const {
     return sample_and_lerp(perms, fx, fy, fz, rx, fudged, rz, static_cast<float>(ry));
 }
 
-void Perlin::add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const {
-    Cell cell;
-    u32 index = 0;
-    for (i32 iz = 0; iz < v.size_z; ++iz) {
-        const double z = wrap(static_cast<double>(v.block_z(iz)) * xz_scale) + offset_z;
-        const i32 fz = floor_int(z);
-        const float rz = static_cast<float>(z - static_cast<double>(fz));
-        const float alpha_z = smoothstep(rz);
-        for (i32 ix = 0; ix < v.size_x; ++ix) {
-            const double x = wrap(static_cast<double>(v.block_x(ix)) * xz_scale) + offset_x;
-            const i32 fx = floor_int(x);
-            const float rx = static_cast<float>(x - static_cast<double>(fx));
-            const i32 x0 = permute(perms, fx), x1 = permute(perms, fx + 1);
-            const float alpha_x = smoothstep(rx);
-            i32 last_fy = INT32_MIN;
-            for (i32 iy = 0; iy < v.size_y; ++iy, ++index) {
-                const double y = wrap(static_cast<double>(v.block_y(iy)) * y_scale) + offset_y;
-                const i32 fy = floor_int(y);
-                const float ry = static_cast<float>(y - static_cast<double>(fy));
-                const float alpha_y = smoothstep(ry);
-                if (last_fy != fy) {
-                    cell.load(perms, x0, x1, fy, fz, rx, rz);
-                    last_fy = fy;
+void Perlin::add_points(float* sums, const double* px, const double* py, const double* pz, double frequency,
+                        float amplitude) const {
+    const __m256d by = _mm256_set1_pd(frequency);
+    alignas(32) i32 fx[8], fy[8], fz[8];
+    const auto along = [&](const double* at, double offset, i32* floor) {
+        const __m256d a = _mm256_add_pd(wrap4(_mm256_mul_pd(_mm256_loadu_pd(at), by)), _mm256_set1_pd(offset));
+        const __m256d b = _mm256_add_pd(wrap4(_mm256_mul_pd(_mm256_loadu_pd(at + 4), by)), _mm256_set1_pd(offset));
+        const __m256d floor_a = _mm256_floor_pd(a), floor_b = _mm256_floor_pd(b);
+        _mm256_store_si256(reinterpret_cast<__m256i*>(floor), join(_mm256_cvttpd_epi32(floor_a), _mm256_cvttpd_epi32(floor_b)));
+        return join(_mm256_cvtpd_ps(_mm256_sub_pd(a, floor_a)), _mm256_cvtpd_ps(_mm256_sub_pd(b, floor_b)));
+    };
+    const __m256 x0 = along(px, offset_x, fx), y0 = along(py, offset_y, fy), z0 = along(pz, offset_z, fz);
+    const __m256 one = _mm256_set1_ps(1.0f);
+    const __m256 x1 = _mm256_sub_ps(x0, one), y1 = _mm256_sub_ps(y0, one), z1 = _mm256_sub_ps(z0, one);
+    alignas(32) u32 cell[8];
+    for (u32 i = 0; i < 8; ++i) {
+        const u32 sides = load_le<u16>(perms + (fx[i] & 255));
+        cell[i] = cell_corners(*this, sides & 255, sides >> 8, fy[i], fz[i]);
+    }
+    const __m256i cells = _mm256_load_si256(reinterpret_cast<const __m256i*>(cell));
+    const auto corner = [&]<u32 kCorner>() {
+        const __m256 gx = pick<kCorner>(_mm256_load_ps(kAxes.x), _mm256_load_ps(kAxes.x + 8), cells);
+        const __m256 gy = pick<kCorner>(_mm256_load_ps(kAxes.y), _mm256_load_ps(kAxes.y + 8), cells);
+        const __m256 gz = pick<kCorner>(_mm256_load_ps(kAxes.z), _mm256_load_ps(kAxes.z + 8), cells);
+        return _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(gx, kCorner & 2 ? x1 : x0), _mm256_mul_ps(gy, kCorner & 4 ? y1 : y0)),
+                             _mm256_mul_ps(gz, kCorner & 1 ? z1 : z0));
+    };
+    const __m256 alpha_x = smoothstep8(x0), alpha_y = smoothstep8(y0);
+    const __m256 low = lerp8(alpha_y, lerp8(alpha_x, corner.operator()<kD000>(), corner.operator()<kD100>()),
+                             lerp8(alpha_x, corner.operator()<kD010>(), corner.operator()<kD110>()));
+    const __m256 high = lerp8(alpha_y, lerp8(alpha_x, corner.operator()<kD001>(), corner.operator()<kD101>()),
+                              lerp8(alpha_x, corner.operator()<kD011>(), corner.operator()<kD111>()));
+    const __m256 value = _mm256_mul_ps(_mm256_set1_ps(amplitude), lerp8(smoothstep8(z0), low, high));
+    _mm256_storeu_ps(sums, _mm256_add_ps(_mm256_loadu_ps(sums), value));
+}
+
+void Perlin::add_to_columns(float* buffer, const Columns& c, u64 wanted, double xz_scale, double y_scale, float amplitude,
+                            bool smeared) const {
+    DCHECK(c.size_y > 0 && c.size_y <= Columns::kHeights && c.stride % 8 == 0 && c.stride >= static_cast<u32>(c.size_y));
+    const i32 from = std::countr_zero(wanted) >> 3, to = ((63 - std::countl_zero(wanted)) >> 3) + 1;
+    Heights h;
+    if (smeared)
+        find_heights<true>(*this, c.min_y, c.step_y, c.size_y, y_scale, h, from, to);
+    else
+        find_heights<false>(*this, c.min_y, c.step_y, c.size_y, y_scale, h, from, to);
+    add_columns<false>(*this, buffer, c, xz_scale, h, amplitude);
+}
+
+namespace {
+
+void add_volume(const Perlin& p, float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude, bool smeared) {
+    if (v.size_y < 4 && !smeared) {
+        // Few heights, and many places as a rule (a function of x and z alone): eight points of a layer at a time.
+        const i32 across = v.size_x * v.size_z;
+        for (i32 iy = 0; iy < v.size_y; ++iy) {
+            alignas(32) double x[8], y[8], z[8];
+            std::fill_n(y, 8, static_cast<double>(v.block_y(iy)) * y_scale);
+            for (i32 begin = 0; begin < across; begin += 8) {
+                const i32 n = std::min(8, across - begin);
+                float sums[8] = {};
+                for (i32 i = 0; i < 8; ++i) {
+                    const i32 at = begin + std::min(i, n - 1);
+                    x[i] = static_cast<double>(v.block_x(at % v.size_x)) * xz_scale;
+                    z[i] = static_cast<double>(v.block_z(at / v.size_x)) * xz_scale;
+                    sums[i] = buffer[at * v.size_y + iy];
                 }
-                buffer[index] = buffer[index] + amplitude * cell.at(alpha_x, alpha_y, alpha_z, ry);
+                p.add_points(sums, x, y, z, 1.0, amplitude);
+                for (i32 i = 0; i < n; ++i) buffer[(begin + i) * v.size_y + iy] = sums[i];
             }
         }
+        return;
+    }
+    Heights h;
+    for (i32 begin = 0; begin < v.size_y; begin += Columns::kHeights) {
+        const Columns part{v.size_x,         std::min(v.size_y - begin, Columns::kHeights),
+                           v.size_z,         v.min_x,
+                           v.block_y(begin), v.min_z,
+                           v.step_x,         v.step_y,
+                           v.step_z,         static_cast<u32>(v.size_y),
+                           nullptr};
+        if (smeared)
+            find_heights<true>(p, part.min_y, part.step_y, part.size_y, y_scale, h);
+        else
+            find_heights<false>(p, part.min_y, part.step_y, part.size_y, y_scale, h);
+        add_columns<true>(p, buffer + begin, part, xz_scale, h, amplitude);
     }
 }
 
+}  // namespace
+
+void Perlin::add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const {
+    add_volume(*this, buffer, v, xz_scale, y_scale, amplitude, false);
+}
+
 void Perlin::add_to_volume_smeared(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const {
-    Cell cell;
-    u32 index = 0;
-    for (i32 iz = 0; iz < v.size_z; ++iz) {
-        const double z = wrap(static_cast<double>(v.block_z(iz)) * xz_scale) + offset_z;
-        const i32 fz = floor_int(z);
-        const float rz = static_cast<float>(z - static_cast<double>(fz));
-        const float alpha_z = smoothstep(rz);
-        for (i32 ix = 0; ix < v.size_x; ++ix) {
-            const double x = wrap(static_cast<double>(v.block_x(ix)) * xz_scale) + offset_x;
-            const i32 fx = floor_int(x);
-            const float rx = static_cast<float>(x - static_cast<double>(fx));
-            const i32 x0 = permute(perms, fx), x1 = permute(perms, fx + 1);
-            const float alpha_x = smoothstep(rx);
-            i32 last_fy = INT32_MIN;
-            for (i32 iy = 0; iy < v.size_y; ++iy, ++index) {
-                const double original_y = static_cast<double>(v.block_y(iy)) * y_scale;
-                const double y = wrap(original_y) + offset_y;
-                const i32 fy = floor_int(y);
-                const double ry = y - static_cast<double>(fy);
-                const float alpha_y = smoothstep(static_cast<float>(ry));
-                if (last_fy != fy) {
-                    cell.load(perms, x0, x1, fy, fz, rx, rz);
-                    last_fy = fy;
-                }
-                const float fudged = static_cast<float>(ry - compute_fudge_y(fudge_y_scale, original_y, ry));
-                buffer[index] = buffer[index] + amplitude * cell.at(alpha_x, alpha_y, alpha_z, fudged);
-            }
-        }
-    }
+    add_volume(*this, buffer, v, xz_scale, y_scale, amplitude, true);
 }
 
 float Simplex::get(double xin, double yin) const {
@@ -215,6 +454,36 @@ float Noise::get(double x, double z) const {
         value = value + l.amplitude * (smeared ? l.noise.get_smeared(wx, 0.0, wz) : l.noise.get(wx, 0.0, wz));
     }
     return value;
+}
+
+void Noise::get_points(float* out, const double* x, const double* y, const double* z, u32 n) const {
+    DCHECK(!smeared);
+    alignas(32) double px[8], py[8], pz[8];
+    for (u32 begin = 0; begin < n; begin += 8) {
+        alignas(32) float sums[8] = {};
+        const double *ax = x + begin, *ay = y + begin, *az = z + begin;
+        const u32 left = std::min(8u, n - begin);
+        if (left < 8) {  // (the last ones: with the first of them for whoever is missing)
+            for (u32 i = 0; i < 8; ++i) {
+                const u32 at = i < left ? i : 0;
+                px[i] = ax[at], py[i] = ay[at], pz[i] = az[at];
+            }
+            ax = px, ay = py, az = pz;
+        }
+        for (u32 i = 0; i < count; ++i) layers[i].noise.add_points(sums, ax, ay, az, layers[i].frequency, layers[i].amplitude);
+        std::copy_n(sums, left, out + begin);
+    }
+}
+
+void Noise::add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude) const {
+    u64 wanted = 0;
+    for (i32 i = 0; i < c.size_x * c.size_z; ++i) wanted |= c.need[i];
+    if (wanted == 0) return;
+    for (u32 i = 0; i < count; ++i) {
+        const Layer& l = layers[i];
+        l.noise.add_to_columns(buffer, c, wanted, xz_scale * l.frequency, y_scale * l.frequency, amplitude * l.amplitude,
+                               smeared);
+    }
 }
 
 void Noise::add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const {

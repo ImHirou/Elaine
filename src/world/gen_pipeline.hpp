@@ -17,11 +17,13 @@
 //   after some of its neighbours and before the others - a world vanilla could have made - and
 //   two areas of one pass share no chunk: they are made at the same time.
 //
-// A chunk is a world::GenChunk that moves: made (its terrain: version 0), it waits in the area of
-// pass 1 that holds it; that area's task takes its sixteen and leaves them at version 1, in the
-// two areas of pass 2 they lie in, half in each; and so on, until what an area of pass 4 leaves
-// is finished chunks. Nothing is copied, counted or locked: a chunk is in one place at a time, and
-// a worker is handed sixteen of them and hands sixteen back.
+// A chunk is a world::GenChunk that moves. An area of pass 1 is where chunks come from: its task makes
+// the terrain of its sixteen (version 0) - together, for what one of them finds out of the world's
+// noises its neighbours need too - and decorates them, and leaves them at version 1 in the two
+// areas of pass 2 they lie in, half in each. An area of pass 2 takes its sixteen and leaves them at
+// version 2; and so on, until what an area of pass 4 leaves is finished chunks. Nothing is copied,
+// counted or locked: a chunk is in one place at a time, and a worker is handed sixteen of them, or
+// makes them, and hands sixteen back.
 //
 // Everything here is a function of the seed, so everything here is a cache. A chunk that is asked
 // for (request) makes its area of pass 4 wanted, that the two of pass 3 it is made of, and so on
@@ -89,7 +91,7 @@ class GenPipeline {
     u32 running() const { return running_; }            // tasks out with the workers
     usize kept_bytes() const { return kept_bytes_; }    // of chunks that wait here, wanted or not
     usize kept_chunks() const { return kept_chunks_; }
-    u64 terrains_made() const { return terrains_; }     // tasks done so far: chunks of terrain...
+    u64 terrains_made() const { return terrains_; }     // done so far: chunks of terrain...
     u64 areas_made() const { return areas_; }           // ...and areas decorated...
     u64 squares_made() const { return squares_made_; }  // ...and squares of starts
     usize kept_squares() const { return kept_squares_; }
@@ -118,8 +120,7 @@ class GenPipeline {
         State state = kFree;
         bool wanted = false;   // a chunk that is asked for is made of it
         bool counted = false;  // ...and the squares around it know that it waits for them
-        u16 have = 0;          // which of in[] are here
-        u16 making = 0;        // pass 1: whose terrain is out with a worker
+        u16 have = 0;          // which of in[] are here (never any of pass 1, whose task makes them)
         u16 asked = 0;         // pass 5: which are asked for and not here
         u64 seq = 0;           // the request it is first wanted by
         u64 touched = 0;       // when a chunk last came to it or was asked of it
@@ -139,15 +140,14 @@ class GenPipeline {
         GenStarts* starts = nullptr;
         std::vector<u32> waiting;  // nodes to look at again when it is here
     };
-    struct Entry {  // something to start: an area's task (slot kWhole), the terrain of one of its chunks, or (kSquare) a square
+    struct Entry {  // something to start: an area's task, or a square
         u64 seq, order, key;
-        u32 node;
-        u32 slot;
+        u32 index;  // in nodes_, or in squares_
+        bool square;
     };
     struct AreaJob;
-    struct TerrainJob;
     struct StartsJob;
-    static constexpr u32 kWhole = 16, kSquare = 17, kOutput = kPasses + 1;
+    static constexpr u32 kOutput = kPasses + 1;
 
     static u64 key_of(u32 pass, i32 a, i32 b);
     Node* find(u32 pass, i32 a, i32 b);
@@ -156,7 +156,8 @@ class GenPipeline {
     void drop(Node& n);
     void want(Node& n, u64 seq);
     void advance(Node& n);
-    void queue(Node& n, u32 slot);
+    static bool whole(const Node& n) { return n.pass == 1 || n.have == 0xFFFF; }
+    void queue(const Entry& e);
     Square* find_square(i32 sx, i32 sz);
     Square& square(i32 sx, i32 sz);
     void count(Node& n, bool on);
@@ -172,8 +173,6 @@ class GenPipeline {
     void sweep();
     static usize bytes_of(const GenChunk& g) { return sizeof(GenChunk) + g.arena.reserved_bytes(); }
 
-    static void terrain_work(base::Task& t);
-    static void terrain_done(base::Task& t);
     static void area_work(base::Task& t);
     static void area_done(base::Task& t);
     static void starts_work(base::Task& t);

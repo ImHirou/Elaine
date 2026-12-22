@@ -55,9 +55,9 @@ Box item_box(const entity::Store& e, u32 row) {  // EntityDimensions.makeBoundin
 }  // namespace
 
 // new ItemEntity(level, x, y, z, stack): it hops up, and up to a tenth of a block a tick sideways.
-void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
+u32 Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
     const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
-    spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
+    return spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
 }
 
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and
@@ -97,6 +97,7 @@ u32 Game::add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, do
     // passes there have been. kNever: ItemEntity.setNeverPickUp.
     item_pickup_.push_back(pickup_delay == kNever ? kItemNever : static_cast<i64>(first + pickup_delay));
     item_health_.push_back(health);
+    item_thrower_.push_back({});
     start_ticking(slot, proto::gen::physics::kMoverItem);
     return slot;
 }
@@ -144,6 +145,7 @@ void Game::remove_item(u32 slot) {
         item_age_from_[k] = item_age_from_[last];
         item_pickup_[k] = item_pickup_[last];
         item_health_[k] = item_health_[last];
+        item_thrower_[k] = item_thrower_[last];
         item_cell_[k] = item_cell_[last];
         item_of_slot_[item_slot_[k]] = k;
     }
@@ -152,6 +154,7 @@ void Game::remove_item(u32 slot) {
     item_age_from_.pop_back();
     item_pickup_.pop_back();
     item_health_.pop_back();
+    item_thrower_.pop_back();
     item_cell_.pop_back();
     item_of_slot_[slot] = kNone;
 }
@@ -192,13 +195,16 @@ void Game::tick_item(u32 slot, u32 row) {
     if (const Burnt burnt = took_fire(row, body, began, false);
         UNLIKELY(burnt.any()) && !body.fire_immune && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
+        const auto hurt_once = [&] { game_event_of(events::kEntityDamage, row, kNone); };  // (nobody's: "source.getEntity()")
+        if (burnt.burned) hurt_once();
         // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire
         // ("health = (int) (health - damage)").
-        for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i));
+        for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i)), hurt_once();
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
         for (u32 i = 0; i < burnt.lava && health > 0; ++i) {
             health -= 4;
+            hurt_once();
             if ((health <= 0 || tick_count % 10 == 0) && !silent)
                 play_sound(gen::sound::kEntityGenericBurn, proto::gen::physics::kEntity[entity_type::kItem].sound_source,
                            m.pos[0], m.pos[1], m.pos[2], 0.4f, 2.0f + random_float() * 0.4f);
@@ -280,10 +286,10 @@ void Game::rest_item(u32 slot) {
 }
 
 // An item in a chunk that does not tick is not ticked: its age, and what is left of the delay
-// before it can be picked up, stand still with it.
+// before it can be picked up, stand still with it - and its ticks (tick_count).
 void Game::freeze_item(u32 slot) {
     const u32 k = item_of_slot_[slot];
-    ++item_born_[k];
+    ++item_born_[k], ++movers_[slot].born;
     if (item_age_from_[k] != kItemNever) ++item_age_from_[k];
     if (item_pickup_[k] >= 0 && item_pickup_[k] != kItemNever) ++item_pickup_[k];
 }

@@ -76,6 +76,14 @@ PORTED = {
     "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
     "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
     "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
+    # ...and a creaking's, each of which does nothing while it may not move (Game::creaking_frozen, server/mobs/mob_creaking.cpp),
+    # and its search, which goes no further from its heart than thirty-two blocks (walk_nodes.cpp)
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingBodyRotationControl": "19cde1c24408",
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingJumpControl": "9217088d3adf",
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingLookControl": "7d68b37f880c",
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingMoveControl": "6c1bc9b58f02",
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingPathNavigation": "2705db1a8b0d",
+    "net.minecraft.world.entity.monster.creaking.Creaking$HomeNodeEvaluator": "0c0819f32963",
 }
 # What MoveControl.tick and PathNavigation.trimPath ask of the block a mob stands in or a node lies in: a bit a tag -
 # and Frog.FrogNodeEvaluator.getPathType of the block below a cell.
@@ -119,11 +127,14 @@ MALUS_ELSEWHERE = {
     # water costs it nothing for the length of a search, where it is in it or burns (ported: Game::self_of gives
     # the search a row of its own, ai::Self::search_malus - the type's row stays what its constructor sets)
     "Sniffer": {"onPathfindingStart", "onPathfindingDone"},
-    "Creaking": {"setTransient"},                                # one a heart made walks through what hurts
+    "Creaking": {"setTransient"},                                # one a heart made walks through what hurts (ported: HEART_BOUND)
     "FollowMobGoal": {"start", "stop"},                          # water is free while it follows, and its own again
     "FollowOwnerGoal": {"start", "stop"},
     "AmphibiousNodeEvaluator": {"prepare", "done"},              # water is free to what swims while it searches
 }
+# Creaking.setTransient: what a path type costs one that is bound to a heart, where that is not what its type's row has -
+# gen::mobs::kHeartBoundMalus, the row Game::self_of gives such a one.
+HEART_BOUND = {"DAMAGING": 8.0, "POWDER_SNOW": 8.0, "LAVA": 8.0, "FIRE": 0.0, "FIRE_IN_NEIGHBOR": 0.0}
 
 
 # ---- a kind of goal (docs/conventions/mob-ai.md, "Goals are rows"): its class, the flags its constructor sets
@@ -524,7 +535,7 @@ PORTED_MOBS = {
         "class": ENTITY + "animal.cow.MushroomCow",
         "walk_value": "mooshroom", "offspring": "mooshroom", "baby": (0.45, 0.7, 0.69),
         "declares": {
-            "getWalkTargetValue": "ported", "checkMushroomSpawnRules": "elsewhere", "thunderHit": "left out: lightning",
+            "getWalkTargetValue": "ported", "checkMushroomSpawnRules": "elsewhere", "thunderHit": "ported",
             "defineSynchedData": "ported", "mobInteract": "ported", "shear": "ported", "readyForShearing": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "getEffectsFromItemStack": "ported",
             "setVariant": "ported", "getVariant": "ported", "get": TO_STACK, "applyImplicitComponents": "ported",
@@ -557,7 +568,7 @@ PORTED_MOBS = {
             "playEatingSound": "ported", "playStepSound": "engine",
             "mobInteract": "left out: a hand that puts a saddle on it, and riding (what is fed to it is Animal's, and is there)", "canUseSlot": "ported",
             "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
-            "thunderHit": "left out: lightning", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
+            "thunderHit": "ported", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
             "getRiddenSpeed": "left out: riding", "boost": "left out: riding", "getDefaultDimensions": "engine",
             "getBreedOffspring": "ported", "isFood": "engine",
             "getLeashOffset": "client", "setVariant": "ported", "getVariant": "ported",
@@ -832,7 +843,7 @@ PORTED_MOBS = {
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "tick": "ported",
             "setTarget": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "killedEntity": "ported", "doHurtTarget": "ported", "isPowered": "ported",
-            "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "left out: lightning",
+            "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "ported",
             "mobInteract": "ported", "explodeCreeper": "ported",
             "spawnLingeringCloud": "ported", "isIgnited": "ported", "ignite": "ported",
         },
@@ -1557,6 +1568,27 @@ PORTED_MOBS = {
             "isLeashedToSomethingOtherThanTheWanderingTrader": "left out: leashes", "finalizeSpawn": "ported",
         },
     },
+    # server/mobs/mob_creaking.cpp: it stands still while a player looks at it, and is after whoever did. One that a creaking
+    # heart made (server/blocks/creaking_hearts.cpp) no blow hurts, and it is gone with its heart. It has a Brain.
+    "Creaking": {
+        "class": ENTITY + "monster.creaking.Creaking",
+        "ambient": "entity.creaking.ambient", "ambient_lines": ["if (!this.isActive()) goto L9;", "return null;"],
+        "nav": "creaking", "walk_value": "none",
+        "declares": {
+            "setTransient": "ported", "isHeartBound": "ported", "createBodyControl": "ported", "makeBrain": "ported",
+            "defineSynchedData": "ported", "createAttributes": "engine", "canMove": "ported", "doHurtTarget": "ported",
+            "hurtServer": "ported", "blameSourceForDamage": "ported", "isPushable": "ported", "push": "ported",
+            "getBrain": "engine", "customServerAiStep": "ported", "aiStep": "ported", "tick": "ported", "tickDeath": "ported",
+            "updateWalkAnimation": "client", "setupAnimationStates": "client", "tearDown": "ported",
+            "creakingDeathEffects": "ported", "handleEntityEvent": "client", "fireImmune": "ported", "canUsePortal": "ported",
+            "createNavigation": "engine", "playerIsStuckInYou": "ported", "readAdditionalSaveData": "ported",
+            "addAdditionalSaveData": "ported", "setHomePos": "ported", "getHomePos": "ported", "setTearingDown": "ported",
+            "isTearingDown": "ported", "hasGlowingEyes": "client", "checkEyeBlink": "client", "playAttackSound": "ported",
+            "getAmbientSound": "ported", "getHurtSound": "ported", "getDeathSound": "elsewhere", "playStepSound": "engine",
+            "getTarget": "ported", "knockback": "ported", "checkCanMove": "ported", "activate": "ported", "deactivate": "ported",
+            "setIsActive": "ported", "isActive": "ported", "getWalkTargetValue": "engine",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -1571,7 +1603,10 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
 WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
-               "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation"}
+               "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation",
+               "creaking": "Creaking$CreakingPathNavigation"}
+# ...of which an inner class that is not static is handed the mob twice: it is within it.
+INNER_NAVIGATIONS = {"Creaking$CreakingPathNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
@@ -1748,13 +1783,16 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     if entry.get("walk_value") == "silverfish" and methods.get("getWalkTargetValue", [])[:2] != [
             "if (!InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below()))) goto L19;", "return 10.0f;"]:
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
+    if entry.get("walk_value") == "none" and first("getWalkTargetValue") != "return 0;":    # (a creaking's, a Monster to whom dark is nothing)
+        die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     # (A hoglin's: near what repels it less than nothing, on crimson nylium ten, else nought - Goals::walk_value,
     # Game::walk_target_value.)
     if entry.get("walk_value") == "hoglin" and methods.get("getWalkTargetValue", [])[:2] != [
             "if (!HoglinAi.isPosNearNearestRepellent(this, pos)) goto L11;", "return -1.0f;"]:
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
-    if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
+    handed = "this, this, level" if nav in INNER_NAVIGATIONS else "this, level"
+    if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}({handed});"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
     # The control its constructor makes in the place of Mob's.
     smooth = re.search(r"^    this\.moveControl = new SmoothSwimmingMoveControl\((.*)\);$", text, re.M)
@@ -2085,6 +2123,8 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
     gone = (set(MALUS) | set(MALUS_ELSEWHERE)) - set(calls)
     if gone:
         die(f"gen_mobs.MALUS / MALUS_ELSEWHERE name classes that set no malus any more: {sorted(gone)}")
+    if dict(calls["Creaking"]["setTransient"]) != HEART_BOUND:
+        die(f"Creaking.setTransient sets other maluses than gen_mobs.HEART_BOUND has: {calls['Creaking']['setTransient']}")
     index = {name: i for i, (name, _) in enumerate(PATH_TYPES)}
     rows: list[tuple] = [tuple(malus for _, malus in PATH_TYPES)]
     row_of = [0] * len(entity_ids)
@@ -2154,6 +2194,12 @@ inline constexpr unsigned char kFloor[] = {
     for i in range(0, len(row_of), 32):
         o.append("    " + ", ".join(str(r) for r in row_of[i:i + 32]) + ",\n")
     o.append("};\n")
+
+    heart_bound = list(rows[row_of[entity_ids["creaking"]]])
+    for name, malus in HEART_BOUND.items():
+        heart_bound[index[name]] = malus
+    o.append("// ...and what each costs a creaking that a creaking heart made (Creaking.setTransient).\n"
+             "inline constexpr float kHeartBoundMalus[path::kTypeCount] = {" + ", ".join(cfloat32(m) for m in heart_bound) + "};\n")
 
     # ---- the mob types that think, and their goals as rows
     _check_goals(version)
@@ -2617,6 +2663,7 @@ inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
 inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
 inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation: it walks and swims
 inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
+inline constexpr unsigned char kNavCreaking = 4;     // Creaking.CreakingPathNavigation: the ground's, with Creaking.HomeNodeEvaluator
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes

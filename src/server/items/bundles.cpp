@@ -102,7 +102,7 @@ void Menu::bundle_changed(i32 slot, const Ctx& cx) {
         case SlotKind::kLapis: enchant_changed(cx); break;
         // (Of a bundle that a component lets a mount wear.)
         case SlotKind::kGear:
-            cx.fx.push_back(Effect::mount_gear(slot == 0 ? item::equip::kSaddle : item::equip::kBody, false));
+            cx.fx.push_back(Effect::mount_gear(slot == 0 ? item::equip::kSaddle : item::equip::kBody, Effect::kGearOther));
             break;
         default: break;
     }

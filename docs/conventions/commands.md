@@ -22,7 +22,8 @@ game (`Game::remote`): it is answered through `Invocation` / `command_success` a
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
 Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
-last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). Extend
+last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). One thing a selector does not name:
+the parts of a dragon, each of which is a target beside it to vanilla where the selector has a box (`end.md`, "Left out"). Extend
 `tools/vanilla/command_probe.py`
 with the new command's cases and compare with the vanilla server before it is called done.
 

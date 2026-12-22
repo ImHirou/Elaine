@@ -226,6 +226,7 @@ void Game::tick_spit(u32 slot, u32 row) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const u32 owner = shot_owner(slot);
+    shot_fired(slot);
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     if (UNLIKELY(phys::shot_base_tick(w, kSpit, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     store_motion(row, m, movers_[slot].body);

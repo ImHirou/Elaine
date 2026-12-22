@@ -14,9 +14,10 @@
 //   HangingMossBlock (canStayAtPosition, getTip, its bone meal)
 //   ScaffoldingBlock (getDistance, isBottom, tick), ScaffoldingBlockItem.updatePlacementContext
 //
+// (Snow that falls, and grows, is server/precipitation.cpp's.)
+//
 // What is NOT here:
 //   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): there are no boats;
-//   * snow that falls (ServerLevel.tickPrecipitation): rain falls on no block yet. A layer melts by a light all the same;
 //   * the "build limit" message of a row of scaffolding that leaves the world.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
@@ -205,6 +206,7 @@ void Game::tick_snow_layer(BlockState state, BlockPos pos) {
     if (world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) <= 11) return;
     drop_resources(state, pos);
     remove_block(pos);
+    game_event(events::kBlockDestroy, pos, kNone, state);
 }
 
 // BlockBehaviour.canBeReplaced(state, context) of the classes here that have their own. `clicked`:

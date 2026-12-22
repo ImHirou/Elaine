@@ -59,6 +59,8 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
+    ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
+    ("stepOn", "SculkShriekerBlock"): "kStepTold",
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
     ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
@@ -90,8 +92,8 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
-STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold"}
-STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up, hear)
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold",
+           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold"}
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
@@ -105,6 +107,7 @@ HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideB
 TOLD_INSIDE = {"NetherPortalBlock": "kInsideTold", "EndPortalBlock": "kInsideTold", "EndGatewayBlock": "kInsideTold"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"LecternBlock",           # (its foot and its post, whichever way it faces)
+                            "SculkShriekerBlock",     # (its lower half: "SHAPE_COLLISION")
                             "SoulSandBlock", "MudBlock", "GrindstoneBlock",  # (the shape of its state)
                             "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
@@ -152,8 +155,8 @@ MATERIAL_FLAGS = [
                               "(Entity.getBlockSpeedFactor)"),
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
     ("kAskedShape", 0x200, "ScaffoldingBlock.getCollisionShape: the shape the table has is what it is to who is above it"),
-    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock.stepOn: the block is told what walks on it, not carefully "
-                         "(Body::stepped)"),
+    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock / SculkSensorBlock / SculkShriekerBlock.stepOn: the block is told "
+                         "what stands on it (Body::stepped) - of who does so carefully too, which the first two do not mind"),
     ("kBounceTold", 0x400, "ShelfMushroomBlock.bounceOn: what lives and comes down on it is heard to bounce"),
     ("kMovingShape", 0x800, "MovingPistonBlock, ShulkerBoxBlock: its collision shape is its block entity's, which the "
                             "dimension knows while it is not the table's (Dimension::moving_shape)"),
@@ -165,7 +168,7 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot", "kMoverDragon", "kMoverCloud", "kMoverBoat", "kMoverMinecart"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud", "kMoverItemSpawner", "kMoverBolt", "kMoverBoat", "kMoverMinecart"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
@@ -174,7 +177,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getAirDrag: 0.99 of all of them
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
                 "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook", "LlamaSpit"}
 SHOT_DECLARES = {
@@ -281,10 +284,12 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss or the Creaking: they answer a
-# portal themselves too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's
-# at all (server/end/dragon.cpp, phys/dragon.hpp).
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
+# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss: it answers a portal itself
+# too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
+# (server/end/dragon.cpp, phys/dragon.hpp).
+# (Creaking.isPushable and push, "only while canMove()": Game::creaking_frozen, which Game::push and push_entities ask - it is ported
+# with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
+OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
@@ -461,7 +466,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if "stepOn" in gb["hooks"]:
             if gb["hooks"]["stepOn"] in STEP_ON:
                 f |= flag[STEP_ON[gb["hooks"]["stepOn"]]]
-            elif gb["hooks"]["stepOn"] not in STEP_ON_NOTHING:
+            else:
                 die(f"{name}: {gb['hooks']['stepOn']}.stepOn - read it, then gen_physics.STEP_ON")
         if "getFallDistanceReduction" in gb["hooks"]:
             die(f"{name}: {gb['hooks']['getFallDistanceReduction']}.getFallDistanceReduction computes: gen_physics takes the setting")
@@ -697,8 +702,12 @@ struct Shape {
             mover = "kMoverFallingBlock"
         elif chain[0] == "ExperienceOrb":
             mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
+        elif chain[0] == "LightningBolt":
+            mover = "kMoverBolt"            # (it is where it came down, for a second: server/lightning.cpp)
         elif chain[0] == "AreaEffectCloud":
             mover = "kMoverCloud"           # (it stays where it is, and has a tick: server/entities/clouds.cpp)
+        elif chain[0] == "OminousItemSpawner":
+            mover = "kMoverItemSpawner"     # (likewise: server/entities/item_spawners.cpp)
         elif "AbstractBoat" in chain:
             mover = "kMoverBoat"            # (Game::tick_boat: server/entities/boats.cpp)
         elif "AbstractMinecart" in chain:

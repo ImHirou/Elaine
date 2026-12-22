@@ -73,9 +73,18 @@ struct DragonFight : KeptFight {
     bool held = false;         // TicketType.DRAGON is there: the arena's chunks stay
     bool arena_ready = false;  // ...and all of them have come (isArenaLoaded)
     bool unsaved = false;
-    bool asked = false;        // tryRespawn waits for the chunks it reads: a crystal was put down while they were not there
-    bool no_dragon = false;    // the last that was to be made was not (no room for one): tried again a minute on, not every tick
-    std::vector<u64> kept_in;  // the chunks whose bytes on disk have the fight's dragon in them (chunk_key)
+    bool asked = false;      // tryRespawn waits for the chunks it reads: a crystal was put down while they were not there
+    bool no_dragon = false;  // the last that was to be made was not (no room for one): tried again a minute on, not every tick
+    i32 since_kept = 0;      // ticks since the fight was written as it stands (Game::keep_fight)...
+    std::vector<proto::BlockPos> crystals_gone;  // ...and the crystals that were destroyed since
+    // Where the fight's dragon is on disk (Game::may_be_written has the rule).
+    std::vector<u64> kept_in;  // the chunks (chunk_key) whose bytes have it, as they were last given to the store: one, or two
+    u64 kept_at = 0;           // ...and which of them has it as it was last
+    std::vector<u64> going;    // the chunks that were given to the store without it, till their file has them so
+    bool keep_asked = false;   // it is to be written where it is now...
+    bool keep_waited = false;  // ...and a chunk it is no more in cannot be written, or leave, before that
+    bool dragon_here = false;  // in this loop: it is in this game, ...
+    u64 dragon_in = 0;         // ...and in which chunk
 };
 
 }  // namespace server

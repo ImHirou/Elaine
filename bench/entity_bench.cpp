@@ -27,14 +27,17 @@
 #include "bench.hpp"
 
 #include "crypto/cfb8.hpp"
+#include "entity/grid.hpp"
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
 #include "entity/visibility.hpp"
 #include "phys/physics.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/frame.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/packets.hpp"
 #include "world/block.hpp"
+#include "world/collide.hpp"
 #include "world/generator.hpp"
 
 namespace benchmark {
@@ -490,9 +493,90 @@ void uuid_benchmarks() {
     g_sink = sum;
 }
 
+// What flies, as a blast has to find it (Game::shots_near), and what the cells for it cost: five hundred who throw wind charges
+// as fast as they may have 5 350 in the air - 107 ticks of a block and a half, every way, from within forty blocks of one another
+// -, and fifty of them burst in a tick, each asking who is within twice its 1.2 blocks. By a walk over all, and by the cells of a
+// grid that all of them are kept in as they fly: both with the flight itself in it, which is what the grid is paid for by. And of
+// a quiet evening: a hundred, and one.
+void shot_benchmarks() {
+    using Cells = entity::BasicGrid<3>;
+    static constexpr u32 kLife = 107;
+    struct Sky {
+        std::vector<double> x, y, z, vx, vz, from_x, from_z;
+        std::vector<i32> cx, cz;
+        std::vector<u32> cell, age;
+        Cells grid;
+        bool kept;
+
+        Sky(u32 n, bool in_cells) : kept(in_cells) {
+            std::mt19937 rng(7);
+            const auto uniform = [&](double span) { return static_cast<double>(rng() % 100000) / 100000.0 * span; };
+            for (u32 i = 0; i < n; ++i) {
+                const double way = uniform(6.283185307179586);
+                vx.push_back(std::cos(way) * 1.5), vz.push_back(std::sin(way) * 1.5);
+                from_x.push_back(uniform(40)), from_z.push_back(uniform(40));
+                age.push_back(i % kLife);
+                x.push_back(from_x[i] + vx[i] * age[i]), y.push_back(64 + uniform(3)), z.push_back(from_z[i] + vz[i] * age[i]);
+                cx.push_back(cell_of(x[i])), cz.push_back(cell_of(z[i]));
+                cell.push_back(kept ? grid.add(cx[i], cz[i], i) : 0);
+            }
+        }
+        static i32 cell_of(double v) { return Cells::cell_of(proto::floor_int(v)); }
+        void fly() {
+            for (u32 i = 0; i < x.size(); ++i) {
+                if (++age[i] == kLife)
+                    age[i] = 0, x[i] = from_x[i], z[i] = from_z[i];
+                else
+                    x[i] += vx[i], z[i] += vz[i];
+                if (!kept) continue;
+                const i32 gx = cell_of(x[i]), gz = cell_of(z[i]);
+                if (gx == cx[i] && gz == cz[i]) continue;
+                if (const u32 filler = grid.remove(cx[i], cz[i], cell[i]); filler != ~0u) cell[filler] = cell[i];
+                cx[i] = gx, cz[i] = gz;
+                cell[i] = grid.add(gx, gz, i);
+            }
+        }
+        u32 near(double bx, double by, double bz) const {
+            const world::Aabb area{{std::floor(bx - 3.4), std::floor(by - 3.4), std::floor(bz - 3.4)},
+                                   {std::floor(bx + 3.4), std::floor(by + 3.4), std::floor(bz + 3.4)}};
+            u32 found = 0;
+            const auto look = [&](u32 i) {
+                found += world::intersects(world::entity_box(x[i], y[i] - 0.15, z[i], 0.3125f, 0.3125f), area);
+            };
+            if (kept)
+                grid.for_each(cell_of(area.min[0] - 0.5), cell_of(area.min[2] - 0.5), cell_of(area.max[0] + 0.5),
+                              cell_of(area.max[2] + 0.5), look);
+            else
+                for (u32 i = 0; i < x.size(); ++i) look(i);
+            return found;
+        }
+    };
+    struct Case {
+        const char* name;
+        u32 shots, blasts;
+        bool cells;
+    };
+    for (const Case& c :
+         {Case{"blast: 5 350 fly, none bursts", 5350, 0, false}, Case{"blast: 5 350 fly in cells, none bursts", 5350, 0, true},
+          Case{"blast: 5 350 fly, 50 burst, a walk", 5350, 50, false},
+          Case{"blast: 5 350 fly, 50 burst, by cell", 5350, 50, true}, Case{"blast: 100 fly, one bursts, a walk", 100, 1, false},
+          Case{"blast: 100 fly, one bursts, by cell", 100, 1, true}}) {
+        if (!selected(c.name)) continue;
+        Sky sky(c.shots, c.cells);
+        u32 at = 0;
+        bench(c.name, 1e3, "K ticks/s", [&] {
+            sky.fly();
+            u64 found = 0;
+            for (u32 b = 0; b < c.blasts; ++b) at = (at + 37) % c.shots, found += sky.near(sky.x[at], sky.y[at], sky.z[at]);
+            g_sink = found;
+        });
+    }
+}
+
 void entity_benchmarks() {
     attribute_benchmarks();
     uuid_benchmarks();
+    shot_benchmarks();
     std::mt19937 rng(4);
     const auto uniform = [&](double span) { return (static_cast<double>(rng() % 100000) / 100000.0 - 0.5) * span; };
 

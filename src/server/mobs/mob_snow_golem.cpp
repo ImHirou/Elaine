@@ -8,8 +8,7 @@
 //   SnowGolem.add/readAdditionalSaveData its "Pumpkin"
 // Water and rain hurt it as they hurt an enderman (Game::water_hurts, behind Game::mob_after).
 // What is NOT here: the game rule mob_griefing, which aiStep asks before it leaves snow - as it is made, on; a
-// dispenser's shears (ShearsDispenseItemBehavior: for no mob here yet); the GameEvent of the snow it lays and of the
-// shears (BLOCK_PLACE, SHEAR: nothing listens).
+// dispenser's shears (ShearsDispenseItemBehavior: for no mob here yet).
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -95,6 +94,7 @@ void Game::snow_golem_step(u32 slot, u32 row) {
                           floor_int(z + static_cast<double>(static_cast<float>((i / 2 % 2) * 2 - 1) * 0.25f))};
         if (!world::is_air(world_.block(at.x, at.y, at.z)) || !can_survive(snow, at)) continue;
         set_block(at, snow, kUpdateAll);
+        if ((row = ents_.by_slot(slot)) != kNone) game_event(events::kBlockPlace, at, row, snow);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
 }

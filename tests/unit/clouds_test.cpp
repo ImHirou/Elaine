@@ -189,4 +189,14 @@ TEST(DispenserShots, BottlesFlyFasterAndStraighter) {
     EXPECT_EQ(shot(it::kPotion), std::end(gd::kShots));  // (a bottle that is drunk is no ProjectileItem)
 }
 
+TEST(DispenserShots, AWindChargeIsItsOwn) {
+    // WindChargeItem.createDispenseConfig: "uncertainty(6.6666665f).power(1.0f).overrideDispenseEvent(1051)".
+    const auto* const s = std::find_if(std::begin(gd::kShots), std::end(gd::kShots),
+                                       [](const gd::Shot& shot) { return shot.item == it::kWindCharge; });
+    ASSERT_NE(s, std::end(gd::kShots));
+    EXPECT_EQ(s->what, gd::kShootWindCharge);
+    EXPECT_EQ(s->power, 1.0f);
+    EXPECT_EQ(s->uncertainty, 6.6666665f);
+}
+
 }  // namespace

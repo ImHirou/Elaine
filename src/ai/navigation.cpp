@@ -237,6 +237,7 @@ Walker walker_of(const Self& self, const Nav& nav) {
     // "new Frog.FrogNodeEvaluator(true)" (whose malus is a search's own: create_path).
     w.amphibious = amphibious(nav);
     w.shallow = w.frog = nav.kind == mobs::kNavFrog;
+    if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }
 

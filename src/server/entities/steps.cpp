@@ -19,8 +19,10 @@
 // The tick is the entity's, so the sound leaves behind the movement the tracker told of the tick before and ahead of
 // what it will tell of this one, as in vanilla (ServerLevel.tick: the chunk source's tick, then the entities').
 //
+// Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
+// told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
+//
 // Left out:
-//   * game events: STEP, SWIM and FLAP (no sculk hears here);
 //   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and the rider's part in a stroke
 //     (getControllingPassenger);
 //   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
@@ -51,14 +53,53 @@ bool one_of(const unsigned short (&ids)[N], u32 id) {
 
 }  // namespace
 
+// What a move did that is a game event (Body::happened), posted where it is now, and taken: Entity.checkFallDamage ("gameEvent(
+// HIT_GROUND, position, Context.of(this, <the state it stands on>))"), restituteMovementAfterCollisions, processFlappingMovement.
+void Game::tell_move(u32 row, phys::Body& b) {
+    const u8 happened = b.happened;
+    b.happened = 0;
+    if (LIKELY(!listeners_.any())) return;
+    if (happened & phys::kHitGround) game_event(events::kHitGround, ents_.x[row], ents_.y[row], ents_.z[row], row, b.fell_on);
+    if (happened & phys::kBounced) game_event_of(events::kBounce, row);
+    if (happened & phys::kFlapped) game_event_of(events::kFlap, row);
+}
+
+// ...and its step, or its stroke in water: "gameEvent(STEP, position(), Context.of(this, <the state a hair below its feet>))".
+void Game::tell_step(u32 row, const phys::Body& b, u8 heard, double x, double y, double z) {
+    if (heard == phys::kHeardSwim)
+        game_event(events::kSwim, x, y, z, row);
+    else if (b.step_from != phys::Body::kNoStep)
+        game_event(events::kStep, x, y, z, row, b.step_from);
+}
+
+// Block.stepOn of a block that is told who stands on it: redstone ore lights up (server/blocks/clicked.cpp), a turtle's egg may
+// break (server/blocks/eggs.cpp) - neither under who goes carefully (Entity.isSteppingCarefully) -, a sensor and a shrieker hear
+// it (server/blocks/sculk_sensors.cpp).
+void Game::stepped_on(u32 row, BlockPos at, bool carefully) {
+    const BlockState on = state_for_client(at);
+    switch (world::block_info_of(on).kind) {
+        case gen::block_kind::kSculkSensor: sensor_stepped_on(row, at, on); break;
+        case gen::block_kind::kSculkShrieker: shrieker_stepped_on(row, at); break;
+        case gen::block_kind::kTurtleEgg:
+            if (!carefully) trample_egg(row, at, 100);
+            break;
+        default:
+            if (!carefully) light_redstone_ore(on, at);
+    }
+}
+
 // What a move said is to be heard (Body::heard), played and taken.
 void Game::play_step(u32 row, phys::Body& b) {
     if (UNLIKELY(row < players_.size())) return play_player_step(row, b);
-    const bool stroke = b.heard == phys::kHeardSwim;
+    if (UNLIKELY(b.happened)) tell_move(row, b);  // (Entity.move: it comes down, and is thrown up again, before it steps)
+    const u8 heard = b.heard;
+    const bool stroke = heard == phys::kHeardSwim;
     b.heard = 0;
     const steps::Row& how = steps::kRows[ents_.type[row]];
-    const entity::Cold* cold = ents_.cold(row);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    tell_step(row, b, heard, x, y, z);
+    if (UNLIKELY(heard == phys::kHeardNothing || !how.heard)) return;  // (a bat's steps are told of, and never heard)
+    const entity::Cold* cold = ents_.cold(row);
     // Most steps are out of everybody's hearing and end here: nobody is near its chunk - which despawn_check has asked in
     // this tick already, of a mob that thinks - or it is silent (Entity.playSound: "if (!isSilent())"). How loud it is says
     // whether the list will do: a warden's step, at ten, is heard far beyond it, and asked of everybody. (A block's step is
@@ -151,6 +192,8 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
     const steps::Row& how = steps::kRows[entity_type::kPlayer];
     const double* const at = players_[pi].own.heard_at;
     const double x = at[0], y = at[1], z = at[2];
+    tell_step(pi, b, heard, x, y, z);
+    if (UNLIKELY(heard == phys::kHeardNothing)) return;
     // Who walks alone is on the list by itself, and that is all there is to it. (Amethyst counts all the same.)
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
     const bool unheard = near.empty() || (near.size() == 1 && near[0] == pi);
@@ -197,8 +240,10 @@ void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
 // server). A player's is the others' - and a spectator has none (Player.doWaterSplashEffect).
 void Game::splash(u32 row, double x, double y, double z, float volume) {
     const bool player = row < players_.size();
+    if (player && players_[row].spectator()) return;
+    game_event(events::kSplash, x, y, z, row);
     if (player) {
-        if (players_[row].spectator() || !may_be_heard(row)) return;
+        if (!may_be_heard(row)) return;
     } else if (const entity::Cold* cold = ents_.cold(row); cold && (cold->bits & entity::cold::kSilent)) {
         return;  // Entity.playSound: "if (!isSilent())" - which Player.playSound does not ask
     }

@@ -91,18 +91,21 @@ struct Effect {
         // GrindstoneMenu's result slot, onTake: experience for what was ground off (`value`: what the enchantments
         // cost - half of it and up to as much again lies at the block), and level event 1042
         kGrindstoneTaken,
+        kEquipped,  // LivingEntity.onEquipItem of armor: the game event EQUIP (`value`: 1) or UNEQUIP (0)
         // BundleItem.playInsertSound, playInsertFailSound, playRemoveOneSound: `value` is which (Game::bundle_sound)
         kBundleSound,
-        // HorseInventoryMenu's two ArmorSlots: what the mount wears in the equipment slot `slot` is another stack; `value`: one
-        // was put on (Game::mount_gear_changed)
+        // HorseInventoryMenu's two ArmorSlots: what the mount wears in the equipment slot `slot` is another stack; `value`: a
+        // Gear (Game::mount_gear_changed)
         kMountGear,
     };
+    // How: only so; one was put on; the last of it was taken by a click ("setByPlayer(EMPTY, taken)")
+    enum Gear : u8 { kGearOther, kGearOn, kGearOff };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
     bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
     u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id. kMountGear: equipment slot
     // kEquipSound, kTakeSound, kBundleSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
-    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
+    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost. kEquipped: what is there now can be worn
     u16 value = 0;
     ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
 
@@ -118,8 +121,8 @@ struct Effect {
         return {kAnvilTaken, false, false, 0, static_cast<u16>(std::clamp(cost, 0, 0xFFFF)), {}};
     }
     static Effect bundle_sound(u32 sound_event) { return {kBundleSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
-    static Effect mount_gear(u32 equip_slot, bool put_on) {
-        return {kMountGear, false, false, static_cast<u8>(equip_slot), static_cast<u16>(put_on), {}};
+    static Effect mount_gear(u32 equip_slot, Gear how) {
+        return {kMountGear, false, false, static_cast<u8>(equip_slot), static_cast<u16>(how), {}};
     }
     static Effect station(Kind kind, u32 value) { return {kind, false, false, 0, static_cast<u16>(value), {}}; }
     static Effect set_slot(u32 container, u32 state, ItemStack now) {

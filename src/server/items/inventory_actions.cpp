@@ -262,17 +262,22 @@ void Game::on_container_close(u32 pi) { close_menu(pi, false); }
 
 // handlePlayerAction DROP_ITEM / DROP_ALL_ITEMS -> ServerPlayer.drop(all): the Q key.
 void Game::on_drop_key(u32 pi, bool all) {
-    if (players_[pi].use.remaining > 0) stop_using(pi);  // ServerPlayer.drop(all): "if (!useItem.isEmpty()) stopUsingItem()"
-    drop(pi, players_[pi].menu.take_from_hand(all), true, true);
+    // ServerPlayer.drop(all): "removed = inventory.removeFromSelected(all); ...; if (useItem.isEmpty()) stopUsingItem()" - when
+    // the last of what it uses is thrown; of what is left of it, and of what the other hand uses, it goes on.
+    Player& p = players_[pi];
+    ItemStack thrown = p.menu.take_from_hand(all);
+    if (p.use.remaining > 0 && p.use.hand == 0 && p.menu.inv.selected_item().empty()) stop_using(pi, true);
+    drop(pi, std::move(thrown), true, true);
     dirty_[pi] |= kEquipDirty;
 }
 
 // handlePlayerAction SWAP_ITEM_WITH_OFFHAND: the F key. The client waits to be told.
 void Game::on_swap_hands(u32 pi) {
+    // "player.stopUsingItem()", whatever it was doing. (Vanilla's comes behind the swap, and asks the stack itself.)
+    stop_using(pi);
     players_[pi].menu.swap_hands(menu_ctx(pi));
     apply_effects(pi);
     touch_inventory(pi);
-    stop_using(pi);  // "player.stopUsingItem()", whatever it was doing
 }
 
 // ---------------------------------------------------------------------------- per tick
@@ -348,6 +353,7 @@ void Game::apply_effects(u32 pi) {
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
+            case Effect::kEquipped: game_event_of(fx.value ? events::kEquip : events::kUnequip, pi); break;
             case Effect::kInventorySlot:
                 if (!tells_menu(pi)) break;  // (it differs from what its client is known to hold: sync_menus says so)
                 players_[pi].menu.tell(fx.stack);
@@ -370,9 +376,9 @@ void Game::apply_effects(u32 pi) {
                 break;
             case Effect::kTakeSound:
             case Effect::kLevelEvent:
-            case Effect::kGrindstoneTaken: station_effect(pi, fx); break;                    // server/blocks/stations.cpp
-            case Effect::kBundleSound: bundle_sound(pi, fx.value); break;                    // server/items/bundles.cpp
-            case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value != 0); break;  // server/mobs/mob_horse.cpp
+            case Effect::kGrindstoneTaken: station_effect(pi, fx); break;               // server/blocks/stations.cpp
+            case Effect::kBundleSound: bundle_sound(pi, fx.value); break;               // server/items/bundles.cpp
+            case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value); break;  // server/mobs/mob_horse.cpp
         }
     }
     effects_.clear();
@@ -389,8 +395,8 @@ void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
-    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
-    (void)thrown;  // ItemEntity.thrower: whom nothing that is here asks for (entity_tags.cpp, `Thrower`)
+    const u32 slot = spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
+    if (thrown && slot != kNone) set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
 }
 
 // Player.dropEquipment, of one that died: what has the curse of vanishing is gone (destroyVanishingCursedItems, before

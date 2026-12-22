@@ -32,6 +32,9 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench steps` = 500 players who walk within hearing of one another:
                                                            # the tracker alone, with their bodies, with their steps told (ms, KiB) -
                                                            # and 500 who stand, sprint and jump, climb stairs (`bench 'steps: 500 climb'`)
+                                                           # `bench 'gen stages'` = a generated chunk step by step, `'gen terrain'`, `'gen starts'`;
+                                                           # `bench 'gen view'`, `'gen flight'` = how fast a new world comes, by the number of
+                                                           # workers; `bench 'gen hash'` = is it still the same world (before a change and after)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
@@ -48,7 +51,12 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # `lava-source-conversion` and `tick-rate`: game rules, and what
                                                            # `/tick rate` begins at, in vanilla)
                                                            # (`generation-cache-mb`: how much of what the generator made beyond
-                                                           # what was asked for is kept for the chunks beside it)
+                                                           # what was asked for is kept for the chunks beside it - without
+                                                           # what is out with the workers)
+                                                           # (`worker-threads`: threads that read, write and generate chunks -
+                                                           # one of them is kept for what is short, so of two one generates;
+                                                           # 0, the default: as many as there are processors for the server,
+                                                           # a container's quota counted, two at least and sixteen at most)
                                                            # its stdin is the console: `op <name>` there makes the first operator
                                                            # the world is kept in ./world (--level-name=<dir>; --level-name= keeps
                                                            # nothing): a directory with a vanilla world in it is imported first

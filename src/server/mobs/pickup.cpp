@@ -17,7 +17,6 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
-//   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
 //     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
@@ -186,15 +185,21 @@ bool Game::can_use_slot(u32 row, u32 slot) const {
     return true;
 }
 
-// LivingEntity.onEquipItem, what is heard of it: "if (!isSilent() && equippable != null && slot == equippable.slot())
-// level().playSeededSound(null, getX(), getY(), getZ(), getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f,
-// random.nextLong())".
+// LivingEntity.onEquipItem, of one that is no spectator, behind the question whether it is another stack: "if (!isSilent() &&
+// equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(), getZ(), getEquipSound(slot,
+// stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot)) gameEvent(equippable !=
+// null ? EQUIP : UNEQUIP)" - any slot's, but of a player armor's alone.
 void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
+    const bool player = row < players_.size();
+    if (player && players_[row].spectator()) return;
     const entity::Cold* c = ents_.cold(row);
-    if ((c && (c->bits & entity::cold::kSilent)) || stack.equip_slot() != slot) return;
-    const u32 type = ents_.type[row];
-    play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row],
-               1.0f, 1.0f);
+    if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
+        const u32 type = ents_.type[row];
+        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
+                   ents_.z[row], 1.0f, 1.0f);
+    }
+    if (!player || item::humanoid_armor(slot))
+        game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
 }
 
 // LivingEntity.setItemSlot(slot, stack), of whoever is in the world for a tick or more: what is on is heard

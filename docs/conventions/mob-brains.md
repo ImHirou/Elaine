@@ -5,10 +5,10 @@ jump, how the next of these mobs is entered, and what has to be known to compare
 here too - the tick, mind and body, a class's own code, the probe: such a mob has a mind like any other, the same
 navigation, controls and body, with no goal rows and a brain behind it.
 
-21 entity types make one. Entered are the armadillo, the zoglin, the camel, the hoglin, the sniffer, the goat and the
-frog. Left are the allay, the axolotl and the tadpole (what walks and swims along one path is there, `pathfinding.md`;
+21 entity types make one. Entered are the armadillo, the zoglin, the camel, the hoglin, the sniffer, the goat, the
+frog and the creaking. Left are the allay, the axolotl and the tadpole (what walks and swims along one path is there, `pathfinding.md`;
 a navigation and controls of their own are not), the breeze, the camel husk (its body is a camel's, `mob_camel.cpp`: it
-lacks the mind), the copper golem, the creaking, the happy ghast, the two nautiluses, the piglin and the piglin brute
+lacks the mind), the copper golem, the happy ghast, the two nautiluses, the piglin and the piglin brute
 (items, anger, and a hunt: `StartHuntingHoglin` asks `Hoglin.canBeHunted`, whose key is kept) - and the villager and
 the warden, which are areas of their own.
 
@@ -31,7 +31,8 @@ the warden, which are areas of their own.
   activity that does not run tries to start, every one that runs ticks or stops. The game is its host
   (`BrainHost`, brains.cpp): what a kind's functions are, the draws, the time. Then the class picks its activity
   (`<Mob>Ai.updateActivity`: `ai::set_active_to_first_valid` over the generated list, `update`) and does what is its
-  own (`Game::armadillo_step`, `zoglin_step`, `camel_step`, `hoglin_step`, `sniffer_step`, `goat_step`, `frog_step`).
+  own (`Game::armadillo_step`, `zoglin_step`, `camel_step`, `hoglin_step`, `sniffer_step`, `goat_step`, `frog_step`,
+  `creaking_step`).
   Where nothing of that list may be active it stays at what it was: a frog whose leap ends in water is at LONG_JUMP
   until `LongJumpMidJump` is over.
 - **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
@@ -202,10 +203,34 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
   makes. A memory that runs out is told with the game time it runs out at: left out. Which of two parents has the young
   one is drawn too (the other is a tick younger as a parent, or not).
 
+## A creaking and its heart
+
+The two are one thing in two files: `server/mobs/mob_creaking.cpp` (what looks at it, whom it is after, a blow, its end) and
+`server/blocks/creaking_hearts.cpp` (the block, its entry in `Game::hearts_`, whose creaking it is, its tick).
+
+- **Whether it may move is asked once a tick**, at the head of its step (`Game::creaking_looks`: `Creaking.aiStep`, also of one
+  that is dying or whose tag says NoAI), of the players its sensor last found, and kept as a bit it shows
+  (`entity::creaking::kFrozen`). What its class holds back meanwhile asks `Game::creaking_frozen(row)`, which is the type and then
+  the bit: its navigation, its three controls, its body's turn, a push, a knock. Whoever adds something that moves a mob from
+  outside asks it too, where `Creaking` overrides that.
+- **Who holds whom**: the creaking has the heart's block (`home_pos`: `Cold::home_pos`, shown and saved), the heart has the
+  creaking - the entity while it is in the level, else its UUID (`CreakingHeart::info`), for which it waits thirty of its ticks.
+  `Game::heart_protector` is the only way to ask a heart, `Game::has_heart` the only way to ask a creaking.
+- **A heart's end has four ways in**, each with its own source, all through `Game::remove_protector`: a player's hand
+  (`heart_will_be_destroyed`) and an explosion (`heart_blown_up`), of which the creaking dies and twitches for forty-five ticks;
+  the block gone otherwise (`Game::set_block`, `BlockEntity.preRemoveSideEffects`) and the heart's own tick (too far, by day,
+  somebody in it), at which it is torn down at once.
+- **What sees through what** is `ClipContext.Block.VISUAL` (`world::ClipBlock::kVisual`, the generated `kVisualShapes`):
+  not the collision shape an enderman's stare goes by. `Game::looking_at` is `LivingEntity.isLookingAtMe` for both.
+- **In a test**: a heart makes nothing where no monster spawns by itself (`isSpawningMonsters`: the scenarios' servers have
+  `spawn-mobs=false`, the probe turns the rule off - it is on for as long as a heart is to make one); what it makes may stand
+  further off than a client with a view of two chunks is shown, so the heart is asked (`/data get block ... creaking`). One
+  that is looked at is idle, whatever it is after, and may think of a stroll meanwhile: its way behind a look is drawn.
+
 ## In the probe
 
 `mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
-`sniffer`, `goat` and `frog`; its head says what each asks. What they ask is the same on both servers - how a player whom
+`sniffer`, `goat`, `frog` and `creaking`; its head says what each asks. What they ask is the same on both servers - how a player whom
 a goat throws is told to go, too (architecture.md, "A player's body"). A
 camel is led over six of the fixtures of `walk`, on stone - on grass it would graze, and stand; `walk_test.cpp` plays
 `FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. How high it holds its head is left out of the

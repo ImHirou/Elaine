@@ -22,7 +22,7 @@
 //   * a camel husk's own: its food, the sounds it gets up and lies down with (camel_stand_up and camel_sit_down play a
 //     camel's), that a hand has it stay (setPersistenceRequired), whom it carries; and of a horse's step all of it - without
 //     a mind it neither mends nor grazes (horse_step keeps its count behind one);
-//   * the game events of all of it (nothing listens), and what is a client's: the tail, the mouth, the animations.
+//   * what is a client's: the tail, the mouth, the animations.
 #include "server/mobs/behaviors.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -97,6 +97,7 @@ void Game::camel_sit_down(u32 row) {
     if (ents_.last_pose_tick(row) < 0) return;
     make_sound(row, gen::sound::kEntityCamelSit);
     set_camel_pose(row, pose::kSitting);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, -static_cast<i64>(time_));
 }
 
@@ -105,6 +106,7 @@ void Game::camel_stand_up(u32 row) {
     if (ents_.last_pose_tick(row) >= 0) return;
     make_sound(row, gen::sound::kEntityCamelStand);
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, static_cast<i64>(time_));
 }
 
@@ -112,6 +114,7 @@ void Game::camel_stand_up(u32 row) {
 // (resetLastPoseChangeTickToFullStand: "Math.max(0L, currentTime - 52L - 1L)") - whether it lay or not, and unheard.
 void Game::camel_stand_up_instantly(u32 row) {
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
 }
 
@@ -221,6 +224,7 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand, bool food) {
         if (!heals && !loves && !grows) return Used::kPass;
         const float pitch = 1.0f + (random_float() - random_float()) * 0.2f;
         mob_play_sound(row, gen::sound::kEntityCamelEat, 1.0f, pitch);
+        game_event_of(events::kEat, row);
         consume(pi, hand);  // AbstractHorse.fedFood
         return Used::kSuccessServer;
     }

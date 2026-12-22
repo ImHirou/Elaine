@@ -240,6 +240,11 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
+    if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)
+        s.malus = mobs::kHeartBoundMalus;
+        s.has_home = true;
+        std::copy_n(ents_.cold(row)->home_pos, 3, s.home);
+    }
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
     s.who.bottom = s.y;
@@ -315,6 +320,8 @@ void Game::store_self(u32 row, const ai::Self& self) {
 // what moves the body by what it leaves in the mind's Steer, is tick_living's.
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
+    const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
+    if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
     // isImmobile: what dies wants nothing. A horse has its own answer to it (AbstractHorse.isImmobile: "super.isImmobile()
     // && isVehicle() && isSaddled() || isEating() || isStanding()"): one that grazes wants nothing - and one that dies with
@@ -348,7 +355,10 @@ void Game::think(MobTick& t) {
     }
     // (A goal may have hit something, and what a hit makes or removes moves rows: its own, by its slot again.)
     if (UNLIKELY((t.row = ents_.by_slot(t.slot)) == kNone)) return;
-    ai::nav_tick(m, t.self, t.env);
+    // (A creaking that may not move: its navigation does not tick, nor do its controls - CreakingPathNavigation,
+    // CreakingMoveControl, CreakingLookControl; its CreakingJumpControl says "setJumping(false)", and keeps the wish.)
+    const bool frozen = creaking && creaking_frozen(t.row);
+    if (LIKELY(!frozen)) ai::nav_tick(m, t.self, t.env);
     // customServerAiStep: of a class that thinks with a Brain, the brain's tick and what its class does behind it
     // (server/mobs/brains.cpp). (An Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
     if (UNLIKELY(t.brain != nullptr)) {
@@ -372,16 +382,21 @@ void Game::think(MobTick& t) {
             ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
         }
         ai::smooth_swim_control(m, t.self, t.type.smooth);
-    } else {
+    } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
-    if (UNLIKELY(t.type.classes & mobs::kClassShulker))
+    if (UNLIKELY(frozen))
+        ;
+    else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
     else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
         ai::look_control(m, t.self,
                          UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
                              ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
-    ai::jump_control(m);
+    if (UNLIKELY(frozen))
+        m.steer.jumping = false;
+    else
+        ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
     // Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path
@@ -439,7 +454,9 @@ bool Game::think_at_rest(u32 slot) {
     if (UNLIKELY(ents_.vx[t.row] != vel[0] || ents_.vy[t.row] != vel[1] || ents_.vz[t.row] != vel[2])) wake(slot);
     // (...or its class counts something down that is shown: that is its tick's, behind the move. Or something
     // woke it while it thought - a blow that threw it back.)
-    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || !ai::move_control_idle(m, t.type.smooth) ||
+    // (A creaking that may not move rests on its way: what its MoveControl still wants is for later.)
+    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 ||
+                 (!ai::move_control_idle(m, t.type.smooth) && !creaking_frozen(t.row)) ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
@@ -1056,6 +1073,13 @@ bool Game::mob_attack(MobTick& t, u32 target) {
     if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);         // (its own: server/mobs/mob_hoglins.cpp)
     if (t.type.classes & mobs::kClassHoglin) return hoglin_attack(t, target);         // (likewise)
     if (t.type.classes & mobs::kClassIronGolem) return iron_golem_attack(t, target);  // (its own: mob_iron_golem.cpp)
+    // Creaking.doHurtTarget, before Mob's: "if (!(target instanceof LivingEntity)) return false; ... broadcastEntityEvent(this,
+    // 4)".
+    const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
+    if (creaking) {
+        if (!living(target)) return false;
+        entity_event(t.row, 4);
+    }
     const u32 slot = t.slot;
     const entity::Handle victim = ents_.handle(target);
     float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));
@@ -1084,6 +1108,7 @@ bool Game::mob_attack(MobTick& t, u32 target) {
     // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.
     post_attack_effects(victim, source, &weapon);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
+    if (creaking) make_sound(t.row, gen::sound::kEntityCreakingAttack);  // Creaking.playAttackSound (Mob's own is nothing)
     // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
     if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {

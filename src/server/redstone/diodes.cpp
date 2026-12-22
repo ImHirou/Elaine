@@ -19,7 +19,7 @@
 // one that feeds another diode's side before both - that is how a line of repeaters keeps a pulse's
 // length, and it is vanilla's to the letter.
 //
-// What is NOT here: the particles (animateTick), game events; an item frame behind a comparator (there are none).
+// What is NOT here: the particles (animateTick).
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
 
@@ -200,10 +200,12 @@ i32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
     if (result < 15 && (st::kFlags[there] & st::kRedstoneConductor)) {
         target = step(target, facing);
         there = world_.block(target.x, target.y, target.z);
-        // (...and there Integer.MIN_VALUE is what stands for "nothing to read".)
+        // (...and there Integer.MIN_VALUE is what stands for "nothing to read": the more of what a frame says that hangs there,
+        // on that block, and of what the block that is there does.)
+        i32 read = frame_signal(target, facing);
         if (st::kRedstone[there] & st::kAnalogOutput)
-            if (const i32 read = game.analog_output_signal(there, target, world::opposite(facing)); read != INT32_MIN)
-                result = read;
+            read = std::max(read, game.analog_output_signal(there, target, world::opposite(facing)));
+        if (read != INT32_MIN) result = read;
     }
     return result;
 }
@@ -278,6 +280,8 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kLectern: return lectern_output_signal(state, pos);               // server/blocks/lecterns.cpp
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/blocks/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/blocks/cauldrons.cpp
+        case block_kind::kCreakingHeart: return heart_analog_signal(state, pos);           // server/blocks/creaking_hearts.cpp
+        case block_kind::kSculkSensor: return sensor_output_signal(state, pos);            // server/blocks/sculk_sensors.cpp
         case block_kind::kBeehive: return off % 6;  // BeehiveBlock: its honey_level (server/blocks/hives.cpp)
         case block_kind::kCommandBlock: {           // CommandBlock: its SuccessCount (server/blocks/command_blocks.cpp)
             const CommandBlockState* c = command_block_at(pos);
@@ -370,15 +374,19 @@ u32 Game::new_gadget(BlockPos pos) {
     gadgets_[data] = {};
     gadgets_[data].alive = true;
     gadgets_[data].x = pos.x, gadgets_[data].y = pos.y, gadgets_[data].z = pos.z;
-    // A sculk catalyst's is one of those that hear a death (server/blocks/sculk.cpp; free_block_entity takes it out).
+    // A sculk catalyst's hears a death (server/blocks/sculk.cpp; free_block_entity takes it out).
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
-    if (kind == gen::block_kind::kSculkCatalyst) catalysts_.push_back(data);
+    if (kind == gen::block_kind::kSculkCatalyst)
+        listeners_.add(Listeners::kCatalysts, data, pos.x, pos.y, pos.z, kCatalystRadius, kCatalystRadius * kCatalystRadius);
+    if (ear_kind(kind)) new_ear(data, world::block_info_of(world_.block(pos.x, pos.y, pos.z)));  // (server/vibrations.cpp)
     // Potent sulfur's ticks (server/blocks/geysers.cpp), and its countdown: none drawn yet ("waitingCountdown = -1").
-    if (kind == gen::block_kind::kBeacon) new_beacon(data);       // (server/blocks/beacons.cpp)
-    if (kind == gen::block_kind::kVault) new_vault(data);         // (server/blocks/vaults.cpp)
-    if (kind == gen::block_kind::kBeehive) new_hive(data);        // (server/blocks/hives.cpp)
-    if (kind == gen::block_kind::kSpawner) new_spawner(data);     // (server/blocks/spawners.cpp)
-    if (kind == gen::block_kind::kEndGateway) new_gateway(data);  // (server/blocks/portal_blocks.cpp)
+    if (kind == gen::block_kind::kBeacon) new_beacon(data);               // (server/blocks/beacons.cpp)
+    if (kind == gen::block_kind::kVault) new_vault(data);                 // (server/blocks/vaults.cpp)
+    if (kind == gen::block_kind::kBeehive) new_hive(data);                // (server/blocks/hives.cpp)
+    if (kind == gen::block_kind::kSpawner) new_spawner(data);             // (server/blocks/spawners.cpp)
+    if (kind == gen::block_kind::kTrialSpawner) new_trial_spawner(data);  // (server/blocks/trial_spawners.cpp)
+    if (kind == gen::block_kind::kEndGateway) new_gateway(data);          // (server/blocks/portal_blocks.cpp)
+    if (kind == gen::block_kind::kCreakingHeart) new_heart(data);         // (server/blocks/creaking_hearts.cpp)
     if (kind == gen::block_kind::kCommandBlock) new_command_block(data, world_.block(pos.x, pos.y, pos.z));
     if (kind == gen::block_kind::kPotentSulfur) {
         gadgets_[data].value = -1;

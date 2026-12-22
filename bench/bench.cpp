@@ -201,5 +201,6 @@ int main(int argc, char** argv) {
     physics_benchmarks();
     path_benchmarks();
     mind_benchmarks();
+    gen_benchmarks();
     return 0;
 }

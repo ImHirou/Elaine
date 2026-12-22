@@ -59,8 +59,9 @@ struct Vitals {
     // this is the same number), and how long until the next of them falls out (removeArrowTime).
     u8 arrows = 0;
     i16 arrow_time = 0;
-    Ref by_player;     // lastHurtByPlayer (the last at_rest() reads: all of that is within 48 bytes)
-    i64 last_hit = 0;  // ArmorStand.lastHit: the game time it was last shaken at
+    Ref by_player;                  // lastHurtByPlayer (the last at_rest() reads: all of that is within 48 bytes)
+    i64 last_hit = 0;               // ArmorStand.lastHit: the game time it was last shaken at
+    bool experience_taken = false;  // skipDropExperience: a sculk catalyst has what it would have left (no part of at_rest())
     // LivingEntity.lastDamageSource - its damage type - and lastDamageStamp, the game time of it: what a
     // PanicGoal asks for forty ticks (getLastDamageSource). Nothing counts them down: no part of at_rest().
     bool has_last_damage = false;

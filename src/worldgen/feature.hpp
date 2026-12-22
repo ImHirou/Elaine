@@ -47,7 +47,6 @@ struct FeatureWork {
     std::vector<Pos> waiting;     // FeaturePlacer.positions: what is still to go through a placement...
     std::vector<u16> waiting_at;  // ...and which (modifierIndices)
     std::vector<Pos> made;        // modifiedPositions: what the placement at hand made
-    std::vector<u64> tested;      // OreFeature.doPlace: the blocks of its box an ore has looked at
 
     // A tree (tree.cpp). What it set, as TreeFeature.place keeps it - in sets with a Java HashSet's order...
     JavaHashSet roots, trunks, foliage, decorations;
@@ -136,8 +135,11 @@ class Decorator {
     // FeaturePlacer.place: a placed feature (a row of kPlaced) at an origin. `top`: the feature of
     // a biome it is placed as, or none for one a feature is made of. True: something was placed.
     bool place(u32 placed, FeatureRandom& random, Pos origin, const Top* top);
-    // PlacementModifier.modify: the positions `at` becomes, added to `out`.
+    // PlacementModifier.modify: the positions `at` becomes, added to `out`. And of those that make one of it or none, which are
+    // most: `at` itself moved, or gone. (kMany: it is no such, and nothing was done.)
     void modify(const ft::Modifier& modifier, FeatureRandom& random, Pos at, const Top* top, std::vector<Pos>& out);
+    enum class Carried : u8 { kGone, kOn, kMany };
+    Carried carry(const ft::Modifier& modifier, FeatureRandom& random, Pos& at, const Top* top);
 
     // For stands and tests. only: per feature of a biome - a place in kStepPlaced - whether it is
     // placed at all (nothing: every one that is ported). record: where the features of the

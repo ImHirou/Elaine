@@ -311,6 +311,8 @@ bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
 void Menu::equip_hook(u32 slot, const ItemStack& old, const ItemStack& now, const Ctx& cx) {
     if (same_item_same_components(old, now)) return;
     if (now.equip_slot() == slot) cx.fx.push_back(Effect::equip_sound(now.info().equip_sound));
+    // Player.doesEmitEquipEvent: "slot.getType() == HUMANOID_ARMOR"
+    if (item::humanoid_armor(slot)) cx.fx.push_back(Effect::station(Effect::kEquipped, now.equip_slot() != item::kNoEquipSlot));
 }
 
 // Slot.set -> Container.setItem. Three containers do more than store the stack: a crafting grid
@@ -333,7 +335,7 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
         case SlotKind::kGear: {
             const bool put_on = !s.empty();
             at(slot) = std::move(s);
-            cx.fx.push_back(Effect::mount_gear(gear_slot(slot), put_on));
+            cx.fx.push_back(Effect::mount_gear(gear_slot(slot), put_on ? Effect::kGearOn : Effect::kGearOther));
             break;
         }
         case SlotKind::kStationIn:  // a SimpleContainer whose setChanged is the menu's slotsChanged
@@ -382,7 +384,7 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);      // SimpleContainer.removeItem: setChanged
     if (kind == SlotKind::kStationIn && !taken.empty()) station_changed(cx);  // ...of a station's inputs as well
     if ((kind == SlotKind::kEnchantItem || kind == SlotKind::kLapis) && !taken.empty()) enchant_changed(cx);
-    if (kind == SlotKind::kGear && !taken.empty()) cx.fx.push_back(Effect::mount_gear(gear_slot(slot), false));
+    if (kind == SlotKind::kGear && !taken.empty()) cx.fx.push_back(Effect::mount_gear(gear_slot(slot), Effect::kGearOther));
     return taken;
 }
 
@@ -397,6 +399,8 @@ bool Menu::try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemS
             equip_hook(armor_slot(slot), taken, {}, cx);
         else if (kind == SlotKind::kOffhand)
             equip_hook(equip::kOffhand, taken, {}, cx);
+        else if (kind == SlotKind::kGear)
+            cx.fx.push_back(Effect::mount_gear(gear_slot(slot), Effect::kGearOff));
         set(slot, {}, cx);
     }
     return true;

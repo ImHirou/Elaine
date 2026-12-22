@@ -5,7 +5,7 @@
 //   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser
 // A bottle that is held to a cauldron or a hive is the block's (server/blocks/cauldrons.cpp, hives.cpp).
 //
-// What is NOT here: statistics, the advancement of who fills one with breath, game events.
+// What is NOT here: statistics, the advancement of who fills one with breath.
 #include "server/game.hpp"
 
 #include "world/fluid.hpp"
@@ -46,6 +46,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
         ents_.set_cloud_radius(row, std::max(ents_.cloud_radius(row) - 0.5f, 0.0f));  // "setRadius(getRadius() - 0.5f)"
         play_sound(gen::sound::kItemBottleFillDragonbreath, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi],
                    1.0f, 1.0f);
+        game_event_of(events::kFluidPickup, pi);
         filled_result(pi, hand, ItemStack(gen::item::kDragonBreath, 1));
         return Used::kSuccess;
     }
@@ -53,6 +54,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
     if (!hit.hit || !holds_water(world_.block(hit.x, hit.y, hit.z))) return Used::kPass;
     // (Its own client hears it by itself.)
     play_sound(gen::sound::kItemBottleFill, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+    game_event(events::kFluidPickup, {hit.x, hit.y, hit.z}, pi);
     filled_result(pi, hand, item::water_bottle());
     return Used::kSuccess;
 }
@@ -66,6 +68,7 @@ void Game::water_into_mud(BlockPos splash_at, BlockPos ground) {
     }
     play_sound(gen::sound::kItemBottleEmpty, cb::Sound::kSourceBlocks, splash_at.x + 0.5, splash_at.y + 0.5, splash_at.z + 0.5,
                1.0f, 1.0f);
+    game_event(events::kFluidPlace, splash_at);
     set_block(ground, static_cast<BlockState>(gen::block::kMud));
 }
 
