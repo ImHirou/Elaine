@@ -2820,7 +2820,10 @@ what the tick asks of the player (a heal of so much, a hit of starvation) and le
 the game. The expressions are vanilla's, in float; `tests/unit/food_test.cpp` walks every branch.
 
 It is ticked where `ServerPlayer.doTick` ticks it - after the body's tick, before the client is
-told its health (`Game::tick_player_health`): first what the player is using (`tick_use`), then a
+told its health (`Game::tick_player_health`). What the player is using comes in the middle of the
+body's tick (`tick_use`, as `LivingEntity.tick` has it: behind the base tick and the effects, before
+the body travels - a draught of harming throws who drinks it, a chorus fruit takes its eater away);
+behind it what it may not use yet (`tick_cooldowns`), then a
 peaceful world's regeneration (`ServerPlayer.tickRegeneration`: by the player's own `tickCount`),
 then `FoodData.tick`. A player's ticks are the server's loops, frozen game or not. `set_health`
 goes out when the health, the food, or *whether there is any saturation* is another than the
@@ -3007,8 +3010,8 @@ server), which of two effects comes first (the map's order: sorted), what a husk
 `swing_probe.py`: `eat` - a golden apple and an enchanted one, a potion with a custom effect in it,
 a potion of harming, a stew, an ominous bottle, honey under poison, milk under three effects, a
 totem; `mine` - stone under haste V, glass under mining fatigue II; `hit` - strength, weakness, a
-blind fist from the air, bane of arthropods on a spider. They are the same but for one step: after
-a potion of harming a vanilla server plays the footstep of the body it moves by itself.
+blind fist from the air, bane of arthropods on a spider. They are the same - the footstep, too, of
+whom a potion of harming throws: that of its own body's travel ("A player's body").
 
 What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
 server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).

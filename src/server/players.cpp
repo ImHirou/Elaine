@@ -322,6 +322,7 @@ void Game::put_down(u32 pi, double vx, double vy, double vz) {
     ents_.vx[pi] = goes ? vx : 0.0, ents_.vy[pi] = goes ? vy : 0.0, ents_.vz[pi] = goes ? vz : 0.0;
     phys::OwnWay& own = players_[pi].own;
     own.stands = own.said = own.held = false;
+    players_[pi].leg_count = 0;  // Entity.teleportSetPosition: clearMovementThisTick() - it touches nothing on the way there
     own.at[0] = ents_.x[pi], own.at[1] = ents_.y[pi], own.at[2] = ents_.z[pi];
     movers_[ents_.slot[pi]].body.has_support = false;
 }

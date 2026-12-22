@@ -352,12 +352,13 @@ void Game::add_delta_movement(u32 row, double x, double y, double z) {
 // ---------------------------------------------------------------------------- the living
 
 // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
-// the effects - which comes after the move here, before it in vanilla - will leave them.
-void Game::moving_effects(u32 slot, phys::Body& b) const {
+// the effects - which comes after the move here, before it in vanilla - will leave them. `ticked`: it
+// is over, they are as they are.
+void Game::moving_effects(u32 slot, phys::Body& b, bool ticked) const {
     if (LIKELY(!(ents_.effects.mask(slot) & entity::kMovingEffects) && !b.levitation && !b.slow_falling && !b.dolphins_grace &&
                !b.weaving && !b.jump_boost))
         return;
-    const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
+    const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot), ticked);
     b.levitation = moving.levitation, b.slow_falling = moving.slow_falling;
     b.dolphins_grace = moving.dolphins_grace, b.weaving = moving.weaving;
     b.jump_boost = moving.jump_boost;

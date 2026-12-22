@@ -702,6 +702,24 @@ TEST(PlayerThrow, ItDiesAwayTickByTick) {
     thrown({0.3567200, 0.3246152, 0.2953999, 0.2688139, 0.2446206, 0.2226048, 0.1985190, 0.1770392});
 }
 
+// LivingEntity.tick: "super.tick(); updatingUsingItem(); ... aiStep()". What a player drinks may throw it, in the middle of its
+// tick: by that it travels at once.
+TEST(PlayerThrow, WhatItDrinksThrowsItBeforeItTravels) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    {
+        phys::World world{w.dim, w.scratch};
+        phys::player_base_tick(world, w.kind, w.m, w.b);
+    }
+    w.m.vel[0] = 0.4, w.m.vel[1] = 0.3608;
+    phys::World world{w.dim, w.scratch};
+    phys::player_travel(world, w.kind, w.m, w.b, w.own, &w.leg, 0, w.known, 0.0f, 0.0f);
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.6 * 0.91, 1e-7);
+    EXPECT_NEAR(w.m.vel[1], (0.3608 - 0.08) * 0.98, 1e-7);
+    EXPECT_FALSE(w.own.on_ground);
+    EXPECT_EQ(w.m.pos[0], 2.5);
+}
+
 // Entity.move: a wall ends the way there, and the velocity - and its client, which the travel does not move, is told so.
 TEST(PlayerThrow, AWallStopsIt) {
     Goer w;

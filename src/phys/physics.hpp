@@ -409,6 +409,12 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
 // velocity on the server, by which it travels, before and after; m.pos is where its client has it, and stays that.
 void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
                  float yaw, float pitch);
+// The two halves of it, of a player that is using something: what comes of that (LivingEntity.updatingUsingItem) - a draught
+// of harming throws who drinks it, a fruit takes its eater elsewhere - comes behind the base tick and before aiStep. The second
+// is handed a World of its own, and what the player is by then.
+void player_base_tick(World& w, const Kind& k, Motion& m, Body& b);
+void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
+                   const double known[3], float yaw, float pitch);
 
 // ItemEntity.tick: gravity - or the way up, in a fluid - the way out of a block it is stuck in,
 // the move, friction. Not the stack's business (merging, age, pickup, what lava does to it). `tick_count`: Entity.tickCount, 1 in

@@ -1926,8 +1926,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
 
 }  // namespace
 
-void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
-                 float yaw, float pitch) {
+void player_base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     if (UNLIKELY(!(std::fabs(m.vel[0]) + std::fabs(m.vel[1]) + std::fabs(m.vel[2]) <= kFastest)))
         for (double& v : m.vel) v = std::isfinite(v) ? std::clamp(v, -kFastest, kFastest) : 0.0;
     look_around(w, k, m);
@@ -1935,6 +1934,10 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const
     base_tick(w, k, m, b);
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
     if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+}
+
+void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
+                   const double known[3], float yaw, float pitch) {
     if (!b.no_physics) {
         travel_by_itself(w, k, m, b, own, yaw, pitch);
         // Entity.applyEffectsFromBlocks: the legs, one more to where it is if the last did not end
@@ -1974,6 +1977,12 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const
         own = {};
         for (u32 a = 0; a < 3; ++a) m.vel[a] = b.stuck[a] = 0;
     }
+}
+
+void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
+                 float yaw, float pitch) {
+    player_base_tick(w, k, m, b);
+    player_travel(w, k, m, b, own, legs, count, known, yaw, pitch);
 }
 
 // ---------------------------------------------------------------------------- at rest

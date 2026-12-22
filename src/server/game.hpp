@@ -1025,7 +1025,7 @@ class Game {
     // velocity and no place: that is its client's to say. And what a teleport gives it: none, as a rule.
     void keep_velocity(u32 pi, const phys::Motion& m);
     void put_down(u32 pi, double vx = 0, double vy = 0, double vz = 0);
-    void moving_effects(u32 slot, phys::Body& b) const;
+    void moving_effects(u32 slot, phys::Body& b, bool ticked = false) const;
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
@@ -1562,6 +1562,7 @@ class Game {
     void stop_using(u32 pi);
     void use_sound(u32 pi, const item::Edible& e);
     void tick_use(u32 pi);
+    void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
@@ -1579,7 +1580,8 @@ class Game {
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
-    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);
+    bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
+    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);

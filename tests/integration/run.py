@@ -8420,6 +8420,26 @@ def command_teleport_give_summon(srv: Server):
     run_command(a, "kill @e[type=tnt]")
 
 
+@test()
+def a_teleport_is_no_way_through_what_lies_between(srv: Server):
+    """The blocks on a player's way do to it what they do (Entity.applyEffectsFromBlocks, over the moves of its tick), and a
+    teleport is no way: Entity.teleportSetPosition ends with clearMovementThisTick(). A survivor who takes a step and is sent
+    to the other side of a source of lava, all in one tick, has not been in the lava; one who walks back through it has."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, f"setblock {math.floor(x) + 2} {math.floor(y)} {math.floor(z)} lava")
+    a.send_together(("move_player_pos", struct.pack(">dddB", x + 0.1, y, z, 1)),
+                    ("chat_command", mc.mc_str(f"tp @s {x + 4} {y} {z}")))
+    (there,) = run_command(a, "time query gametime")["teleports"]
+    assert there["pos"] == (x + 4, y, z), there
+    settle(a, ticks=4)
+    assert a.damage_events == [], a.damage_events
+    a.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
+    settle(a, ticks=4)
+    assert a.damage_events and a.damage_events[0][:2] == (a.entity_id, mc.DAMAGE_TYPE["minecraft:lava"]), a.damage_events
+
+
 def tick_stats(srv: Server) -> list:
     """The server's own account of its ticks (--debug, one line every 100 ticks): per line
     (ms avg, ms worst, ms entity tracker, ms entities' ticks, ms flush, KiB/tick, players, entities, at rest)."""
@@ -22650,8 +22670,9 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     LivingEntity.travelInAir). So what a mob throws a player with has had a tick of the ground's friction and of gravity when
     the next tick tells it. A zombie's hit is half of what she had and 0.4 away from it (LivingEntity.knockback), and up, of
     her who stands with a tick of gravity in her: min(0.4, -0.0784 / 2 + 0.4) = 0.3608. On stone 0.6 x 0.91 of the 0.4 are
-    left, on ice 0.98 x 0.91; and (0.3608 - 0.08) x 0.98 of the height. And a mob that stands in a player pushes it, as it is
-    pushed: whoever sees that is told."""
+    left, on ice 0.98 x 0.91; and (0.3608 - 0.08) x 0.98 of the height. What a player drinks comes before that travel too
+    (LivingEntity.tick: updatingUsingItem, and then aiStep). And a mob that stands in a player pushes it, as it is pushed:
+    whoever sees that is told."""
     a = monster_start(srv)
     x, y, z = SPAWN
     b = srv.client()
@@ -22683,13 +22704,27 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
         step_game(a, 22)
         run_command(a, "kill @e[type=!player]")
 
+    # A draught of harming: six points, dealt by herself, from where she stands - and what hits from no side at all throws any
+    # way there is (LivingEntity.knockback draws one), as hard as the zombie did.
+    run_command(a, "fill 0 -61 0 15 -61 15 stone")
+    run_command(a, 'give @s potion[potion_contents={potion:"minecraft:harming"}]')
+    hold(a, 0)
+    settle(a, b, ticks=30)      # (nothing is left of the last blow: 0.8918 of it a tick on the ice it was dealt on)
+    a.own_velocity, had = None, a.health
+    use(a, 1, 0.0, 0.0)
+    until(a, lambda _: a.own_velocity is not None, others=(b,))
+    east, up, south = a.own_velocity
+    assert abs(math.hypot(east, south) - 0.4 * 0.6 * 0.91) < 1e-4 and abs(up - (0.3608 - 0.08) * 0.98) < 1e-4, a.own_velocity
+    settle(a, b)
+    assert a.health == had - 6.0, (a.health, had)
+    assert b.entities[alice].velocity == a.own_velocity, (b.entities[alice].velocity, a.own_velocity)
+
     # A pig that stands three tenths of a block east of her: Entity.push gives each a twentieth of the root of that away from
     # the other, twice a tick - the pig pushes her in its tick; her own travel leaves 0.546 of that, and takes her as far; and
     # from there she pushes the pig, and herself off it (LivingEntity.pushEntities).
-    run_command(a, "fill 0 -61 0 15 -61 15 stone")
     change_mode(a, "gamemode creative")
     mode_packets(b)
-    settle(a, b, ticks=30)      # (nothing is left of the last blow: 0.8918 of it a tick on the ice it was dealt on)
+    settle(a, b, ticks=30)      # (nothing is left of the last blow)
     _mob(a, "kPig", f"summon pig {x + 0.3} {y} {z} {{{NO_SPEED},OnGround:1b}}")
     mark = len(b.entity_log)
     step_game(a, 1)
