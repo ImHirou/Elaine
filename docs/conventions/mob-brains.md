@@ -96,8 +96,9 @@ the warden, which are areas of their own.
   of its mob's tag: `write_brain_tag` / `read_brain_tag` / `load_brain`, in the three places a class's own keys
   are written and read. A type without a codec is in no tag, neither written nor read, and is not set by one.
 - **What a brain begins with** (`<Mob>Ai.initMemories`) is `finalizeSpawn`'s: a mob a command makes with a tag has none
-  of it. A frog with no `long_jump_cooling_down` is asked for a leap in its second tick, does not stand yet, and waits
-  half a wait ("What a step or a scenario has to know").
+  of it. An egg's mob has it, with what the egg's tag says of a memory put over that one: `initMemories` is written
+  without asking what is there. A frog with no `long_jump_cooling_down` is asked for a leap in its second tick, does not
+  stand yet, and waits half a wait ("What a step or a scenario has to know").
 
 ## What it sees
 
@@ -204,13 +205,11 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 ## In the probe
 
 `mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
-`sniffer`, `goat` and `frog`; its head says what each asks. What has been compared is the same on both servers but for
-one step of the frog's: of one whose tag says that it is temperate a client is told so, and vanilla tells nothing, for
-that is what a frog is made as. Six of `goat`'s 33 steps were changed after they ran and are not compared yet as they
-are now: a ram at a player, and at one behind a shield (how the player is told to go is left out of both:
-architecture.md, "A player's own velocity"), a log, two ways to where it rams from, and what a tag says of its horns. A
+`sniffer`, `goat` and `frog`; its head says what each asks. What they ask is the same on both servers; how a player whom
+a goat throws is told to go they do not ask (architecture.md, "A player's own velocity"). (`frog` is to be run again:
+one of its 22 steps differed by a kind that is what a frog is made as, which a client was told and is told no more.) A
 camel is led over six of the fixtures of `walk`, on stone - on grass it would graze, and stand; `walk_test.cpp` plays
-`FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. Of the sixth of them, "a gap of one, a gap of
-two", the way is the same to the bit and where the head is held is not: whether it sees its leader over the wall is
-asked at the turns of a sensor whose first is drawn. Those walks are not recorded yet, nor are the seventeen paths of a
-frog (`pathfinding.md`).
+`FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. How high it holds its head is left out of the
+live comparison: whether it sees who leads it over a wall is asked at the turns of a sensor whose first is drawn (the
+replay lets it look when the recording did). Those walks are recorded with the others (`mob-ai.md`, "Recorded walks"),
+and so are the seventeen paths of a frog (`pathfinding.md`).

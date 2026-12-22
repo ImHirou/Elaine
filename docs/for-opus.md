@@ -66,16 +66,20 @@ a `double` is `1e300` or a NaN, a count is two thousand million.
 
 Before a value from a tag or a packet is used, decide which of these it is:
 
-- **Arithmetic.** Java's `int` wraps; C++'s signed overflow is undefined and the dev build stops on it. Do the sum
-  unsigned and cast back, as `wrapping()` in `server/blocks/hives.cpp` and `repaired()` in `item/recipes.cpp` do. Never
-  `++x` or `a + b` on a signed value a tag supplied.
+- **Arithmetic.** Java's `int` wraps; C++'s signed overflow is undefined and the dev build stops on it. The sum and the
+  difference that wrap are `java_add` and `java_sub` (`base/types.hpp`); anything else is done unsigned and cast back, as
+  `repaired()` in `item/recipes.cpp` does. Never `++x` or `a + b` on a signed value a tag supplied.
 - **A place.** A coordinate goes through the test `/summon` uses (`Level.isInSpawnableBounds`: `|x|`, `|z|` under
   30 000 000, `|y|` under 20 000 000) before anything counts cells from it. `static_cast<i32>(std::floor(v))` of a
   double that does not fit is undefined; `proto::floor_int` saturates as Java's cast does. A comparison written
   `!(a < b)` refuses a NaN; `a >= b` lets it through.
 - **A loop bound.** A loop over a box or a count that came from outside has a limit that is not from outside.
   Read what vanilla clamps it to (the packet's codec, the block entity's `load`) and clamp the same; if vanilla
-  does not, say in a comment that it does not and bound it anyway where the tick thread would hang.
+  does not, say in a comment that it does not and bound it anyway where the tick thread would hang. **What lies between
+  two places is such a count**: a player says where it stands, and one packet of `x = z = 2e7` had every chunk of the
+  square between there and where it had been asked whether it holds a block that does something
+  (`phys::apply_block_effects`) - 1.6e12 of them, one dimension standing still for hours. It was no loop to look at, but
+  one call that took a box (`Dimension::holds`): of every function that takes one, ask how large the box may be.
 - **An index.** Bounded where it is decoded, not where it is used. You do this already; keep doing it.
 - **A copy of what may be nothing.** `memcpy` may be given no null address, whatever the size, and an empty view, vector
   or buffer has no other: undefined, and the dev build stops on it. `copy_bytes` (`base/types.hpp`) asks first.

@@ -233,12 +233,15 @@ command's tag is read by.
 
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
-whole before an entity is made of it; what this server cannot make is refused in words of our
-own: a baby (`Age` below 0), a small armor stand, a marker - each another body to the physics,
-which has no recording of them - and a name with a part of a text that is not read. Not read
-at all: what a class below those saves (a pig's variant, a villager's trades), `UUID`,
-passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
-TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
+whole before an entity is made of it; what this server cannot make is refused in words of our own:
+a young one of a type whose young have no size here (a horse: `Game::can_be_baby`), a small armor
+stand, a marker - each another body to the physics, which has no recording of them - and a name
+with a part of a text that is not read. What the classes below those save is read of a type that
+has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
+(a villager's trades); `UUID` and passengers are not read, and "Spawn eggs" below lists the keys
+that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
+what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
+with its chunk.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -286,7 +289,7 @@ at random, its head the same way.
 What it is, is vanilla's, in vanilla's order (`EntityType.create` with `createDefaultStackConfig`). A mob is made as a
 new one and finished (`Game::finalize_spawn`); it takes what the stack's components give it
 (`applyComponentsFromItemStack`: `Game::take_stack_components` - a name, custom data, and what the `applyImplicitComponents`
-of Cow, Pig, Chicken, MushroomCow, Sheep and Shulker take: a variant, a sound variant, a colour); and the egg's own tag
+of Cow, Pig, Chicken, MushroomCow, Frog, Sheep and Shulker take: a variant, a sound variant, a colour); and the egg's own tag
 is loaded over that (`TypedEntityData.loadInto`: `Game::load_over`): what the mob saves - every key, as `/data get` shows
 them -, the tag merged over it (`nbt::merge`: two `data` compounds become one, `{id:"stick"}` over an enchanted sword is an
 enchanted stick), read as `/summon` reads a tag, `Pos` included (held to the world's edges; with a number in it that is none
@@ -2321,7 +2324,10 @@ and a test throws 300 000 random boxes at a cluttered patch of world through bot
   anything, hold a shape that reaches out of its cell, a block that acts on entities, one that
   breaks a fall). Nothing but air around: nothing is read. No tall shape around: the cells
   beside the box are not read - at most 8 cells instead of 56 for an item. An entity's tick asks once,
-  for all of its queries;
+  for all of its queries - but not for what the blocks do to it along a way of 64 blocks or more: a
+  client may say that it stands at the other end of the world, and the chunks between are as many as
+  it likes. The legs of such a way are walked unasked, and end after sixteen blocks
+  (`Entity.checkInsideBlocks`);
 - compares a shape of one box with the entity's box in closed form (`cells_meet`: the index
   mergers of `joinIsNotEmpty` for two lists of two, written out) and sweeps against it without
   the grid (`collide_cell`).
