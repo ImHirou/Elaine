@@ -307,6 +307,11 @@ NEVER_MOVES = {"Shulker"}
 # sits is its pose's (Game::size_of). A camel husk is a Camel that says nothing of its body itself, but that it is never a
 # young one (canBeABaby): it moves as one, with no mind yet. A camel's walks are in mob_probe.py walks(); how both fall
 # and are pushed, in its part `camel`.
+# LivingEntity.isPushable asks whether its chunk ticks, whether it lives, and whether it is on a ladder. AbstractHorse's is
+# "!isVehicle()" alone and a parrot's `true`: none of the three is asked of those, so a horse is pushed where nothing ticks.
+# (The others that have their own, Bat, ArmorStand, Creaking and Warden, are never pushed or ask more than LivingEntity's:
+# none of them is moved here.)
+PUSHED_ANYHOW = {"AbstractHorse", "Parrot"}
 # Entity.getMoveSimulationType(): the classes that declare it, and those of them that answer
 # SERVER_AND_CLIENT - what a client moves by itself between the server's updates. (The dragon
 # does while it dies; a player answers AUTHORITATIVE_SIDE_AND_SERVER.)
@@ -721,7 +726,7 @@ struct Shape {
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source, kept, climber, stays)
+                                                   control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -751,6 +756,7 @@ struct Shape {
     double fall_kept_first;  // ...and what the head of its aiStep leaves, before LivingEntity's (a blaze: 0.6)
     bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
     bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
+    bool pushed_anyhow;    // an AbstractHorse: its isPushable asks neither whether it lives nor whether its chunk ticks
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -758,10 +764,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

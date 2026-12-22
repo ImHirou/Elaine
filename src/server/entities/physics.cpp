@@ -698,6 +698,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         return ticks;
     };
+    // (AbstractHorse.isPushable is "!isVehicle()": it asks neither that, nor whether the horse lives.)
+    const auto anyhow = [&](u32 who) { return gp::kEntity[ents_.type[who]].pushed_anyhow; };
     // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy).
     usize touching = 0;
     for (const u32 slot : push_scratch_) {
@@ -712,8 +714,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
-        if (UNLIKELY(dead_or_dying(other))) continue;  // isPushable: "isAlive() && ..."
-        if (other >= np && UNLIKELY(!ticks_there(other))) continue;
+        if (UNLIKELY(dead_or_dying(other)) && !anyhow(other)) continue;  // isPushable: "isAlive() && ..."
+        if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         push_scratch_[touching++] = slot;
     }
     if (touching == 0) return false;
@@ -728,7 +730,8 @@ bool Game::push_entities(u32 row, float width, float height) {
     }
     bool pushed = false;
     // (Its own tick may have taken it over the border.)
-    const bool pushable = !dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)));
+    const bool pushable =
+        (!dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)))) || anyhow(row);
     for (usize i = 0; i < touching; ++i) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);

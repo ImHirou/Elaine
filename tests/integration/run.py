@@ -8384,13 +8384,16 @@ def nobody_is_pushed_where_nothing_ticks(srv: Server):
     """LivingEntity.isPushable asks first whether the chunk one stands in ticks (Level.isPositionEntityTicking): of two calves
     that stand in each other, one on either side of the border of what ticks, the one that ticks pushes nobody and is
     pushed by nobody - and the other has no velocity, which it would keep until its chunk ticks. Where both sides tick
-    the two are apart in twenty ticks, where neither does they stand as they were."""
+    the two are apart in twenty ticks, where neither does they stand as they were. AbstractHorse.isPushable does not ask that
+    ("!isVehicle()"): a calf that ticks is off a horse that does not, and that one is left with all it was given."""
     a = wet_start(srv)
     # Two calves, 0.45 wide, a fifth of a block apart at each border of chunks to the east of her, up to the last chunk that
     # is loaded for her view of two (a_mob_waits_for_its_chunk). Which of them tick their ages say.
     for k in range(1, 6):
         for side, x in (("west", 16 * k - 0.1), ("east", 16 * k + 0.1)):
             run_command(a, f'summon cow {x} -60 4.5 {{{NO_SPEED},Age:-1000,Tags:["{side}{k}"]}}')
+        run_command(a, f'summon cow {16 * k - 0.1} -60 12.5 {{{NO_SPEED},Age:-1000,Tags:["calf{k}"]}}')
+        run_command(a, f'summon horse {16 * k + 0.1} -60 12.5 {{{NO_SPEED},Tags:["horse{k}"]}}')
     step_game(a, 20)
 
     def told(who: str, path: str) -> float:
@@ -8405,7 +8408,10 @@ def nobody_is_pushed_where_nothing_ticks(srv: Server):
             assert at[1] - at[0] >= 0.45, (k, at)
         else:
             assert at == [16 * k - 0.1, 16 * k + 0.1] and moves == [0.0, 0.0], (k, ticks, at, moves)
-            borders += ticks == [True, False]
+        if ticks == [True, False]:
+            borders += 1
+            calf, horse, given = told(f"calf{k}", "Pos[0]"), told(f"horse{k}", "Pos[0]"), told(f"horse{k}", "Motion[0]")
+            assert calf < 16 * k - 0.1 and horse == 16 * k + 0.1 and given > 0.0, (k, calf, horse, given)
     assert borders == 1, "no border of what ticks among them: nothing was asked"
 
 
