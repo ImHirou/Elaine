@@ -22474,6 +22474,16 @@ def a_client_says_where_it_is_once_a_tick(srv: Server):
     b.send_together(answer, place((x + 1.0, y, z + 4.0)), ended)
     settle(a, b)
     assert a.entities[b.entity_id].pos == (x + 1.0, y, z + 4.0), a.entities[b.entity_id].pos
+    # It is a way like any other, and one of nothing: what he throws behind it goes as he looks, to the west, and no more by the two
+    # blocks east of his last move besides (handlePlayerKnownMovement; Projectile.shootFromRotation adds that).
+    run_command(a, "tick freeze")
+    run_command(a, "give Bob snowball")
+    b.send(*place((x + 3.0, y, z + 4.0)))
+    answer = taken_to((x, y, z + 4.0))
+    b.send_together(answer, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 90.0, 0.0)), ended)
+    settle(a, b)
+    (ball,) = of_type(a, "kSnowball").values()
+    assert abs(ball.spawned[1][0] + 1.5) < 0.1, ball.spawned
     # One that he says before he has answered is not where he is, and counts all the same: the next - in the same tick of his,
     # however many the server has had meanwhile - is one too many.
     answer = taken_to((x, y, z + 2.0))

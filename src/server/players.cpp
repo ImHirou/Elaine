@@ -177,7 +177,13 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         const i32 cx = chunk_of(x), cz = chunk_of(z);
         if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);
     }
-    if (!body) return;
+    if (!body) {
+        // The answer to a teleport is handled as a way like any other (handleAcceptTeleportPacket: handlePlayerPositionChange),
+        // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
+        p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
+        p.moved_this_tick = true;
+        return;
+    }
 
     // handlePlayerPositionChange, from player.move(MoverType.PLAYER, ...) on - of a packet that
     // names no place too, which is a movement of nothing: one that says "on the ground" ends a fall.
