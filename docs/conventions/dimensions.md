@@ -668,13 +668,14 @@ Vanilla has one `MapItemSavedData` a map for the whole server: whoever carries t
 in any level (`MapItem.inventoryTick`: `tickCarriedBy` always), and it is drawn only by who holds it in the map's
 own (`update`: "level.dimension() == data.dimension"). Here a map is the game's whose dimension it shows, and:
 
-- The game a holder is in keeps a **copy** (`MapData::foreign`; `Game::hold_map`), which is no file of its own
-  and which nobody draws on. It says who of its players carries the map (`Note::kMapWatch`: their names; none -
-  nobody any more; what there is to say is `MapData::has_word`, `take_word`) - to the game whose the map is, once
-  something has come of it and that is known, and until then to all the others, again every hundredth tick. The hub
-  drops what is said to all of them for a game that stands; to the one that is known nothing is said while it stands,
-  and all of it when it ticks again. A game looks at what its players carry for maps of other dimensions only once it
-  knows that there are any (`maps_elsewhere_`: a file it passed over at start, a word of another game).
+- The game a holder is in keeps a **copy** (`MapData::foreign`; `Game::hold_map`), which is no file of its own and
+  which nobody draws on. It says who of its players carries the map (`Note::kMapWatch`, a `MapData::Said` for each:
+  by which mark, as which `ServerPlayer`, and whether it hides; none - nobody any more; what there is to say is
+  `MapData::has_word`, `take_word`) - to the game whose the map is, once something has come of it and that is
+  known, and until then to all the others, again every hundredth tick. The hub drops what is said to all of them
+  for a game that stands; to the one that is known nothing is said while it stands, and all of it when it ticks
+  again. A game looks at what its players carry for maps of other dimensions only once it knows that there are any
+  (`maps_elsewhere_`: a file it passed over at start, a word of another game).
 - **A number names a map only if the server gave it out** (`Shared::last_map()`): a stack may name any, and there is a
   place in `Game::maps_` for every number up to the largest that is a map's. And a copy is there **only for as long as
   somebody carries it** (`Game::tend_copies`): of those that are there at a time there are never more than the players
@@ -690,16 +691,24 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
   of colours, the marks - four bytes each, as a client is told them: nobody asks a copy what a mark is called) - at
   once all of it, then what changes. The copy is that (`Game::map_part`), and its holders are told as any holder is
   (`send_map`: every tick the colours, every fifth the marks, the first of them at once).
-- **A holder's mark stays where it was when it left the map's dimension** - `tickCarriedBy` adds a mark only for
-  who is in the map's own level and takes it off only when the map is carried no more: the owning game keeps the
-  mark of a name another game vouches for (`MapData::vouched`, `Holder::away`), and of who left carrying it for
-  five seconds until that word has come (`Game::leave_maps(pi, true)`, `map_gone_`) - from its own dimension, or from
-  one of the others to the third: that one's word then says who put the map away and who went on with it
-  (`MapData::kGoneOn`).
-- Who carries a map no more is no holder, wherever it is: vanilla finds that when anybody ticks the map, so each
-  game looks at its own holders in every tick in which another game has some, or the map is a copy
-  (`Game::drop_stale_holders`).
-- Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later.
+- **Who holds a map in another dimension is on one list of the map's own game** (`MapData::absent`), as vanilla has
+  one list of who holds it, and what becomes of its mark is what `tickCarriedBy` would make of it. Nothing puts a
+  mark on for who is not in the map's level: it stays where it was when its holder left. And the one place that
+  takes it off is the look of somebody who carries the map - in whichever level: at who does not carry it any more,
+  at who wears what hides it (off the map for everybody but itself), at who is another `ServerPlayer` by now (it
+  died, saw the credits, or left the server: `Player::listed_ns`). So the look is what is kept
+  (`MapData::look_at_absent`: with a player's look here, and with each word of another game) - **while a map lies
+  on the ground, or is on a cursor, nobody looks**, and who takes it up again is on it as before.
+- What the games say of one player comes in order from each, and in any order from two: for a loop or so of a
+  player that goes from the one to the other both say that it carries the map, or neither does. An entry has a bit
+  for each (`Absent::there`), and one for on its way: with this game's own leaving (`Game::leave_maps(pi, true)`),
+  or the word that it has gone on with the map (`Said::kGoneOn`), it is waited for, five seconds, and is a carrier
+  meanwhile.
+- Who hides and had the last turn in the map's own dimension is on it, for itself: what is mailed at the loop's end
+  leaves that mark out (`MapData::left_out`).
+- Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later. And of
+  two players who lay the same map down in two dimensions, within as many loops of each other, the second may not have
+  seen that the first did.
 
 ## Plugins
 
