@@ -488,8 +488,23 @@ bool Game::find_exit_portal(PodiumMatch& match) {
         }
     const world::Chunk* c = world_.find(0, 0);
     if (!c) return false;
-    for (i32 y = world_.min_y() + static_cast<i32>(c->motion_blocking.get(0)); y >= world_.min_y(); --y)
-        if (podium_at({0, y, 0}, match)) return found();
+    // Down the column in the middle - in vanilla through every way the pattern can lie about every block of it, half a million
+    // of them where there is none: as an end is first come to, and as its dragon is called. What has no bedrock in its reach is
+    // no place for it: six blocks back from where it begins, and twelve on.
+    constexpr i32 kBack = kPatternSize - 1, kOn = 2 * (kPatternSize - 1);
+    const i32 top = world_.min_y() + static_cast<i32>(c->motion_blocking.get(0));
+    const auto bedrock_in = [&](i32 y) {
+        for (i32 z = -kBack; z <= kOn; ++z)
+            for (i32 x = -kBack; x <= kOn; ++x)
+                if (world_.block(x, y, z) == kBedrock) return true;
+        return false;
+    };
+    i32 looked = top + kOn + 1, lowest = looked + kOn + 1;  // the layers from `looked` up are known, and `lowest` has bedrock
+    for (i32 y = top; y >= world_.min_y(); --y) {
+        for (; looked > y - kBack; --looked)
+            if (bedrock_in(looked - 1)) lowest = looked - 1;
+        if (lowest <= y + kOn && podium_at({0, y, 0}, match)) return found();
+    }
     return false;
 }
 
