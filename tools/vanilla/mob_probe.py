@@ -4450,7 +4450,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts.update({"zoglins": len(zoglins), "at": sorted(a.mobs[e][1][0] - ox for e in zoglins),
                           "small": sorted(bool(a.data.get(e, {}).get(mc.ZOGLIN_DATA["kBaby"])) for e in zoglins),
                           "heard": heard("kEntityHoglinConvertedToZombified"),
-                          "hoglins left": {name: made[name][0] in a.mobs for name in made}})
+                          # (by its type too: this server gives the id of one that is gone to the next that is made)
+                          "hoglins left": {name: a.mobs.get(made[name][0], (None,))[0] == TYPE["kHoglin"] for name in made}})
             tag = made["grown"][1]
             facts["the grown one"] = {key: of_tag(tag, key) for key in ("id", "CustomName", "IsBaby", "CanPickUpLoot", "PersistenceRequired",
                                                                         "equipment.mainhand.id", "active_effects", "Health")}
