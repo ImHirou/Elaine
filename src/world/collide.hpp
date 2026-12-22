@@ -30,6 +30,8 @@
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
 
+#include <limits>
+
 #include <span>
 #include <vector>
 
@@ -150,6 +152,13 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, 
 // nowhere?
 bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
 
+// BlockState.getCollisionShape(level, pos) of the block that stands there, to nobody in particular, as VoxelShape.min and max of
+// Axis.Y have it: from the block's own floor. Of nothing: infinity and minus infinity (VoxelShape.isEmpty). A cold path's.
+struct Reach {
+    double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
+};
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z);
+
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
 // full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a
 // free place is looked for (CollisionGetter.findFreePosition).
@@ -172,7 +181,7 @@ bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aa
 // the past - the shape of a fluid state is the one it was first asked for with,
 // FlowingFluid.getShape - the fluid is as high as it stands in that cell.
 enum class ClipFluid : u8 { kNone, kSourceOnly, kAny, kWater };  // ClipContext.Fluid
-enum class ClipBlock : u8 { kOutline, kCollider };               // ClipContext.Block: the shape a block has for the look
+enum class ClipBlock : u8 { kOutline, kCollider, kVisual };      // ClipContext.Block: the shape a block has for the look
 struct ClipHit {
     bool hit = false;     // HitResult.Type.BLOCK, not MISS
     bool inside = false;  // the look began in the shape

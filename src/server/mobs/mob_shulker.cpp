@@ -204,13 +204,14 @@ void Game::shulker_sound(u32 row, u32 sound, float volume, float pitch) {
 }
 
 // Shulker.setRawPeekAmount: shut, its shell is twenty points of armor (the modifier `covered`, taken off before it
-// is put on); heard to shut or to open; then what it shows. (Its game events are nobody's.)
+// is put on); heard to shut or to open; then what it shows.
 void Game::set_raw_peek(u32 row, i32 amount) {
     change_attribute(row, attr::kArmor, [&](entity::Attributes& a, u32 s) {
         a.remove_modifier(s, attr::kArmor, kCovered);
         if (amount == 0) a.add_modifier(s, attr::kArmor, entity::make_modifier(kCovered, 20.0, attr::kAddValue), true);
     });
     shulker_sound(row, amount == 0 ? gen::sound::kEntityShulkerClose : gen::sound::kEntityShulkerOpen, 1.0f, 1.0f);
+    game_event_of(amount == 0 ? events::kContainerClose : events::kContainerOpen, row);
     ents_.set_state(row, static_cast<u8>(amount), ed::shulker::kPeek);
 }
 
@@ -301,6 +302,7 @@ bool Game::shulker_teleport(u32 row) {
         shulker_sound(row, gen::sound::kEntityShulkerTeleport, 1.0f, 1.0f);
         shulker_set_pos(row, static_cast<double>(target.x) + 0.5, static_cast<double>(target.y),
                         static_cast<double>(target.z) + 0.5);
+        game_event(events::kTeleport, old, row);
         // "BlockUtil.packDifferenceInPosition(oldPos, blockPosition(), 8, 8, 8)"
         const auto packed = [](i32 from, i32 to) { return (to - from + 8) & 255; };
         level_event(2016, old, packed(old.x, target.x) << 16 | packed(old.y, target.y) << 8 | packed(old.z, target.z));
@@ -605,6 +607,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const u32 owner = shot_owner(slot);
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // Entity.computeSpeed, of its base tick: "lastKnownSpeed = position().subtract(lastKnownPosition)" - how far it has come
+    // since the tick before, not how fast it is; and in its first tick, which knows no place before it, nothing.
+    const double known[3] = {began[0] - s.old_pos[0], began[1] - s.old_pos[1], began[2] - s.old_pos[2]};
+    for (u32 a = 0; a < 3; ++a) s.old_pos[a] = began[a];
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
@@ -617,7 +623,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
             s.steer[a] = clamp_d(s.steer[a] * 1.025, -1.0, 1.0);
             m.vel[a] = m.vel[a] + (s.steer[a] - m.vel[a]) * 0.2;
         }
-    } else {
+    } else if (!movers_[slot].body.no_gravity) {
         m.vel[1] = m.vel[1] + -kBullet.gravity;  // applyGravity
     }
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
@@ -632,6 +638,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     m.pos[0] = to[0], m.pos[1] = to[1], m.pos[2] = to[2];
     phys::apply_effects_from_blocks(w, kBullet, m, movers_[slot].body, from);
     store_motion(row, m, movers_[slot].body);
+    move_in_target_grid(slot, m.pos[0], m.pos[2]);
     // (What burns it - a fire, lava - hurts it, and a bullet that is hurt is gone: ShulkerBullet.hurtServer.)
     if (const Burnt burnt = took_fire(row, movers_[slot].body, began, false); UNLIKELY(burnt.any())) {
         movers_[slot].body.freezes = 0, movers_[slot].body.ignited = false;
@@ -651,6 +658,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     } else if (victim != 0) {
         const u32 hit = ents_.resolve(victim);
         if (hit != kNone && !shot_deflected(slot, hit)) {
+            shot_redirects(slot, hit, known);  // ShulkerBullet.onRedirectProjectile: MOMENTUM_DEFLECT
             // onHitEntity: "target.hurtOrSimulate(damageSources().mobProjectile(this, livingOwner), 4.0f)", and whom
             // that hurt, if it lives, floats for ten seconds.
             entity::DamageSource source;
@@ -659,6 +667,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
             const u32 by = shot_owner(slot);
             const u32 giver = by == kNone ? slot : ents_.slot[by];                  // "MoreObjects.firstNonNull(owner, this)"
             source.cause = by == kNone || !living(by) ? entity::kNoEntity : giver;  // ("owner instanceof LivingEntity")
+            const EventSource itself = shot_source(slot);
             const u32 part = shots_[slot].met_part;
             if (UNLIKELY(part != kNone)) {  // (a dragon's: "target instanceof LivingEntity" - it does not float)
                 hurt_part(hit, part, source, 4.0f);
@@ -667,7 +676,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
                 if (const u32 now = ents_.resolve(victim); now != kNone && living(now))
                     add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, giver);
             }
-            if (is_shot(slot)) remove_shot(slot);  // onHit: destroy()
+            shot_landed(slot, itself, at[0], at[1], at[2]);
+            if (!is_shot(slot)) return;
+            game_event_of(events::kEntityDamage, ents_.by_slot(slot));  // onHit: destroy()
+            remove_shot(slot);
             return;
         }
         if (!is_shot(slot)) return;
@@ -679,6 +691,8 @@ void Game::tick_bullet(u32 slot, u32 row) {
         const u32 now = ents_.by_slot(slot);
         send_particles(gen::particle::kExplosion, ents_.x[now], ents_.y[now], ents_.z[now], 2, 0.2, 0.2, 0.2, 0.0);
         shulker_sound(now, gen::sound::kEntityShulkerBulletHit, 1.0f, 1.0f);
+        shot_landed_in(slot, {block.x, block.y, block.z});
+        game_event_of(events::kEntityDamage, now);  // onHit: destroy()
         remove_shot(slot);
         return;
     }
@@ -717,6 +731,7 @@ bool Game::hurt_bullet(u32 row) {
     if (!is_shot(slot)) return false;
     shulker_sound(row, gen::sound::kEntityShulkerBulletHurt, 1.0f, 1.0f);
     send_particles(gen::particle::kCrit, ents_.x[row], ents_.y[row], ents_.z[row], 15, 0.2, 0.2, 0.2, 0.0);
+    game_event_of(events::kEntityDamage, row);  // destroy()
     remove_shot(slot);
     return true;
 }

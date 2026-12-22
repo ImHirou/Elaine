@@ -11,7 +11,7 @@
 // from physics (Body::told -> Game::entity_inside), a player as anything else.
 //
 // What is NOT here: a bee poisoned by an eyeblossom (no bee flies here), the trail of sparks an eyeblossom sends
-// up as it turns (a particle with options, which no packet of ours writes yet), game events.
+// up as it turns (a particle with options, which no packet of ours writes yet).
 #include <cmath>
 
 #include "server/game.hpp"
@@ -91,6 +91,8 @@ BlockState Game::dripleaf_update(BlockState state, const BlockInfo& info, BlockP
 void Game::dripleaf_set_tilt(BlockState state, BlockPos pos, u32 tilt, u32 sound) {
     set_block(pos, static_cast<BlockState>(state - tilt_of(state) * leaf::kTiltStride + tilt * leaf::kTiltStride),
               kUpdateClients);
+    // "if (tilt.causesVibration() && tilt != previousTilt)" - every tilt but the unstable one
+    if (tilt != kTiltUnstable && tilt != tilt_of(state)) game_event(events::kBlockChange, pos);
     if (sound)
         play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                    random_float() * (1.2f - 0.8f) + 0.8f);
@@ -207,6 +209,7 @@ void Game::tick_eyeblossom(BlockState state, const BlockInfo& info, BlockPos pos
     const bool open = info.alt[2] != 0, should = eyeblossom_opens(open);
     if (open == should) return;
     set_block(pos, static_cast<BlockState>(info.alt[1]));
+    game_event(events::kBlockChange, pos, kNone, state);
     // (In an order of our own: only the order the delays are drawn in differs.)
     for (i32 y = pos.y - 2; y <= pos.y + 2; ++y)
         for (i32 z = pos.z - 3; z <= pos.z + 3; ++z)

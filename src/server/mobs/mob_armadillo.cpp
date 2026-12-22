@@ -11,7 +11,6 @@
 //
 // What is NOT here:
 //   * leashes, and anything that rides: canStayRolledUp asks of neither;
-//   * the game events of rolling and of a scute (nothing listens);
 //   * Armadillo.shouldHideInShell: a client's (its model's).
 #include <cmath>
 
@@ -73,6 +72,7 @@ void Game::armadillo_roll_up(u32 row) {
     }
     ents_.vx[row] = 0.0, ents_.vy[row] = 0.0, ents_.vz[row] = 0.0;
     reset_love(row);
+    game_event_of(events::kEntityAction, row);
     make_sound(row, gen::sound::kEntityArmadilloRoll);
     set_armadillo_state(row, kRolling);
 }
@@ -80,6 +80,7 @@ void Game::armadillo_roll_up(u32 row) {
 // Armadillo.rollOut
 void Game::armadillo_roll_out(u32 row) {
     if (ents_.state(row) == kIdle) return;
+    game_event_of(events::kEntityAction, row);
     make_sound(row, gen::sound::kEntityArmadilloUnrollFinish);
     set_armadillo_state(row, kIdle);
 }
@@ -218,6 +219,7 @@ void Game::armadillo_step(MobTick& t) {
     if (any) {
         const float pitch = (random_float() - random_float()) * 0.2f + 1.0f;
         mob_play_sound(t.row, gen::sound::kEntityArmadilloScuteDrop, 1.0f, pitch);
+        game_event_of(events::kEntityPlace, t.row);
     }
     a.scute_time = static_cast<i32>(random_int(6000)) + 6000;
 }
@@ -269,6 +271,7 @@ Game::Used Game::armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& 
             spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
         }
         if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
+        if (row != kNone) game_event_of(events::kEntityInteract, row);
         hurt_and_break(pi, hand, 16);
         return Used::kSuccess;
     }

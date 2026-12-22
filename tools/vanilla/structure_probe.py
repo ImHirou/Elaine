@@ -11,6 +11,7 @@
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
+    structure_probe.py eyes [--places=X:Y:Z,...] <exe>                    # an eye of ender thrown on both servers, and its flight
     structure_probe.py herds [--places=X:Y:Z,...] [--keep=FILE | --theirs=FILE] <exe>   # the animals new chunks are made with, on both
     structure_probe.py people [--places=X:Y:Z,...] [--keep=FILE | --theirs=FILE] <exe>  # who lives in the structures of new chunks, on both
     structure_probe.py spawns [-k WORD]... [--rounds=N] [--keep=FILE | --theirs=FILE] <exe>  # who comes by itself in a structure that says who
@@ -90,6 +91,12 @@ are this script's two: vanilla in the world of `ported` (the structures src/worl
 have no biome to start in), ours in a new world of the same seed. A search of vanilla's loads the
 chunks it asks about as far as their starts and keeps them; ours makes a chunk's starts and forgets
 them: the answers are to be the same.
+
+`eyes` throws an eye of ender (EnderEyeItem.use, EyeOfEnder) from a few places far apart, and from beside the stronghold that is
+nearest to the first of them - over it, where the eye goes down -, on the two servers of `locate`, their games frozen: how it
+appears and what is heard, seen and used of it; then after 1, 20, 40 and 80 ticks where it is and what it moves by, each a double
+in full, which is the same on both to the last bit; and that it is gone with the next, heard. Whether it is an item then or broken
+is a draw of each server's own: that it is one of the two is compared.
 
 The server's world is peaceful where server.properties says so, and makes no monster then
 (EntityType.canSpawn): the probe says `difficulty easy` on the console before anything is
@@ -799,6 +806,133 @@ def locate(exe: str, seed: int, words: list[str], places: list[tuple[int, int, i
     return 1 if differ or proc.returncode != 0 else 0
 
 
+# ---- eyes: an eye of ender thrown on both servers.
+EYE_PLACES = [(0, 200, 0), (2600, 120, -3300), (-7100, 150, 5200)]
+
+
+def eye_flights(bot: Bot, console, places: list[tuple[int, int, int]]) -> dict[str, list[str]]:
+    """What came of an eye thrown at each of the places, and a few blocks beside the nearest stronghold to the first."""
+    sounds = {i: name for name, i in mc.SOUND.items() if name.startswith("kEntityEnderEye")}
+    EYE = mc.ENTITY_TYPE["kEyeOfEnder"]
+    seq = [0]
+
+    def asked(line: str, word: str, seconds: float = 600) -> str:
+        """What a command of the bot's is answered, as the tag it is sent as."""
+        bot.c.send("chat_command", mc.mc_str(line))
+        end = time.time() + seconds
+        while time.time() < end:
+            for kind, data in raw_pump(bot, 0.2):
+                if kind == "system_chat" and word in (text := mc.snbt(mc.Reader(data).nbt())):
+                    return text
+        raise SystemExit(f"no answer to /{line} within {seconds:.0f} s")
+
+    def rows(sent: list) -> tuple[list[str], int | None]:
+        out, eye = [], None
+        for kind, data in sent:
+            r = mc.Reader(data)
+            if kind == "add_entity":
+                eid = r.varint()
+                r.take(16)
+                if (what := r.varint()) == EYE:
+                    eye = eid
+                    out.append(f"an eye at {(r.f64(), r.f64(), r.f64())} moving {mc.read_lp_vec3(r)}")
+                elif what == mc.ENTITY_TYPE["kItem"]:
+                    out.append("an item or a break")
+            elif kind == "swing_animation":
+                out.append("the arm")
+            elif kind == "sound" and (sound := r.varint() - 1) in sounds:
+                source, _ = r.varint(), r.take(12)
+                volume, pitch = r.f32(), r.f32()
+                out.append(f"{sounds[sound]} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if "Death" in sounds[sound] else ""))
+            elif kind == "level_event" and r.i32() == 2003:
+                out.append("an item or a break")
+        return sorted(out), eye
+
+    def thrown_at(x: float, y: float, z: float) -> list[str]:
+        console(f"tp {bot.name} {x} {y} {z}")
+        end = time.time() + 60
+        while time.time() < end and not any(kind == "player_position" for kind, _ in raw_pump(bot, 0.2)):
+            pass
+        raw_pump(bot, 3.0)      # (its chunks, so that what is there is shown)
+        seq[0] += 1
+        bot.c.send("use_item", mc.varint(0) + mc.varint(seq[0]) + struct.pack(">ff", 0.0, -90.0))
+        sent, end = [], time.time() + 300
+        while rows(sent)[1] is None:       # (a vanilla server makes the starts of the chunks it asks about first)
+            if time.time() > end:
+                raise SystemExit(f"no eye was seen at {x} {y} {z} within five minutes")
+            sent += raw_pump(bot, 0.2)
+        sent += raw_pump(bot, 1.0)
+        bot.c.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))     # RELEASE_USE_ITEM
+        out, _ = rows(sent)
+        ticks = 0
+        for until in (1, 20, 40, 80):
+            console(f"tick step {until - ticks}")
+            raw_pump(bot, 0.5 + (until - ticks) / 20)
+            ticks = until
+            for path in ("Pos", "Motion"):
+                out.append(f"{ticks}: " + asked(f"data get entity @e[type=eye_of_ender,distance=..64,limit=1] {path}", "commands.data.entity", 30))
+        console("tick step 1")
+        sent = raw_pump(bot, 1.5)
+        console("kill @e[type=item]")
+        return out + ["81:"] + rows(sent)[0]
+
+    console(f"op {bot.name}")
+    console(f"gamemode creative {bot.name}")
+    console("tick freeze")
+    console(f"give {bot.name} ender_eye 2")
+    raw_pump(bot, 2.0)
+    out = {}
+    for x, y, z in places:
+        out[f"{x} {y} {z}"] = thrown_at(x, y, z)
+    x, y, z = places[0]
+    console(f"tp {bot.name} {x} {y} {z}")
+    raw_pump(bot, 2.0)
+    found = asked("locate structure #minecraft:eye_of_ender_located", "commands.locate.structure")
+    at = re.search(r"/tp @s (-?\d+) ~ (-?\d+)", found)
+    if not at:
+        raise SystemExit(f"no stronghold is near {x} {y} {z}: {found}")
+    out[f"beside {found}"] = thrown_at(int(at[1]) + 5.25, 150, int(at[2]) + 3.75)
+    return out
+
+
+def eyes(exe: str, seed: int, places: list[tuple[int, int, int]]) -> int:
+    world = SERVER_DIR / WORLD
+    if world.exists():
+        shutil.rmtree(world)
+    t0 = time.time()
+    try:
+        write_world(world, seed, pack=isolation_pack(ported_structures(exe)), pack_name="only-some-structures", structures=True)
+        v = Vanilla(WORLD, Path(tempfile.gettempdir()) / "structure_probe_vanilla.log")
+        try:
+            v.until(r"Done \(")
+            bot = Bot(PORT, fresh_name("Ey"))
+            bot.join()
+            theirs = eye_flights(bot, v.cmd, places)
+            bot.c.close()
+        finally:
+            v.stop()
+    finally:
+        shutil.rmtree(world, ignore_errors=True)
+    t1 = time.time()
+    with our_server(exe, seed, "--generate-structures=true", "--spawn-mobs=false") as (proc, console):
+        bot = Bot(OUR_PORT, fresh_name("Ey"))
+        bot.join()
+        ours = eye_flights(bot, console, places)
+        bot.c.close()
+    differ = 0
+    for place in {**theirs, **ours}:
+        a, b = theirs.get(place, []), ours.get(place, [])
+        if a == b:
+            continue
+        differ += 1
+        print(f"at {place}:")
+        for i in range(max(len(a), len(b))):
+            if a[i:i + 1] != b[i:i + 1]:
+                print(f"  vanilla: {a[i:i + 1]}\n  ours:    {b[i:i + 1]}")
+    print(f"{len(theirs)} eyes (vanilla {t1 - t0:.0f} s, ours {time.time() - t1:.0f} s): " + (f"{differ} DIFFER" if differ else "every one the same"))
+    return 1 if differ or proc.returncode != 0 else 0
+
+
 # ---- herds: the animals a chunk is generated with (NaturalSpawner.spawnMobsForChunkGeneration), on both servers.
 # The game stands still, so each is where it was put; a bot is sent from place to place, and what it is shown
 # of the types our server makes in the chunks about it is compared - type, place and the way it looks, which
@@ -1178,6 +1312,9 @@ def main() -> int:
     elif len(args) >= 2 and args[0] == "locate":
         places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") else LOCATE_PLACES
         return locate(args[1], seed, words, places)
+    elif len(args) >= 2 and args[0] == "eyes":
+        places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") else EYE_PLACES
+        return eyes(args[1], seed, places)
     elif len(args) >= 2 and args[0] in ("herds", "people"):
         people = args[0] == "people"
         places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") \

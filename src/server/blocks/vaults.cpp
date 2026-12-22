@@ -18,10 +18,10 @@
 //
 // What is NOT here: the particles and sounds its client makes of its own (VaultBlockEntity.Client); the statistic
 // of a key used; the advancement.
-#include "base/each_once.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -50,49 +50,9 @@ BlockState with_vault_state(BlockState s, u32 v) {
     return static_cast<BlockState>(s - vault_state(s) * vault_props::kVault_stateStride + v * vault_props::kVault_stateStride);
 }
 
-void put_uuid(nbt::Writer& w, const Uuid& u) {  // UUIDUtil.CODEC: four ints, the most significant first (a list's element)
-    w.put_int(4);
-    for (const i32 part :
-         {static_cast<i32>(u.hi >> 32), static_cast<i32>(u.hi), static_cast<i32>(u.lo >> 32), static_cast<i32>(u.lo)})
-        w.put_int(part);
-}
-bool read_uuid(nbt::Tag t, Uuid& out) {
-    if (!t.collection() || t.size() != 4) return false;
-    u32 parts[4], i = 0;
-    for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) return false;
-        parts[i++] = static_cast<u32>(e.as_int());
-    }
-    out.hi = static_cast<u64>(parts[0]) << 32 | parts[1];
-    out.lo = static_cast<u64>(parts[2]) << 32 | parts[3];
-    return true;
-}
-// UUIDUtil.CODEC_LINKED_SET, lenient: what is no list of UUIDs is the default (none).
-bool read_uuids(nbt::Tag t, std::vector<Uuid>& out) {
-    out.clear();
-    if (!t) return true;
-    if (!t.collection()) return false;
-    for (const nbt::Tag e : t.elements()) {
-        Uuid u;
-        if (!read_uuid(e, u)) return out.clear(), false;
-        out.push_back(u);
-    }
-    base::each_once(out, [](const Uuid& a, const Uuid& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; });
-    return true;
-}
-void put_uuids(nbt::Writer& w, std::string_view name, const std::vector<Uuid>& uuids) {
-    w.begin_list(name, nbt::kIntArray, static_cast<u32>(uuids.size()));
-    for (const Uuid& u : uuids) put_uuid(w, u);
-}
 double double_or(nbt::Tag in, std::string_view key, double fallback) {
     const nbt::Tag t = in.get(key);
     return t.numeric() ? t.as_double() : fallback;
-}
-// A loot table's key (LootTable.KEY_CODEC): the canonical name of an identifier, or "" for what is none.
-std::string table_key(nbt::Tag t) {
-    Identifier id;
-    if (t.type != nbt::kString || !parse_identifier(t.str(), id)) return {};
-    return std::string(id.ns) + ":" + std::string(id.path);
 }
 bool same_stack(const ItemStack& a, const ItemStack& b) {  // ItemStack.matches
     return a.empty() ? b.empty() : !b.empty() && a.count() == b.count() && item::same_item_same_components(a, b);
@@ -199,7 +159,7 @@ bool Game::read_vault(nbt::Tag in, Vault& v) {
     v.key = ItemStack(gen::item::kTrialKey, 1);
     v.display_table.clear();
     if (const nbt::Tag config = in.get("config"); config.type == nbt::kCompound) {
-        std::string table = table_key(config.get("loot_table"));
+        std::string table = loot_table_key(config.get("loot_table"));
         const double activation = double_or(config, "activation_range", 4.0),
                      deactivation = double_or(config, "deactivation_range", 4.5);
         ItemStack key;
@@ -208,7 +168,7 @@ bool Game::read_vault(nbt::Tag in, Vault& v) {
             v.loot_table = table.empty() ? std::string(kDefaultTable) : std::move(table);
             v.activation_range = activation, v.deactivation_range = deactivation;
             v.key = std::move(key);
-            v.display_table = table_key(config.get("override_loot_table_to_display"));
+            v.display_table = loot_table_key(config.get("override_loot_table_to_display"));
         }
     }
     if (const nbt::Tag shared = in.get("shared_data"); shared.type == nbt::kCompound) {
@@ -258,13 +218,16 @@ void Game::show_vault(BlockPos pos) {
 
 // ---------------------------------------------------------------------------- what it does
 
-// LootTable.getRandomItems of a table of containers: of the world's sequence of the table (getRandomItems(params):
-// what a reward is), or of the level's source (what it shows) - each stack no larger than its item stacks.
-void Game::roll_table(std::string_view name, bool sequence, BlockPos pos, std::vector<ItemStack>& out) {
+// LootTable.getRandomItems of a table that something names - a container's, or what a mob is dressed from: of the world's
+// sequence of the table (getRandomItems(params): what a reward is), of the level's source (what a vault shows), or of a seed
+// (getRandomItems(params, seed): what an ominous trial spawner drops; a seed of nought is none, and the sequence's) - each
+// stack no larger than its item stacks. `at`: LootContextParams.ORIGIN; null: the table is given none.
+void Game::roll_table(std::string_view name, LootDraws by, const BlockPos* at, std::vector<ItemStack>& out, i64 seed) {
     out.clear();
-    const i32 table = loot::chest_table(name);
-    if (table < 0) return;
+    const u32 table = loot::named_table(name);
+    if (!table) return;
     static const ItemStack kNoTool;
+    const bool seeded = by == LootDraws::kSeed && seed != 0, sequence = !seeded && by != LootDraws::kLevel;
     // (MinecraftServer.getRandomSequence: the server's - server/shared.hpp - held until the table has run.)
     std::optional<Shared::Held> held;
     if (sequence) held.emplace(shared_);
@@ -272,38 +235,32 @@ void Game::roll_table(std::string_view name, bool sequence, BlockPos pos, std::v
     struct Run {
         Game* game;
         worldgen::XoroshiroRandom sequence;
-        bool by_sequence;
-    } run{this, worldgen::XoroshiroRandom(kept ? kept->lo : 1, kept ? kept->hi : 1), kept != nullptr};
-    loot::Context ctx{world::kAir,
-                      &kNoTool,
-                      true,
-                      &run,
-                      [](void*, i32) { return world::kAir; },
-                      [](void* user) {
-                          Run& r = *static_cast<Run*>(user);
-                          return r.by_sequence ? r.sequence.next_float() : r.game->random_float();
-                      },
-                      [](void* user, u32 bound) {
-                          Run& r = *static_cast<Run*>(user);
-                          return r.by_sequence ? static_cast<u32>(r.sequence.next_int(static_cast<i32>(bound)))
-                                               : r.game->random_int(bound);
-                      }};
+        worldgen::LegacyRandom legacy;  // RandomSource.create(seed)
+        bool by_sequence, by_seed;
+    } run{this, worldgen::XoroshiroRandom(kept ? kept->lo : 1, kept ? kept->hi : 1), worldgen::LegacyRandom(seed),
+          kept != nullptr, seeded};
+    loot::Context ctx{
+        world::kAir,
+        &kNoTool,
+        true,
+        &run,
+        [](void*, i32) { return world::kAir; },
+        [](void* user) {
+            Run& r = *static_cast<Run*>(user);
+            return r.by_sequence ? r.sequence.next_float() : r.by_seed ? r.legacy.next_float() : r.game->random_float();
+        },
+        [](void* user, u32 bound) {
+            Run& r = *static_cast<Run*>(user);
+            return r.by_sequence ? static_cast<u32>(r.sequence.next_int(static_cast<i32>(bound)))
+                   : r.by_seed   ? static_cast<u32>(r.legacy.next_int(static_cast<i32>(bound)))
+                                 : r.game->random_int(bound);
+        }};
     ctx.next_bool = [](void* user) {
         Run& r = *static_cast<Run*>(user);
-        return r.by_sequence ? r.sequence.next_boolean() : r.game->random_int(2) != 0;
+        return r.by_sequence ? r.sequence.next_boolean() : r.by_seed ? r.legacy.next_boolean() : r.game->random_int(2) != 0;
     };
-    ctx.biome = biome_at(pos.x, pos.y, pos.z);
-    loot::Drop made[loot::kMaxDrops];
-    const u32 n = loot::table_loot(ctx, loot::chest_table_row(static_cast<u32>(table)), made);
-    for (u32 i = 0; i < n; ++i) {  // createStackSplitter
-        if (made[i].item == 0 || made[i].count <= 0) continue;
-        const ItemStack stack = loot::stack_of(made[i]);
-        for (u32 left = static_cast<u32>(made[i].count); left > 0;) {
-            const u32 take = std::min(left, stack.max_stack());
-            out.push_back(stack.with_count(take));
-            left -= take;
-        }
-    }
+    if (at) ctx.biome = biome_at(at->x, at->y, at->z);
+    loot::table_stacks(ctx, table, out);
     if (kept) kept->lo = run.sequence.lo, kept->hi = run.sequence.hi;
 }
 
@@ -319,7 +276,7 @@ void Game::vault_display(Vault& v, const ItemStack& stack) {
 void Game::vault_cycle(Vault& v, u32 state, BlockPos pos) {
     if (v.key.empty() || state == kInactive) return vault_display(v, {});  // canEjectReward
     std::vector<ItemStack> made;
-    roll_table(v.display_table.empty() ? v.loot_table : v.display_table, false, pos, made);
+    roll_table(v.display_table.empty() ? v.loot_table : v.display_table, LootDraws::kLevel, &pos, made);
     vault_display(v, made.empty() ? ItemStack() : made[random_int(static_cast<u32>(made.size()))]);  // Util.getRandom
 }
 
@@ -378,15 +335,20 @@ void Game::vault_set_state(u32 gadget, BlockPos pos, BlockState from, BlockState
     }
 }
 
-// VaultState.ejectResultItem: a stack out of its top (DefaultDispenseItemBehavior.spawnItem, upwards at a speed of
-// two), seen and heard - the higher the further through the reward it is.
-void Game::vault_eject(BlockPos pos, ItemStack stack, float progress) {
+// "DefaultDispenseItemBehavior.spawnItem(level, stack, 2, Direction.UP, Vec3.atBottomCenterOf(pos).relative(Direction.UP,
+// 1.2))": a stack thrown out of the top of a block, as a vault and a trial spawner do it.
+void Game::eject_upwards(BlockPos pos, ItemStack stack) {
     const double x = pos.x + 0.5, y = pos.y + 1.2 - 0.125, z = pos.z + 0.5;
     const double pow = random_double() * 0.1 + 0.2;
     (void)pow;  // (up: no step along x or z for it to scale)
     const auto triangle = [&](double mode) { return mode + 0.0172275 * 2.0 * (random_double() - random_double()); };
     const double vx = triangle(0.0), vy = triangle(0.2), vz = triangle(0.0);
     spawn_item(std::move(stack), x, y, z, vx, vy, vz, 0, 0);  // (no setDefaultPickUpDelay, as out of a dispenser)
+}
+
+// VaultState.ejectResultItem: a stack out of its top, seen and heard - the higher the further through the reward it is.
+void Game::vault_eject(BlockPos pos, ItemStack stack, float progress) {
+    eject_upwards(pos, std::move(stack));
     level_event(kEventEject, pos, 0);
     play_sound(gen::sound::kBlockVaultEjectItem, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                0.8f + 0.4f * progress);
@@ -486,7 +448,7 @@ Game::Used Game::use_vault(u32 pi, BlockPos pos, BlockState state, const ItemSta
         return Used::kSuccessServer;
     }
     std::vector<ItemStack> items;
-    roll_table(v.loot_table, true, pos, items);  // resolveItemsToEject
+    roll_table(v.loot_table, LootDraws::kSequence, &pos, items);  // resolveItemsToEject
     if (items.empty()) return Used::kSuccessServer;
     const u32 key_count = v.key.count();
     if (!players_[pi].instabuild()) {  // ItemStack.consume(keyItem.getCount(), player)

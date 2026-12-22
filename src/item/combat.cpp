@@ -133,8 +133,7 @@ bool can_glide_with(const ItemStack& stack, u32 slot) {
     if (UNLIKELY(stack.has_patch()))
         if (const auto state = patches().find(stack.patch(), component::kGlider).state; state != Patches::State::kInherit)
             glider = state == Patches::State::kSet;
-    // ItemStack.nextDamageWillBreak: "isDamageableItem() && getDamageValue() >= getMaxDamage() - 1"
-    return glider && stack.equip_slot() == slot && !(stack.damageable() && damage_value(stack) >= max_damage(stack) - 1);
+    return glider && stack.equip_slot() == slot && !next_damage_breaks(stack);
 }
 
 bool is_sword(const ItemStack& stack) {

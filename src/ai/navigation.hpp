@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Following a path: net.minecraft.world.entity.ai.navigation of 26.3 - PathNavigation, and the kind
 // nearly every mob has, GroundPathNavigation, with a spider's WallClimberNavigation, which is that one and three
-// lines, and what walks and swims, AmphibiousPathNavigation, with a frog's class of it - as arithmetic over a
+// lines, what walks and swims, AmphibiousPathNavigation, with a frog's class of it, and a creaking's class of the ground's
+// (whose search is bound to its heart; that it does not tick while it may not move is Game::think's) - as arithmetic over a
 // mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
 // along it, giving it up. (WallClimberNavigation.moveTo(entity, speed), which goes for an entity it has no path
 // to, is not here: no goal of a spider asks it - an attack's is moveTo(entity, reach, speed).)

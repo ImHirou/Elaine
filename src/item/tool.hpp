@@ -56,6 +56,8 @@ u32 mining_wear(const ItemStack& stack, u32 block);
 i32 max_damage(const ItemStack& stack);
 i32 damage_value(const ItemStack& stack);
 bool broken(const ItemStack& stack);
+// ItemStack.nextDamageWillBreak: "isDamageableItem() && getDamageValue() >= getMaxDamage() - 1" - one more use is its end.
+bool next_damage_breaks(const ItemStack& stack);
 
 // EnchantmentHelper.forEachModifier(stack, slot, consumer): the attribute modifiers the stack's
 // enchantments give whoever has it in EquipmentSlot `slot` - f(attribute, id, amount, operation),

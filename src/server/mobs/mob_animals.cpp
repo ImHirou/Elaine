@@ -23,8 +23,8 @@
 // whoever sees it.
 //
 // What is NOT here:
-//   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
-//     that becomes a zombified piglin);
+//   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
+//     pig: server/lightning.cpp);
 //   * a pig's saddle and whoever rides it; a chicken's jockey; leashes and what shears cut of them;
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
 //   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
@@ -319,8 +319,14 @@ void Game::breed(MobTick& t, u32 partner) {
     wake(partner_slot);
 }
 
-// Mob.ate, of a sheep: its wool is back, and a young one is a minute older.
+// "gameEvent(GameEvent.SHEAR, player)", behind what shears took off a mob.
+void Game::mob_sheared(u32 slot, u32 pi) {
+    if (const u32 row = ents_.by_slot(slot); row != kNone) game_event_of(events::kShear, row, pi);
+}
+
+// Mob.ate, and of a sheep: its wool is back, and a young one is a minute older.
 void Game::mob_ate(u32 row) {
+    game_event_of(events::kEat, row);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassSheep)) return;
     if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
@@ -332,6 +338,7 @@ void Game::mob_ate(u32 row) {
 // Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
 // and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
 void Game::mob_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassCreaking)) return creaking_made(m);    // (a Monster too, of which nothing is made: mob_creaking.cpp)
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
@@ -429,6 +436,7 @@ void Game::lay_eggs_due() {
             const entity::Cold* cold = ents_.cold(row);
             if (!(cold && (cold->bits & entity::cold::kSilent)))
                 play_sound(gen::sound::kEntityChickenEgg, gp::kEntity[ents_.type[row]].sound_source, x, y, z, 1.0f, pitch);
+            game_event_of(events::kEntityPlace, row);
         }
         set_egg_time(row, static_cast<i32>(random_int(6000)) + 6000);
     }
@@ -736,7 +744,8 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Bogged.mobInteract: shears take its mushrooms - once ("readyForShearing: !isSheared()"; else Mob's: nothing)
     if ((mob.classes & mobs::kClassBogged) && item == it::kShears && !ents_.monster(row, entity::cold::kSheared)) {
         shear_bogged(row, held);
-        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        mob_sheared(slot, pi);
+        hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
     // ---- SnowGolem.mobInteract: shears take its pumpkin - while it has one ("readyForShearing: hasPumpkin()"; else
@@ -744,7 +753,8 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     if (mob.classes & mobs::kClassSnowGolem) {
         if (item != it::kShears || ents_.monster(row, entity::cold::kSheared)) return Used::kPass;
         shear_snow_golem(row, held);
-        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        mob_sheared(slot, pi);
+        hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
     // ---- IronGolem.mobInteract: an iron ingot mends it (mob_iron_golem.cpp; else nothing: it asks no class above it)
@@ -754,6 +764,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         const entity::Cold* c = ents_.cold(row);
         if ((c && (c->wool & kWoolSheared)) || baby) return Used::kConsume;  // readyForShearing
         shear_sheep(row, held);
+        mob_sheared(slot, pi);
         hurt_and_break(pi, hand, 1);
         return Used::kSuccessServer;
     }
@@ -768,7 +779,9 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
             return Used::kSuccess;
         }
         if (item == it::kShears && !baby) {
+            const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
             shear_mooshroom(row, held);
+            game_event(events::kShear, x, y, z, pi);  // (by the mooshroom that is no more: MushroomCow.shear converts it first)
             hurt_and_break(pi, hand, 1);
             return Used::kSuccess;
         }

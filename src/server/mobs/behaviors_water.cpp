@@ -9,8 +9,7 @@
 // and IsInWaterSensor, by which its activities know which of them is theirs. Who else does any of this has the row
 // (gen_brains.BEHAVIORS): what is a frog's alone is server/mobs/mob_frog.cpp.
 //
-// What is NOT here: GoalUtils.isRestricted of getTargetSwimPos (no mob that is built has a home to keep to), and the
-// game event of what is laid (nothing listens).
+// What is NOT here: GoalUtils.isRestricted of getTargetSwimPos (no mob that is built has a home to keep to).
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"
@@ -231,6 +230,7 @@ bool Behaviors::lay_spawn_trigger(T& t, const Row&, void*) {
         if (!world::holds_water_source(beside) || !world::is_air(t.env.blocks.block(over.x, over.y, over.z))) continue;
         g.set_block(over, static_cast<world::BlockState>(gen::block::kFrogspawn));  // setBlockAndUpdate
         if (UNLIKELY((t.row = g.ents_.by_slot(t.slot)) == entity::kNone)) return true;
+        g.game_event(events::kBlockPlace, over, t.row, static_cast<world::BlockState>(gen::block::kFrogspawn));
         g.entity_sound(t.slot, gen::sound::kEntityFrogLaySpawn, cb::Sound::kSourceBlocks, 1.0f, 1.0f);
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryIsPregnant);
         return true;

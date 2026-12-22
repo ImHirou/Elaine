@@ -9,9 +9,9 @@ namespace world {
 namespace {
 
 constexpr u64 kSweepEvery = 20;  // ticks between two looks at what is kept
-// What a task is to the workers' scales, beside a chunk read from disk (2): the terrain of a
-// chunk is the long one. (Chosen without a measurement.)
-constexpr u32 kTerrainWeight = 8, kAreaWeight = 4, kStartsWeight = 4;
+// What a task is to the workers' scales, beside a chunk read from disk (2, half a millisecond): an
+// area of pass 1 makes the terrain of sixteen chunks, an area of the others decorates four.
+constexpr u32 kTerrainWeight = 160, kAreaWeight = 24, kStartsWeight = 40;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 
@@ -53,12 +53,6 @@ struct GenPipeline::AreaJob {
     GenAround around;
 };
 
-struct GenPipeline::TerrainJob {
-    GenChunk* chunk;
-    i32 x, z;
-    GenAround around;
-};
-
 struct GenPipeline::StartsJob {
     GenStarts* starts;
     i32 sx, sz;
@@ -68,8 +62,9 @@ struct GenPipeline::StartsJob {
 GenPipeline::GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx)
     : workers_(workers), gen_(gen), made_(made), ctx_(ctx), has_starts_(gen.has_starts()) {
     // No more out than the workers will come to soon: what is handed to a worker cannot be
-    // taken back when something more urgent turns up.
-    cap_ = 2 * std::max<u32>(1, workers.threads());
+    // taken back when something more urgent turns up. (Nor is it in kept_bytes_, or held to the
+    // budget: sixteen chunks a task, some megabyte.)
+    cap_ = 2 * std::max<u32>(1, workers.long_threads());
 }
 
 GenPipeline::~GenPipeline() {
@@ -151,7 +146,7 @@ void GenPipeline::want(Node& n, u64 seq) {
     if (n.state == Node::kRunning) return;  // what is asked of it is on its way
     // What starts around it is asked for at once, whatever else it still waits for.
     const bool squares = ready(n);
-    if (n.have == 0xFFFF || n.pass == 1) {
+    if (whole(n)) {
         if (squares) advance(n);
         return;
     }
@@ -164,16 +159,16 @@ void GenPipeline::want(Node& n, u64 seq) {
 }
 
 // What a wanted node can start now that it has what it waited for: its area's task once all
-// sixteen chunks and the squares around are here, the terrain of its chunks (pass 1) once the squares are.
+// sixteen chunks - of pass 1, which makes them, none - and the squares around are here.
 void GenPipeline::advance(Node& n) {
-    if (!n.wanted || n.state != Node::kIdle) return;
-    if (n.have == 0xFFFF) {
-        if (ready(n)) queue(n, kWhole);
-        return;
-    }
-    if (n.pass != 1 || !ready(n)) return;
-    for (u32 slot = 0; slot < 16; ++slot)
-        if (!((n.have | n.making) >> slot & 1)) queue(n, slot);
+    if (!n.wanted || n.state != Node::kIdle || !whole(n) || !ready(n)) return;
+    n.state = Node::kQueued;
+    queue({n.seq, order_++, n.key, n.index, false});
+}
+
+void GenPipeline::queue(const Entry& e) {
+    heap_.push_back(e);
+    std::push_heap(heap_.begin(), heap_.end(), [](const Entry& a, const Entry& b) { return later(a, b); });
 }
 
 // ---------------------------------------------------------------------------- what starts around
@@ -255,8 +250,7 @@ bool GenPipeline::ready(Node& n) {
             if (s.state != Square::kAbsent) continue;
             s.state = Square::kQueued;
             s.seq = n.seq;
-            heap_.push_back({s.seq, order_++, s.key, s.index, kSquare});
-            std::push_heap(heap_.begin(), heap_.end(), [](const Entry& a, const Entry& b) { return later(a, b); });
+            queue({s.seq, order_++, s.key, s.index, true});
         }
     return all;
 }
@@ -301,12 +295,6 @@ void GenPipeline::drop_square(Square& s) {
     s.state = Square::kFree;
     s.waiting.clear();
     free_squares_.push_back(s.index);
-}
-
-void GenPipeline::queue(Node& n, u32 slot) {
-    if (slot == kWhole) n.state = Node::kQueued;
-    heap_.push_back({n.seq, order_++, n.key, n.index, slot});
-    std::push_heap(heap_.begin(), heap_.end(), [](const Entry& a, const Entry& b) { return later(a, b); });
 }
 
 void GenPipeline::request(i32 cx, i32 cz, u64 seq) {
@@ -387,7 +375,7 @@ GenPipeline::Node& GenPipeline::give(u32 pass, GenChunk* g) {
 // chunks, the ones that are asked for go.
 void GenPipeline::settle(Node& n) {
     if (n.pass != kOutput) {
-        if (n.have == 0xFFFF) advance(n);
+        advance(n);
         return;
     }
     for (u32 ready = n.asked & n.have; ready; ready &= ready - 1) {
@@ -412,8 +400,8 @@ void GenPipeline::start() {
         std::pop_heap(heap_.begin(), heap_.end(), [](const Entry& a, const Entry& b) { return later(a, b); });
         const Entry e = heap_.back();
         heap_.pop_back();
-        if (e.slot == kSquare) {
-            Square& s = squares_[e.node];
+        if (e.square) {
+            Square& s = squares_[e.index];
             if (s.state != Square::kQueued || s.key != e.key) continue;
             if (s.wanters == 0) {  // whoever wanted it does not any more
                 s.state = Square::kAbsent;
@@ -421,37 +409,26 @@ void GenPipeline::start() {
             }
             s.state = Square::kRunning;
             ++running_;
-            workers_.submit({&starts_work, &starts_done, this, new StartsJob{nullptr, s.sx, s.sz, s.index}, 0, 0, 0, 0},
-                            kStartsWeight);
+            workers_.submit_long({&starts_work, &starts_done, this, new StartsJob{nullptr, s.sx, s.sz, s.index}, 0, 0, 0, 0},
+                                 kStartsWeight);
             continue;
         }
-        Node& n = nodes_[e.node];
-        if (n.state == Node::kFree || n.key != e.key || !n.wanted) continue;
-        if (e.slot == kWhole) {
-            if (n.state != Node::kQueued) continue;
-            auto* job = new AreaJob{{}, area_x0(n.pass, n.a), area_z0(n.pass, n.b), n.pass, n.index, {}};
-            around(n, job->around);
-            pin(job->around, true);
-            for (u32 i = 0; i < 16; ++i) {
-                job->area[i] = n.in[i];
-                kept_bytes_ -= bytes_of(*n.in[i]);
-                n.in[i] = nullptr;
-            }
-            kept_chunks_ -= 16;
-            n.have = 0;
-            n.state = Node::kRunning;
-            ++running_;
-            workers_.submit({&area_work, &area_done, this, job, 0, 0, 0, 0}, kAreaWeight);
-        } else {
-            if (n.state == Node::kRunning || ((n.have | n.making) >> e.slot & 1)) continue;
-            n.making |= static_cast<u16>(1u << e.slot);
-            const i32 x = area_x0(1, n.a) + static_cast<i32>(e.slot & 3), z = area_z0(1, n.b) + static_cast<i32>(e.slot >> 2);
-            ++running_;
-            auto* job = new TerrainJob{new GenChunk(), x, z, {}};
-            around(n, job->around);
-            pin(job->around, true);
-            workers_.submit({&terrain_work, &terrain_done, this, job, 0, 0, 0, 0}, kTerrainWeight);
+        Node& n = nodes_[e.index];
+        if (n.state != Node::kQueued || n.key != e.key || !n.wanted) continue;
+        auto* job = new AreaJob{{}, area_x0(n.pass, n.a), area_z0(n.pass, n.b), n.pass, n.index, {}};
+        around(n, job->around);
+        pin(job->around, true);
+        for (u32 slots = n.have; slots; slots &= slots - 1) {
+            const u32 i = static_cast<u32>(std::countr_zero(slots));
+            job->area[i] = n.in[i];
+            kept_bytes_ -= bytes_of(*n.in[i]);
+            --kept_chunks_;
+            n.in[i] = nullptr;
         }
+        n.have = 0;
+        n.state = Node::kRunning;
+        ++running_;
+        workers_.submit_long({&area_work, &area_done, this, job, 0, 0, 0, 0}, n.pass == 1 ? kTerrainWeight : kAreaWeight);
     }
 }
 
@@ -494,29 +471,13 @@ void GenPipeline::starts_done(base::Task& t) {
     p.start();
 }
 
-void GenPipeline::terrain_work(base::Task& t) {
-    auto& p = *static_cast<GenPipeline*>(t.ctx);
-    auto* job = static_cast<TerrainJob*>(t.data);
-    p.gen_.make_base(job->x, job->z, job->around, *job->chunk);
-}
-
-void GenPipeline::terrain_done(base::Task& t) {
-    auto& p = *static_cast<GenPipeline*>(t.ctx);
-    auto* job = static_cast<TerrainJob*>(t.data);
-    GenChunk* g = job->chunk;
-    p.pin(job->around, false);
-    delete job;
-    --p.running_;
-    ++p.terrains_;
-    Node& n = p.node(1, area_a(1, g->x), area_b(1, g->z));
-    n.making &= static_cast<u16>(~(1u << area_slot(1, g->x, g->z)));
-    p.settle(p.give(1, g));
-    p.start();
-}
-
 void GenPipeline::area_work(base::Task& t) {
     auto& p = *static_cast<GenPipeline*>(t.ctx);
     auto* job = static_cast<AreaJob*>(t.data);
+    if (job->pass == 1) {
+        for (GenChunk*& g : job->area) g = new GenChunk();
+        p.gen_.make_bases(job->x0, job->z0, job->around, job->area);
+    }
     p.gen_.decorate(job->area, job->x0, job->z0, job->pass, job->around);
 }
 
@@ -525,6 +486,7 @@ void GenPipeline::area_done(base::Task& t) {
     auto* job = static_cast<AreaJob*>(t.data);
     --p.running_;
     ++p.areas_;
+    if (job->pass == 1) p.terrains_ += 16;
     p.pin(job->around, false);
     {
         Node& ran = p.nodes_[job->node];
@@ -558,7 +520,7 @@ void GenPipeline::sweep() {
     std::vector<std::pair<u64, u32>> kept;
     for (Node& n : nodes_) {
         // What a request waits for stays, and so does what a worker will come back to.
-        if (n.state != Node::kIdle || n.wanted || n.making || n.asked) continue;
+        if (n.state != Node::kIdle || n.wanted || n.asked) continue;
         if (!n.have) {
             free_node(n);
         } else if (now_ - n.touched >= keep_) {

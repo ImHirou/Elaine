@@ -177,7 +177,9 @@ void replay_recording(bool at_rest) {
     replay_boats(scenarios, ticking, at_rest, diffs, rested);
     for (usize i = 0; i < scenarios.size(); ++i)
         if (!diffs[i].empty()) ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
-    if (at_rest) EXPECT_GT(rested, 100u) << "nothing came to rest: the test tests nothing";
+    if (at_rest) {
+        EXPECT_GT(rested, 100u) << "nothing came to rest: the test tests nothing";
+    }
 }
 
 }  // namespace

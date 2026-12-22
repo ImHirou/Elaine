@@ -911,6 +911,152 @@ TEST(Physics, AShotGoesTheWayItIsThrown) {
     EXPECT_EQ(phys::clamp_pitch(370.0f), 10.0f);
 }
 
+// A trident's way back (ThrownTrident.tick, of one with loyalty): raised at once by a sixty-seventh of the way for each level,
+// faster towards its owner's eyes by a twentieth of a block a tick for each - and one that is without physics goes through the
+// block it was stuck in, is not pulled down, and is turned the way it came from. In water it loses a hundredth of its speed a
+// tick, where an arrow loses two fifths.
+TEST(Physics, ATridentComesBackThroughEverything) {
+    phys::Motion m{{0, 60, 0}, {0, 0, 0}};
+    const double eye[3] = {3.0, 64.0, 0.0};  // five blocks off: the way there is (0.6, 0.8, 0)
+    phys::trident_drawn(m, eye, 3);
+    EXPECT_EQ(m.pos[1], 60.0 + 4.0 * 0.015 * 3.0);
+    EXPECT_EQ(m.pos[0], 0.0);
+    EXPECT_NEAR(m.vel[0], 0.15 * 0.6, 1e-15);
+    EXPECT_NEAR(m.vel[1], 0.15 * 0.8, 1e-15);
+    phys::trident_drawn(m, eye, 3);
+    EXPECT_GT(m.vel[0], 0.15 * 0.6 * 1.9);  // (nineteen twentieths of what it had, and as much again)
+    // Where its owner's eyes are it goes nowhere: Vec3.normalize of nothing is nothing.
+    phys::Motion there{{3.0, 64.0, 0.0}, {0.2, 0, 0}};
+    phys::trident_drawn(there, eye, 1);
+    EXPECT_EQ(there.vel[0], 0.2 * 0.95);
+    EXPECT_EQ(there.pos[1], 64.0);
+
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.set_block(0, -59, 0, state_of("minecraft:stone"));
+    float (*const quarter)(void*) = [](void*) { return 0.25f; };
+    phys::Scratch scratch;
+    // In the stone, still: an arrow is in the ground there, and one without physics is not held.
+    for (const bool physics : {true, false}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{0.5, -58.5, 0.5}, {0.3, 0.1, 0.0}};
+        phys::Body body;
+        body.no_physics = !physics;
+        phys::Arrow arrow;
+        arrow.in_ground = arrow.has_last_state = true, arrow.last_state = state_of("minecraft:stone");
+        arrow.in_ground_time = 7;
+        float rot[2] = {-90.0f, 0.0f};  // (where one flies that goes west)
+        phys::Flight f;
+        const phys::ArrowTick tick = phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr);
+        EXPECT_EQ(tick, physics ? phys::ArrowTick::kInGround : phys::ArrowTick::kFlies);
+        EXPECT_TRUE(arrow.in_ground);  // (IN_GROUND stays as it is)
+        if (physics) continue;
+        EXPECT_EQ(arrow.in_ground_time, 0);
+        EXPECT_FALSE(f.block.hit);
+        EXPECT_NEAR(rot[0], -90.0f, 1e-3f);  // "Mth.atan2(-movement.x, -movement.z)": it flies east, and is turned west
+        phys::arrow_move(w, at, body, f.from, f.to);
+        phys::arrow_end(w, at, body, arrow);
+        EXPECT_EQ(at.pos[0], 0.5 + 0.3);
+        EXPECT_EQ(at.pos[1], -58.5 + 0.1);
+        EXPECT_EQ(at.vel[1], 0.1 * static_cast<double>(0.99f));  // (nothing pulls it down)
+    }
+    // tickDespawn: one that lies there for good does not count its ticks.
+    for (const bool stays : {true, false}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{0.5, -58.5, 0.5}, {0, 0, 0}};
+        phys::Body body;
+        phys::Arrow arrow;
+        arrow.in_ground = arrow.has_last_state = true, arrow.last_state = state_of("minecraft:stone");
+        arrow.life = 1199, arrow.stays = stays;
+        float rot[2] = {0, 0};
+        phys::Flight f;
+        EXPECT_EQ(phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr),
+                  stays ? phys::ArrowTick::kInGround : phys::ArrowTick::kGone);
+    }
+    // getWaterInertia.
+    for (const float inertia : {0.6f, 0.99f}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{8.5, -50.0, 8.5}, {1.0, 0, 0}};
+        phys::Body body;
+        body.in_water = true;
+        phys::Arrow arrow;
+        arrow.water_inertia = inertia;
+        float rot[2] = {90.0f, 0};
+        phys::Flight f;
+        phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr);
+        EXPECT_EQ(at.vel[0], static_cast<double>(inertia));
+        EXPECT_EQ(f.to[0], 9.5);  // (this tick's way is the one it had)
+    }
+    // "if (isInWaterOrRain()) clearFire()", at the head of the tick: the rain puts out one that burns, in the ground and in the
+    // air, and nothing is heard of it - what the end of its way asks (applyEffectsFromBlocks, which hisses) finds no fire.
+    for (const bool lies : {true, false}) {
+        for (const bool rains : {true, false}) {
+            phys::World w{dim, scratch};
+            if (rains) w.rains_at = [](void*, i32, i32, i32) { return true; };
+            phys::Motion at{{0.5, lies ? -58.5 : -50.0, 0.5}, {0, 0, 0}};
+            phys::Body body;
+            body.fire_ticks = 100;
+            phys::Arrow arrow;
+            arrow.in_ground = arrow.has_last_state = lies, arrow.last_state = state_of("minecraft:stone");
+            float rot[2] = {0, 0};
+            phys::arrow_tick(w, at, body, arrow, rot, quarter, nullptr);
+            EXPECT_EQ(body.fire_ticks > 0, !rains) << lies;
+            EXPECT_FALSE(body.extinguished) << lies << rains;
+        }
+    }
+}
+
+// OwnWay::at, of who has no physics (a spectator): its way by itself ends where it is - what is asked of all between the two (a
+// spin, a push) is asked there, and not from there to the middle of the world -, by its tick as by a packet that moves it.
+TEST(Physics, WhoWatchesGoesNowhereByItself) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World w{dim, scratch};
+    const phys::Kind player = phys::living_kind(entity_type::kPlayer);
+    phys::Body body;
+    body.no_physics = true;
+    phys::OwnWay own;
+    own.beside = true;
+    phys::Motion m{{8.5, -50.0, 9.5}, {3.0, 0, 0}};
+    const double known[3] = {0, 0, 0};
+    phys::player_tick(w, player, m, body, own, nullptr, 0, known, 0.0f, 0.0f);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+    EXPECT_EQ(m.pos[0], 8.5);
+    EXPECT_FALSE(own.beside);
+    const double from[3] = {8.5, -50.0, 9.5};
+    m.pos[0] = 11.5;
+    phys::Movement leg;
+    phys::player_moved(w, player, m, body, own, from, false, 0.0f, leg);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+}
+
+// TridentItem.releaseUsing, of riptide: the way who holds it looks, as far as its strength says, in float - straight up as well.
+TEST(Physics, RiptideThrowsTheWayItsHolderLooks) {
+    double v[3];
+    phys::riptide(0.0f, -90.0f, 3.0f, v);  // level, east
+    EXPECT_NEAR(v[0], 3.0, 1e-5);
+    EXPECT_NEAR(v[1], 0.0, 1e-5);
+    EXPECT_NEAR(v[2], 0.0, 1e-3);
+    phys::riptide(-90.0f, 0.0f, 1.5f, v);
+    EXPECT_NEAR(v[1], 1.5, 1e-5);
+    EXPECT_NEAR(std::hypot(v[0], v[2]), 0.0, 1e-3);
+    phys::riptide(-30.0f, 0.0f, 2.25f, v);  // south, thirty degrees up
+    EXPECT_NEAR(v[1], 2.25 * 0.5, 1e-3);
+    EXPECT_NEAR(v[2], 2.25 * 0.8660254, 1e-3);
+    // ThrownTrident.onHitEntity: "deflect(REVERSE, entity, owner, false, new Vec3(0.02, 0.2, 0.02))" - it drops.
+    phys::Motion back{{0, 0, 0}, {2.0, -1.0, 0.5}};
+    float turned[2] = {0.0f, 0.0f};
+    const double power[3] = {0.02, 0.2, 0.02};
+    phys::deflect_reverse(back, turned, power, 0.0f);
+    EXPECT_EQ(back.vel[0], 2.0 * (-0.02 * 0.5));
+    EXPECT_EQ(back.vel[1], -1.0 * (-0.2 * 0.5));
+    EXPECT_EQ(back.vel[2], 0.5 * (-0.02 * 0.5));
+    EXPECT_EQ(turned[0], 170.0f);
+}
+
 // CrossbowItem.shootProjectile: the way its holder looks, turned about what is up to it - to the left first, by a positive
 // angle -, whichever way that is; and a mob's (getProjectileShotVector), the way to its target.
 TEST(Physics, ACrossbowsWayIsTurnedAboutWhatIsUpToIt) {
@@ -1505,6 +1651,47 @@ TEST(Collide, BambooStandsWhereItsPlacePutsIt) {
     EXPECT_TRUE(no_collision(dim, entity_box(x + 0.5, -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
 }
 
+// ...and is met there by a look at what stops a body, by one that asks what is in the way of seeing, and by what flies: a
+// dripstone was nothing to an arrow once.
+TEST(Collide, ALookMeetsADripstoneWhereItsPlacePutsIt) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    // A tip that stands: six sixteenths wide, eleven high - and here a twelfth of a block east and an eighth north of the middle.
+    const world::BlockState tip = state_of("minecraft:pointed_dripstone[vertical_direction=up]");
+    double off[3];
+    ASSERT_TRUE(outline_offset(tip, 5, 11, off));
+    ASSERT_TRUE(dim.set_block(5, -60, 11, tip));
+    const double west = 5.0 + (0.3125 + off[0]);
+    for (const world::ClipBlock kind : {world::ClipBlock::kCollider, world::ClipBlock::kVisual}) {
+        const double from[3] = {3.5, -59.7, 11.375}, to[3] = {7.5, -59.7, 11.375};
+        const ClipHit h = world::clip(dim, from, to, kind, ClipFluid::kNone);
+        ASSERT_TRUE(h.hit);
+        EXPECT_EQ(std::tie(h.x, h.y, h.z, h.face), std::tuple(5, -60, 11, static_cast<u8>(kWest)));
+        EXPECT_NEAR(h.at[0], west, 1e-12);
+        EXPECT_TRUE(world::clip_hits(dim, from, to));
+        // Beside it, where it would be in the middle of its cell; and over it.
+        const double beside[3] = {3.5, -59.7, 11.625}, past[3] = {7.5, -59.7, 11.625};
+        EXPECT_FALSE(world::clip(dim, beside, past, kind, ClipFluid::kNone).hit);
+        EXPECT_FALSE(world::clip_hits(dim, beside, past));
+        const double over[3] = {3.5, -59.3, 11.375}, there[3] = {7.5, -59.3, 11.375};
+        EXPECT_FALSE(world::clip(dim, over, there, kind, ClipFluid::kNone).hit);
+    }
+    // An arrow stays in it, and stays there.
+    phys::Scratch scratch;
+    phys::Motion m{{3.5, -59.7, 11.375}, {1.0, 0, 0}};
+    phys::Body body;
+    body.no_gravity = true;
+    phys::Arrow arrow;
+    float rot[2] = {90.0f, 0.0f};
+    for (u32 i = 0; i < 10; ++i) {
+        phys::World w{dim, scratch};
+        phys::arrow_tick(w, m, body, arrow, rot, [](void*) { return 0.25f; }, nullptr);
+    }
+    EXPECT_TRUE(arrow.in_ground);
+    EXPECT_NEAR(m.pos[0], west - 0.05, 1e-6);
+}
+
 TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
     // A shulker box and what a piston is moving: the shape is their block entity's (Dimension::moving_shape).
     // With nobody to answer - or the answer "the table's" - a shulker box is a whole block and a block on its
@@ -1758,6 +1945,55 @@ TEST(Physics, WhatIsNowhereIsInNoFluid) {
         EXPECT_FALSE(wet_at(8.5, -60.0, none)) << none;
     }
     EXPECT_FALSE(wet_at(8.5, nan, 8.5));
+}
+
+TEST(Physics, NothingSlowsAWindCharge) {
+    // AbstractWindCharge: getInertia 1, getLiquidInertia that, accelerationPower 0 of one that was thrown - and 0.1 of one that
+    // was hit back (AbstractHurtingProjectile.onDeflection). A small fireball in the same water has 0.8 of its speed left a tick.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 5; x < 12; ++x)  // (as deep all about: no current)
+        for (i32 z = 5; z < 12; ++z) dim.set_block(x, -60, z, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const auto tick = [&](const phys::Kind& kind, phys::Motion& m, phys::Body& b, double power) {
+        float rot[2] = {0, 0};
+        phys::Flight f;
+        phys::hurting_begin(world, kind, m, b, power, f);
+        EXPECT_FALSE(f.block.hit);
+        const double from[3] = {f.from[0], f.from[1], f.from[2]};
+        phys::hurting_move(world, kind, m, b, from, f.to, rot);
+        EXPECT_EQ(phys::shot_base_tick(world, kind, m, b), phys::Fate::kStays);
+    };
+    phys::Motion m{{8.5, 0.0, 8.5}, {0.3, 0.2, 0.5}};
+    phys::Body b;
+    double z = 8.5;
+    for (u32 i = 0; i < 10; ++i) tick(phys::kWindCharge, m, b, 0.0), z += 0.5;
+    EXPECT_EQ(m.vel[0], 0.3);
+    EXPECT_EQ(m.vel[1], 0.2);
+    EXPECT_EQ(m.vel[2], 0.5);
+    EXPECT_EQ(m.pos[2], z);
+    m = {{8.5, 0.0, 8.5}, {0.0, 0.0, 1.0}};
+    tick(phys::kWindCharge, m, b, 0.1);
+    EXPECT_EQ(m.vel[2], 1.1);
+    phys::Motion charge{{8.5, -59.6, 8.2}, {0.0, 0.0, 0.05}}, ball = charge;
+    phys::Body its, other;
+    for (u32 i = 0; i < 2; ++i) tick(phys::kWindCharge, charge, its, 0.0), tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_TRUE(other.in_water);
+    EXPECT_EQ(charge.vel[2], 0.05);
+    EXPECT_LT(ball.vel[2], 0.04);
+    // AbstractWindCharge.makeBoundingBox: from 0.15 under where it is. Over water that stands eight ninths high it is in it where
+    // a fireball, whose box begins where that is, is not.
+    charge = ball = {{8.5, -59.05, 8.5}, {0.0, 0.0, 0.0}};
+    its = other = {};
+    tick(phys::kWindCharge, charge, its, 0.0);
+    tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_FALSE(other.in_water);
 }
 
 TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {

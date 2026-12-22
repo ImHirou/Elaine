@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/beard.hpp"
 
+#include <immintrin.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -71,42 +73,138 @@ void Beard::add_junction(i32 x, i32 ground_y, i32 z) {
     reach({x, ground_y, z, x, ground_y, z});
 }
 
+// What a piece adds to a block that is so far from its box along x and along z.
+ALWAYS_INLINE float Beard::rigid_part(const Rigid& rigid, i32 dx, i32 y, i32 dz) {
+    const Box& box = rigid.box;
+    const i32 ground_y = box.y0 + rigid.ground_delta;
+    const i32 to_ground = y - ground_y;
+    switch (rigid.adjustment) {
+        case kNone: break;
+        case kBury: return bury(static_cast<float>(dx), static_cast<float>(to_ground) / 2.0f, static_cast<float>(dz));
+        case kBeardThin: return beard(dx, to_ground, dz, to_ground) * 0.8f;
+        case kBeardBox: return beard(dx, std::max(0, std::max(ground_y - y, y - box.y1)), dz, to_ground) * 0.8f;
+        case kEncapsulate: {
+            const i32 dy = std::max(0, std::max(box.y0 - y, y - box.y1));
+            return bury(static_cast<float>(dx) / 2.0f, static_cast<float>(dy) / 2.0f, static_cast<float>(dz) / 2.0f) * 0.8f;
+        }
+    }
+    return 0.0f;
+}
+
+ALWAYS_INLINE float Beard::junction_part(const Junction& junction, i32 x, i32 y, i32 z) {
+    const i32 dx = x - junction.x, dy = y - junction.ground_y, dz = z - junction.z;
+    return beard(dx, dy, dz, dy) * 0.4f;
+}
+
 float Beard::unchecked(i32 x, i32 y, i32 z) const {
     float value = 0.0f;
     for (const Rigid& rigid : rigids_) {
         const Box& box = rigid.box;
-        const i32 dx = std::max(0, std::max(box.x0 - x, x - box.x1));
-        const i32 dz = std::max(0, std::max(box.z0 - z, z - box.z1));
-        const i32 ground_y = box.y0 + rigid.ground_delta;
-        const i32 to_ground = y - ground_y;
-        i32 dy = 0;
-        float part = 0.0f;
+        value = value + rigid_part(rigid, std::max(0, std::max(box.x0 - x, x - box.x1)), y,
+                                   std::max(0, std::max(box.z0 - z, z - box.z1)));
+    }
+    for (const Junction& junction : junctions_) value = value + junction_part(junction, x, y, z);
+    return value;
+}
+
+void Beard::parts(const Box& box, std::vector<Part>& out) const {
+    out.clear();
+    if (!any_) return;
+    const auto take = [&](const Box& reach, usize index, bool junction) {
+        if (reach.intersects(box)) out.push_back({reach, static_cast<u32>(index), junction});
+    };
+    // How far each adds anything: `bury` within six blocks - of half the way, where the way is halved -, `beard` as far as its
+    // kernel goes, which is from twelve before to eleven behind.
+    for (usize i = 0; i < rigids_.size(); ++i) {
+        const Rigid& rigid = rigids_[i];
+        const Box& b = rigid.box;
+        const i32 ground_y = b.y0 + rigid.ground_delta;
         switch (rigid.adjustment) {
             case kNone: break;
-            case kBury:
-                dy = to_ground;
-                part = bury(static_cast<float>(dx), static_cast<float>(dy) / 2.0f, static_cast<float>(dz));
-                break;
-            case kBeardThin:
-                dy = to_ground;
-                part = beard(dx, dy, dz, to_ground) * 0.8f;
-                break;
+            case kBury: take({b.x0 - 5, ground_y - 11, b.z0 - 5, b.x1 + 5, ground_y + 11, b.z1 + 5}, i, false); break;
+            case kBeardThin: take({b.x0 - 11, ground_y - 12, b.z0 - 11, b.x1 + 11, ground_y + 11, b.z1 + 11}, i, false); break;
             case kBeardBox:
-                dy = std::max(0, std::max(ground_y - y, y - box.y1));
-                part = beard(dx, dy, dz, to_ground) * 0.8f;
+                take({b.x0 - 11, ground_y - 11, b.z0 - 11, b.x1 + 11, std::max(b.y1, ground_y) + 11, b.z1 + 11}, i, false);
                 break;
-            case kEncapsulate:
-                dy = std::max(0, std::max(box.y0 - y, y - box.y1));
-                part = bury(static_cast<float>(dx) / 2.0f, static_cast<float>(dy) / 2.0f, static_cast<float>(dz) / 2.0f) * 0.8f;
-                break;
+            case kEncapsulate: take(b.inflated(11), i, false); break;
         }
-        value = value + part;
     }
-    for (const Junction& junction : junctions_) {
-        const i32 dx = x - junction.x, dy = y - junction.ground_y, dz = z - junction.z;
-        value = value + beard(dx, dy, dz, dy) * 0.4f;
+    for (usize i = 0; i < junctions_.size(); ++i) {
+        const Junction& j = junctions_[i];
+        take({j.x - 12, j.ground_y - 12, j.z - 12, j.x + 11, j.ground_y + 11, j.z + 11}, i, true);
     }
-    return value;
+}
+
+namespace {
+
+// What a piece on thin ground and what a joint add, by how far a block is from them: the same for each there is, and most
+// of what a village is made of. A row of blocks along x lies in one row here, with noughts beyond its ends.
+struct BeardTables {
+    static constexpr i32 kPad = 16;
+    alignas(32) float thin[kKernelRadius][kKernelSize][16];                     // by dz (0 ..), dy + 12, dx (0 .. 11)
+    alignas(32) float joint[kKernelSize][kKernelSize][kKernelSize + 2 * kPad];  // by dz + 12, dy + 12, dx + 12 + kPad
+
+    BeardTables() {
+        for (i32 dz = 0; dz < kKernelRadius; ++dz)
+            for (i32 dy = -kKernelRadius; dy < kKernelRadius; ++dy)
+                for (i32 dx = 0; dx < 16; ++dx) thin[dz][dy + kKernelRadius][dx] = beard(dx, dy, dz, dy) * 0.8f;
+        for (i32 dz = -kKernelRadius; dz < kKernelRadius; ++dz)
+            for (i32 dy = -kKernelRadius; dy < kKernelRadius; ++dy)
+                for (i32 at = 0; at < kKernelSize + 2 * kPad; ++at)
+                    joint[dz + kKernelRadius][dy + kKernelRadius][at] = beard(at - kPad - kKernelRadius, dy, dz, dy) * 0.4f;
+    }
+};
+
+}  // namespace
+
+void Beard::add_parts(const std::vector<Part>& parts, i32 x0, i32 y0, i32 z0, i32 size_y, float* sums) const {
+    static const BeardTables tables;
+    const auto add = [](float* to, __m256 what) { _mm256_store_ps(to, _mm256_add_ps(_mm256_load_ps(to), what)); };
+    for (const Part& part : parts) {
+        const i32 from_y = std::max(part.reach.y0, y0), to_y = std::min(part.reach.y1, y0 + size_y - 1);
+        const i32 from_z = std::max(part.reach.z0, z0), to_z = std::min(part.reach.z1, z0 + 15);
+        const auto row = [&](i32 y, i32 z) { return &sums[(y - y0) << 8 | (z - z0) << 4]; };
+        if (part.junction) {
+            const Junction& j = junctions_[part.index];
+            const i32 at = std::clamp(x0 - j.x + kKernelRadius + BeardTables::kPad, 0, kKernelSize + BeardTables::kPad);
+            for (i32 y = from_y; y <= to_y; ++y)
+                for (i32 z = from_z; z <= to_z; ++z) {
+                    const float* const of = tables.joint[z - j.z + kKernelRadius][y - j.ground_y + kKernelRadius] + at;
+                    add(row(y, z), _mm256_loadu_ps(of));
+                    add(row(y, z) + 8, _mm256_loadu_ps(of + 8));
+                }
+            continue;
+        }
+        const Rigid& rigid = rigids_[part.index];
+        const Box& box = rigid.box;
+        // How far from the box each block of a row is, along x: 12 and more is as far as nothing is added from.
+        alignas(32) i32 away[16];
+        for (i32 x = 0; x < 16; ++x) away[x] = std::min(15, std::max(0, std::max(box.x0 - (x0 + x), x0 + x - box.x1)));
+        const __m256i near = _mm256_load_si256(reinterpret_cast<const __m256i*>(away));
+        const __m256i far = _mm256_load_si256(reinterpret_cast<const __m256i*>(away + 8));
+        const auto add_row = [&](float* to, const float* of) {
+            const __m256 low = _mm256_load_ps(of), high = _mm256_load_ps(of + 8);
+            const auto pick = [&](__m256i at) {
+                return _mm256_blendv_ps(_mm256_permutevar8x32_ps(low, at), _mm256_permutevar8x32_ps(high, at),
+                                        _mm256_castsi256_ps(_mm256_slli_epi32(at, 28)));
+            };
+            add(to, pick(near));
+            add(to + 8, pick(far));
+        };
+        const i32 ground_y = box.y0 + rigid.ground_delta;
+        for (i32 z = from_z; z <= to_z; ++z) {
+            const i32 dz = std::max(0, std::max(box.z0 - z, z - box.z1));
+            for (i32 y = from_y; y <= to_y; ++y) {
+                if (rigid.adjustment == kBeardThin) {
+                    add_row(row(y, z), tables.thin[dz][y - ground_y + kKernelRadius]);
+                    continue;
+                }
+                alignas(32) float of[16] = {};
+                for (i32 dx = 0; dx < kKernelRadius; ++dx) of[dx] = rigid_part(rigid, dx, y, dz);
+                add_row(row(y, z), of);
+            }
+        }
+    }
 }
 
 float Beard::value(i32 x, i32 y, i32 z) const {

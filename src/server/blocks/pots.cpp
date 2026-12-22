@@ -5,7 +5,7 @@
 //
 // What is NOT here: the trail of sparks an eyeblossom sends up as it opens or shuts
 // (EyeblossomBlock.Type.spawnTransformParticle: a particle with options, which no packet of ours writes yet);
-// game events and statistics.
+// statistics.
 #include "server/game.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -29,6 +29,7 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
     if (potted) {
         if (!is_empty) return Used::kConsume;
         set_block(pos, static_cast<BlockState>(potted->state));
+        game_event(events::kBlockChange, pos, pi);
         consume(pi, hand);
         return Used::kSuccess;
     }
@@ -38,6 +39,7 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
     ItemStack plant(info.alt[0], 1);
     if (!p.menu.inv.add(-1, plant, p.instabuild())) drop(pi, std::move(plant), false, true);  // Prediction.PREDICTED
     set_block(pos, static_cast<BlockState>(gen::block::kFlowerPot));
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 

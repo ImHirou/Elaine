@@ -3,7 +3,7 @@
 """What does a dragon of the end do? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py dragon_probe                  # both servers, both recordings, the diff
-    tools/vanilla/compare.py dragon_probe -k flight        # only that part: flight, about, strike, hit, shot, blast, wall, sit, mend, breath, death, tag
+    tools/vanilla/compare.py dragon_probe -k flight        # only that part: flight, about, strike, hit, shot, potion, blast, wall, sit, mend, breath, death, tag
     dragon_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     dragon_probe.py diff <vanilla.json> <ours.json>
     dragon_probe.py emit <vanilla.json> [dragon_flights.bin]   # the recorded flights, for tests/unit/dragon_test.cpp
@@ -20,6 +20,8 @@ and the middle it lands on, and dies at, is the grass at (0, 0) - so the whole r
   strike    who is where its wings and its head go: thrown how, and what it takes.
   hit       B hits each of its eight parts, and the dragon by its own number: what it takes, with what B hears of it.
   shot      arrows and snowballs at its parts, of one that hovers, one that sits, one that lands.
+  potion    a bottle that breaks on its head, its body and a wing: where the cloud is that a lingering one leaves, and what a splash
+            of harming and of poison does to it, a player's and nobody's.
   blast     a TNT beside it: the hardest of what its parts and it take.
   wall      what it flies through, and what of that is left.
   sit       it lands beside B: what it is about, tick by tick, how it turns to B, and that it takes off once it has lost a
@@ -335,6 +337,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 rows.append(f"tick 15: health {number(data(tag) or 'Health: 0', 'Health')}")
                 say(f"a husk {name}{' that does not think' if how else ''}", *rows)
                 clear()
+        # Somebody who lives hurt it so long ago (LivingEntity.baseTick forgets who, after a hundred ticks, and knows the time anew: its wings
+        # let it be for three ticks more), or somebody who is not there.
+        for since in (94, 98, 100, 101):
+            for whom in ("one that lives", "one that is not there"):
+                by, _ = summon("husk", HX, FLOOR, 24.5, "NoAI:1b,Silent:1b")
+                other = uuids[by][0] if whom == "one that lives" else "[I;1,2,3,4]"
+                tag = husk(5.0, 0.0, 1.0, f"NoAI:1b,last_hurt_by_mob:{other},ticks_since_last_hurt_by_mob:{since}")
+                lock.run(3)
+                dragon(HX, HY, HZ, 9)
+                rows = []
+                for tick in (1, 2, 3, 4):
+                    lock.run(1)
+                    rows.append(f"tick {tick}: health {number(data(tag) or 'Health: 0', 'Health')}")
+                say(f"a husk under a wing, hurt {since} ticks before it was made by {whom}", *rows)
+                clear()
         # A player: what it takes, and that one who is given everything is let be.
         for mode in ("survival", "creative"):
             put(b, HX, HY - 1.0, HZ - 6.5)
@@ -501,6 +518,32 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                         "the shot is gone" if flew is None else f"the shot is there, alight: {number(flew, 'Fire') > 0}",
                         *heard(a, mark, "sound", "damage_event"))
                     clear()
+
+    # ------------------------------------------------------------------ potion
+    if wanted("potion"):
+        put(b, 24.5, FLOOR, 8.5)
+        for part, (dx, dy, dz) in (("head", (0.0, 4.0, -6.5)), ("body", (0.0, 6.0, -0.5)), ("wing1", (4.5, 6.0, 0.5))):
+            for kind, potion, whose in (("lingering_potion", "harming", "a player"), ("splash_potion", "strong_harming", "a player"),
+                                        ("splash_potion", "strong_harming", "nobody"), ("splash_potion", "poison", "a player")):
+                if kind == "splash_potion" and part == "wing1":
+                    continue
+                tag, eid = dragon(HX, HY, HZ)
+                lock.run(2)
+                at = state(tag)["pos"]
+                bottle, _ = summon(kind, at[0] + dx, at[1] + dy, at[2] + dz, "Motion:[0.0d,-0.5d,0.0d],Item:{id:\"minecraft:%s\",count:1,"
+                                   "components:{\"minecraft:potion_contents\":{potion:\"minecraft:%s\"}}}" % (kind, potion)
+                                   + (f",Owner:{UUID_B},LeftOwner:1b" if whose == "a player" else ""))
+                mark = len(a.log)
+                flew = 0
+                while data(bottle) is not None and flew < 30:
+                    lock.run(1)
+                    flew += 1
+                cloud = ask("@e[type=area_effect_cloud,limit=1]")
+                say(f"{whose}'s {kind} of {potion} over its {part}", f"broken in tick {flew}", f"health {state(tag)['health']!r}",
+                    f"effects: {'active_effects' in (data(tag) or '')}", f"a cloud at {number(cloud, 'Pos', 3)}" if cloud else "no cloud",
+                    *heard(a, mark, "damage_event", "level_event"))
+                clear()
+                cmd("kill @e[type=area_effect_cloud]")
 
     # ------------------------------------------------------------------ blast
     if wanted("blast"):

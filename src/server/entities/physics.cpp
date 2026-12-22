@@ -73,6 +73,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     tick_order_.push_back(slot);
     // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
     const u32 row = ents_.by_slot(slot);
+    // (A creaking that is bound to a heart is, from when it is: Game::set_transient, apply_entity_tag.)
     mv.body.fire_immune = gp::kEntity[ents_.type[row]].fire_immune ||
                           (mover == gp::kMoverItem && ents_.item[row].resists(world::item_flag::kFireProof));
     if (UNLIKELY(mover == gp::kMoverDragon)) dragon_made(slot);  // (server/end/dragon.cpp)
@@ -153,20 +154,47 @@ void Game::stop_ticking(u32 slot) {
     mv.order = kNone;
 }
 
-// Entity.tick, of one that has its turn: by what moves it.
+// Behind an entity's tick, if it is there still: what its move did that is told of (tell_move), and the block it stands on.
+void Game::tell_ticked(u32 slot) {
+    phys::Body& body = movers_[slot].body;
+    const u32 row = movers_[slot].kind != gp::kMoverNone ? ents_.by_slot(slot) : kNone;
+    const bool stepped = body.stepped;
+    const BlockPos at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
+    body.stepped = false;
+    if (row == kNone) {
+        body.happened = 0;
+        return;
+    }
+    if (body.happened) tell_move(row, body);
+    if (stepped) stepped_on(row, at, false);
+}
+
+// Entity.tick, of one that has its turn: by what moves it. (Every kind by its name: one that is forgotten here has no tick, and a
+// build that checks stops at it - it is not taken for something that lives.)
 void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
-    if (kind == gp::kMoverItem) return tick_item(slot, row);
-    if (kind == gp::kMoverTnt) return tick_tnt(slot, row);
-    if (kind == gp::kMoverFallingBlock) return tick_falling(slot, row);
-    if (kind == gp::kMoverOrb) return tick_orb(slot, row);
-    if (kind == gp::kMoverShot) return tick_shot(slot, row);
-    if (kind == gp::kMoverDragon) return tick_dragon(slot, row);
-    if (UNLIKELY(kind == kMoverCrystal)) return tick_crystal(slot, row);        // server/end/crystals.cpp
-    if (UNLIKELY(kind == gp::kMoverCloud)) return tick_cloud(slot, row);        // server/entities/clouds.cpp
-    if (UNLIKELY(kind == gp::kMoverBoat)) return tick_boat(slot, row);          // server/entities/boats.cpp
-    if (UNLIKELY(kind == gp::kMoverMinecart)) return tick_minecart(slot, row);  // server/entities/minecarts.cpp
-    if (LIKELY(kind != kMoverEmptyItem)) return tick_living(slot, row);
-    remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+    switch (kind) {
+        case gp::kMoverLiving:
+        case gp::kMoverArmorStand: return tick_living(slot, row);
+        case gp::kMoverItem: return tick_item(slot, row);
+        case gp::kMoverOrb: return tick_orb(slot, row);
+        case gp::kMoverShot:
+            ticking_shot_ = slot;
+            tick_shot(slot, row);
+            ticking_shot_ = kNone;
+            if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
+            return;
+        case gp::kMoverTnt: return tick_tnt(slot, row);
+        case gp::kMoverFallingBlock: return tick_falling(slot, row);
+        case gp::kMoverDragon: return tick_dragon(slot, row);
+        case gp::kMoverBoat: return tick_boat(slot, row);                 // server/entities/boats.cpp
+        case gp::kMoverMinecart: return tick_minecart(slot, row);         // server/entities/minecarts.cpp
+        case gp::kMoverCloud: return tick_cloud(slot, row);               // server/entities/clouds.cpp
+        case gp::kMoverItemSpawner: return tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
+        case gp::kMoverBolt: return tick_lightning(slot, row);            // server/lightning.cpp
+        case kMoverCrystal: return tick_crystal(slot, row);               // server/end/crystals.cpp
+        case kMoverEmptyItem: return remove_entity(slot);                 // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+        default: DCHECK(!"a kind of entity that nothing ticks");
+    }
 }
 
 // ServerLevel.tick: every entity, in the order it was created.
@@ -174,6 +202,7 @@ void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
     ticked_ = 0;
+    if (UNLIKELY(shot_cells_kept_) && tick_ - shots_asked_ > kShotCellsKept) keep_shot_cells(false);
     if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
     if (UNLIKELY(!ages_apart_.empty())) ages_apart_wait();
@@ -183,6 +212,7 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!curing_.empty())) tick_curing();
+    if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
@@ -253,6 +283,8 @@ void Game::tick_entities() {
         } else {
             tick_by_kind(slot, row, kind);
         }
+        // What it did that is a game event; Block.stepOn, of what does not live (of what does: tick_health).
+        if (UNLIKELY(movers_[slot].body.happened | movers_[slot].body.stepped)) tell_ticked(slot);
         // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string).
         if (UNLIKELY(movers_[slot].body.told)) {
             if (movers_[slot].kind != gp::kMoverNone)
@@ -394,12 +426,19 @@ bool Game::stays_put(u32 row) const {
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.push: "xa * xa + ya * ya + za * za > 0.0"
+        if (x * x + y * y + z * z > 0.0) push_hung(row);
+        return;
+    }
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
+    if (UNLIKELY(creaking_frozen(row))) return;  // Creaking.push: "if (!canMove()) return"
     // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
         ents_.flags[row] |= flag::kNeedsSync;
         return;
     }
+    // (AbstractWindCharge.push: nothing at all.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge)) return;
     wake(ents_.slot[row]);
     ents_.vx[row] = ents_.vx[row] + x;
     ents_.vy[row] = ents_.vy[row] + y;
@@ -568,7 +607,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
-                         !ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth);
+                         (!ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth) && !creaking_frozen(row));
             }
         }
     } else if (UNLIKELY(driver != kNone)) {
@@ -678,8 +717,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
-    // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled.)
-    if (same && !pushed && !hurting && !wants && LIKELY(!w.walled)) sleep(slot);
+    // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled. Nor in a portal:
+    // portal_counts.)
+    if (same && !pushed && !hurting && !wants && LIKELY(!w.walled) && !portal_counts(slot)) sleep(slot);
 }
 
 // What of the tick of a body at rest may change it, where the sun burns it and it has no mind here (kAsleepBurns): Mob.aiStep's
@@ -835,6 +875,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
         if (UNLIKELY(dead_or_dying(other)) && !anyhow(other)) continue;  // isPushable: "isAlive() && ..."
+        if (UNLIKELY(creaking_frozen(other))) continue;                  // Creaking.isPushable: "super.isPushable() && canMove()"
         if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         push_scratch_[touching++] = slot;
     }
@@ -899,7 +940,11 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
 // out of its own (shulker_box).
-float Game::side_of(u32 type, float width) { return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f; }
+// - as a painting may be four blocks wide, and a frame with a map in it is one.
+float Game::side_of(u32 type, float width) {
+    if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
+    return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f;
+}
 
 // One of this type left a grid, whose searches reach as far as the widest in it does (`widest`). If it was the last of a type
 // as wide as any, they reach no further from here on than who is left - else one shulker, or one giant, would have every
@@ -972,8 +1017,8 @@ void Game::leave_wall_grid(u32 slot) {
 
 // EntityGetter.getEntityCollisions(source, area): is anybody who is a wall in `area` - but the one in the slot `but` -, and
 // where (`boxes`, if they are wanted)? "getEntities(source, area.inflate(1.0E-7), NO_SPECTATORS.and(source == null ?
-// CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Nothing that moves here says otherwise than
-// Entity.canCollideWith, and nothing rides.)
+// CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Entity.canCollideWith: "canBeCollidedWith(this) &&
+// !isPassengerOfSameVehicle(entity)".)
 // A boat and a cart are stopped by whoever can be pushed, too, but by nobody who sits on them (AbstractBoat.canVehicleCollide:
 // "(entity.canBeCollidedWith(vehicle) || entity.isPushable()) && !vehicle.isPassengerOfSameVehicle(entity)") - who for his part
 // is not stopped by them (Entity.canCollideWith).

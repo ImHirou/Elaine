@@ -85,10 +85,10 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
     take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
     cross_scratch_.clear();
-    write_entity(slot, cross_scratch_);
+    write_group(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
-    remove_entity(slot, true);
+    take_group(slot);
     return true;
 }
 
@@ -444,7 +444,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
+        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
             continue;
         }
@@ -543,7 +543,8 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
-    return alive(row) && !sleeping(row);
+    // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
+    return alive(row) && !sleeping(row) && !heart_bound(row);
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode
@@ -726,7 +727,7 @@ void Game::show_end_credits(u32 pi) {
     // "level().removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION)": as one that leaves for another
     // dimension is taken out - what its menus held is put back, whoever saw it is told that it is gone.
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    stop_using(pi);
+    stop_using(pi, true);  // (nobody hears it: showEndCredits says nothing of what it used, and who comes back is another)
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
     forget_near();

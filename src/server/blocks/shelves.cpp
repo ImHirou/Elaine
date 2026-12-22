@@ -15,7 +15,6 @@
 // in the game sets it, a tag does - and the block entity's components. What a client is shown is the block
 // entity's update tag, which lies with its chunk and follows every change (container_changed).
 //
-// What is NOT here: game events.
 #include <cmath>
 
 #include "item/codec.hpp"
@@ -96,6 +95,7 @@ void Game::shelf_neighbor_changed(BlockState state, const BlockInfo& info, Block
     set_block(pos, now);
     play_sound(signal ? gen::sound::kBlockShelfActivate : gen::sound::kBlockShelfDeactivate, cb::Sound::kSourceBlocks,
                pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    game_event(signal ? events::kBlockActivate : events::kBlockDeactivate, pos, kNone, now);
 }
 
 // SideChainPartBlock.setPart
@@ -249,6 +249,7 @@ bool Game::shelf_swap_hotbar(u32 pi, BlockPos pos) {
             any = true;
         }
         world_.mark_dirty(row[i].x, row[i].z);
+        game_event(events::kEntityInteract, row[i], kNone, world_.block(row[i].x, row[i].y, row[i].z));
         container_changed(row[i]);
     }
     touch_inventory(pi);
@@ -275,8 +276,11 @@ Game::Used Game::use_shelf(u32 pi, BlockPos pos, BlockState state, const BlockIn
     c.items[slot] = held;
     p.menu.inv.selected_item() = p.instabuild() && removed.empty() ? held : removed;
     touch_inventory(pi);
-    // (ShelfBlockEntity.setChanged - of a swap of nothing with nothing too.)
+    // (ShelfBlockEntity.setChanged - of a swap of nothing with nothing too - with ITEM_INTERACT_FINISH: "newInventoryItem
+    // .has(USE_EFFECTS) && !newInventoryItem.get(USE_EFFECTS).interactVibrations() ? null : ..", so of an empty hand as well.)
     world_.mark_dirty(pos.x, pos.z);
+    if (const ItemStack& now = p.menu.inv.selected_item(); UNLIKELY(listeners_.any()) && (now.empty() || !used_unheard(now)))
+        game_event(events::kItemInteractFinish, pos, kNone, state);
     container_changed(pos);
     if (!removed.empty()) {
         play_sound(held.empty() ? gen::sound::kBlockShelfTakeItem : gen::sound::kBlockShelfSingleSwap, cb::Sound::kSourceBlocks,

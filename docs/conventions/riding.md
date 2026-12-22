@@ -31,6 +31,9 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
   what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
 - `removed_` is the slot of what is going, for as long as that takes: who gets off it is put beside where it was, not where it lets off.
+- Where one gets off is `dismount_location`, by `kRows[type].exit`: the places in vanilla's order, each asked for a floor (`floor_height`)
+  and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
+  horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -121,8 +124,15 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 ## Death, chunks, dimensions
 
 - Whatever is removed lets everybody off first. A rider that dies gets off where it was; one whose vehicle died is put beside where that was.
-- An entity is saved with what it sits on: `Passengers`, inside the vehicle's record, in the chunk of the vehicle; a vehicle that carries
-  exactly one player goes with that player (`RootVehicle` in its file).
+- An entity is saved with what it sits on, in the chunk of what rides nothing: `write_group` is that one's record and behind it everybody
+  on it and on those, a list and not a nest (`server/save/persist.cpp`), `read_group` makes them again, `take_group` takes them out of
+  the world. `collect_entities` leaves out who rides. Whatever keeps or sends an entity uses these three, never `write_entity` alone.
+- What exactly one player rides (`only_player_on(root)`) is that player's: it is in the player's file (`PlayerData::vehicle`) and in no
+  chunk's bytes, leaves with the player and is made again behind the join (`bring_vehicle`).
+- **In one of the two at every moment.** Vanilla writes chunks and players in one go, here each has its own time. So a chunk keeps what
+  is ridden until the player's file has it, with everybody who is on it (`file_has_vehicle`) - which it does within seconds
+  (`keep_vehicles`) -, and that file is not written without it before a chunk is written with it (`vehicle_let_go`). It may be in both,
+  after a server that ended between: whoever is read second is passed over, for a UUID is here once.
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
 
 ## Not here
@@ -151,7 +161,12 @@ about it. A boat that a player rows does all of that but float and move, and has
   `Body::cacti` counts those).
 - **Bubbles** (`kBubblesBoat`): inside a column it is pushed as anybody is; over one `phys` says only that it is there
   (`Body::over_bubbles`), and `boat_bubbles` counts the sixty ticks. The event it then sends is what a client that rows it goes by.
-- **At rest** (`kAsleepBoat`): a tick that left every bit of it as it was, with nobody in it or about it. The pass then asks one thing of
+- **What its blocks say** beside the hits is taken in `boat_burnt`: what it stands on is told (`stepped_on`), and powder snow freezes it for
+  good - only what lives thaws by itself. It is in up to nine cells that are told of who is in them (lily pads): `Body::told_at` has four,
+  `Scratch::told_past` the rest, which `tick_boat` reads at once.
+- **At rest** (`kAsleepBoat`): a tick that left every bit of it as it was, with nobody in it or about it - and not in a portal
+  (`portal_counts`, which mobs and items ask too: its wait begins anew with every tick in there), nor on what is told each tick that it is
+  stood on (`Body::stepped`: ore, a sculk sensor). The pass then asks one thing of
   it, who is within its reach (`boat_stirs`) - a cow that walks up touches nothing, so nothing else would wake it. One that slid takes
   minutes to rest: its speed sideways is a tenth less each tick, down to the smallest double there is.
 - **It is a wall** (`physics.md`, "Who is a wall") that moves: `wake_at_wall` behind every tick that took it anywhere (`Boat::at`).
@@ -166,7 +181,11 @@ base tick found, `Kind::eyes`). A rider is in no water that stands lower than th
 boat would touch a block, a wall or whoever can be pushed: `boat_fits`) and `dispense_boat`; both go through `make_boat`, which puts the
 stack's name and data on it.
 
-Not here: leashes; game events (`SPLASH` over bubbles, `ENTITY_PLACE`); `controlBoat`, the rocking and the splashes, which are its client's.
+**What is told of it** (`game-events.md`): `ENTITY_PLACE` by `use_boat`, `ENTITY_DAMAGE` by `hurt_vehicle`, `SPLASH` for each cell of a column under
+it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told, never heard). A hold's `CONTAINER_OPEN` is posted by whoever calls
+`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`.
+
+Not here: leashes; `controlBoat`, the rocking and the splashes, which are its client's.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,
 and once more with what is at rest left out); what is seen of one by `boat_probe.py` (`put`, `seats`, `chest`, `mobs`, `bubbles`, `hurt`,

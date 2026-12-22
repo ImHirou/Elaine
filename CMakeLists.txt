@@ -15,6 +15,7 @@ option(MC_TESTS "Build unit tests" ON)
 option(MC_BENCH "Build micro-benchmarks" ON)
 option(MC_FRAME_POINTERS "Keep frame pointers (cheap, makes perf call graphs reliable)" OFF)
 set(MC_SANITIZE "" CACHE STRING "Sanitizers for dev builds, e.g. address,undefined")
+option(MC_SANITIZE_WORLDGEN "With MC_SANITIZE: the terrain's arithmetic too, which is slow and left out else" OFF)
 set(MC_DEBUG_LEVEL "1" CACHE STRING
     "-g level of sanitizer builds: 1 = functions and lines, all a sanitizer report reads; 2 = locals and types too, for gdb")
 
@@ -215,6 +216,8 @@ set(MC_GAME_SOURCES
   src/server/blocks/statues.cpp
   src/server/blocks/fire.cpp
   src/server/blocks/sculk.cpp
+  src/server/blocks/sculk_sensors.cpp
+  src/server/blocks/sculk_shriekers.cpp
   src/server/blocks/dripleaf.cpp
   src/server/blocks/decorated_pots.cpp
   src/server/redstone/detectors.cpp
@@ -251,6 +254,7 @@ set(MC_GAME_SOURCES
   src/server/end/fight.cpp
   src/server/end/gateways.cpp
   src/server/entities/clouds.cpp
+  src/server/entities/item_spawners.cpp
   src/server/entities/potions.cpp
   src/server/items/bottles.cpp
   src/server/save/particle_tags.cpp
@@ -264,6 +268,8 @@ set(MC_GAME_SOURCES
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp
+  src/server/game_events.cpp
+  src/server/vibrations.cpp
   src/server/travel.cpp
   src/server/portals.cpp
   src/server/commands/errands.cpp
@@ -273,6 +279,9 @@ set(MC_GAME_SOURCES
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
   src/server/entities/steps.cpp
+  src/server/entities/hanging.cpp
+  src/server/entities/cushions.cpp
+  src/server/entities/armor_stands.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
@@ -294,6 +303,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_jump.cpp
   src/server/mobs/behaviors_water.cpp
   src/server/mobs/mob_frog.cpp
+  src/server/mobs/mob_creaking.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp
@@ -316,6 +326,10 @@ set(MC_GAME_SOURCES
   src/server/items/spawn_eggs.cpp
   src/server/mobs/spawn_rules.cpp
   src/server/blocks/spawners.cpp
+  src/server/blocks/spawn_data.cpp
+  src/server/blocks/trial_config.cpp
+  src/server/blocks/trial_spawners.cpp
+  src/server/blocks/creaking_hearts.cpp
   src/server/mobs/spawning.cpp
   src/server/mobs/structure_mobs.cpp
   src/server/items/transformers.cpp
@@ -323,6 +337,7 @@ set(MC_GAME_SOURCES
   src/server/weather.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
+  src/server/items/map_frames.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -347,6 +362,7 @@ add_library(core STATIC
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
+  src/world/light_alone.cpp
   src/world/chunk.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
@@ -362,6 +378,7 @@ add_library(core STATIC
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/cells.cpp
   src/worldgen/climate.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
@@ -427,6 +444,7 @@ add_library(core STATIC
   src/server/entities/ender_eyes.cpp
   src/server/entities/fishing.cpp
   src/server/lightning.cpp
+  src/server/precipitation.cpp
   src/server/riding.cpp
   src/server/entities/vehicles.cpp
   src/server/entities/boats.cpp
@@ -474,13 +492,20 @@ if(MC_SANITIZE)
     PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
   # by far (a chunk of features needs the terrain of 96): with the sanitizers a new world's first chunk
-  # took 9 s where it takes 3 s without them on these seven files, and the scenarios of such worlds,
-  # which run on this build too, held the cores for a minute each. These files read no input but the
-  # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
+  # took 9 s where it takes 3 s without them on these files, and the scenarios of such worlds, which run
+  # on this build too, held the cores for a minute each. So the build everybody runs leaves them out -
+  # and what it says of them is nothing: they read no input but the seed, but they are vectors, tables
+  # and buffers indexed by hand like any other. Whoever changes one of them builds once with
+  # -DMC_SANITIZE_WORLDGEN=ON, and runs the unit tests of world generation on that (docs/testing.md).
+  set(mc_terrain_options "-O2")
+  if(NOT MC_SANITIZE_WORLDGEN)
+    list(APPEND mc_terrain_options "-fno-sanitize=all")
+  endif()
   set_source_files_properties(
-    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp src/worldgen/terrain.cpp
+    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
+    src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
-    PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
+    PROPERTIES COMPILE_OPTIONS "${mc_terrain_options}")
 endif()
 if(MC_PCH)
   target_precompile_headers(core PRIVATE ${CMAKE_SOURCE_DIR}/src/server/game.hpp)
@@ -526,6 +551,7 @@ if(MC_TESTS)
       tests/unit/crypto_test.cpp
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
+      tests/unit/platform_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp
@@ -542,13 +568,16 @@ if(MC_TESTS)
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
+      tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp
+      tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
+      tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp
       tests/unit/identity_test.cpp
@@ -559,6 +588,8 @@ if(MC_TESTS)
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
       tests/unit/clouds_test.cpp
+      tests/unit/trial_test.cpp
+      tests/unit/ender_eye_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
@@ -575,6 +606,7 @@ if(MC_TESTS)
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp
       tests/unit/worldgen_test.cpp
+      tests/unit/worldgen_ways_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
@@ -626,7 +658,8 @@ mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
-    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp)
+    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
+    bench/gen_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

@@ -7,9 +7,7 @@
 //
 // What is NOT here:
 //   * leashes (Leashable: a boat on a lead, and what is on a lead to it);
-//   * what is the client's alone: controlBoat, how the hull rocks over bubbles (getBubbleAngle), the splashes, animateHurt;
-//   * the game events (SPLASH over a column of bubbles, one tick in a hundred; ENTITY_PLACE as one is put down; those of its
-//     movement): nothing here listens yet.
+//   * what is the client's alone: controlBoat, how the hull rocks over bubbles (getBubbleAngle), the splashes, animateHurt.
 #include "server/entities/boats.hpp"
 
 #include <algorithm>
@@ -42,13 +40,6 @@ constexpr float kTimeToEject = 60.0f;                                         //
 constexpr i32 kBubbleTime = 60;                                               // BUBBLE_TIME
 constexpr u8 kEventBubblesDown = 71, kEventBubblesUp = 72;                    // handleEntityEvent
 constexpr double kReach = 0.20000000298023224, kLow = -0.009999999776482582;  // "getBoundingBox().inflate(0.2f, -0.01f, 0.2f)"
-
-// AbstractBoat.calculatePassengerBodyYRot: "passenger instanceof Animal". (Every Animal has a way off it of its own, by its
-// class - gen_riding.EXIT -, but the happy ghast, which has Entity's.)
-bool is_animal(u32 type) {
-    const u32 exit = gr::kRows[type].exit;
-    return exit == gr::kExitAnimal || exit == gr::kExitHorse || exit == gr::kExitStrider || type == entity_type::kHappyGhast;
-}
 
 // BoatItem.entityType: the boat of the same name (gamedata/items.json: so of all twenty-two).
 constexpr u32 kNoBoat = ~0u;
@@ -89,6 +80,7 @@ void Game::tick_boat(u32 slot, u32 row) {
     // of it (sleep).
     const bool alone = !ents_.mounted(row);
     const phys::Motion motion_before = motion_of(row);
+    const i32 frost_before = ents_.frozen(row);
     phys::Body body_before;
     if (alone) body_before = movers_[slot].body;
 
@@ -125,22 +117,38 @@ void Game::tick_boat(u32 slot, u32 row) {
 
     if (LIKELY(!rowed)) {
         ents_.set_paddles(row, false, false);  // "if (!(getFirstPassenger() instanceof Player)) setPaddleState(false, false)"
-        phys::boat_move(w, m, movers_[slot].body, boat->way);
+        // One that itself sits on something falls no distance ("if (isPassenger()) return", checkFallDamage) and takes no step
+        // ("!isPassenger()", Entity.move).
+        phys::Body& body = movers_[slot].body;
+        const double fell = body.fall_distance;
+        const float way = body.move_dist, next = body.next_step;
+        phys::boat_move(w, m, body, boat->way);
+        if (UNLIKELY(ents_.mounted(row)) && is_passenger(row))
+            body.fall_distance = fell, body.move_dist = way, body.next_step = next, body.heard = 0;
     } else {
         m.vel[0] = m.vel[1] = m.vel[2] = 0.0;  // "setDeltaMovement(Vec3.ZERO)"
     }
 
     // "applyEffectsFromBlocks(); applyEffectsFromBlocks();": over the way it went, and once more over the straight line of it -
     // so that a cactus pricks it twice, and what bubbles in it pushes twice.
+    bool stepped = false;
     for (u32 pass = 0; pass < 2; ++pass) {
         phys::apply_effects_from_blocks(w, phys::kBoat, m, movers_[slot].body, began);
+        stepped |= movers_[slot].body.stepped;
         // ("if (entity.canSimulateMovement())": what bubbles push is nobody's here but its client's. And nothing else here moves
         // what stands still.)
         if (UNLIKELY(rowed)) m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
         store_motion(row, m, movers_[slot].body);
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
+        if (UNLIKELY(movers_[slot].body.heard)) play_step(row, movers_[slot].body);  // (its move's: a game event, and no sound)
         if (UNLIKELY(movers_[slot].body.told)) {
-            entities_told(slot);  // a plate, a string, a lily pad (Game::entity_inside)
+            // A plate, a string, a lily pad (Game::entity_inside) - and of more than four, the rest.
+            boat_told_.assign(phys_scratch_.told_past.begin(), phys_scratch_.told_past.end());
+            entities_told(slot);
+            for (const std::array<i32, 3>& at : boat_told_) {
+                if ((row = ents_.by_slot(slot)) == kNone) return;
+                entity_inside(row, {at[0], at[1], at[2]});
+            }
             if ((row = ents_.by_slot(slot)) == kNone) return;
         }
         if (!boat_burnt(slot, took_fire(row, movers_[slot].body, began, false))) return;
@@ -158,13 +166,14 @@ void Game::tick_boat(u32 slot, u32 row) {
     const bool met = boat_meets(slot);
 
     // At rest: a tick that left every bit of it as it was - on the ground, or on still water, where it takes its time -, with
-    // nobody in it or about it. What may come to it is looked for all the same (boat_stirs).
-    if (!alone || met || w.walled || (row = ents_.by_slot(slot)) == kNone) return;
+    // nobody in it or about it. What may come to it is looked for all the same (boat_stirs). Not in a portal; nor on
+    // what is told in every tick that it is stood on (Block.stepOn: a sensor hears it each time).
+    if (!alone || met || stepped || w.walled || (row = ents_.by_slot(slot)) == kNone || portal_counts(slot)) return;
     boat = boats_.find(slot);
     const entity::Hull& hull = ents_.hull(row);
     if (ents_.mounted(row) || hull.hurt > 0 || hull.damage > 0.0f || hull.bubble_time != 0 ||
         boat->way.status != boat->way.before || std::bit_cast<u64>(boat->way.last_yd) != std::bit_cast<u64>(yd_before) ||
-        movers_[slot].asleep)
+        ents_.frozen(row) != frost_before || movers_[slot].asleep)
         return;
     const phys::Motion motion_after = motion_of(row);
     if (phys::same_state(motion_before, body_before, motion_after, movers_[slot].body)) sleep(slot);
@@ -176,16 +185,24 @@ void Game::tick_boat(u32 slot, u32 row) {
 bool Game::boat_burnt(u32 slot, const Burnt& burnt) {
     phys::Body& body = movers_[slot].body;
     const u32 cacti = (body.hurts & phys::kHurtCactus) ? body.cacti : 0;
-    const bool stepped = body.stepped, melted = body.melted;
+    const bool stepped = body.stepped, melted = body.melted, ignited = body.ignited;
+    const u32 freezes = body.freezes;
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
     const BlockPos melt_at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
     body.hurts = 0, body.cacti = 0, body.freezes = 0;
     body.stepped = body.melted = body.ignited = false;
-    if (LIKELY(!burnt.any() && !cacti && !stepped && !melted)) return true;
+    if (LIKELY(!burnt.any() && !cacti && !stepped && !melted && !freezes && !ignited)) return true;
     // (`body` is not touched again: what follows may make entities, and the Movers move.)
-    // RedStoneOreBlock.stepOn. (A turtle's egg breaks under what lives alone.)
-    if (stepped) light_redstone_ore(state_for_client(stepped_at), stepped_at);
+    if (stepped) stepped_on(ents_.by_slot(slot), stepped_at, false);
     if (melted) melt(melt_at);  // it burns in powder snow, or in a cauldron
+    // InsideBlockEffectType.FREEZE, once a step: "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))" -
+    // and nothing thaws it but a fire (Entity.igniteForTicks: clearFreeze): only what lives thaws by itself
+    // (LivingEntity.aiStep).
+    if (const u32 row = ents_.by_slot(slot); UNLIKELY(freezes || ignited) && row != kNone) {
+        i32 frozen = ents_.frozen(row);
+        for (u32 i = 0; i < freezes; ++i) frozen = std::min(140, java_add(frozen, 1));
+        ents_.set_frozen(row, ignited ? 0 : frozen);
+    }
     const auto strike = [&](u32 type, float amount) {
         const u32 row = ents_.by_slot(slot);
         return row == kNone ? false : hurt(row, entity::damage_of(type), amount);
@@ -213,11 +230,17 @@ bool Game::boat_burnt(u32 slot, const Burnt& burnt) {
 void Game::boat_bubbles(u32 slot) {
     u32 row = ents_.by_slot(slot);
     const u8 over = std::exchange(movers_[slot].body.over_bubbles, u8{0});
+    const u32 cells = std::exchange(movers_[slot].body.bubble_cells, u8{0});
     const i32 time = ents_.hull(row).bubble_time;
     if (LIKELY(over == 0)) {
         if (UNLIKELY(time != 0)) ents_.set_bubble_time(row, 0);
         return;
     }
+    // "if (!isUnderWater() && random.nextInt(100) == 0) { ...; gameEvent(GameEvent.SPLASH, getControllingPassenger()); }", of
+    // each cell of it. (The sound and the drops with it are its clients' own.)
+    if (UNLIKELY(listeners_.any()) && !boats_.find(slot)->way.under_water())
+        for (u32 i = 0; i < cells; ++i)
+            if (random_int(100) == 0) game_event_of(events::kSplash, row, controlling_passenger(row));
     const bool down = over == 2;
     const i32 left = (time == 0 ? kBubbleTime : time) - 1;
     ents_.set_bubble_time(row, left);
@@ -324,7 +347,7 @@ void Game::boat_turns_rider(u32 row, u32 rider) {
     const u32 type = ents_.type[rider];
     if (UNLIKELY(gr::kRows[type].flags & gr::kTurnsInBoats)) return;
     float body = ents_.yaw[row];  // calculatePassengerBodyYRot
-    if (is_animal(type) && passenger_count(row) == gr::kRows[ents_.type[row]].room)
+    if ((gr::kRows[type].flags & gr::kAnimal) && passenger_count(row) == gr::kRows[ents_.type[row]].room)
         body = body + (ents_.net_id(rider) % 2 == 0 ? 90.0f : 270.0f);
     if (entity_type::kInfo[type].mob) {
         // "passenger.setYBodyRot(body); passenger.setYRot(body); mob.clampHeadRotationToBody()"
@@ -372,6 +395,7 @@ Game::Used Game::boat_interact(u32 pi, u32 row, u32) {
     if (!holds_.find(slot)) return Used::kPass;
     if (can_add_passenger(row, pi) && !sneaks) return Used::kPass;
     open_hold(pi, row);  // (interactWithContainerVehicle: "player.openMenu(this); return SUCCESS", whatever comes of it)
+    game_event_of(events::kContainerOpen, row, pi);
     return Used::kSuccess;
 }
 
@@ -442,9 +466,10 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
     if (const u32 row = ents_.by_slot(slot);
         UNLIKELY(ents_.x[row] != hit.at[0] || ents_.y[row] != hit.at[1] || ents_.z[row] != hit.at[2]) &&
         !boat_fits(box_of(row), slot)) {
-        remove_entity(slot);
+        remove_entity(slot, true);  // (it never was in the level: nothing falls out of it)
         return Used::kFail;
     }
+    game_event(events::kEntityPlace, hit.at[0], hit.at[1], hit.at[2], pi);
     consume(pi, hand);
     return Used::kSuccess;
 }

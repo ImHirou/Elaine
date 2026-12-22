@@ -17,7 +17,10 @@ own order: `flatten_ordered`) - never a list in code. They are held to the jar b
 hundred and fifty seeds each, slot for slot as text (`WorldgenLoot.java`; `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden --emit` is four
 seconds, and `WORLDGEN_TEXTS` / `LOOT_TEXTS` name a directory each side writes its stacks to) - a new function or condition is right when
 that test says so, not before. Two enchantments on one stack are in vanilla in the order of a map by identity: compare such stacks as
-sets, here they are by id. In the game a container is filled in one place - `Game::unpack_loot`, before whatever looks into it or spills
+sets, here they are by id. **What a mob is dressed from** (every table of the type `equipment`: `equipment_tables`) is compiled beside
+them and is no container's: `loot::named_table` finds either by its name, and `Game::roll_table` runs what something names by itself - a
+vault's reward, a trial spawner's, a mob's armour - by the sequence, the level's source or a seed (`LootDraws`), with an ORIGIN or without
+one. Their tests are `Trials.WhatItsMobsWear`, by draws written down. In the game a container is filled in one place - `Game::unpack_loot`, before whatever looks into it or spills
 it - and what it names until then is two entries of the tag it keeps (`LootTable`, `LootTableSeed`), never a field that a save could
 forget; what reads a container's slots and is new (a hopper, a comparator) calls it first, as vanilla's `getItem` does. Held to a vanilla
 server by `tools/vanilla/compare.py loot_probe` (half a minute: every table by a seed in a chest a bot opens, a double chest, a barrel, a
