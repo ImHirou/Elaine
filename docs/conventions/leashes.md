@@ -66,5 +66,6 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 
 ## Tests
 
-`tests/unit/leash_test.cpp` (the pull against numbers of a second program, the table, the packet, a home),
-`tests/integration/run.py -k lead -k fence_holds -k led`, `compare.py mob_probe -k leash`.
+`tests/unit/leash_test.cpp` (the pull against numbers of a second program, the table, the packet, a home, the way that is looked for
+once), `tests/integration/run.py -k lead_ -k leads_are -k a_fence_holds -k who_is_led -k has_a_home -k pulled_up -k moves_a_knot`,
+`compare.py mob_probe -k leash`, `bench 'ai: led'`. Not tested: who is ridden on a lead (nobody can get on a mob yet).

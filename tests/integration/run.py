@@ -38789,6 +38789,17 @@ def _lead_start(srv: Server) -> tuple:
     return a, b
 
 
+def _goes(a: Client, b: Client, dimension: str, at: tuple) -> None:
+    """Alice sends Bob to a place in another dimension than he is in; it is over when he is there, and she has been answered."""
+    bob, mark = b.entity_id, len(a.chat)
+    minded, b.ignore, b.order = b.ignore, set(), []
+    a.send("chat_command", mc.mc_str("execute in minecraft:%s run tp Bob %s %s %s" % (dimension, *at)))
+    crossed(b, said=False)
+    b.ignore = minded
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda got: (bob in a.entities) == (dimension == "overworld") and len(a.chat) > mark)
+
+
 def _count_of(c: Client, slot: int) -> int:
     stack = server_menu(c)[slot]
     return stack[1] if stack else 0
@@ -39093,23 +39104,13 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
     settle(a, b)
 
     # To the nether and back.
-    def goes(dimension: str, height: float) -> None:
-        mark = len(a.chat)
-        minded, b.ignore, b.order = b.ignore, set(), []
-        a.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp Bob {x} {height} {z}"))
-        crossed(b, said=False)
-        b.ignore = minded
-        b.send("player_loaded")
-        # (Alice is answered when he is there.)
-        pass_ticks((a, b), lambda got: (bob in a.entities) == (dimension == "overworld") and len(a.chat) > mark)
-
     bob_leads()
-    goes("the_nether", 100.0)
+    _goes(a, b, "the_nether", (x, 100.0, z))
     step_game(a, 20)
     settle(a)
     assert cow.leash_holder == bob and not items_of(a, "kLead")
     assert _entity_tag(a, "@e[tag=c,limit=1]", "leash") == "{UUID: %s}" % _uuid_shown(mc.offline_uuid("Bob"))
-    goes("overworld", y)
+    _goes(a, b, "overworld", (x, y, z))
     step_game(a, 3)
     settle(a)
     assert cow.leash_holder == bob and not items_of(a, "kLead")
@@ -39131,7 +39132,7 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
     settle(a, b)
 
     bob_leads()
-    goes("the_nether", 100.0)
+    _goes(a, b, "the_nether", (x, 100.0, z))
     a.ignore.discard("player_info_remove")
     b.close()
     a.expect("player_info_remove")
@@ -39142,9 +39143,13 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
 def who_is_led_changes_dimension_alone(srv: Server):
     """Entity.removeAfterChangingDimensions: a cow that is tied to a fence and sent to the nether is on no lead here any more - its knot,
     which holds nobody else, is gone, and no lead lies about - and arrives with what its tag says: a knot at that place is
-    twelve blocks from it or more, and the lead falls there."""
+    twelve blocks from it or more, and the lead falls there, where Bob sees it, with the cow's first tick."""
     a, b = _lead_start(srv)
     x, y, z = SPAWN
+    _goes(a, b, "the_nether", (x, 90.0, z + 3.0))
+    # (Room for a cow, whatever is there, and a floor.)
+    run_command(a, "execute in minecraft:the_nether run fill 4 89 4 13 94 13 stone")
+    run_command(a, "execute in minecraft:the_nether run fill 5 90 5 12 93 12 air")
     run_command(a, "setblock 8 -60 12 oak_fence")
     cow = _mob(a, "kCow", f'summon cow {x + 2} {y} {z + 1} {{{NO_SPEED},OnGround:1b,Tags:["c"]}}')
     _use_on(a, cow, I["kLead"])
@@ -39156,6 +39161,210 @@ def who_is_led_changes_dimension_alone(srv: Server):
     pass_ticks((a, b), lambda got: cow.id not in a.entities)
     settle(a)
     assert not of_type(a, "kLeashKnot") and not items_of(a, "kLead")
+    pass_ticks((a, b), lambda got: bool(of_type(b, "kCow")))
+    step_game(a, 2)
+    pass_ticks((a, b), lambda got: bool(items_of(b, "kLead")))
+    (there,) = of_type(b, "kCow").values()
+    (lead,) = items_of(b, "kLead")
+    assert there.leash_holder == 0 and not of_type(b, "kLeashKnot") and near(lead.pos, there.pos), (lead.pos, there.pos)
+    settle(a)
+    assert not items_of(a, "kLead")
+
+
+@test()
+def a_lead_falls_where_its_holder_watches_or_has_won_elsewhere(srv: Server):
+    """The player who holds a lead from another dimension is asked there what who holds one here is asked (Entity.canInteractWithLevel):
+    one who begins to watch in the nether lets go. So does one who is shown the credits: out of every level from then on, and
+    somebody else when it is back. Until then nothing happens to the cow, however long he is away."""
+    a, b = _lead_start(srv)
+    b.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b}}')
+    settle(a, b)
+    bob = b.entity_id
+    run_command(a, "tick unfreeze")
+
+    def bob_leads_from(dimension: str, at: tuple) -> None:
+        _use_on(b, b.entities[cow.id], I["kLead"])
+        settle(a)
+        assert cow.leash_holder == bob, cow.leash_holder
+        _goes(a, b, dimension, at)
+        waits(20)
+        assert cow.leash_holder == bob and not items_of(a, "kLead")
+
+    def waits(ticks: int) -> None:
+        left = iter(range(ticks))
+        pass_ticks((a, b), lambda got: next(left, None) is None)
+
+    fell = lambda: cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1
+
+    bob_leads_from("the_nether", (x, 100.0, z))
+    a.send("chat_command", mc.mc_str("gamemode spectator Bob"))
+    pass_ticks((a, b), lambda got: fell())
+    run_command(a, "kill @e[type=item]")
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    _goes(a, b, "overworld", SPAWN)
+
+    bob_leads_from("the_end", (100.5, 49.0, 0.5))
+    run_command(a, "execute in minecraft:the_end run setblock 100 49 2 minecraft:end_portal")
+    waits(4)
+    assert cow.leash_holder == bob and not items_of(a, "kLead")
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 49 2.5"))
+    events = []
+
+    def won(got) -> bool:
+        for cl, name, r in got:
+            if cl is b and name == "game_event":
+                events.append((r.u8(), r.f32()))
+            elif cl is b and name == "player_position":
+                accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+        got.clear()
+        return (4, 0.0) in events and fell()
+    b.ignore = b.ignore - {"game_event"}
+    pass_ticks((a, b), won)
+
+
+@test()
+def a_lead_that_snaps_stops_who_was_on_it(srv: Server):
+    """Mob.leashTooFarBehaviour: a mob whose lead has snapped goes nowhere of its own accord until its next fifth tick
+    (goalSelector.disableControlFlag(MOVE), updateControlFlags) - so what it was about is over: a cow that was after Bob's wheat is
+    after it no more, and TemptGoal waits its hundred ticks. One that was on no lead, sent the same way in the same tick, is."""
+    a, b = _lead_start(srv)
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    x, y, z = SPAWN
+    b.send("move_player_pos", struct.pack(">dddB", x + 9, y, z, 1))
+    give(b, 36, I["kWheat"])
+    hold(b, 0)
+    settle(a, b)
+    led, free = (_mob(a, "kCow", f'summon cow {x + 5} {y} {z + dz} {{{NO_SPEED},OnGround:1b,Tags:["{tag}"]}}') for dz, tag in ((0, "led"), (3, "free")))
+    _use_on(a, led, I["kLead"])
+    hold(a, 1)
+    # (Its goals are looked at in the ticks that are even with its id: in one of those it snaps, and not in a fifth, which would
+    # give it its goals back at once.)
+    waits = next(n for n in range(20, 40) if (n + 1 + led.id) % 2 == 0 and (n + 1) % 5)
+    step_game(a, waits)
+    settle(a)
+    assert "TemptGoal" in _running(a, led) and "TemptGoal" in _running(a, free), (_running(a, led), _running(a, free))
+    run_command(a, f"tp @e[tag=led] {x + 12.5} {y} {z}")
+    run_command(a, f"tp @e[tag=free] {x + 12.5} {y} {z + 3}")
+    step_game(a, 1)
+    settle(a)
+    assert led.leash_holder == 0 and "TemptGoal" not in _running(a, led), (led.leash_holder, _running(a, led))
+    step_game(a, 1)
+    settle(a)
+    assert "TemptGoal" in _running(a, free), _running(a, free)
+    step_game(a, 120)
+    settle(a)
+    assert "TemptGoal" in _running(a, led), _running(a, led)
+
+
+@test()
+def who_has_a_home_stays_about_it(srv: Server):
+    """Mob.isWithinHome, of a home out of a tag. A blaze that is outside its own walks back into it (MoveTowardsRestrictionGoal). And a
+    golem that a player has hurt goes for it (HurtByTargetGoal) - but not where that player stands outside its home
+    (TargetGoal.canAttack)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    blaze = _mob(a, "kBlaze", f"summon blaze {x + 14} {y} {z} {{OnGround:1b,home_radius:4,home_pos:[I;8,-60,8]}}")
+    walked = False
+    for _ in range(200):
+        step_game(a, 5)
+        settle(a)
+        walked |= "MoveTowardsRestrictionGoal" in _running(a, blaze)
+        if _flat_distance(blaze, x, z) < 4.0:
+            break
+    assert walked and _flat_distance(blaze, x, z) < 4.0, (walked, blaze.pos)
+    run_command(a, "kill @e[type=blaze]")
+    step_game(a, 22)
+
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    settle(a)
+    for more, goes in (("", True), (",home_radius:9,home_pos:[I;14,-60,8]", True), (",home_radius:4,home_pos:[I;14,-60,8]", False)):
+        golem = _mob(a, "kIronGolem", f'summon iron_golem {x + 6} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")}{more}}}')
+        step_game(a, 4)
+        settle(a)
+        assert ("HurtByTargetGoal" in _running(a, golem)) == goes, (more, _running(a, golem))
+        run_command(a, "kill @e[type=iron_golem]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def a_camel_is_pulled_up(srv: Server):
+    """Camel.onElasticLeashPull: one that lies gets up when its lead pulls it, and not while that is slack - and by itself it neither lies
+    down nor gets up on a lead (CamelAi.RandomSitting)."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    SITTING, STANDING = mc.POSE["kSitting"], mc.POSE["kStanding"]
+    camel = _mob(a, "kCamel", f'summon camel {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,LastPoseTick:{50 - _game_time(a)}L,Tags:["c"]}}')
+    _use_on(a, camel, I["kLead"])
+    hold(a, 1)
+    step_game(a, 60)
+    settle(a)
+    assert camel.leash_holder == a.entity_id and _posed(camel)[0] == SITTING, (camel.leash_holder, _posed(camel))
+    run_command(a, f"tp @e[tag=c] {x + 11} {y} {z}")
+    step_game(a, 1)
+    settle(a)
+    pose, since = _posed(camel)
+    assert camel.leash_holder == a.entity_id and pose == STANDING and since == _game_time(a), (camel.leash_holder, pose, since, _game_time(a))
+
+
+@test()
+def what_moves_a_knot_takes_it_down(srv: Server):
+    """BlockAttachedEntity, of a lead's knot: a blast takes it down wherever it reaches, seen or not - but what hurts nobody, the wind that
+    bursts out of who dies wind charged, only one that it sees, and so TNT one that is invulnerable: it is pushed then. A spear's
+    stab takes it down, and a piston that moves something into it."""
+    a = monster_start(srv)
+    y = -60
+    KNOT = (8, y, 11)
+    knots = lambda: list(of_type(a, "kLeashKnot"))
+    run_command(a, f"fill 2 {y - 1} 2 14 {y - 1} 16 obsidian")
+
+    def tied(more: str = "", wall: bool = False) -> None:
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, f"fill 2 {y} 9 14 {y + 3} 12 air")
+        if wall:
+            run_command(a, f"fill 2 {y} 10 14 {y + 3} 10 obsidian")
+        step_game(a, 22)
+        run_command(a, "summon leash_knot %d %d %d %s" % (*KNOT, "{%s}" % more))
+        assert len(knots()) == 1, knots()
+
+    def tnt() -> None:
+        run_command(a, f"summon tnt 8.5 {y + 0.5} 9.5 {{fuse:1}}")
+        step_game(a, 1)
+
+    def wind() -> None:
+        run_command(a, f'summon pig 8.5 {y} 9.4 {{NoAI:1b,Tags:["doomed"]}}')
+        run_command(a, "effect give @e[tag=doomed] minecraft:wind_charged 60")
+        run_command(a, "kill @e[tag=doomed]")
+        bursts = len(a.explosions)
+        step_game(a, 25)
+        assert len(a.explosions) == bursts + 1
+
+    for blast, more, wall, stays in ((tnt, "", False, False), (tnt, "", True, False), (tnt, "Invulnerable:1b", False, False),
+                                     (tnt, "Invulnerable:1b", True, True), (wind, "", False, False), (wind, "", True, True)):
+        tied(more, wall)
+        blast()
+        settle(a)
+        assert bool(knots()) == stays, (blast.__name__, more, wall)
+
+    tied()
+    setblock(a, (8, y, 10), "piston[facing=south]")
+    setblock(a, (8, y, 9), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    assert not knots()
+
+    tied()
+    run_command(a, "tp @s 8.5 %d 8.5 0 18" % y)     # (south, and down: from the eyes, 1.62 up, to its middle three blocks off)
+    give(a, 36, I["kIronSpear"], 1)
+    hold(a, 0)
+    collect(a, ticks=30)                            # (the arm rests all that a spear asks)
+    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    collect(a, ticks=4)
+    assert not knots()
 
 
 @test()
