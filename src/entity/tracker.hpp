@@ -143,6 +143,19 @@ class Tracker {
     // (not to `e` itself, if it is a player).
     void broadcast(u32 e, std::span<const u8> framed, base::ByteBuf* const* outs);
 
+    // The purse that whatever heavy is copied to those who look at it is paid from - stacks of more than
+    // item::kHeavyPatchBytes, names of more than kHeavyBytes, and the game's own of that size (what a block entity shows, the
+    // name of a sound): the bytes of one copy, times those who get one, and once more for framing it. True: it goes now, and
+    // is paid for. False: nothing is left for this tick, and whoever asks does so again with a later one. What costs more than
+    // there is goes all the same, or it never would - and nothing heavy goes until the ticks behind it have paid the rest.
+    bool afford(u64 bytes, u32 copies) {
+        if (heavy_left_ <= 0) return false;
+        heavy_left_ -= static_cast<i64>(bytes * (static_cast<u64>(copies) + 1));
+        return true;
+    }
+    // (Fifty characters, which is what an anvil gives a name, are two hundred bytes at the most.)
+    static constexpr u32 kHeavyBytes = 1024;
+
     bool sees(u32 player, u32 ei) const { return (row(player)[ei >> 6] >> (ei & 63)) & 1; }
     u32 viewers(u32 ei) const { return sent_[ei].viewers; }
     const Stats& stats() const { return stats_; }
@@ -191,6 +204,7 @@ class Tracker {
     void pair(u32 w, u32 e, base::ByteBuf& out);
     void unpair(u32 w, u32 e, base::ByteBuf& out);
     void find_hiding();
+    void look_again();
     void drop_bundles();
     void send_changes(u32 e);
     void fan_out(const u64* bits, u32 n, base::ByteBuf& out);
@@ -222,11 +236,17 @@ class Tracker {
         item::ItemStack slot[item::equip::kCount];
         u32 heavy = 0;  // bytes of the heavy stacks among them (item::heavy_bytes)
     };
-    // What a tick may copy of heavy stacks to those who look, and what is left of it.
-    static constexpr u64 kHeavyPerTick = 8u << 20;
-    u64 heavy_left_ = kHeavyPerTick;
+    // What a tick may copy of what is heavy to those who look, and what is left of it: less than nothing where the last
+    // that went was more than there was.
+    static constexpr i64 kHeavyPerTick = 8 << 20;
+    i64 heavy_left_ = kHeavyPerTick;
     std::vector<u32> retry_;  // viewers a pairing was put off for: their rows are looked at again next tick
-    bool afford(u64 cost);
+    // What of an entity's synchronized data is heavy: how many bytes, and which of the values (bit = accessor).
+    struct Heavy {
+        u64 bytes = 0;
+        u32 bits = 0;
+    };
+    Heavy heavy_data(u32 e, u32 mask) const;
     u32* equip_ = nullptr;  // per entity: its record in equipment_, kNone = shows nothing
     std::vector<Equipment> equipment_;
     std::vector<u32> equipment_free_;

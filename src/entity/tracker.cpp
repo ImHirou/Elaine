@@ -265,6 +265,7 @@ void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
     // That was the look its creation asks for (a new TrackedEntity's lastSectionPos is where it is: ChunkMap.tick
     // looks at it again when it moves, or when a chunk it waited for has been sent).
     s_.flags[player] &= static_cast<u16>(~flag::kMoved);
+    look_again();
 }
 
 // Whether any player is hidden from some other, or sees nothing: what shown_to is asked for.
@@ -272,6 +273,12 @@ void Tracker::find_hiding() {
     u32 player_flags = 0;
     for (u32 e = 0, np = s_.players(); e < np; ++e) player_flags |= s_.flags[e];
     hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway | flag::kGone)) != 0;
+}
+
+// Who was put off (pair: nothing left to pay for something heavy) looks again with the next tick.
+void Tracker::look_again() {
+    for (const u32 w : retry_) s_.flags[w] |= flag::kMoved;
+    retry_.clear();
 }
 
 // The pairing bundles are an entity's as it is now: made once for all who come to see it together.
@@ -737,13 +744,23 @@ void Tracker::write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, b
     }
 }
 
-// Heavy stacks (item::kHeavyPatchBytes) are copied to everyone who looks. A tick copies so many
-// bytes of them and no more: what does not fit waits for a later tick - except the first of a
-// tick, which always goes, or one that is larger than the whole allowance never would.
-bool Tracker::afford(u64 cost) {
-    if (cost > heavy_left_ && heavy_left_ != kHeavyPerTick) return false;
-    heavy_left_ -= std::min(cost, heavy_left_);
-    return true;
+// The synchronized data that a player decides the size of: an entity's name, and the stack it is (an item on the ground,
+// what was thrown).
+constexpr u32 kSizedData = bit_of(ed::entity::kCustomName) | bit_of(ed::item_entity::kItem);
+static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
+              ed::item_entity::kItem == ed::fireball::kItemStack);
+Tracker::Heavy Tracker::heavy_data(u32 e, u32 mask) const {
+    Heavy heavy;
+    if (mask & bit_of(ed::item_entity::kItem)) {  // (another value of an entity that has no stack: its bytes are none)
+        if (const u32 bytes = item::heavy_bytes(s_.item[e]); UNLIKELY(bytes)) heavy = {bytes, bit_of(ed::item_entity::kItem)};
+    }
+    if (mask & bit_of(ed::entity::kCustomName)) {
+        if (const Cold* c = s_.cold(e); c && UNLIKELY(c->name.size() > kHeavyBytes)) {
+            heavy.bytes += c->name.size();
+            heavy.bits |= bit_of(ed::entity::kCustomName);
+        }
+    }
+    return heavy;
 }
 
 void Tracker::broadcast(u32 e, std::span<const u8> framed, base::ByteBuf* const* outs) {
@@ -777,8 +794,9 @@ bool Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* c
         u64 heavy = 0;
         for (u32 slot = 0; slot < equip::kCount; ++slot)
             if (changed & (1u << slot)) heavy += item::heavy_bytes(now[slot]);
-        // Not now: nothing is marked as shown, so the next call finds the same difference.
-        if (UNLIKELY(heavy) && !afford(heavy * sent_[e].viewers)) return false;
+        // Not now: nothing is marked as shown, so the next call finds the same difference. (Nobody looks: nothing is
+        // written for them, and nothing paid.)
+        if (UNLIKELY(heavy) && sent_[e].viewers && !afford(heavy, sent_[e].viewers)) return false;
     }
 
     base::ByteBuf& packets = scratch_;
@@ -794,7 +812,7 @@ bool Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* c
         shown.slot[equip::kOffhand] = now[equip::kOffhand];
     }
     if (changed) {  // handleEquipmentChanges
-        write_equipment(e, now, changed, packets);
+        if (sent_[e].viewers) write_equipment(e, now, changed, packets);
         for (u32 slot = 0; slot < equip::kCount; ++slot)
             if (changed & (1u << slot)) shown.slot[slot] = now[slot];
     }
@@ -818,9 +836,10 @@ void Tracker::drop_equipment(u32 e) {
 // all get from now on apply to the newcomer too. Encoded once per entity and tick, however many
 // players it appears to (a player joining a crowd appears to everyone at once).
 void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
-    // What it wears, and - an item on the ground - the stack it is: heavy ones are paid for.
-    const u64 heavy = (equip_[e] != kNone ? equipment_[equip_[e]].heavy : 0u) + item::heavy_bytes(s_.item[e]);
-    if (UNLIKELY(heavy) && !afford(heavy)) {
+    // What it wears, its name, and - an item on the ground - the stack it is: what of them is heavy is paid for. (The
+    // bundle is framed for the first of those it is made for in a tick.)
+    const u64 heavy = (equip_[e] != kNone ? equipment_[equip_[e]].heavy : 0u) + heavy_data(e, kSizedData).bytes;
+    if (UNLIKELY(heavy) && !afford(heavy, bundle_at_[e] ? 0 : 1)) {
         retry_.push_back(w);  // it appears a tick later: the viewer's row is looked at again
         return;
     }
@@ -1048,11 +1067,16 @@ HOT void Tracker::send_changes(u32 e) {
             case kNothing: break;
         }
         if (dirty) {  // sendDirtyEntityData
+            // A heavy name, a heavy stack that this tick has nothing left for stays dirty, and is told with a later one.
+            u32 later = 0;
+            if (UNLIKELY(dirty & kSizedData) && t.viewers)
+                if (const Heavy heavy = heavy_data(e, dirty); UNLIKELY(heavy.bytes) && !afford(heavy.bytes, t.viewers))
+                    later = heavy.bits;
             // Its air is its own client's to know, and of whoever looks through it: the one thing
             // a client reads it for is the bubbles over the hotbar of the player it shows (Hud).
             // Vanilla tells everyone who sees it, tick after tick while it is under water.
             const u32 own_bits = dirty & bit_of(ed::entity::kAirSupply);
-            if (const u32 shown = dirty & ~own_bits) {
+            if (const u32 shown = dirty & ~(own_bits | later)) {
                 const u32 at = arena_.len;
                 write_data(e, shown, arena_);
                 if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
@@ -1062,7 +1086,7 @@ HOT void Tracker::send_changes(u32 e) {
                 write_data(e, own_bits, own_);
                 self_.push_back({e, at, own_.len - at, true});
             }
-            s_.dirty[e] = 0;
+            s_.dirty[e] = later;
         }
         if (UNLIKELY(f & flag::kAttrSync)) {  // ...and its attributes behind its data
             f = static_cast<u16>(f & ~flag::kAttrSync);
@@ -1142,7 +1166,7 @@ HOT void Tracker::fan_out(const u64* bits, u32 n, base::ByteBuf& out) {
 void Tracker::tick(base::ByteBuf* const* outs) {
     const u32 n = s_.size(), np = s_.players();
     stats_ = {};
-    heavy_left_ = kHeavyPerTick;
+    heavy_left_ = std::min(heavy_left_ + kHeavyPerTick, kHeavyPerTick);
 
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
@@ -1164,8 +1188,7 @@ void Tracker::tick(base::ByteBuf* const* outs) {
                 partial_row(w, *outs[w]);
         }
         for (const u32 e : changed_) s_.flags[e] &= static_cast<u16>(~flag::kMoved);
-        for (const u32 w : retry_) s_.flags[w] |= flag::kMoved;
-        retry_.clear();
+        look_again();
         drop_bundles();
     }
 

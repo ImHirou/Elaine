@@ -1561,6 +1561,8 @@ void Game::hear_chat(std::span<const u8> tail) {
 
 void Game::chat_one(u32 pi, std::span<const u8> tail) {
     if (chat_visibility_[pi] != sb::ClientInformation::kChatFull) return;
+    // (One that no frame holds is not counted either: a client that misses a number closes its connection, handlePlayerChat.)
+    if (UNLIKELY(!fits_stored(tail.size()))) return;
     frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++, tail);
 }
 

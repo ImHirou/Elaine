@@ -341,10 +341,13 @@ bool Game::play_head_note(BlockPos note_block) {
     if (sound.type != nbt::kString) return false;
     const std::string name = nbt::to_utf8(sound.str());
     const double x = note_block.x + 0.5, y = note_block.y + 0.5, z = note_block.z + 0.5;
+    const u32 n = static_cast<u32>(players_.size());
+    // (The name of a sound may be 32767 characters, and a note block says it as often as it is played: a long one is
+    // paid for like whatever else is heavy, or not heard. Those of a resource pack are some thirty.)
+    if (UNLIKELY(name.size() > entity::Tracker::kHeavyBytes) && !tracker_.afford(name.size(), n)) return true;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold,
                  cb::SoundByName{name, cb::Sound::kSourceRecords, x, y, z, 3.0f, 1.0f, random()});
-    const u32 n = static_cast<u32>(players_.size());
     for (u32 i = 0; i < n; ++i) {
         const double dx = x - ents_.x[i], dy = y - ents_.y[i], dz = z - ents_.z[i];
         if (dx * dx + dy * dy + dz * dz < 48.0 * 48.0) out(i).append(scratch_.data, scratch_.len);

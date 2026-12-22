@@ -269,6 +269,9 @@ class Game {
         u64 command_spam_tick = 0;
         u32 chat_spam = 0;  // chatSpamThrottler: the same for what is said
         u64 chat_spam_tick = 0;
+        // What its packets have had everyone near be told of late, as of loud_tick (Game::may_be_loud).
+        u32 loud = 0;
+        u64 loud_tick = 0;
         u8 level = cmd::kAll;  // PermissionLevel: 0, or what the ops list gives
         Menu menu;             // the inventory, the menu that is open, and what the client knows of both
         // The menu that is open, when it is not the player's own: its number
@@ -640,8 +643,22 @@ class Game {
     // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
     void take_packet(u32 pi, const u8* body, u32 n) {
         if (UNLIKELY(dirty_[pi] & kLeaving)) return keep_for_arrival(pi, body, n);
+        acting_ = pi;
         on_packet(pi, body, n);
+        acting_ = kNone;
     }
+    // What a client does is heard and seen by everyone near in packets of their own: a block that breaks in a creative
+    // hand, a blow, a chestplate put on, the first crack of a block. Four bytes ask for one, and nothing of vanilla's
+    // throttles them. So a client has so many of them in hand - sounds, level events, particles, cracks: what is only to be heard
+    // and seen - and so many more with every tick; beyond that its packets do what they do unheard. An unmodified one is far from
+    // it: some eighty when a second of its clicks comes in one loop, five hundred when it cuts the vine that as many hang from
+    // (Block.updateOrDestroy, "updateLimit" from 512 down). The lines it types are not counted - a /fill that destroys is an
+    // operator's -, nor is what a tick does later of what it set off.
+    static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
+    static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
+    bool may_be_loud(u32 weight = 1) { return LIKELY(acting_ >= players_.size()) || count_loud(players_[acting_], weight); }
+    bool count_loud(Player& p, u32 weight);
+    u32 acting_ = kNone;  // the player whose packet is being handled
     void keep_for_arrival(u32 pi, const u8* body, u32 n);
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
@@ -709,6 +726,15 @@ class Game {
         const u32 heavy = item::heavy_bytes(stack);
         return LIKELY(!heavy) || carried_heavy(p) + static_cast<u64>(heavy) * stacks <= kHeavyCarried;
     }
+    // What block entities show (a sign's text, the stacks on a shelf) goes to everyone who sees them whenever they change,
+    // and one click changes it. A tag of more than a kilobyte is paid for with what else is heavy (Tracker::afford); the
+    // others - a sign written full by a client's own editor is one - by themselves, so that nothing heavy holds them up:
+    // bytes a tick, counted as there. What does not go is owed, and told with a later tick (tell_owed_tags).
+    static constexpr i64 kTagsPerTick = 4 << 20;
+    i64 tags_left_ = kTagsPerTick;
+    std::vector<proto::BlockPos> owed_tags_;  // each once (world::BlockEntityTag::owed)
+    void tell_block_entity(proto::BlockPos at);
+    void tell_owed_tags();
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
     void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
@@ -1858,7 +1884,9 @@ class Game {
     static void locate_done(base::Task& t);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
-    static text::Text item_display_name(const ItemStack& stack);
+    // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
+    // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
+    static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,

@@ -263,6 +263,7 @@ void Game::pop_resource_from_face(BlockPos pos, u32 face, ItemStack stack) {
 // ServerLevel.levelEvent(source, type, pos, data): to everyone within 64 blocks - but for the
 // player that caused it (`except`), whose client has shown it already.
 void Game::level_event(u32 type, BlockPos pos, i32 data, u32 except) {
+    if (UNLIKELY(!may_be_loud())) return;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::LevelEvent{type, pos.x, pos.y, pos.z, data, false});
     const u32 n = static_cast<u32>(players_.size());

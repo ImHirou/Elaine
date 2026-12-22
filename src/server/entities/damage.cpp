@@ -1170,7 +1170,8 @@ Text Game::death_message(u32 pi) {
         const u32 killer = row_of(killing.cause), attacker = row_of(knocked_off->cause);
         const auto assisted = [&](u32 who, std::string_view with_item, std::string_view without) {
             ItemStack held;
-            if (named_item(who, held)) return tr(with_item).arg(victim).arg(display_name(who)).arg(item_display_name(held));
+            if (named_item(who, held))
+                return tr(with_item).arg(victim).arg(display_name(who)).arg(item_display_name(held, item::kHeavyPatchBytes));
             return tr(without).arg(victim).arg(display_name(who));
         };
         if (attacker != kNone && attacker != killer) return assisted(attacker, "death.fell.assist.item", "death.fell.assist");
@@ -1189,7 +1190,8 @@ Text Game::death_message(u32 pi) {
     if (cause != kNone || direct != kNone) {
         const Text name = display_name(cause != kNone ? cause : direct);
         ItemStack held;
-        if (named_item(cause, held)) return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held));
+        if (named_item(cause, held))
+            return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held, item::kHeavyPatchBytes));
         return tr(key).arg(victim).arg(name);
     }
     // getKillCredit: whoever hit it last, if that was a player and a while ago at most

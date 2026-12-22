@@ -91,6 +91,7 @@ float Game::destroy_progress(u32 pi, BlockState state) {
 // ServerLevel.destroyBlockProgress: to everybody near but the miner, whose client draws its own. `row`: who breaks it, a
 // player or a mob at a door (goals_doors.cpp).
 void Game::destroy_block_progress(u32 row, BlockPos pos, i32 progress) {
+    if (UNLIKELY(!may_be_loud())) return;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::BlockDestruction{ents_.net_id(row), pos.x, pos.y, pos.z, progress});
     const u32 n = static_cast<u32>(players_.size());

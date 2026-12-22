@@ -3,6 +3,7 @@
 // what a player's connection would carry and its picture of the world is compared with the truth.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -139,7 +140,13 @@ struct Client {
             else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
                      ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
-            else
+            else if (ser == ed::serializer::kOptionalComponent) {  // a name: here the byte array heavy_name makes, by its length
+                ASSERT_TRUE(r.boolean());
+                ASSERT_EQ(r.u8v(), 7);
+                const u32 bytes = r.be32();
+                r.bytes(bytes);
+                into[accessor] = bytes;
+            } else
                 FAIL() << "serializer " << ser;
         }
     }
@@ -1449,7 +1456,7 @@ TEST(Tracker, HeavyEquipmentWaitsForATickThatCanPayForIt) {
     EXPECT_EQ(w.view(a, c).equipment.size(), 5u);
     take(w.client(b).log), take(w.client(c).log);
 
-    // A newcomer is shown what they wear with them: B this tick, C - three megabytes are left - the next.
+    // A newcomer is shown what they wear with them: B this tick, C - that was more than was left - the next.
     const u32 d = w.add_player(3, 64, 3, 10);
     w.tick();
     {
@@ -1469,6 +1476,91 @@ TEST(Tracker, HeavyEquipmentWaitsForATickThatCanPayForIt) {
     w.tick();
     EXPECT_TRUE(w.client(d).log.empty());  // and once
     (void)a;
+}
+
+// A name of `bytes` bytes. (No text a client would read, but as long as one: the tracker does not look into it.)
+static std::vector<u8> heavy_name(u32 bytes) {
+    std::vector<u8> tag{7};
+    for (u32 shift = 32; shift;) tag.push_back(static_cast<u8>(bytes >> (shift -= 8)));
+    tag.resize(tag.size() + bytes, u8{1});
+    return tag;
+}
+
+// ...and so do names: what a tag of a name in a creative hand gives a mob goes to everyone who sees that mob.
+TEST(Tracker, HeavyNamesWaitForATickThatCanPayForThem) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10);
+    std::vector<u32> pigs;
+    for (int i = 0; i < 6; ++i) pigs.push_back(w.add(et::kPig, 3 + i, 64, 3));
+    w.ticks(2);
+    constexpr u32 kName = ed::entity::kCustomName, kHeavy = 1000000;
+    const auto named = [&](u32 viewer, u32 bytes) {
+        u32 n = 0;
+        for (const u32 pig : pigs) {
+            const auto& data = w.view(viewer, pig).data;
+            n += data.count(kName) && data.at(kName) == bytes;
+        }
+        return n;
+    };
+    // A name as an anvil gives it costs nothing worth counting: they are told at once.
+    for (const u32 pig : pigs) w.store.make_cold(pig).name = heavy_name(150), w.store.dirty[pig] |= 1u << kName;
+    w.tick();
+    EXPECT_EQ(named(a, 150), 6u);
+
+    // Six of a megabyte to two who look, and written once: eighteen megabytes, where a tick copies eight. Three go, the
+    // third of them on credit, which the next tick pays back - and has enough left for the others. Whatever else is
+    // to be said of them does not wait.
+    for (const u32 pig : pigs) {
+        w.store.make_cold(pig).name = heavy_name(kHeavy);
+        w.store.dirty[pig] |= 1u << kName | 1u << kFlags;
+        w.store.shared_flags[pig] = 0x20;
+    }
+    w.tick();
+    EXPECT_EQ(named(a, kHeavy), 3u);
+    EXPECT_EQ(named(b, kHeavy), 3u);
+    for (const u32 pig : pigs) EXPECT_EQ(w.view(a, pig).data.at(kFlags), 0x20);
+    w.tick();
+    EXPECT_EQ(named(a, kHeavy), 6u);
+    EXPECT_EQ(named(b, kHeavy), 6u);
+    take(w.client(a).log);
+    w.tick();
+    for (const std::string& line : take(w.client(a).log)) EXPECT_NE(line.rfind("data", 0), 0u) << line;  // and once
+    w.ticks(3);  // (what was borrowed is paid)
+
+    // A newcomer is shown them with their names, two megabytes each: five in its first tick, the sixth a tick later.
+    const u32 c = w.add_player(3, 64, 0, 10);
+    std::replace(pigs.begin(), pigs.end(), c,
+                 w.store.size() - 1);  // (players have the first rows: who had this one has the last)
+    const auto shown = [&] { return std::count_if(pigs.begin(), pigs.end(), [&](u32 pig) { return w.shown(c, pig); }); };
+    w.tick();
+    EXPECT_EQ(shown(), 5);
+    w.tick();
+    EXPECT_EQ(shown(), 6);
+    EXPECT_EQ(named(c, kHeavy), 6u);
+}
+
+// One who comes into a level is shown what is there at once (Tracker::appear). What there was nothing left to pay for it is
+// shown with the next tick, though it stands still and nobody else moves.
+TEST(Tracker, WhatWasPutOffIsShownToOneWhoStandsStill) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10);
+    Worn worn;
+    worn.slot[0] = heavy(it::kStone);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    w.ticks(3);
+    ASSERT_TRUE(w.shown(a, b));
+    w.tracker.vanish(a, w.outs.data());
+    w.ticks(3);
+    ASSERT_FALSE(w.shown(a, b));
+    EXPECT_TRUE(w.tracker.afford(8u << 20, 0));  // (all of what a tick has)
+    w.store.flags[a] &= static_cast<u16>(~flag::kGone);
+    w.tracker.appear(a, w.outs.data());
+    w.client(a).feed(*w.bufs[a]);
+    EXPECT_FALSE(w.shown(a, b));
+    EXPECT_FALSE(w.tracker.afford(1, 0));
+    w.tick();
+    EXPECT_TRUE(w.shown(a, b));
+    EXPECT_EQ(w.view(a, b).equipment.size(), 1u);
 }
 
 TEST(Tracker, ItemEntitiesCarryTheirStack) {

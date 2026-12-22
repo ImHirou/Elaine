@@ -856,9 +856,51 @@ void Game::pick_item(u32 pi, const ItemStack& stack) {
 
 // ---------------------------------------------------------------------------- broadcast
 
+// ChunkHolder.broadcastBlockEntityIfNeeded: what the block entity at a block shows, if it shows something (a sign's text),
+// into scratch_, for those in viewers_. It is copied to each of them: paid for, or it is owed them (tell_owed_tags).
+void Game::tell_block_entity(BlockPos at) {
+    const std::span<const u8> tag = world_.block_entity_tag(at.x, at.y, at.z);
+    if (tag.empty()) return;
+    // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
+    // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
+    const u32 type = world_.block_entity(at.x, at.y, at.z)->type;
+    if (type == gen::block_entity_type::kPiston) return;
+    const u32 copies = static_cast<u32>(viewers_.size());
+    const bool heavy = tag.size() > entity::Tracker::kHeavyBytes;
+    if (UNLIKELY(heavy ? !tracker_.afford(tag.size(), copies) : tags_left_ <= 0)) {
+        if (!world_.owe_tag(at.x, at.y, at.z, true)) owed_tags_.push_back(at);
+        return;
+    }
+    if (!heavy) tags_left_ -= static_cast<i64>(tag.size()) * (copies + 1);
+    world_.owe_tag(at.x, at.y, at.z, false);
+    // (Noise of more than a frame holds: a block entity that shows nothing, as in the chunk's packet.)
+    static constexpr u8 kNothing[] = {nbt::kCompound, nbt::kEnd};
+    if (UNLIKELY(!try_write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, tag})))
+        write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, kNothing});
+}
+
+// What earlier ticks had nothing left to pay for, in the order it was put off, before anything that has changed since: as it is
+// by now, once, however often it changed meanwhile.
+void Game::tell_owed_tags() {
+    std::vector<BlockPos> owed;
+    owed.swap(owed_tags_);
+    const BlockPos* last = nullptr;
+    for (const BlockPos& at : owed) {
+        if (!world_.owe_tag(at.x, at.y, at.z, false)) continue;  // it is gone, or was told with its block since
+        if (!last || at.x >> 4 != last->x >> 4 || at.z >> 4 != last->z >> 4) find_viewers(at.x >> 4, at.z >> 4, false);
+        last = &at;
+        if (viewers_.empty()) continue;  // (who comes later has it in the chunk's packet)
+        scratch_.clear();
+        tell_block_entity(at);  // (or back it goes)
+        for (u32 pi : viewers_) out(pi).append(scratch_.data, scratch_.len);
+    }
+}
+
 // ChunkHolder.broadcastChanges for every changed chunk. Each packet is serialized once and copied
 // to its readers. (The block-change acknowledgements follow in tick_players.)
 void Game::broadcast_changes() {
+    tags_left_ = std::min(tags_left_ + kTagsPerTick, kTagsPerTick);
+    if (UNLIKELY(!owed_tags_.empty())) tell_owed_tags();
     world_.update_light();
     const i32 threshold = s_.compression_threshold;
 
@@ -891,18 +933,10 @@ void Game::broadcast_changes() {
                 const auto state_at = [&](u16 pos) {  // pos = x<<8 | z<<4 | y
                     return sec.get(world::Section::index(pos >> 8, pos & 15u, (pos >> 4) & 15u));
                 };
-                // ChunkHolder.broadcastBlockEntityIfNeeded: behind a block's update, what its block
-                // entity shows - of those that show something (a sign's text).
+                // Behind a block's update, what its block entity shows.
                 const auto block_entity_data = [&](u16 pos) {
-                    if (LIKELY(!c->block_entity_tags)) return;
-                    const i32 x = c->x * 16 + (pos >> 8), y = sy * 16 + (pos & 15), z = c->z * 16 + ((pos >> 4) & 15);
-                    const std::span<const u8> tag = world_.block_entity_tag(x, y, z);
-                    if (tag.empty()) return;
-                    // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
-                    // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
-                    const u32 type = world_.block_entity(x, y, z)->type;
-                    if (type == gen::block_entity_type::kPiston) return;
-                    write_packet(scratch_, threshold, cb::BlockEntityData{x, y, z, type, tag});
+                    if (UNLIKELY(c->block_entity_tags != nullptr))
+                        tell_block_entity({c->x * 16 + (pos >> 8), sy * 16 + (pos & 15), c->z * 16 + ((pos >> 4) & 15)});
                 };
                 if (k - j == 1) {
                     const u16 pos = changes[j].pos;

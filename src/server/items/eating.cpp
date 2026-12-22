@@ -84,12 +84,18 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
     if (stack.empty()) return;
     p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
     p.stabbed.clear();  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
-    // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more.
-    const cb::EquipmentEntry entry{static_cast<u8>(hand == 0 ? item::equip::kMainhand : item::equip::kOffhand),
-                                   item::view(stack)};
-    scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
-    tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
+    // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more. (That is a copy of the whole
+    // stack to each of them for every click, and nothing of vanilla's counts those. They were shown it when it came into the
+    // hand, and are at the end of this tick if that was just now: so a heavy one is not copied again, and of the
+    // others as many as a client's packets may have others told.)
+    const u32 bytes = stack.patch() ? static_cast<u32>(item::patches().wire(stack.patch()).size()) : 0;
+    if (tracker_.viewers(pi) != 0 && !item::heavy_bytes(stack) && may_be_loud(1 + bytes / kLoudBytes)) {
+        const cb::EquipmentEntry entry{static_cast<u8>(hand == 0 ? item::equip::kMainhand : item::equip::kOffhand),
+                                       item::view(stack)};
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
+        tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
+    }
     ents_.set_living_flags(pi, static_cast<u8>(kUsingItem | (hand == 0 ? 0 : kOffHand)));
 }
 
