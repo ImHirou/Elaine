@@ -216,7 +216,9 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
     pickable_in(area, rows);
     for (const u32 row : rows) {
         if (row == pi) continue;
-        const world::Aabb box = box_of(row);
+        world::Aabb box = box_of(row);
+        // "entity.getBoundingBox().inflate(entity.getPickRadius())": a block, of what flies and can be picked (Projectile's)
+        if (UNLIKELY(is_shot(ents_.slot[row]))) box = world::inflated(box, 1.0, 1.0, 1.0);
         double at[3];
         const bool inside = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
                             from[2] >= box.min[2] && from[2] < box.max[2];

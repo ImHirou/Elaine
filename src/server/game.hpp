@@ -367,11 +367,12 @@ class Game {
         // ---- its arm (server/entities/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
-        // LivingEntity.currentImpulseImpactPos (its height) and currentImpulseContextResetGraceTime:
-        // a fall after a mace's blow or a burst of wind hurts only by what lies below where that was.
+        // LivingEntity.currentImpulseImpactPos and currentImpulseContextResetGraceTime: a fall after a mace's blow or
+        // a charge of wind hurts only by what lies below where that was. (Game::begin_impulse; of the place a fall asks
+        // the height alone.)
         bool impulse = false;
         u8 impulse_grace = 0;
-        double impulse_y = 0;
+        double impulse_y = 0, impulse_x = 0, impulse_z = 0;
         // LivingEntity.recentKineticEnemies: what the spear it holds out has touched, and at which
         // tick of the game - not again for the weapon's contact cooldown. Empty but while it charges.
         struct Stabbed {
@@ -995,8 +996,9 @@ class Game {
         kShotBreezeWindCharge,  // ...
         kShotEye,               // server/entities/ender_eyes.cpp (an EyeOfEnder is no Projectile: it hits nothing)
         kShotHook,              // server/entities/fishing.cpp
+        kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
     };
-    static constexpr u32 kShotKinds = kShotHook + 1;
+    static constexpr u32 kShotKinds = kShotLargeFireball + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1035,6 +1037,8 @@ class Game {
         // (attachedToEntity - the entity table has the id its viewers are told, which stays when that one is gone).
         i32 life = 0, lifetime = 0;
         entity::Handle attached = 0;
+        u8 no_deflect = 5;       // WindCharge.noDeflectTicks: for so many ticks more nothing turns it back (no other shot asks)
+        i8 explosion_power = 1;  // LargeFireball.explosionPower, a byte that a tag may say anything of
         // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
@@ -1047,14 +1051,18 @@ class Game {
         return kind == kShotSplashPotion || kind == kShotLingeringPotion;
     }  // AbstractThrownPotion
     static bool fireball_kind(u8 kind) {
-        return kind == kShotSmallFireball || kind == kShotDragonFireball;
-    }  // AbstractHurtingProjectile
+        return kind == kShotSmallFireball || kind == kShotDragonFireball || kind == kShotLargeFireball;
+    }
     static bool has_item(u8 kind) {
         return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook;
     }  // shown, or picked up, as a stack
     static bool wind_charge_kind(u8 kind) {
         return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
     }  // AbstractWindCharge
+    // AbstractHurtingProjectile: what speeds up by a power of its own (Cold::power) and flies by tick_fireball.
+    static bool hurting_kind(u8 kind) { return fireball_kind(kind) || wind_charge_kind(kind); }
+    // #redirectable_projectile: what a blow, and what else flies into it, sends another way (Game::redirect_shot).
+    static bool redirectable_kind(u8 kind) { return wind_charge_kind(kind) || kind == kShotLargeFireball; }
     static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
@@ -1125,6 +1133,16 @@ class Game {
     Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
     void tick_wind_charge(u32 slot, u32 row);
     void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner);
+    void dispense_wind_charge(proto::BlockPos pos, u32 facing, const ItemStack& stack, float power, float uncertainty);
+    void wind_bursts(u32 slot, double x, double y, double z);
+    // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
+    // what that does where it hits.
+    void large_fireball_hit(u32 slot, entity::Handle victim);
+    bool redirect_shot(u32 slot, const double* way, const entity::Ref& owner);
+    bool deflect_projectile(u32 pi, u32 row);
+    void shot_redirects(u32 slot, u32 target, const double* momentum = nullptr);
+    void own_shot(u32 slot, const entity::Ref& owner);
     // ---- the eye of ender that is thrown (server/entities/ender_eyes.cpp).
     Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void tick_ender_eye(u32 slot, u32 row);
@@ -2264,6 +2282,12 @@ class Game {
     bool can_smash(u32 pi) const;
     float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
     void mace_hurt_enemy(u32 pi, entity::Handle target);
+    // LivingEntity.setIgnoreFallDamageFromCurrentImpulse(true, position), which is applyPostImpulseGraceTime(40) as well.
+    void begin_impulse(u32 pi, double x, double y, double z) {
+        Player& p = players_[pi];
+        p.impulse = true, p.impulse_x = x, p.impulse_y = y, p.impulse_z = z;
+        p.impulse_grace = std::max<u8>(p.impulse_grace, 40);
+    }
     void reset_impulse(u32 pi) { players_[pi].impulse = false, players_[pi].impulse_grace = 0; }
     void try_reset_impulse(u32 pi) {
         if (players_[pi].impulse_grace == 0) players_[pi].impulse = false;
@@ -2597,6 +2621,7 @@ class Game {
         i32 arrow_duration = kSpectralDuration;
         i8 arrow_pierce = 0;      // `PierceLevel`
         u32 arrow_sound = kNone;  // `SoundEvent`; kNone: ARROW_HIT
+        i8 explosion_power = 1;   // a LargeFireball's: `ExplosionPower`
         // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
         i32 rocket_life = 0, rocket_lifetime = 0;
         bool rocket_at_angle = false;
@@ -3909,6 +3934,7 @@ class Game {
         bool from_centre = false;  // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
     };
     static Blast tnt_blast();
+    static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);
     float seen_percent(double cx, double cy, double cz, const world::Aabb& box) const;
 
@@ -4340,8 +4366,9 @@ class Game {
 
     // Primed TNT, by slot: what an explosion looks through for others to push.
     std::vector<u32> tnt_;
-    // The shulkers' bullets there are: of all that flies, what something else that flies can hit (ShulkerBullet.
-    // isPickable) - few, and looked through as the primed TNT is (pickable_in).
+    // The shulkers' bullets and the wind charges there are: of all that flies, what something else that flies can hit, and a
+    // spear (ShulkerBullet.isPickable; Projectile.isPickable: #redirectable_projectile) - few, and looked through as the primed
+    // TNT is (pickable_in, entities_along).
     std::vector<u32> bullets_;
 
     // Everything that ticks, in the order it was created (EntityTickList): entity slots, kNone

@@ -605,6 +605,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const u32 owner = shot_owner(slot);
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    const double known[3] = {m.vel[0], m.vel[1], m.vel[2]};  // Entity.lastKnownSpeed: how far its last tick took it
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
@@ -651,6 +652,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     } else if (victim != 0) {
         const u32 hit = ents_.resolve(victim);
         if (hit != kNone && !shot_deflected(slot, hit)) {
+            shot_redirects(slot, hit, known);  // ShulkerBullet.onRedirectProjectile: MOMENTUM_DEFLECT
             // onHitEntity: "target.hurtOrSimulate(damageSources().mobProjectile(this, livingOwner), 4.0f)", and whom
             // that hurt, if it lives, floats for ten seconds.
             entity::DamageSource source;

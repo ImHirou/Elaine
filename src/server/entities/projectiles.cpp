@@ -18,8 +18,8 @@
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
 // What is NOT here:
-//   * the other projectiles - a trident, a ghast's fireball, a hook: they stay where they are put (a firework rocket:
-//     server/entities/fireworks.cpp);
+//   * the other projectiles - a trident, a wither's skull, a hook: they stay where they are put (a firework rocket:
+//     server/entities/fireworks.cpp; a wind charge, a ghast's fireball, and how a blow throws them back: wind_charges.cpp);
 //   * the world border, vehicles (who rides with whom), game events.
 #include <algorithm>
 #include <cmath>
@@ -81,6 +81,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kBreezeWindCharge: return kShotBreezeWindCharge;
         case entity_type::kEyeOfEnder: return kShotEye;
         case entity_type::kFishingBobber: return kShotHook;
+        case entity_type::kFireball: return kShotLargeFireball;
         default: return kNoShot;
     }
 }
@@ -105,9 +106,10 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      0,
                                      0,
                                      gen::item::kEnderEye,
-                                     0};
+                                     0,
+                                     gen::item::kFireCharge};
     static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
-                  kShotTrident == 13 && kShotEye == 16 && kShotHook == 17);
+                  kShotTrident == 13 && kShotEye == 16 && kShotHook == 17 && kShotLargeFireball == 18);
     if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge or a hook)
     return ItemStack(kItems[kind], 1);
 }
@@ -121,7 +123,10 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotLingeringPotion: return phys::kPotion;
         case kShotExperienceBottle: return phys::kExperienceBottle;
         case kShotSmallFireball: return phys::kHurting;
+        case kShotLargeFireball:  // (EntityTypes.FIREBALL: a block wide as well)
         case kShotDragonFireball: return phys::kDragonFireball;
+        case kShotWindCharge:
+        case kShotBreezeWindCharge: return phys::kWindCharge;
         default: return phys::kThrown;
     }
 }
@@ -155,7 +160,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
                       proto::gen::entity_data::firework_rocket_entity::kIdFireworksItem ==
                           proto::gen::entity_data::throwable_item_projectile::kItemStack);
         ents_.set_thrown_item(row, std::move(stack));
-        if (kind == kShotSmallFireball) ents_.shot_flags[row] |= shot::kItemSet;
+        if (kind == kShotSmallFireball || kind == kShotLargeFireball) ents_.shot_flags[row] |= shot::kItemSet;
         if (kind == kShotRocket) ents_.fuse[row] = 0;  // attached to nobody
     }
     const u32 slot = ents_.slot[row];
@@ -168,7 +173,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     s.index = static_cast<u32>(shot_slots_.size());
     s.old_pos[0] = x, s.old_pos[1] = y, s.old_pos[2] = z;
     shot_slots_.push_back(slot);
-    if (UNLIKELY(kind == kShotBullet)) bullets_.push_back(slot);
+    if (UNLIKELY(kind == kShotBullet || redirectable_kind(kind))) bullets_.push_back(slot);
     start_ticking(slot, gp::kMoverShot);
     return slot;
 }
@@ -181,7 +186,7 @@ void Game::remove_shot(u32 slot) {
         const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
-    if (UNLIKELY(s.kind == kShotBullet)) std::erase(bullets_, slot);
+    if (UNLIKELY(s.kind == kShotBullet || redirectable_kind(s.kind))) std::erase(bullets_, slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -373,8 +378,14 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;
     // AbstractHurtingProjectile.canHitEntity: "super.canHitEntity(entity) && !entity.noPhysics" (an armor stand that nothing
     // holds up).
-    if (UNLIKELY(fireball_kind(s.kind)) && target >= np)
+    if (UNLIKELY(hurting_kind(s.kind)) && target >= np)
         if (const u32 its = ents_.slot[target]; its < movers_.size() && movers_[its].body.no_physics) return false;
+    // AbstractWindCharge's, before it: "if (entity instanceof AbstractWindCharge) return false; if (entity.is(END_CRYSTAL))
+    // return false".
+    if (UNLIKELY(wind_charge_kind(s.kind)))
+        if (const u32 type = ents_.type[target];
+            type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge || type == entity_type::kEndCrystal)
+            return false;
     return !(owner != kNone && !s.left_owner && target == owner);
 }
 
@@ -517,15 +528,16 @@ void Game::tick_shot(u32 slot, u32 row) {
 }
 
 // What a tick said of fire and lava, taken (Game::took_fire): a tick of burning and lava hurt nothing that flies
-// (Projectile.hurtServer: "markHurt(); return false") - its viewers are told how it moves. (A fireball's is
-// AbstractHurtingProjectile's, "return false" alone: they are not; and its fire goes out unheard - Fireball's
-// playEntityOnFireExtinguishedSound is empty.)
+// (Projectile.hurtServer: "markHurt(); return false") - its viewers are told how it moves. (A fireball's, and a wind charge's,
+// is AbstractHurtingProjectile's, "return false" alone: they are not; and a blaze's and a ghast's fireball go out unheard -
+// Fireball's playEntityOnFireExtinguishedSound is empty.)
 void Game::shot_took_fire(u32 slot, const double began[3]) {
     const u32 row = ents_.by_slot(slot);
     phys::Body& body = movers_[slot].body;
-    const bool fireball = fireball_kind(shots_[slot].kind);
-    if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) body.extinguished = false;
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !fireball)
+    const u8 flies = shots_[slot].kind;
+    const bool hurting = hurting_kind(flies);
+    if (UNLIKELY(flies == kShotSmallFireball || flies == kShotLargeFireball)) body.extinguished = false;
+    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !hurting)
         ents_.flags[row] |= flag::kSyncVelocity;
     // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)", which is the
     // game rule mob_griefing's to say for what a mob shot, and that rule is as it is made here.
@@ -736,14 +748,16 @@ void Game::deflect_shot(u32 slot, double power) {
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
     ents_.yaw[row] = rot[0];
     ents_.flags[row] |= flag::kNeedsSync;
-    if (UNLIKELY(fireball_kind(shots_[slot].kind))) ents_.make_cold(row).power *= 0.5;
+    if (UNLIKELY(hurting_kind(shots_[slot].kind))) ents_.make_cold(row).power *= 0.5;
 }
 
 // Projectile.hitTargetOrDeflectSelf, of an entity: what deflects (Entity.deflection: #deflects_projectiles - a
-// breeze, heard as it does: Breeze.PROJECTILE_DEFLECTION) sends it back once, and is not hit. True: it was that.
+// breeze, heard as it does: Breeze.PROJECTILE_DEFLECTION - but no wind charge: Breeze.deflection, NONE of a WIND_CHARGE and a
+// BREEZE_WIND_CHARGE) sends it back once, and is not hit. True: it was that.
 bool Game::shot_deflected(u32 slot, u32 target) {
     if (LIKELY(ents_.type[target] != entity_type::kBreeze)) return false;
     Shot& s = shots_[slot];
+    if (wind_charge_kind(s.kind)) return false;
     const entity::Handle by = ents_.handle(target);
     if (s.deflected_by == by) return true;
     play_sound(gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, ents_.x[target], ents_.y[target],
@@ -758,12 +772,14 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     const u32 row = ents_.resolve(target);
     if (row == kNone) return false;
     if (shot_deflected(slot, row)) return true;
+    shot_redirects(slot, row);  // Projectile.onHit, first: what is thrown back by what flies into it (wind_charges.cpp)
     const u8 kind = shots_[slot].kind;
     if (arrow_kind(kind)) return arrow_hit_entity(slot, target), false;
     if (kind == kShotSmallFireball) return fireball_hit_entity(slot, row), false;  // (server/mobs/mob_blaze.cpp)
     if (kind == kShotRocket) return explode_rocket(slot), false;                   // (server/entities/fireworks.cpp)
     if (kind == kShotTrident) return trident_hit_entity(slot, target, at);
     if (wind_charge_kind(kind)) return wind_charge_hit(slot, target, at, nullptr), false;
+    if (kind == kShotLargeFireball) return large_fireball_hit(slot, target), false;  // (wind_charges.cpp, too)
     // (Of these none has an onHitEntity: what is hit is not hurt by the bottle.)
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, target), false;  // (server/entities/clouds.cpp)
     if (potion_kind(kind)) return potion_hit(slot, target, at, nullptr), false;        // (server/entities/potions.cpp)
@@ -885,19 +901,20 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     const u8 kind = shots_[slot].kind;
     if (arrow_kind(kind)) return arrow_hit_block(slot, hit, state);
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
+    if (kind == kShotLargeFireball) return large_fireball_hit(slot, 0);
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);
     thrown_hit(slot);
 }
 
-// Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a snowball, an egg, a fireball, a rocket; no
-// pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks (on, as it is made), and by
+// Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a snowball, an egg, a fireball, a wind charge, a
+// rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks (on, as it is made), and by
 // canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
 // ("level.getServer().getDefaultGameType()": /defaultgamemode's). A mob's breaks nothing. (Unless its stack had a
 // `can_break` that names the block, which no projectile keeps here.)
 bool Game::shot_may_break(u32 slot) {
     const u8 kind = shots_[slot].kind;
-    if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && !fireball_kind(kind) && kind != kShotRocket)
+    if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && !hurting_kind(kind) && kind != kShotRocket)
         return false;
     const u32 owner = shot_owner(slot);
     if (owner == kNone) return default_mode_ != GameType::kAdventure;

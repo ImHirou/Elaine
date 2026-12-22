@@ -1332,7 +1332,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.attack.strong", "entity.player.attack.weak", "entity.player.attack.crit",
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
-          "item.armor.equip_iron", "entity.wind_charge.wind_burst", "item.spear.hit", "item.spear.attack", "item.spear.use",
+          "item.armor.equip_iron", "entity.wind_charge.wind_burst", "entity.wind_charge.throw", "item.spear.hit", "item.spear.attack", "item.spear.use",
           "item.spear.lunge_1", "item.shield.block", "item.shield.break",
           # (what opens sounds as its BlockSetType or WoodType says - BlockInfo::alt; the tests name these)
           "block.fence_gate.open", "block.fence_gate.close", "block.wooden_trapdoor.open", "block.wooden_trapdoor.close",
@@ -1596,14 +1596,15 @@ PORTED_ITEMS = {
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges) has no
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (a fire charge) has no
 # projectile here, and stays in it.
 DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
                    "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket"}
+                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge"}
 # ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
-# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos) where it leaves: server/redstone/dispensers.cpp has both.
-DISPENSER_EVENTS = {"kFireworkRocket": 1004}
+# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig) where it leaves:
+# server/redstone/dispensers.cpp has both.
+DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

@@ -514,9 +514,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         // AbstractHurtingProjectile: "accelerationPower = input.getDoubleOr("acceleration_power", 0.1)" - what is no
         // number is 0.1 here (vanilla would have it fly to nowhere).
-        if (fireball_kind(kind))
+        if (hurting_kind(kind))
             if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
                 c.power = power.as_double();
+        // LargeFireball: "explosionPower = input.getByteOr("ExplosionPower", (byte) 1)"
+        if (kind == kShotLargeFireball) out.explosion_power = static_cast<i8>(byte_or(tag, "ExplosionPower", 1));
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
         // FireworkRocketEntity: "FireworksItem", all of it.
         if (const nbt::Tag stack = tag.get(kind == kShotRocket ? "FireworksItem"
@@ -797,10 +799,12 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
 }
 
 // What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
-// through, what is heard where it hits, how long what a spectral one hurt glows; how long a rocket has flown and will.
+// through, what is heard where it hits, how long what a spectral one hurt glows; how long a rocket has flown and will; how wide a
+// ghast's fireball blows up.
 void Game::shot_told(u32 slot, const EntityTag& t) {
     Shot& s = shots_[slot];
     s.glow = t.arrow_duration;
+    s.explosion_power = t.explosion_power;
     if (s.kind == kShotRocket) {
         s.life = t.rocket_life, s.lifetime = t.rocket_lifetime;
         ents_.set_arrow_flag(ents_.by_slot(slot), entity::shot::kAtAngle, t.rocket_at_angle);
@@ -811,12 +815,13 @@ void Game::shot_told(u32 slot, const EntityTag& t) {
 }
 bool Game::shot_tells(u32 slot) const {
     const Shot& s = shots_[slot];
-    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket ||
+    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket || s.explosion_power != 1 ||
            (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
 }
 void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
     const Shot& s = shots_[slot];
     if (s.glow != kSpectralDuration) w.put_int("Duration", s.glow);
+    if (s.explosion_power != 1) w.put_byte("ExplosionPower", s.explosion_power);
     if (s.kind == kShotRocket) {
         w.put_int("Life", s.life), w.put_int("LifeTime", s.lifetime);
         if (ents_.shot_flags[ents_.by_slot(slot)] & entity::shot::kAtAngle) w.put_byte("ShotAtAngle", 1);

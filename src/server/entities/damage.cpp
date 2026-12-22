@@ -1337,12 +1337,13 @@ void Game::tick_player_health(u32 pi) {
         tick_player_body(pi);
     else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
         tick_vitals(pi);
-    // An impulse it is under: over once it stands, swims or climbs (handleMovePlayer:
-    // tryResetCurrentImpulseContext, after what the move's fall did) and the grace of it has run
-    // out (LivingEntity.tick counts that down).
+    // An impulse it is under: over once it stands, comes down in water or lava ("hasLandedInLiquid"), climbs or glides
+    // (handleMovePlayer: tryResetCurrentImpulseContext, after what the move's fall did), or is held by a block, a cobweb
+    // (Player.makeStuckInBlock), and the grace of it has run out (LivingEntity.tick counts that down).
     if (UNLIKELY(p.impulse || p.impulse_grace)) {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
-        if ((ents_.flags[pi] & flag::kOnGround) || body.in_water || body.lava_height > 0 || p.climbed || p.spectator())
+        const bool landed = (body.in_water || body.lava_height > 0) && ents_.vy[pi] < 9.999999747378752E-6;
+        if ((ents_.flags[pi] & flag::kOnGround) || landed || p.climbed || p.own.glides || body.stuck[0] != 0.0 || p.spectator())
             try_reset_impulse(pi);
         if (p.impulse_grace > 0) --p.impulse_grace;
     }

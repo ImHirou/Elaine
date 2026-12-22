@@ -380,6 +380,8 @@ void Game::push(u32 row, double x, double y, double z) {
         ents_.flags[row] |= flag::kNeedsSync;
         return;
     }
+    // (AbstractWindCharge.push: nothing at all.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge)) return;
     wake(ents_.slot[row]);
     ents_.vx[row] = ents_.vx[row] + x;
     ents_.vy[row] = ents_.vy[row] + y;
