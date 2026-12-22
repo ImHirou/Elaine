@@ -119,7 +119,9 @@ class Tracker {
     // per EquipmentSlot. Whoever sees it is told about the slots that differ from what they were
     // told last (set_equipment; a plain swap of the hands is entity event 55 instead), and
     // whoever comes to see it later is shown all of it with the entity (ServerEntity.sendPairingData).
-    void show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs);
+    // False: they were not told - heavy stacks, more than is left of what a tick copies of them (afford) - and whoever
+    // calls asks again with the next tick.
+    bool show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs);
     // ...and what it holds as the last they were told: a stack per EquipmentSlot, or null for an
     // entity that never showed anything.
     const item::ItemStack* shown_equipment(u32 e) const { return equip_[e] == kNone ? nullptr : equipment_[equip_[e]].slot; }

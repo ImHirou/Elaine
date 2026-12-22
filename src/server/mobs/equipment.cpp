@@ -286,7 +286,7 @@ bool Game::put_tag_equipment(u32 slot, nbt::Tag over) {
     for (u32 s = 0; s < eq::kCount; ++s) c.worn[s] = std::move(now[s]);
     equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (as set_mob_item, for all eight at once)
     if ((row = ents_.by_slot(slot)) == kNone) return false;
-    tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data());
+    if (!tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data())) worn_pending_.push_back(ents_.handle(row));
     return true;
 }
 

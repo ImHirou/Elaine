@@ -336,7 +336,8 @@ TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, fo
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
-NO_FIGHT_BRAIN = "elsewhere"    # (asked by a Brain that fights alone - BehaviorUtils.isWithinAttackRange -, which no skeleton has)
+NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
+                  "that has another answer than Mob's has one")
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -690,7 +691,8 @@ PORTED_MOBS = {
             "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
-            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": "ported", "wantsToPickUp": "ported",
+            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine",
+            "canHoldItem": "left out: no egg for a young one that rides (nothing rides)", "wantsToPickUp": "ported",
             "finalizeSpawn": "left out: a jockey, and that it breaks doors",
             "onOffspringSpawnedFromEgg": "ported", "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",

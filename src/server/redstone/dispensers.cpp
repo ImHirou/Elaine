@@ -17,11 +17,16 @@
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
 //   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, a carved pumpkin, a head, glowstone, a
-//     glass bottle, a brush, honeycomb, a potion of water: each is a behaviour of its own that is not ported
-//     yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box -, and so is what is put on
-//     who stands before it: EquipmentDispenseItemBehavior - Game::dispense_equipment, server/mobs/pickup.cpp.) Which
+//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, a carved pumpkin, a wither skeleton's
+//     skull, glowstone, a glass bottle, a brush, honeycomb, a potion of water: each is a behaviour of its own
+//     that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
+//     What is worn has none of its own but for that pumpkin and that skull: it is put on who stands before it, or
+//     dropped (EquipmentDispenseItemBehavior: Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads
+//     too. Those two make a golem and a wither first, and where there is none to make vanilla puts them on as well
+//     ("setSuccess(EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed))"): that is not here either;
+//   * a block that a sulfur cube before it would swallow (SulfurCubeBlockDispenseItemBehavior): it is dropped,
+//     as where there is no cube.
 #include <algorithm>
 #include <iterator>
 
@@ -202,7 +207,8 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
                chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {
         // DispenserBlock.getDefaultDispenseMethod, of what has no behaviour of its own: what is worn is put on who
         // stands before it and can wear it (EquipmentDispenseItemBehavior: "dispenseEquipment(source, dispensed) ?
-        // dispensed : super.execute(source, dispensed)"), and what is not, or fits nobody there, is dropped.
+        // dispensed : super.execute(source, dispensed)"), and what is not, or fits nobody there, is dropped. (Its
+        // other two: ItemTags.SULFUR_CUBE_SWALLOWABLE, a cube's to swallow - not here -, and a spawn egg, below.)
         const ItemStack held = chests_[id].items[slot];
         if (held.equip_slot() == gen::kNoEquipSlot || !dispense_equipment(front, held))
             dispenser_spawn_item(pos, facing, held.with_count(1));

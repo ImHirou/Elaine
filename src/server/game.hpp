@@ -66,6 +66,9 @@ namespace loot {
 struct Who;
 struct Drop;
 }  // namespace loot
+namespace pickup {
+struct Bases;
+}  // namespace pickup
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -1262,7 +1265,7 @@ class Game {
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
     bool pick_up_loot(u32 slot);
-    u32 equip_if_possible(u32 slot, const ItemStack& found);
+    u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void keep_equipped(u32 row, u32 slot);
@@ -3094,7 +3097,7 @@ class Game {
     bool spawner_blocks_work_ = true;
     i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
-    std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
+    std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick, or was not shown (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;

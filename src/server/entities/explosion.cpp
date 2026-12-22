@@ -6,16 +6,15 @@
 //   SignalGetter.hasNeighborSignal
 //   PrimedTnt (constructor, tick, explode) - how it falls and hops is phys::tnt_tick
 //   ServerExplosion (calculateExplodedPositions, hurtEntities, getSeenPercent,
-//   interactWithBlocks), ExplosionDamageCalculator, BlockBehaviour.onExplosionHit,
-//   Block.popResource, ItemEntity.hurtServer, ArmorStand.hurtServer, Entity.pushFromExplosion,
+//   interactWithBlocks, shouldAffectBlocklikeEntities), ExplosionDamageCalculator, BlockBehaviour.onExplosionHit,
+//   Block.popResource, ItemEntity.hurtServer and ignoreExplosion, ArmorStand.ignoreExplosion, Entity.pushFromExplosion,
 //   ServerLevel.explode (the packet)
+// What a blast takes of what lives - and that it breaks an armor stand - is Game::hurt's.
 //
 // A client simulates primed TNT too (MoveSimulationType.SERVER_AND_CLIENT), and what the two
 // disagree on shows as a jump at the next position update.
 //
 // What is NOT here:
-//   * damage: nothing has health. An item has (five points), an armor stand breaks; a mob is
-//     only thrown;
 //   * a player's own velocity is not kept, so its knock-back is the client's alone;
 //   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
 // (Its fire - Explosion.fire: a respawn anchor's - is server/blocks/fire.cpp's, explosion_fire.)
@@ -184,6 +183,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     blast.direct = source == kNone ? entity::kNoEntity : source;
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
+    // ServerExplosion.shouldAffectBlocklikeEntities, with the game rule mob_griefing as it is made, on: false of a wind
+    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE: none flies here yet), true of all else - a mace's burst of wind
+    // and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is
+    // false, armor stands and items are passed by (their ignoreExplosion).
+    const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
+    const bool blocklike = blew_up == kNone || (ents_.type[blew_up] != entity_type::kBreezeWindCharge &&
+                                                ents_.type[blew_up] != entity_type::kWindCharge);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -260,7 +266,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     }
     // Items: ItemEntity.hurtServer - five points of health, and an explosion this close takes
     // more (what resists explosions stays: the nether star) - and what is left is thrown.
-    if (!item_slot_.empty()) {
+    if (blocklike && !item_slot_.empty()) {
         item_scratch_.clear();
         item_grid_.for_each(item_cell_of(area.min[0] - 0.125), item_cell_of(area.min[2] - 0.125),
                             item_cell_of(area.max[0] + 0.125), item_cell_of(area.max[2] + 0.125),
@@ -298,8 +304,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (kind.damages) hurt_orb(row, blast, h.damage);
         }
     }
-    // The living: thrown from where their eyes are. An armor stand in reach is broken by it
-    // (ArmorStand.hurtServer: any explosion), whether or not the centre can see it.
+    // The living: thrown from where their eyes are, and hurt below - an armor stand is broken by it there
+    // (Game::hurt_armor_stand), whether or not the centre can see it.
     if (push_grid_.size() > np) {
         const double wide = static_cast<double>(push_half_width_);
         push_scratch_.clear();
@@ -308,20 +314,17 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
             if (row < np) continue;
+            // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
+            if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
+                (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
+                continue;
             const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
             const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
                               ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height),
                               ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
             if (!h.in_reach) continue;
-            if (kind.damages && movers_[slot].kind == proto::gen::physics::kMoverArmorStand) {
-                // brokenByAnything (it holds nothing to drop), then kill.
-                play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row],
-                           ents_.z[row], 1.0f, 1.0f);
-                remove_entity(slot);
-            } else {
-                push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-                if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
-            }
+            push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+            if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
         }
     }
     for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)

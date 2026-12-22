@@ -453,6 +453,16 @@ TEST(Loot, WhoKilledItDecidesWhatAMobGives) {
     EXPECT_EQ(dies(et::kGuardian, drawn({0, 4, 60}, {0.01f}), burning), (Drops{{it::kCookedSalmon, 1}}));
 }
 
+// EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP: the curse of vanishing has it, beside whatever else is on the piece.
+TEST(Loot, WhatIsLeftToNobody) {
+    using server::loot::never_drops;
+    EXPECT_TRUE(never_drops(enchanted(it::kIronHelmet, {{ench::kVanishingCurse, 1}})));
+    EXPECT_TRUE(never_drops(enchanted(it::kIronHelmet, {{ench::kProtection, 2}, {ench::kVanishingCurse, 1}})));
+    EXPECT_FALSE(never_drops(enchanted(it::kIronHelmet, {{ench::kBindingCurse, 1}, {ench::kProtection, 2}})));
+    EXPECT_FALSE(never_drops(ItemStack(it::kIronHelmet, 1)));
+    EXPECT_FALSE(never_drops({}));
+}
+
 // ---------------------------------------------------------------------------- what a mob is made with
 
 namespace {

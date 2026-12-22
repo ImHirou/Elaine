@@ -75,7 +75,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             nothing of one that may not, of what is too far or too fresh, a better and a worse weapon, two that are
             worth the same (enchanted, worn, named), helmets, a stack; what a class leaves lying (a glow ink sac, a spear, a
             wither skeleton's bow), a skeleton's goals with the bow it takes; a saddle on a pig. And what a dispenser
-            puts on who stands before it. What it had falls for certain or not at all (drop_chances): nothing is drawn.
+            puts on who stands before it, and what a blast leaves of an armor stand and of what it wears. What a mob had
+            falls for certain or not at all (drop_chances): nothing is drawn.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -4231,14 +4232,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("a sword by a shulker", "shulker", MAY, "iron_sword")
 
         # ---- a dispenser, with somebody in the block before it or nobody
-        def dispenses(name: str, item: str, mob: str | None, more: str = "") -> None:
+        def dispenses(name: str, item, mob: str | None, more: str = "") -> None:
             begin()
             x, y, z = START
             eid = tag = None
             if mob is not None:
                 eid, tag = summon(mob, more)
             known, events, sounds = len(a.added), len(a.level_events), len(a.sounds)
-            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{item}\",count:1}}]}}")
+            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,{stack(item)[1:]}]}}")
             lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
             lock.sync()
             lock.run(6)
@@ -4254,6 +4255,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a zombie that may", "iron_helmet", "zombie", MAY)
         dispenses("a zombie with a helmet on", "leather_helmet", "zombie", MAY + ',equipment:{mainhand:{id:"minecraft:stick"},'
                                                                                'head:{id:"minecraft:iron_helmet"}}' + CERTAIN)
+        dispenses("three heads and a zombie", ("zombie_head", 3, ""), "zombie", MAY)
+        dispenses("a helmet with all it carries on a zombie", ("iron_helmet", 1, ',components:{"minecraft:damage":7,'
+                  '"minecraft:enchantments":{"minecraft:protection":2}}'), "zombie", MAY)
         dispenses("armour of a horse on a zombie", "iron_horse_armor", "zombie", MAY)
         dispenses("a shield on a zombie", "shield", "zombie", MAY)
         dispenses("a saddle on a pig", "saddle", "pig")
@@ -4263,6 +4267,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a chestplate on an armor stand whose chest is shut", "iron_chestplate", "armor_stand", ",DisabledSlots:8")
         dispenses("a shield on an armor stand without arms", "shield", "armor_stand")
         dispenses("a shield on an armor stand with arms", "shield", "armor_stand", ",ShowArms:1b")
+
+        # ---- a stand beside a blast (B out of it, and the crater within the plot)
+        def blast(name: str, more: str) -> None:
+            """An armor stand five blocks from a TNT that goes off with its first tick: where it is then, and what lies there
+            but for the ground."""
+            begin()
+            lock.console(f"tp {name_b} {park[0]!r} {park[1]} {park[2]!r}")
+            lock.sync()
+            lock.run(1)
+            x, y, z = w((9, 0, 8))
+            summoned[0] += 1
+            tag, known = f"mw{summoned[0]}", len(a.added)
+            lock.console(f'summon minecraft:armor_stand {x - 4.5!r} {float(y)!r} {z + 0.5!r} {{Tags:["mp","{tag}"]{more}}}')
+            lock.console(f"summon minecraft:tnt {x + 0.5!r} {float(y)!r} {z + 0.5!r} {{fuse:1s}}")
+            lock.sync()
+            a.absorb()
+            sounds = len(a.sounds)
+            lock.run(6)
+            a.absorb()
+            out.append((f"an armor stand beside a blast: {name}", {
+                "stands": of_tag(tag, "Pos"), "wears": parts(of_tag(tag, "equipment")),
+                "breaks": a.sounds[sounds:].count(mc.SOUND["kEntityArmorStandBreak"]),
+                "lies there": [item for item in items_of(known) if item != "kDirt"]}))
+
+        dressed = (',equipment:{chest:{id:"minecraft:iron_chestplate"},head:{id:"minecraft:iron_helmet",components:'
+                   '{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}}}')
+        blast("in armour, a piece of it cursed", dressed)
+        blast("not seen", dressed + ",Invisible:1b")
+        blast("that nothing hurts", dressed + ",Invulnerable:1b")
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")

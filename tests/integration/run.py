@@ -23173,53 +23173,74 @@ def a_skeleton_picks_up_a_bow(srv: Server):
 def a_helmet_that_wears_stops_no_bow(srv: Server):
     """By day a skeleton with a helmet shoots as one does by night (a_skeleton_shoots): the sun wears the helmet every
     so often (Mob.burnUndead: hurtAndBreak, which sets no slot - no onEquipItem), and that does not begin its drawing
-    anew."""
+    anew: every arrow leaves in the tick it is due."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
     change_mode(a, "gamemode survival")
     run_command(a, "effect give @s resistance 100 4 true")
     worn = 'equipment:{mainhand:{id:"minecraft:bow"},head:{id:"minecraft:diamond_helmet"}}'
-    _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
-    marks, first = len(a.sounds), None
-    shots = lambda: [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntitySkeletonShoot"])
-    for tick in range(1, 270):      # (the first with its twenty-first tick, and another every sixty: five)
+    skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
+    heard, told = len(a.sounds), len(a.entity_log)
+    shots = lambda: [snd[0] for snd in a.sounds[heard:]].count(mc.SOUND["kEntitySkeletonShoot"])
+    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were.)
+    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id]
+    # The first arrow with its twenty-first tick, another every sixty: three at the least, and on to the first after the sun
+    # wore the helmet - what a wear does to the drawing, the next arrow tells. The sun asks one tick in twenty-five
+    # (30 * nextFloat() under twice what the light, one, has over 0.4) and wears it one time in two: not once in the 681
+    # ticks of twelve arrows is 0.98 ** 681, one run in a million - and that one says so.
+    tick = 0
+    for shot in range(1, 13):
+        due = 21 + 60 * (shot - 1)
+        step_game(a, due - 1 - tick)
+        assert shots() == shot - 1, f"{shots()} arrows by tick {due - 1}, worn {len(wears())} times"
         step_game(a, 1)
-        if first is None and shots():
-            first = tick
-    # (The sun asks one tick in twenty-five - 30 * nextFloat() under twice what the light has over 0.4 - and wears it one
-    # time in two: in one run of two hundred not once in these 269 ticks, and then this says nothing.)
-    assert first == 21 and shots() == 5, (first, shots())
+        assert shots() == shot, f"{shots()} arrows by tick {due}, worn {len(wears())} times"
+        tick = due
+        if shot >= 3 and wears():
+            break
+    else:
+        raise AssertionError("twelve arrows, and the sun never wore the helmet: this run tested nothing")
+    assert wears() == [(I["kDiamondHelmet"], 1, {"kDamage": n}) for n in range(1, len(wears()) + 1)], wears()
 
 
 @test()
 def a_dispenser_puts_on_what_is_worn(srv: Server):
-    """EquipmentDispenseItemBehavior: a dispenser puts what is worn on whoever stands before it with that slot empty - a
-    player, an armour stand whose slot is not shut, a mob that may pick things up (Mob.canDispenserEquipIntoSlot), which
-    is then kept and leaves it for certain, a saddle on any grown pig - heard, and drops it where nobody can wear it."""
+    """EquipmentDispenseItemBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
+    stands before it with that slot empty: a player, an armour stand whose slot is not shut, a mob that may pick things up
+    (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig - heard, and
+    drops it where nobody can wear it."""
     a = monster_start(srv)
     y = -60
     gun, trigger, front = (12, y, 12), (12, y, 13), (13.5, float(y), 12.5)
 
-    def fire(item: str) -> int:
-        """A dispenser with one of it, set off: how many of it lie before it then."""
+    def fire(item: str, count: int = 1, more: str = "") -> int:
+        """A dispenser with so many of it, set off: how many of it lie before it then."""
         setblock(a, trigger, "air")
         setblock(a, gun, "air")
-        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:{count}{more}}}]}}')
         events = len(a.level_events)
         del a.sounds[:]
         setblock(a, trigger, "redstone_block")
         step_game(a, 4)
         settle(a)
-        # SOUND_DISPENSER_DISPENSE and the smoke to the east, whether it is put on or dropped; and nothing left in it
+        # SOUND_DISPENSER_DISPENSE and the smoke to the east, whether it is put on or dropped; and one less in it
         assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == [(1000, 0), (2000, 5)], a.level_events[events:]
-        assert "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
+        if count == 1:
+            assert "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
+        else:
+            assert f"'text': '{count - 1}'" in tag_of(a, gun, "Items[0].count"), tag_of(a, gun, "Items")
         return len(items_of(a, "k" + "".join(word.capitalize() for word in item.split("_"))))
 
-    def stand(kind: str, name: str, more: str):
+    def clear() -> None:
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")         # (what is left in it falls out, and goes with the rest)
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "kill @e[type=item]")
         step_game(a, 2)
+
+    def stand(kind: str, name: str, more: str):
+        clear()
         return _mob(a, kind, f'summon {name} {front[0]} {y} {front[2]} {{Tags:["t"],{more}}}')
 
     def tag(path: str) -> str:
@@ -23234,6 +23255,16 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     zombie = stand("kZombie", "zombie", "NoAI:1b,CanPickUpLoot:1b")
     assert fire("iron_helmet") == 0 and zombie.equipment == {HEAD: plain("kIronHelmet")} and heard(helmet, 5), a.sounds
     assert tag("drop_chances.head") == "2.0f" and tag("PersistenceRequired") == "1b"
+    # One of three heads - which are worn, and have no behaviour of their own but for a wither skeleton's -, and one piece
+    # with all it carries.
+    zombie = stand("kZombie", "zombie", "NoAI:1b,CanPickUpLoot:1b")
+    assert fire("zombie_head", 3) == 0 and zombie.equipment == {HEAD: plain("kZombieHead")}, zombie.equipment
+    assert heard(mc.ITEM_INFO["zombie_head"]["equip_sound"], 5), a.sounds
+    zombie = stand("kZombie", "zombie", "NoAI:1b,CanPickUpLoot:1b")
+    carries = ',components:{"minecraft:damage":7,"minecraft:enchantments":{"minecraft:protection":2}}'
+    assert fire("iron_helmet", 1, carries) == 0
+    assert zombie.equipment == {HEAD: (I["kIronHelmet"], 1, {"kDamage": 7, "kEnchantments": {
+        ENCHANTMENT["minecraft:protection"]: 2}})}, zombie.equipment
     # What is worn stays on: a dispenser fills what is empty, no more. (Something in its hand, too: what is thrown out may
     # be picked up at once - no setDefaultPickUpDelay -, and would be by an empty one.)
     zombie = stand("kZombie", "zombie", 'NoAI:1b,CanPickUpLoot:1b,equipment:{head:{id:"minecraft:iron_helmet"},'
@@ -23257,13 +23288,64 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     assert fire("iron_chestplate") == 0 and armor_stand.equipment == {CHEST: plain("kIronChestplate")}, armor_stand.equipment
     armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:8")
     assert fire("iron_chestplate") == 1 and armor_stand.equipment == {}
-    # ---- a player: Alice, before it
-    run_command(a, "kill @e[type=!player]")
-    step_game(a, 22)
-    run_command(a, "kill @e[type=item]")
+    # ...and of two in one place, the one that was there first ("entities.getFirst()"): not by their ids - the younger is
+    # given the lower one here, that of a stand which is gone.
+    clear()
+    summon = lambda name: _mob(a, "kArmorStand", f'summon armor_stand {front[0]} {y} {front[2]} {{Tags:["{name}"]}}')
+    two = {name: summon(name) for name in ("p", "q")}
+    gone, kept = sorted(two, key=lambda name: two[name].id)
+    run_command(a, f"kill @e[tag={gone}]")
+    step_game(a, 1)
+    younger = summon("r")
+    assert younger.id < two[kept].id, "this says nothing: the younger one's id is the higher"
+    assert fire("iron_chestplate") == 0
+    assert two[kept].equipment == {CHEST: plain("kIronChestplate")} and younger.equipment == {}, younger.equipment
+    # ---- a player: Alice, before it, who hears it as anybody does
+    clear()
     run_command(a, f"tp @s {front[0]} {y} {front[2]}")
     settle(a)
-    assert fire("iron_boots") == 0 and server_menu(a)[8] == plain("kIronBoots"), server_menu(a)[8]
+    assert fire("iron_boots") == 0 and heard(mc.ITEM_INFO["iron_boots"]["equip_sound"], 7), a.sounds
+    assert server_menu(a)[8] == plain("kIronBoots"), server_menu(a)[8]
+
+
+@test()
+def a_blast_undresses_an_armor_stand(srv: Server):
+    """An explosion breaks an armour stand in its reach - heard, and no stand is left of it -, and what it wore, whoever had
+    put it on, falls above where it stood (ArmorStand.hurtServer: brokenByAnything), but for a piece with the curse of
+    vanishing, which is gone (PREVENT_EQUIPMENT_DROP). A stand that nobody sees is passed by: neither broken nor thrown
+    (ArmorStand.ignoreExplosion)."""
+    a = monster_start(srv)
+    y = -60
+    gun, trigger = (16, y, 9), (16, y, 10)
+    x, z = 17.5, 16.5       # where the TNT is: seven blocks from either stand - its reach is eight, its crater smaller
+    stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z - 7}")
+    cursed = ',components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}'
+    for item, more in (("iron_chestplate", ""), ("iron_helmet", cursed)):
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1{more}}}]}}')
+        setblock(a, trigger, "redstone_block")
+        step_game(a, 4)
+        settle(a)
+    assert sorted(stand.equipment) == [CHEST, HEAD], stand.equipment
+    unseen = _mob(a, "kArmorStand", f'summon armor_stand {x + 7} {y} {z} '
+                                    '{Invisible:1b,equipment:{head:{id:"minecraft:golden_helmet"}}}')
+    step_game(a, 1)
+    where, mark = unseen.pos, len(a.sounds)
+    run_command(a, f"summon tnt {x} {y} {z} {{fuse:1s}}")
+    step_game(a, 10)
+    settle(a)
+    assert [e["radius"] for e in a.explosions] == [4.0], a.explosions
+    # (By what there is of its kind: this server gives the id of what is gone to the next thing made, the dirt of a crater.)
+    assert list(of_type(a, "kArmorStand")) == [unseen.id] and not items_of(a, "kArmorStand")
+    assert [snd for snd in a.sounds[mark:] if snd[0] == mc.SOUND["kEntityArmorStandBreak"]] == \
+        [(mc.SOUND["kEntityArmorStandBreak"], 6, (x, float(y), z - 7), 1.0, 1.0)], a.sounds[mark:]
+    # Block.popResource, of the block above the one it stood in: within a quarter of its middle, half an item down.
+    (piece,) = items_of(a, "kIronChestplate")
+    assert piece.data[D_ITEM][1] == plain("kIronChestplate")
+    assert all(abs(at - middle) <= 0.25 for at, middle in zip(piece.spawned[0], (x, y + 1.375, z - 7))), piece.spawned
+    assert not items_of(a, "kIronHelmet"), "a piece with the curse of vanishing was left"
+    assert unseen.pos == where and unseen.equipment == {HEAD: plain("kGoldenHelmet")}, (unseen.pos, unseen.equipment)
 
 
 @test()

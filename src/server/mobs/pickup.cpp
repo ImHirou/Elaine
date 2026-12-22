@@ -216,6 +216,10 @@ bool Game::pick_up_loot(u32 slot) {
     // that lie in two sections.
     std::sort(item_scratch_.begin(), item_scratch_.end(), [&](u32 a, u32 b) { return movers_[a].order < movers_[b].order; });
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[ents_.type[row]]];
+    // What anything it finds is weighed over (nothing it puts on changes a base).
+    const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
+    const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
+                              base(gen::attribute::kAttackDamage)};
     bool took = false;
     for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
         const u32 lies = item_scratch_[i], k = item_of_slot_[lies];
@@ -227,7 +231,7 @@ bool Game::pick_up_loot(u32 slot) {
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
         if (found.empty() || !pickup::wants(type.classes, found)) continue;
         // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
-        const u32 count = equip_if_possible(slot, found);
+        const u32 count = equip_if_possible(slot, found, bases);
         if (count == 0) continue;
         took = true;
         // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
@@ -248,8 +252,8 @@ bool Game::pick_up_loot(u32 slot) {
 // place of what is there, if it is the better; a piece of armour that is no better than its own into a hand that holds
 // nothing. What was there falls by its chance ("Math.max(random.nextFloat() - 0.1f, 0.0f) < dropChance"), or is gone.
 // What it takes it leaves whole when it dies (setGuaranteedDrop), and it is a mob that stays (persistenceRequired).
-// How many of the stack it took; 0: none.
-u32 Game::equip_if_possible(u32 slot, const ItemStack& found) {
+// `bases`: the mob's, of the attributes it compares by. How many of the stack it took; 0: none.
+u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases) {
     u32 row = ents_.by_slot(slot);
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
     // getEquipmentSlotForItem and isEquippableInSlot: a slot of its own that the mob cannot use, or that this is not made
@@ -259,10 +263,6 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found) {
         where = eq::kMainhand;
     else if (!can_use_slot(row, where) || !pickup::fits(found, ents_.type[row]))
         return 0;
-    const u32 its = ents_.slot[row];
-    const auto base = [&](u32 a) { return ents_.attrs.has(its, a) ? ents_.attrs.base(its, a) : 0.0; };
-    const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
-                              base(gen::attribute::kAttackDamage)};
     bool replaces = pickup::can_replace(found, equipment(row, where), where, bases, pickup::preferred_weapons(classes));
     if (pickup::armor_slot(where) && !replaces) {
         where = eq::kMainhand;
@@ -310,12 +310,20 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };
-    // "entities.getFirst()". (Which of several that is, is the order they came into their section in; here the lowest slot.)
-    u32 found = kNone;
+    // "entities.getFirst()": of several, vanilla's is the first that came into its section, sixteen blocks a side - made
+    // there, loaded there or walked in - and of two sections the one with the lower x, then z. Here it is the one that has
+    // been in the world longest (Mover::order: the order they tick in), and a player, who has none, comes behind them all.
+    // So what is still different: one that walked in after a younger one was there already, a player who was there first,
+    // and two that stand on the two sides of a section's border.
+    const auto before = [&](u32 a, u32 b) {
+        const auto order = [&](u32 slot) { return slot < movers_.size() ? movers_[slot].order : kNone; };
+        return order(a) != order(b) ? order(a) < order(b) : a < b;
+    };
+    u32 found = kNone;  // by its slot
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone || !living(row) || !world::intersects(area, box_of(row)) || !can(row)) return;
-        if (found == kNone || slot < ents_.slot[found]) found = row;
+        if (found == kNone || before(slot, found)) found = slot;
     };
     const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
     const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
@@ -323,9 +331,8 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
     push_grid_.for_each(x0, z0, x1, z1, look);
     still_grid_.for_each(x0, z0, x1, z1, look);
     if (found == kNone) return false;
-    const u32 slot = ents_.slot[found];
-    equip_in_world(found, where, stack.with_count(1));
-    if (entity_type::kInfo[ents_.type[ents_.by_slot(slot)]].mob) keep_equipped(ents_.by_slot(slot), where);
+    equip_in_world(ents_.by_slot(found), where, stack.with_count(1));
+    if (const u32 row = ents_.by_slot(found); entity_type::kInfo[ents_.type[row]].mob) keep_equipped(row, where);
     return true;
 }
 

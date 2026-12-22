@@ -590,7 +590,8 @@ void Game::set_mob_item(u32 row, u32 slot, ItemStack stack) {
     entity::Cold& c = ents_.make_cold(row);
     c.worn[slot] = std::move(stack);
     equipment_changed(row, tracker_.shown_equipment(row), c.worn);
-    tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data());
+    if (!tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data()))
+        worn_pending_.push_back(ents_.handle(row));  // (not now: with its next tick)
 }
 
 // AbstractSkeleton.reassessWeaponGoal: both its weapon goals are taken away - one that runs is stopped - and

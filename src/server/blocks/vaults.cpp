@@ -384,7 +384,7 @@ void Game::vault_eject(BlockPos pos, ItemStack stack, float progress) {
     (void)pow;  // (up: no step along x or z for it to scale)
     const auto triangle = [&](double mode) { return mode + 0.0172275 * 2.0 * (random_double() - random_double()); };
     const double vx = triangle(0.0), vy = triangle(0.2), vz = triangle(0.0);
-    spawn_item(std::move(stack), x, y, z, vx, vy, vz, 10, 0);
+    spawn_item(std::move(stack), x, y, z, vx, vy, vz, 0, 0);  // (no setDefaultPickUpDelay, as out of a dispenser)
     level_event(kEventEject, pos, 0);
     play_sound(gen::sound::kBlockVaultEjectItem, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                0.8f + 0.4f * progress);

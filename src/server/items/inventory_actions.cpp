@@ -247,7 +247,7 @@ void Game::show_equipment(u32 pi) {
     }
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
-    tracker_.show_equipment(pi, now, out_.data());
+    if (UNLIKELY(!tracker_.show_equipment(pi, now, out_.data()))) dirty_[pi] |= kEquipDirty;  // (not now: next tick)
 }
 
 // ---------------------------------------------------------------------------- into the world
