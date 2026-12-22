@@ -407,8 +407,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it. What the egg's components give
   it (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a
   wolf's variant) is a case of `Game::take_stack_components` (a villager's and a zombie villager's `villager/variant`
-  is one, without a mind), which an egg on the ground asks too - and so, when they are ported, a mob's bucket
-  (`MobBucketItem.spawn`). That function gives the stack's name and custom data as well, and knows nothing of the
+  is one, without a mind), which an egg on the ground asks too - and so does a mob's bucket
+  (`MobBucketItem.spawn`: `server/items/mob_buckets.cpp`). That function gives the stack's name and custom data as well, and knows nothing of the
   egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that

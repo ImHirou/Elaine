@@ -275,6 +275,7 @@ set(MC_GAME_SOURCES
   src/server/commands/errands.cpp
   src/server/blocks/portal_blocks.cpp
   src/server/items/inventory_actions.cpp
+  src/server/items/mob_buckets.cpp
   src/server/entities/item_entities.cpp
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
@@ -567,6 +568,7 @@ if(MC_TESTS)
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
       tests/unit/clouds_test.cpp
+      tests/unit/bucketed_test.cpp
       tests/unit/trial_test.cpp
       tests/unit/ender_eye_test.cpp
       tests/unit/experience_test.cpp

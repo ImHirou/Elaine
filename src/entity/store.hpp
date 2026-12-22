@@ -315,6 +315,11 @@ struct Cold {
     bool villager_settled = false;
     i32 villager_level = 0;
     i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    // Of who goes into a bucket (entity/bucketed.hpp): the int its class shows - an axolotl's and a tropical fish's variant, a
+    // salmon's size, how far a pufferfish is blown up; of a tadpole its age, which is shown to nobody - less what one is made as
+    // (Game::set_figure); and FROM_BUCKET.
+    i32 figure = 0;
+    bool from_bucket = false;
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;

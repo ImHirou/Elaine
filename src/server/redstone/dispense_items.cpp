@@ -102,6 +102,11 @@ Game::Dispensed Game::dispense_use(BlockPos pos, u32 facing, ItemStack& stack, I
             return feed_sulfur_cube(front, stack) ? used_up() : Dispensed::kNotMine;
         default: break;
     }
+    if (stack.info().kind == gen::item_kind::kMobBucket) {  // (the same behaviour as a bucket of water's: "checkExtraContent")
+        if (!dispense_mob_bucket(front, stack)) return Dispensed::kDroppedTwice;
+        remainder = ItemStack(it::kBucket, 1);
+        return Dispensed::kDone;
+    }
     // DispenserBlock.getDefaultDispenseMethod, of what is in no registry of behaviours: what is worn, then what a cube swallows,
     // then an egg that says whose it is.
     if (among(gen::dispenser::kSpecial, item) || stack.equip_slot() != gen::kNoEquipSlot) return Dispensed::kNotMine;

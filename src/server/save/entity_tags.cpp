@@ -139,17 +139,22 @@ constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
 constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
                                             "CanJoinRaid",   "RaidId",       "SpellTicks"};
+constexpr std::string_view kBrainKeys[] = {"Brain"};  // an axolotl's, a tadpole's (the rest of theirs: read_bucketed_tag)
+constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
     std::span<const std::string_view> keys;
 } kUnread[] = {
     {entity_type::kAllay, kAllayKeys},
+    {entity_type::kAxolotl, kBrainKeys},
     {entity_type::kCat, kCatKeys},
     {entity_type::kDrowned, kDrownedKeys},
     {entity_type::kEvoker, kRaiderKeys},
     {entity_type::kHorse, kHorseKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
+    {entity_type::kSulfurCube, kSulfurCubeKeys},
+    {entity_type::kTadpole, kBrainKeys},
     {entity_type::kVillager, kVillagerKeys},
     {entity_type::kWitch, kRaiderKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
@@ -397,6 +402,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
     }
     if (type == entity_type::kHorse) c.horse_variant = int_or(tag, "Variant", 0);  // Horse.readAdditionalSaveData
+    read_bucketed_tag(type, tag, c);                                               // (server/items/mob_buckets.cpp)
     keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -603,7 +609,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
-    if (c.villager_level || c.villager_settled || c.horse_variant || !c.unread.empty()) out.has_cold = true;
+    if (c.villager_level || c.villager_settled || c.horse_variant || c.figure || c.from_bucket || !c.unread.empty())
+        out.has_cold = true;
     return true;
 }
 
@@ -774,6 +781,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
     }
     if (c.villager_level) ents_.dirty[row] |= 1u << entity::villager_data_of(ents_.type[row]);
+    bucketed_loaded(row);
     if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
@@ -1026,6 +1034,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
+    write_bucketed_tag(row, w, false);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
     if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kItem && slot < item_of_slot_.size() &&

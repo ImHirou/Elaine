@@ -1615,7 +1615,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_creaking_tag(row, w);          // ---- Creaking: its heart
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
-    write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
+    write_bucketed_tag(row, w, true);  // ---- who goes into a bucket: what it is one of
+    write_villager_tag(row, w);        // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
     if (is_item) {                                                                 // ---- ItemEntity
         const u32 k = item_of_slot_[slot];

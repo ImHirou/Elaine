@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "entity/bucketed.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -137,12 +138,15 @@ bool Game::feed_sulfur_cube(BlockPos at, const ItemStack& stack) {
 }
 
 // Mob.mobInteract of a mob without a mind: the shears that take a copper golem's flower and a sulfur cube's block, and the block
-// that a cube is given. kPass: there is nothing of it here.
+// that a cube is given - and the bucket that takes up who goes into one (server/items/mob_buckets.cpp). kPass: there is nothing
+// of it here.
 Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
     const Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];  // (a copy: it changes)
     const u32 type = ents_.type[row], slot = ents_.slot[row];
-    if (held.empty() || (type != entity_type::kCopperGolem && type != entity_type::kSulfurCube)) return Used::kPass;
+    if (held.empty()) return Used::kPass;
+    if (type != entity_type::kCopperGolem && type != entity_type::kSulfurCube)  // (AbstractFish, Tadpole, Axolotl.mobInteract)
+        return entity::bucketed_of(type).is_one ? take_into_bucket(pi, row, hand, held) : Used::kPass;
     if (held.item() == it::kShears && shears_ready(row)) {
         if (type == entity_type::kCopperGolem)
             shear_copper_golem(row, cb::Sound::kSourcePlayers);
@@ -153,7 +157,8 @@ Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
         return Used::kSuccess;
     }
     // SulfurCube.mobInteract: "boolean itWorked = equipItem(heldItem)" - of a grown one; a young one is asked for food alone.
-    if (type != entity_type::kSulfurCube || !among(proto::gen::kSulfurCubeSwallowable, held)) return Used::kPass;
+    if (type != entity_type::kSulfurCube) return Used::kPass;
+    if (!among(proto::gen::kSulfurCubeSwallowable, held)) return take_into_bucket(pi, row, hand, held);
     if (const entity::Cold* c = ents_.cold(row); c && is_small(row, *c)) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;  // (what the stack says is kept with the cube)
     if (!sulfur_cube_swallows(row, held)) return Used::kPass;

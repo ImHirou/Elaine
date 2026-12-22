@@ -108,7 +108,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
 src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.hpp (Ref: whom somebody keeps in mind, vanilla's
               EntityReference; UuidIndex: the way from a UUID to its entity, which is Store::find's), purses.* (who waits when
               more is to be copied to those who look than a tick can carry), tracker.* (who sees whom + the per-tick
-              encode-once fan-out, equipment, attributes), variants.hpp (what a farm animal is one of: the accessor, the serializer and the
+              encode-once fan-out, equipment, attributes), bucketed.hpp (who goes into a bucket: what each shows of itself, how large that makes it, what a new one is drawn as), variants.hpp (what a farm animal is one of: the accessor, the serializer and the
               names of its variant and its sound variant), visibility.hpp (its SIMD kernel), grid.hpp (entities by cell: 64 blocks for
               the tracker, 2 for the game's items), attributes.* (AttributeMap by slot: which instances exist, the ones that are
               an entity's own, what each is worth - the sums in the order of fastutil's map; what is kept of them),

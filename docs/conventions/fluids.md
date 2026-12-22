@@ -17,3 +17,11 @@ A bucket asks the block (`place_liquid`, `pickup_block`: server/blocks/fluids.cp
 `BlockGetter.clip` - a new use of it is a `ClipContext` written as its two enums, never a ray of one's own); an item class
 whose `use` is ported is entered in `PORTED_ITEMS` (gen_game.py) with the hooks it overrides. Its cases go into
 `tools/vanilla/swing_probe.py`, which compares the arm, the blocks, the sounds and the slots.
+
+**Who goes into a bucket** (`Bucketable`: `server/items/mob_buckets.cpp`; the pure facts: `entity/bucketed.hpp`). A type that does is
+a row of `gen::mob_bucket::kRows` (the generator's, of the jar's `MobBucketItem`s) and a case of `entity::bucketed_of`: which accessor
+shows the int it is one of, what that is of a new one, which says it was in a bucket. That int is `entity::Cold::figure` - **less what
+a new one has**, so that an ordinary one keeps nothing - and is written by `Game::set_figure` alone, which marks it; a class's tag keys,
+components and draw are cases in `mob_buckets.cpp`. A bucket's own tag (`BUCKET_ENTITY_DATA`) holds what `save_to_bucket` writes, is
+checked as any stack's value is, and one that would not fit leaves its mob where it is. By a hand and by a dispenser:
+`mob_probe -k pickup`.

@@ -7364,6 +7364,46 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("TNT to a sulfur cube", "tnt", "sulfur_cube", ",Size:0")
         dispenses("shears on a sulfur cube with a block", "shears", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}')
 
+        # ---- who goes into a bucket (server/items/mob_buckets.cpp): taken up by B, and let out by a dispenser of a bucket that says
+        # what it is (of one that does not a salmon and a tropical fish are drawn)
+        def bucketed(mob: str, more: str, says: str, *keys: str, takes: str = "water_bucket") -> None:
+            begin()
+            eid, tag = summon(mob, more)
+            lock.console(f"clear {name_b}")
+            lock.console(f"item replace entity {name_b} hotbar.0 with minecraft:{takes}")
+            b.select(0)
+            lock.sync()
+            b.c.send("interact", mc.interact(eid))
+            lock.sync()
+            lock.run(1)
+            facts = {"is there still": of_tag(tag, "Health"), "B has": parts(query(name_b, "Inventory"))}
+            lock.console(f"clear {name_b}")
+            begin()
+            x, y, z = START
+            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{mob}_bucket\",count:1,"
+                         f"components:{{{says}}}}}]}}")
+            lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
+            lock.sync()
+            lock.run(5)
+            lock.console(f"tag @e[type=minecraft:{mob}] add mp")
+            lock.sync()
+            for key in keys + ("Health", "Silent"):
+                facts[f"let out, its {key}"] = query(f"@e[type=minecraft:{mob},limit=1]", key)
+            out.append((f"a bucket: {mob}{' ' + more if more else ''}", facts))
+
+        KEPT = '"minecraft:bucket_entity_data":{Health:2.0f,Silent:1b%s}'
+        bucketed("cod", ",Health:2f", KEPT % "", "FromBucket")
+        bucketed("salmon", ',type:"large"', KEPT % "" + ',"minecraft:salmon/size":"small"', "FromBucket", "type")
+        bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
+                 '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
+        bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
+        bucketed("tadpole", ",Age:1234", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
+        bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl_variant":"blue"',
+                 "FromBucket", "Variant", "Age", "AgeLocked")
+        bucketed("sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}', KEPT % "" + ',"minecraft:sulfur_cube_content":{id:"minecraft:stone"}',
+                 "from_bucket", "equipment", takes="bucket")
+        bucketed("sulfur_cube", ",Size:0,Age:-24000,AgeLocked:1b", KEPT % ",age:-600,age_locked:1b", "from_bucket", "Age", takes="bucket")
+
         # ---- a stand beside a blast (B out of it, and the crater within the plot)
         def blast(name: str, more: str) -> None:
             """An armor stand five blocks from a TNT that goes off with its first tick: where it is then, and what lies there

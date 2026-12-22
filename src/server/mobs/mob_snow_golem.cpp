@@ -7,8 +7,7 @@
 //   SnowGolem.shear                     shears take its pumpkin off, and it drops one carved
 //   SnowGolem.add/readAdditionalSaveData its "Pumpkin"
 // Water and rain hurt it as they hurt an enderman (Game::water_hurts, behind Game::mob_after).
-// What is NOT here: the game rule mob_griefing, which aiStep asks before it leaves snow - as it is made, on; a
-// dispenser's shears (ShearsDispenseItemBehavior: for no mob here yet).
+// What is NOT here: the game rule mob_griefing, which aiStep asks before it leaves snow - as it is made, on.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"

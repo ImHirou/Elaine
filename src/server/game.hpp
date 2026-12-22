@@ -1732,12 +1732,12 @@ class Game {
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
     // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
-    // (as wide as it is now)? What size that is, size_of says.
+    // (as wide as it is now), of a salmon and a pufferfish? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud;
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]);
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -4163,6 +4163,26 @@ class Game {
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit, u32 fish_sound = 0);
     bool empty_snow_bucket(proto::BlockPos pos);
+    // ---- a bucket with somebody in it, and who goes into one (server/items/mob_buckets.cpp)
+    Used use_mob_bucket(u32 pi, const ItemStack& held, u32 hand);
+    bool dispense_mob_bucket(proto::BlockPos front, const ItemStack& stack);
+    void let_out_of_bucket(u32 pi, const ItemStack& stack, proto::BlockPos at);
+    void load_from_bucket(u32 row, nbt::Tag tag);
+    Used take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    bool save_to_bucket(u32 row, ItemStack& bucket) const;
+    i32 figure(u32 row) const;
+    void set_figure(u32 row, i32 figure);
+    void set_from_bucket(u32 row);
+    void finalize_bucketed(u32 row, bool behind);
+    void take_bucketed_components(u32 row, const ItemStack& stack);
+    void play_bucketed_ambient(u32 row);
+    static void read_bucketed_tag(u32 type, nbt::Tag tag, entity::Cold& c);
+    void bucketed_loaded(u32 row);
+    void write_bucketed_tag(u32 row, nbt::Writer& w, bool all) const;
+    // Is a body of this type as large as Cold::figure says (entity::body_scale)?
+    static constexpr bool sized_by_figure(u32 type) {
+        return type == proto::gen::entity_type::kSalmon || type == proto::gen::entity_type::kPufferfish;
+    }
     // ---- a block made another by an item: wax, an axe (server/items/transformers.cpp)
     Used use_honeycomb(u32 pi, const proto::sb::UseItemOn& u);
     bool wax_block(proto::BlockPos pos, world::BlockState& waxed);

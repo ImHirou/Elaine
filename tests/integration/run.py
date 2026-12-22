@@ -40332,6 +40332,221 @@ def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     assert len(items_of(a, "kDirt")) == 1 and len(items_of(a, "kPoppy")) == 1
 
 
+# Who goes into a bucket: what it is summoned as, the bucket that has it, the one that takes it up, what is heard of either.
+BUCKETED = (("kCod", "kCodBucket", "kWaterBucket", "kItemBucketEmptyFish", "kItemBucketFillFish"),
+            ("kSalmon", "kSalmonBucket", "kWaterBucket", "kItemBucketEmptyFish", "kItemBucketFillFish"),
+            ("kTropicalFish", "kTropicalFishBucket", "kWaterBucket", "kItemBucketEmptyFish", "kItemBucketFillFish"),
+            ("kPufferfish", "kPufferfishBucket", "kWaterBucket", "kItemBucketEmptyFish", "kItemBucketFillFish"),
+            ("kTadpole", "kTadpoleBucket", "kWaterBucket", "kItemBucketEmptyTadpole", "kItemBucketFillTadpole"),
+            ("kAxolotl", "kAxolotlBucket", "kWaterBucket", "kItemBucketEmptyAxolotl", "kItemBucketFillAxolotl"),
+            ("kSulfurCube", "kSulfurCubeBucket", "kBucket", "kItemBucketEmptySulfurCube", "kItemBucketFillSulfurCube"))
+
+
+def _item_id(kind: str) -> str:
+    """kTropicalFish -> tropical_fish."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", kind[1:]).lower()
+
+
+@test()
+def a_bucket_takes_somebody_up_and_lets_it_out(srv: Server):
+    """Bucketable.bucketMobPickup and MobBucketItem: each of the seven goes into a bucket - of water, a sulfur cube into an empty one - with
+    its health and what else it has, and is gone from the world; another bucket takes nobody. Emptied, the bucket's water stands where
+    its holder looked - a cube's has none - and who was in it is there with what it had, known to have been in a bucket."""
+    a = wet_start(srv)
+    change_mode(a, "gamemode survival")
+    hold(a, 0)
+    x, y, z = SPAWN
+
+    def with_a(item: str) -> None:              # (a survivor is given nothing by its own client)
+        run_command(a, f"item replace entity @s hotbar.0 with minecraft:{_item_id(item)}")
+
+    for kind, bucket, takes, empties, fills in BUCKETED:
+        one = _mob(a, kind, f"summon {_item_id(kind)} {x + 2} {y} {z} {{Health:2f,Silent:1b,NoAI:1b}}")
+        with_a("kLavaBucket")
+        _use_on(a, one, None)
+        step_game(a, 1)
+        assert one.id in a.entities and server_menu(a)[36] == plain("kLavaBucket"), kind
+        mark = len(a.sounds)
+        with_a(takes)
+        _use_on(a, one, None)
+        step_game(a, 1)
+        settle(a)
+        assert one.id not in a.entities, kind
+        item, count, has = server_menu(a)[36]
+        assert (item, count) == (I[bucket], 1), (kind, item, count)
+        kept = has["kBucketEntityData"]
+        assert kept["Health"] == 2.0 and kept["Silent"] == 1 and kept["NoAI"] == 1 and "Glowing" not in kept, (kind, kept)
+        assert mc.SOUND[fills] not in [s[0] for s in a.sounds[mark:]], kind     # (a silent one is not heard: Entity.playSound)
+
+        # Out again, at the ground before its holder's feet.
+        front = (9, -60, 8)
+        del a.sounds[:]
+        look(a, -90.0, 60.0)
+        use(a, 1, -90.0, 60.0)
+        changed = step_game(a, 1)
+        settle(a)
+        (out,) = of_type(a, kind).values()
+        assert server_menu(a)[36] == plain("kBucket"), (kind, server_menu(a)[36])
+        at = tuple(math.floor(v) for v in out.spawned[0])
+        assert at == front, (kind, out.spawned)
+        there = a.block_at(front)
+        assert there == (mc.BLOCK["kWater"] if kind != "kSulfurCube" else mc.BLOCK["kAir"]), (kind, at, there, changed)
+        assert mc.SOUND[empties] not in [s[0] for s in a.sounds], (kind, a.sounds)      # (its own client's to play)
+        who = f"@e[type={_item_id(kind)},limit=1]"
+        assert _entity_tag(a, who, "Health") == "2.0f" and _entity_tag(a, who, "Silent") == "1b", kind
+        assert _entity_tag(a, who, "from_bucket" if kind == "kSulfurCube" else "FromBucket") == "1b", kind
+        run_command(a, "kill @e[type=!player]")
+        setblock(a, front, "air")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def a_bucket_keeps_what_its_mob_is(srv: Server):
+    """What a class keeps in components of the bucket (saveToBucketTag) and what it is shown as: an axolotl's variant and age, a salmon's
+    size, a tropical fish's pattern and colours, a tadpole's age, a sulfur cube's block; and a name. A creative player's hand keeps
+    its bucket of water and has the full one besides. A bucket that says nothing of it draws what is in it; one that is given what a
+    fish is by its components makes that."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    INT, BOOL = mc.SERIALIZER["kInt"], mc.SERIALIZER["kBoolean"]
+    AXOLOTL, SALMON, TROPICAL = mc.AXOLOTL_DATA, mc.SALMON_DATA, mc.TROPICAL_FISH_DATA
+
+    def taken(kind: str, more: str, takes: str = "kWaterBucket") -> tuple:
+        """One that is summoned so, as it was shown, and the bucket it went into."""
+        run_command(a, "clear @s")
+        one = _mob(a, kind, f"summon {_item_id(kind)} {x + 2} {y} {z} {{{more}}}")
+        settle(a)
+        shown_as, mark = dict(one.data), len(a.sounds)
+        _use_on(a, one, I[takes])
+        step_game(a, 1)
+        settle(a)
+        assert one.id not in a.entities, kind
+        (fills,) = [row[4] for row in BUCKETED if row[0] == kind]
+        assert mc.SOUND[fills] in [s[0] for s in a.sounds[mark:]], (kind, a.sounds[mark:])
+        menu = server_menu(a)
+        assert menu[36] == plain(takes), menu[36]                     # (creative: createFilledResult, limitCreativeStackSize false)
+        (full,) = [s for i, s in enumerate(menu) if s and i != 36]
+        return shown_as, full
+
+    shown_as, (item, _, has) = taken("kAxolotl", 'Variant:4,Age:-600,AgeLocked:1b,CustomName:"Lotl"')
+    assert item == I["kAxolotlBucket"] and shown_as[AXOLOTL["kVariant"]] == (INT, 4), shown_as
+    assert has["kAxolotlVariant"] == 4 and has["kCustomName"] == "Lotl", has
+    assert has["kBucketEntityData"]["Age"] == -600 and has["kBucketEntityData"]["AgeLocked"] == 1, has
+    shown_as, (item, _, has) = taken("kSalmon", 'type:"large"')
+    assert item == I["kSalmonBucket"] and shown_as[SALMON["kType"]] == (INT, 2) and has["kSalmonSize"] == 2, (shown_as, has)
+    betty = 1025 | 14 << 16                  # TropicalFish.packVariant: BETTY (large, 4), red, white
+    shown_as, (item, _, has) = taken("kTropicalFish", f"Variant:{betty}")
+    assert shown_as[TROPICAL["kIdTypeVariant"]] == (INT, betty), shown_as
+    assert (has["kTropicalFishPattern"], has["kTropicalFishBaseColor"], has["kTropicalFishPatternColor"]) == (1025, 14, 0), has
+    shown_as, (item, _, has) = taken("kTadpole", "Age:1234")
+    assert item == I["kTadpoleBucket"] and has["kBucketEntityData"]["Age"] == 1234, has
+    _, (item, _, has) = taken("kSulfurCube", 'equipment:{body:{id:"minecraft:stone",count:1}}', "kBucket")
+    assert item == I["kSulfurCubeBucket"] and has["kSulfurCubeContent"][0] == I["kStone"], has
+
+    # ---- and out of the bucket, by what the stack says
+    def let_out(kind: str, bucket: str) -> object:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "clear @s")
+        run_command(a, f"item replace entity @s hotbar.0 with {bucket}")
+        hold(a, 0)
+        use(a, 1, -90.0, 60.0)
+        step_game(a, 1)
+        settle(a)
+        (one,) = of_type(a, kind).values()
+        setblock(a, tuple(math.floor(v) for v in one.spawned[0]), "air")
+        return one
+
+    one = let_out("kAxolotl", 'axolotl_bucket[axolotl_variant="blue",bucket_entity_data={Age:-600,AgeLocked:1b},custom_name="Lotl"]')
+    assert one.data[AXOLOTL["kVariant"]] == (INT, 4) and one.data[AXOLOTL["kFromBucket"]] == (BOOL, True), one.data
+    who = "@e[type=axolotl,limit=1]"
+    assert _entity_tag(a, who, "Age") == "-600" and _entity_tag(a, who, "AgeLocked") == "1b" and "Lotl" in _entity_tag(a, who, "CustomName")
+    # (Axolotl.finalizeSpawn does nothing for one out of a bucket: without a component it is the first of them.)
+    one = let_out("kAxolotl", "axolotl_bucket")
+    assert AXOLOTL["kVariant"] not in one.data and _entity_tag(a, who, "Variant") == "0", one.data
+    one = let_out("kSalmon", 'salmon_bucket[salmon/size="small"]')
+    assert one.data[SALMON["kType"]] == (INT, 0) and one.data[mc.FISH_DATA["kFromBucket"]] == (BOOL, True), one.data
+    one = let_out("kTropicalFish", 'tropical_fish_bucket[tropical_fish/pattern="betty",tropical_fish/base_color="red",'
+                                   'tropical_fish/pattern_color="white"]')
+    assert one.data[TROPICAL["kIdTypeVariant"]] == (INT, betty), one.data
+    one = let_out("kTadpole", "tadpole_bucket[bucket_entity_data={Age:1234}]")
+    assert _entity_tag(a, "@e[type=tadpole,limit=1]", "Age") == "1234"
+    one = let_out("kSulfurCube", 'sulfur_cube_bucket[sulfur_cube_content={id:"minecraft:stone"}]')
+    assert one.equipment == {mc.EQUIPMENT_SLOT["kBody"]: plain("kStone")}, one.equipment
+    _use_on(a, one, I["kShears"])                   # (a cube that has a block gives it up before anything else)
+    step_game(a, 1)
+    assert len(items_of(a, "kStone")) == 1
+    # A young cube is asked for food alone.
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    small = _mob(a, "kSulfurCube", f"summon sulfur_cube {x + 2} {y} {z} {{Age:-24000}}")
+    _use_on(a, small, I["kBucket"])
+    step_game(a, 1)
+    assert small.id in a.entities
+
+
+@test()
+def a_dispenser_lets_somebody_out_of_a_bucket(srv: Server):
+    """DispenseItemBehavior.bootStrap's of a full bucket, of one with somebody in it: its water and who it is before the dispenser, the
+    empty bucket in it; where no water can be it is thrown out, and nobody is let out of it. A sulfur cube's needs no such place."""
+    a = wet_start(srv)
+    gun = Gun(a)
+    front = gun.front
+    for kind, bucket, _, empties, _ in BUCKETED:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        events, holds, changed = gun.fire(_item_id(bucket), "air", 'components:{"minecraft:bucket_entity_data":{Health:2.0f}}')
+        (one,) = of_type(a, kind).values()
+        assert tuple(math.floor(v) for v in one.spawned[0]) == front and events == [DISPENSED, SMOKE], (kind, one.spawned, events)
+        assert '"minecraft:bucket"' in holds and gun.heard(empties) == [NEUTRAL_SOURCE], (kind, holds, a.sounds[gun.sounds:])
+        assert changed.get(front, mc.BLOCK["kAir"]) == mc.BLOCK["kAir" if kind == "kSulfurCube" else "kWater"], (kind, changed)
+        assert _entity_tag(a, f"@e[type={_item_id(kind)},limit=1]", "Health") == "2.0f", kind
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    events, holds, changed = gun.fire("cod_bucket", "stone")
+    assert events == [DISPENSED, SMOKE] * 2 and "minecraft:" not in holds and front not in changed, (events, holds, changed)
+    assert len(items_of(a, "kCodBucket")) == 1 and not of_type(a, "kCod")
+
+
+@test()
+def who_was_in_a_bucket_is_kept_across_a_restart():
+    """What the seven are one of is saved with them, and that they were in a bucket."""
+    world = tempfile.mkdtemp(prefix="world-bucketed-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        x, y, z = SPAWN
+        for i, (kind, tag) in enumerate((("axolotl", "Variant:3,FromBucket:1b,Age:-6000,AgeLocked:1b"), ("salmon", 'type:"large"'),
+                                         ("tropical_fish", f"Variant:{1025 | 14 << 16}"), ("pufferfish", "PuffState:2"),
+                                         ("tadpole", "Age:77"), ("sulfur_cube", "from_bucket:1b"))):
+            run_command(a, f"summon {kind} {x + 2} {y} {z - 4 + 2 * i} {{NoAI:1b,PersistenceRequired:1b,{tag}}}")
+        step_game(a, 1)
+
+        def told() -> list:
+            return [_entity_tag(a, f"@e[type={kind},limit=1]", key) for kind, key in (
+                ("axolotl", "Variant"), ("axolotl", "FromBucket"), ("axolotl", "Age"), ("salmon", "type"), ("salmon", "FromBucket"),
+                ("tropical_fish", "Variant"), ("pufferfish", "PuffState"), ("tadpole", "Age"), ("sulfur_cube", "from_bucket"))]
+        before = told()
+        assert before == ["3", "1b", "-6000", '"large"', "0b", str(1025 | 14 << 16), "2", "77", "1b"], before
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        assert told() == before, told()
+        (puffer,), (salmon,) = of_type(a, "kPufferfish").values(), of_type(a, "kSalmon").values()
+        assert puffer.data[mc.PUFFERFISH_DATA["kPuffState"]] == (mc.SERIALIZER["kInt"], 2), puffer.data
+        assert salmon.data[mc.SALMON_DATA["kType"]] == (mc.SERIALIZER["kInt"], 2), salmon.data
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
 _ARMOUR_PIECES = {5: "Helmet", 4: "Chestplate", 3: "Leggings", 2: "Boots"}       # EquipmentSlot: head, chest, legs, feet
 _ARMOUR = {I[f"k{t}{p}"]: (slot, tier) for tier, t in enumerate(_ARMOUR_TIERS) for slot, p in _ARMOUR_PIECES.items()}
