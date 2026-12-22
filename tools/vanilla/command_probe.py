@@ -1852,8 +1852,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             run(f"data get entity {name_b} {key}")
 
     def b_moves(what: str, places: list, upto=None) -> None:
-        """B's packets, one a loop of its server (two places in one loop are a kick on a vanilla
-        server): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
+        """B's packets, each a tick of its own (two places in one tick of a client's are a kick: `_pongs`
+        ends it): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
         places again and again, until that holds after a round of them - looked at when what the
         round brought has had two loops to come."""
         def go():

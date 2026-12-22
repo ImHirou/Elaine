@@ -1233,7 +1233,7 @@ void Game::respawn(u32 pi) {
     mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
-    p.leg_count = 0, p.climbed = 0;
+    p.leg_count = 0, p.heard = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
@@ -1691,6 +1691,7 @@ void Game::hear_number(Setting setting, i64 value) {
     switch (setting) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
+            turned_peaceful_ = difficulty_ == Difficulty::kPeaceful;
             broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
             break;
         case Setting::kDefaultGameMode:  // ...and, where the mode is forced, what everyone is (enforceGameTypeForPlayers)
@@ -1994,10 +1995,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         case sbid::kClientTickEnd:
             // handleClientTickEnd: a tick of the client's in which it sent no movement - it moves by nothing
-            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask).
+            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask). The next one may
+            // say where it is again (on_move).
             if (rd.done()) {
                 if (!p.moved_this_tick) p.known[0] = p.known[1] = p.known[2] = 0;
-                p.moved_this_tick = false;
+                p.moved_this_tick = p.placed_this_tick = false;
             }
             break;
         case sbid::kDebugSubscriptionRequest: {

@@ -353,12 +353,14 @@ class Game {
         // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
+        u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
-        bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's
@@ -920,11 +922,15 @@ class Game {
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
+    void count_apart(u32 row);
+    void ages_apart_wait();
     struct GrowingUp {
-        u64 at;  // entity::Cold::grows_at, as it was when this was entered
+        u64 at;  // entity::Cold::grows_at, as it was when this was entered (it may have waited since: grow_up_due)
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
+    // Who has an age or a love that counts and no mind: a turtle, a happy ghast, a camel husk (ages_apart_wait).
+    std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
@@ -973,9 +979,10 @@ class Game {
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
-        // The (entity) tick it was made in, and as many later as went by where its chunk did not tick: Entity.tickCount
-        // is tick - born + 1 as it ticks.
+        // The pass over the entities its first tick is in, and as many later as went by where its chunk did not tick: what
+        // Entity.tickCount is counted from (tick_count). (Of a player nothing reads it: Player::ticks.)
         u64 born = 0;
+        bool ages_apart = false;  // it is in ages_apart_
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1015,6 +1022,7 @@ class Game {
     // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
     void play_player_step(u32 pi, phys::Body& b);
+    bool may_be_heard(u32 pi);
     void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
     void splash(u32 row, double x, double y, double z, float volume);
     void hiss(u32 row, phys::Body& b);
@@ -1148,6 +1156,7 @@ class Game {
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
@@ -1190,6 +1199,10 @@ class Game {
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
     void lay_eggs_due();
+    // ---- where a chunk does not tick: ServerLevel.tick leaves an entity there before anything of it counts
+    bool ticks_where_it_is(u32 row) const;  // DistanceManager.inEntityTickingRange, of the chunk it is in
+    void passed_by(u32 slot, u32 row);
+    void cold_waits(u32 row);
     struct Due {
         u64 at;  // the pass over the entities it is due in, as it was when this was entered
         entity::Handle who;
@@ -1440,7 +1453,8 @@ class Game {
     // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
     // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
     // asks, and whether any is within eight. It holds at whatever time of a loop it is asked for: a player who comes,
-    // goes or enters another chunk makes every list void (forget_near).
+    // goes, enters another chunk, is out of the level (flag::kGone), is back in it or changes its game mode makes every
+    // list void (forget_near).
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
@@ -1731,7 +1745,9 @@ class Game {
     bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
     void effects_dirty(u32 row);
-    i32 tick_count(u32 row) const;
+    i32 tick_count(u32 row) const;  // Entity.tickCount of anything, whenever it is asked
+    // ...and of one that moves by itself, in its own turn: what its tick asks every time.
+    u64 tick_count_in_turn(u32 slot) const { return entity_tick_ - movers_[slot].born + 1; }
     static u32 find_effect(std::string_view name);
     static void read_effects_tag(nbt::Tag list, std::vector<entity::Active>& out);
     void load_effects(u32 row, std::vector<entity::Active>&& effects);
@@ -1893,7 +1909,8 @@ class Game {
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
-                  const double* moves = nullptr);
+                  const double* moves = nullptr, bool lands = false);
+    bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
@@ -2128,7 +2145,7 @@ class Game {
     void dripleaf_entity_inside(u32 row, world::BlockState state, proto::BlockPos pos);
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    bool eyeblossoms_open() const;
+    bool eyeblossom_opens(bool open) const;
     // ---- the anvil (server/blocks/anvil.cpp; what falls of it: server/blocks/falling.cpp)
     world::BlockState anvil_for_placement(u32 pi, const world::BlockInfo& block) const;
     Used use_anvil(u32 pi, proto::BlockPos pos, u32 hand);
@@ -3259,8 +3276,11 @@ class Game {
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
-    bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
-    bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    // It has turned peaceful since the last pass over the entities: the next one looks for the monsters nothing asks about
+    // it tick by tick (take_monsters).
+    bool turned_peaceful_ = false;
+    bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
+    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
     i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
@@ -3542,8 +3562,8 @@ class Game {
     };
     std::vector<TorchToggle> torch_toggles_;
     u64 time_ = 0;  // Level.getGameTime: what scheduled ticks are due by
-    // ServerClockManager: the world's clocks, and what the overworld's makes of the sky's light
-    // (Level.skyDarken, brought up to date once a tick).
+    // ServerClockManager: the world's clocks, and what is missing of the light of this dimension's
+    // sky (Level.skyDarken, brought up to date once a tick: by the overworld's clock where the day runs).
     Clock clocks_[kClocks];
     i32 sky_darken_ = 0;
     // WeatherData, and how far the sky has come towards it (Level.rainLevel, thunderLevel: a
@@ -3582,6 +3602,7 @@ class Game {
     std::vector<u32> tick_order_;
     u32 tick_holes_ = 0;
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
+    u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;

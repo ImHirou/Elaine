@@ -2719,9 +2719,10 @@ and a return bring to the one it happens to and to one who watches. They are the
   sections are played in - adds a point of it every twentieth tick a player has had, which is as
   many as each server took. (Hunger has sections of its own: "Hunger and eating".) For both, the
   probe puts the difficulty up and the regeneration of health off, on either server;
-- two positions in one loop are a kick on a vanilla server; here they are two legs. And vanilla
-  takes no move at all of a client that has not said its level is there (`player_loaded`), for
-  sixty ticks at most; here only the dead do not move.
+- vanilla takes no move at all of a client that has not said its level is there (`player_loaded`), for
+  sixty ticks at most; here only the dead do not move. (A client that says twice where it is in one
+  tick of its own - between two `client_tick_end` - is cut off by both. How many of a client's ticks
+  one loop of the server reads is another matter: each is a leg.)
 
 A player's ticks are loops: the probe sends what belongs together in one write and waits for what
 it expects, never for a number of ticks.

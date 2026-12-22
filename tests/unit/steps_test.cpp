@@ -598,6 +598,174 @@ TEST(PlayerSteps, InACobwebTheWayIsHeldTwice) {
     EXPECT_NEAR(w.b.move_dist, 4 * 0.05 * 0.25 * 0.6, 1e-7);
 }
 
+// ---- what else its travel goes by: the block under it and beside it, what it is in, and what it has drunk. The numbers are
+// worked out from the jar's formulas: gravity 0.08, 0.98 of the height and 0.91 of the rest left by the air, 0.6 by a block.
+
+// Entity.updateFluidInteraction: a player is pushed by the mean of its cells x 0.014 (WATER_FLOW_SCALE), and the water leaves
+// 0.8 of what it goes by. So one that stands still in it is carried by 0.014, 0.0252, 0.03416 ... 0.07 a tick, as far as the
+// server's own move of it goes: with the twenty-eighth that is 1.6805 blocks, 1.0083 of the way that counts. The others hear it.
+TEST(PlayerTravel, WaterThatFlowsCarriesIt) {
+    Goer w;
+    const BlockState source = state_of("minecraft:water");  // (level 0, and behind it each a level lower)
+    for (i32 x = 2; x < 9; ++x) w.dim.set_block(x, -60, 5, static_cast<BlockState>(source + (x - 2)));
+    w.put(4.5, -60.0, 5.5);
+    w.ticks = 1, w.tick();
+    EXPECT_NEAR(w.m.vel[0], 0.0112, 1e-7);
+    for (const double v : {0.02016, 0.027328}) {
+        w.go(0, 0, 0);
+        EXPECT_NEAR(w.m.vel[0], v, 1e-7) << w.ticks;
+        EXPECT_NEAR(w.m.vel[2], 0.0, 1e-12) << w.ticks;
+    }
+    w.go(0, 0, 0, 26);
+    ASSERT_EQ(w.when(), Ticks{28});
+    EXPECT_TRUE(w.heard[0].by_itself);
+    EXPECT_EQ(w.heard[0].what, phys::kHeardWade);
+    EXPECT_NEAR(w.heard[0].x, 4.5 + 0.0698646, 1e-6);
+    EXPECT_NEAR(w.b.swim_volume, 0.0698646 * std::sqrt(0.2) * 0.35, 1e-7);
+    // The packet that takes it in is a push by itself: who is not in water yet looks at it once more
+    // (LivingEntity.checkFallDamage).
+    w.put(4.5, -60.0, 5.5);
+    w.go(0, 0, 0);
+    EXPECT_NEAR(w.m.vel[0], 2 * 0.014 * 0.8, 1e-7);
+}
+
+// Entity.restituteMovementAfterCollisions, on slime (getBounceRestitution 1): by 0.5 down on to it from 0.3 over it, six tenths
+// of the tick. It goes back up by what it came with, 0.5, and the 0.048 that gravity has not had - of which the air
+// leaves 1 - 0.6 x 0.02 - and then has its tick of gravity and air like anybody.
+TEST(PlayerTravel, SlimeThrowsItBack) {
+    Goer w;
+    for (i32 x = 0; x < 16; ++x) w.dim.set_block(x, -61, 5, state_of("minecraft:slime_block"));
+    const auto lands = [&] {
+        w.put(2.5, -59.7, 5.5);
+        w.m.vel[1] = -0.5;
+        w.tick();
+        EXPECT_TRUE(w.own.on_ground);
+    };
+    lands();
+    EXPECT_NEAR(w.m.vel[1], (0.548 * 0.988 - 0.08) * 0.98, 1e-7);
+    // Its client says that it goes up, off the ground that the server has it on: a jump (handleMovePlayer), of the higher of the
+    // two.
+    w.packet(0, 0.4521955, 0, false);
+    EXPECT_NEAR(w.m.vel[1], 0.4521955, 1e-7);
+    w.m.vel[1] = 0.1, w.own.on_ground = true;
+    w.packet(0, 0.1, 0, false);
+    EXPECT_EQ(w.m.vel[1], kJump);
+    // Who sneaks is held (isSuppressingBounce), and so is who comes down by no more than a tick of gravity: it stands.
+    w.kind.carefully = true;
+    lands();
+    EXPECT_EQ(w.m.vel[1], kFalls);
+    w.kind.carefully = false;
+    w.stand(2.5, -60.0, 5.5);
+    EXPECT_EQ(w.m.vel[1], kFalls);
+}
+
+// LivingEntity.travelInAir: "movementY += (0.05 * (amplifier + 1) - movement.y) * 0.2", in the place of gravity.
+TEST(PlayerTravel, WhoLevitatesRises) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.b.levitation = 1;
+    for (const double v : {0.0098, 0.0174832, 0.0235068}) {
+        w.tick();
+        EXPECT_NEAR(w.m.vel[1], v, 1e-7);
+    }
+    EXPECT_FALSE(w.own.on_ground);
+    for (u32 i = 0; i < 100; ++i) w.tick();
+    EXPECT_NEAR(w.m.vel[1], 0.0098 / (1.0 - 0.8 * 0.98), 1e-7);  // as fast as it gets
+    w.stand(2.5, -60.0, 5.5);
+    w.b.levitation = 3;
+    w.tick();
+    EXPECT_NEAR(w.m.vel[1], 0.15 * 0.2 * 0.98, 1e-7);
+}
+
+// LivingEntity.getEffectiveGravity: 0.01 of who falls slowly, for as long as it falls.
+TEST(PlayerTravel, WhoFallsSlowlyFallsByAnEighth) {
+    Goer w;
+    w.put(2.5, -50.0, 5.5);
+    w.b.slow_falling = true;
+    for (const double v : {-0.0098, -0.0194040, -0.0288159}) {
+        w.tick();
+        EXPECT_NEAR(w.m.vel[1], v, 1e-7);
+    }
+    EXPECT_FALSE(w.own.on_ground);
+    w.stand(2.5, -60.0, 5.5);
+    w.b.slow_falling = true;
+    w.tick();
+    EXPECT_NEAR(w.m.vel[1], -0.0098, 1e-9);
+    EXPECT_TRUE(w.own.on_ground);
+    w.go(0, kJump, 0, 1, false);  // (up it goes as anybody does)
+    EXPECT_NEAR(w.m.vel[1], (kJump - 0.08) * 0.98, 1e-7);
+}
+
+// Honey: four tenths of its way (getSpeedFactor), whoever moves it - its client's packet, or the server -; half its jump
+// (getJumpFactor); and what falls past it by more than 0.13 slides on by 0.05, and as much slower ahead
+// (HoneyBlock.entityInside).
+TEST(PlayerTravel, HoneyHoldsIt) {
+    Goer w;
+    for (i32 x = 0; x < 16; ++x) w.dim.set_block(x, -61, 5, state_of("minecraft:honey_block"));
+    w.stand(2.5, -60.0625, 5.5);
+    w.m.vel[0] = 0.4;
+    w.tick();
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.4 * 0.6 * 0.91, 1e-7);
+    w.stand(2.5, -60.0625, 5.5);
+    w.m.vel[0] = 0.4;
+    w.go(0, 0, 0);
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.4 * 0.4 * 0.6 * 0.91, 1e-7);
+    w.stand(2.5, -60.0625, 5.5);
+    w.go(0, 0.21, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (0.42 * 0.5 - 0.08) * 0.98, 1e-7);
+    // Its side is at 3.05, in the block and not yet at the honey, which begins at 3.0625.
+    for (i32 y = -58; y < -52; ++y) w.dim.set_block(3, y, 5, state_of("minecraft:honey_block"));
+    w.put(2.75, -55.0, 5.5);
+    w.m.vel[1] = -0.3, w.m.vel[2] = 0.06;
+    w.go(0, -0.3, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (-0.05 - 0.08) * 0.98, 1e-7);
+    EXPECT_NEAR(w.m.vel[2], 0.06 * 0.91 * 0.05 / 0.3, 1e-7);
+}
+
+// Soul sand slows it as honey does, and lets it jump - and does not slow who has all of MOVEMENT_EFFICIENCY (Soul Speed).
+TEST(PlayerTravel, SoulSandSlowsIt) {
+    Goer w;
+    for (i32 x = 0; x < 16; ++x) w.dim.set_block(x, -61, 5, state_of("minecraft:soul_sand"));
+    w.stand(2.5, -60.125, 5.5);
+    w.m.vel[0] = 0.4;
+    w.tick();
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.4 * 0.6 * 0.91, 1e-7);
+    w.stand(2.5, -60.125, 5.5);
+    w.go(0, kJump, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (kJump - 0.08) * 0.98, 1e-7);
+    w.kind.movement_efficiency = 1.0;
+    w.stand(2.5, -60.125, 5.5);
+    w.m.vel[0] = 0.4;
+    w.go(0, 0, 0);
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.6 * 0.91, 1e-7);
+}
+
+// computeModifiedFriction, of the air: 1 - (1 - 0.98) x AIR_DRAG_MODIFIER of its fall is left - of who stands, too.
+TEST(PlayerTravel, WhatTheAirLeavesIsItsAttributes) {
+    Goer w;
+    w.kind.air_drag_modifier = 2.0;
+    w.stand(2.5, -60.0, 5.5);
+    EXPECT_NEAR(w.m.vel[1], -0.08 * 0.96, 1e-7);
+    w.go(0, 0, 0);
+    EXPECT_NEAR(w.m.vel[1], -0.08 * 0.96, 1e-7);
+    w.go(0, kJump, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (kJump - 0.08) * 0.96, 1e-7);
+}
+
+// LivingEntity.getJumpBoostPower: a tenth of a block a tick more a level, which no block takes a part of.
+TEST(PlayerTravel, JumpBoostIsATenthALevel) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.b.jump_boost = 2;
+    w.go(0, 0.62, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (0.42 + 0.2 - 0.08) * 0.98, 1e-7);
+    for (i32 x = 0; x < 16; ++x) w.dim.set_block(x, -61, 5, state_of("minecraft:honey_block"));
+    w.stand(2.5, -60.0625, 5.5);
+    w.b.jump_boost = 2;
+    w.go(0, 0.41, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (0.42 * 0.5 + 0.2 - 0.08) * 0.98, 1e-7);
+}
+
 // Put somewhere, it has no velocity, and its travel finds what is under it before its client says a word.
 TEST(PlayerSteps, WhereItIsPutItFindsTheGround) {
     Goer w;

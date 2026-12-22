@@ -192,6 +192,7 @@ void Game::take_out(u32 pi, Departure& d) {
     const u32 before = out(pi).len;
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    forget_near();
     close_menus_to_leave(pi);
     d.before.append(out(pi).data + before, out(pi).len - before);
     out(pi).len = before;
@@ -259,6 +260,7 @@ void Game::leave_marked() {
                 end_death(row);
             } else if (!comes_back) {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
+                forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
             }
             // ...and what it sent behind the mark is read here after all.

@@ -6112,8 +6112,9 @@ def attributes_are_told(srv: Server):
     # Another game mode: she reaches less far, and both are told what each of them reads.
     mark_a, mark_b = len(a.attribute_log), len(b.attribute_log)
     def mode(line: str) -> None:        # (camera_packets: ticks that may bring what a game mode brings)
+        since = len(srv.read_log())     # (before it is asked: the answer may be there by the next line)
         srv.console(line)
-        srv.wait_log("game mode to", since=len(srv.read_log()))
+        srv.wait_log("game mode to", since=since)
         for cl in (a, b):
             camera_packets(cl, 6)
 
@@ -8061,6 +8062,50 @@ def a_mob_waits_for_its_chunk(srv: Server):
     assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "1.0f", "it has grown older where nothing ticks"
     step_game(a, 1)
     assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "2.0f"
+
+
+@test()
+def an_age_waits_for_its_chunk(srv: Server):
+    """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
+    how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a turtle.
+    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
+    grown with its twenty-fifth, the calf with its thirtieth."""
+    a = wet_start(srv)
+    BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
+    # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
+    counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
+              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28)}
+    for i, (tag, (kind, key, value)) in enumerate(counts.items()):
+        run_command(a, f'summon {kind} {81.5 + 2.5 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
+
+    def told() -> dict:
+        return {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", key)) for tag, (_, key, _) in counts.items()}
+
+    first = {tag: value for tag, (_, _, value) in counts.items()}
+    assert told() == first, told()
+    step_game(a, 40)
+    assert told() == first and not of_type(a, "kCow"), told()
+
+    run_command(a, "tp @s 72.5 -60 8.5")
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle"), ticks=1000)
+    (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
+    assert turtle.data[BABY] == YES, turtle.data
+    step_game(a, 19)
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9}, told()
+    assert not of_type(a, "kItem")
+    step_game(a, 1)
+    (egg,) = of_type(a, "kItem").values()
+    assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
+    step_game(a, 4)
+    assert turtle.data[BABY] == YES and told()["turtle"] == -1, told()
+    step_game(a, 1)
+    assert turtle.data[BABY] == NO and told()["turtle"] == 0, told()
+    step_game(a, 4)
+    assert calf.data[BABY] == YES and told()["calf"] == -1, told()
+    step_game(a, 1)
+    now = told()
+    assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed")] == [0, 20, 15, 0], now
 
 
 # ----------------------------------------------------------------------------- commands
@@ -11110,7 +11155,6 @@ def things_are_thrown(srv: Server):
     # (Bob stands: a client tick in which he did not move, and what he is known to move by is nothing - it was the
     # two blocks he came here by, which a throw would have had added to it: Projectile.shootFromRotation.)
     b.send("client_tick_end")
-    b.send("client_tick_end")
     settle(a, b)
 
     # ---- a snowball, east and a little up: it is Bob's, appears a tenth of a block under his eyes, and flies the
@@ -11148,6 +11192,7 @@ def things_are_thrown(srv: Server):
     throw(yaw=-90.0, pitch=30.0)
     settle(a, b, ticks=2)
     assert len(of_type(a, "kEnderPearl")) == 1 and server_menu(b)[HOTBAR + 1] == plain("kEnderPearl", 1), "on its cooldown: not thrown"
+    b.send("move_player_status_only", b"\x00")     # (he is off the ground, says his client)
     moved = []
     for _ in range(12):
         step_game(a, 1)
@@ -11166,7 +11211,10 @@ def things_are_thrown(srv: Server):
     delta, rot, relative = (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32()), r.i32()
     assert bx + 1.0 < x < bx + 4.0 and by <= y < by + 1.0 and abs(z - bz) < 0.2, (x, y, z)
     assert delta == (0.0, 0.0, 0.0) and rot == (0.0, 0.0) and relative == 8 | 16, (delta, rot, relative)   # still, and turned as he was
+    settle(a, b, ticks=3)
+    assert math.dist(a.entities[idb].pos, (x, y, z)) < 1e-3 and not a.entities[idb].on_ground, "only a command puts whom it moves on the ground"
     b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, -90.0, 30.0))
+    b.send("move_player_status_only", b"\x01")
     settle(a, b, ticks=3)
     assert b.health == 15.0 and a.damage_events[hits:] == [(idb, mc.DAMAGE_TYPE["minecraft:ender_pearl"], None, None, None)], (
         b.health, a.damage_events[hits:])
@@ -11289,7 +11337,6 @@ def a_bow_shoots(srv: Server):
 
     assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
     b.send("client_tick_end")
-    b.send("client_tick_end")
     # A wall six blocks east of Bob, for what he shoots to stay in.
     wall = int(bx) + 6
     said_one(a, f"fill {wall} {int(by)} {int(bz) - 1} {wall} {int(by) + 3} {int(bz) + 1} stone")
@@ -11331,7 +11378,6 @@ def a_bow_shoots(srv: Server):
     assert not arrows() and [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
     assert server_menu(b)[HOTBAR + 1] == plain("kArrow", 16)
     b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
-    b.send("client_tick_end")
     b.send("client_tick_end")
     settle(a, b, ticks=3)
 
@@ -12446,8 +12492,7 @@ def a_spear(srv: Server):
     assert pig_health() == 197.0 and a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 1)
     b.send("move_player_pos_rot", struct.pack(">dddffB", bob_at[0], bob_at[1], bob_at[2] + 0.5, 0.0, down, 1))
     settle(a, b, ticks=2)
-    # (The client's ticks end: one in which it moved, one in which it did not - it stands again.)
-    b.send("client_tick_end")
+    # (The client's next tick ends, in which it did not move: it stands again.)
     b.send("client_tick_end")
     settle(a, b, ticks=4)
     assert pig_health() == 197.0 - 9.0, 197.0 - pig_health()
@@ -12455,7 +12500,6 @@ def a_spear(srv: Server):
     b.send("player_action", varint(RELEASE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
     b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
     settle(a, b, ticks=4)
-    b.send("client_tick_end")
     b.send("client_tick_end")
     assert a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 0)
 
@@ -13087,8 +13131,10 @@ def a_player_hungers(srv: Server):
     said_one(a, f"gamerule minecraft:{rule} true")
     told = len(b.health_log)
     until(lambda: b.health == 20.0)
-    healed = [round(h, 3) for h, _food, _sat in b.health_log[told:]]
-    assert healed[:3] == [17.833, 18.5, 19.0] and b.food == 20 and b.saturation == 0.0, b.health_log[told:]
+    healed = b.health_log[told:]
+    assert [round(h, 3) for h, _food, _sat in healed[:3]] == [17.833, 18.5, 19.0], healed
+    # (What it was told as it was whole, and not what it knows now: with the very next tick the last point costs it food.)
+    assert next(was for was in healed if was[0] == 20.0) == (20.0, 20, 0.0), healed
     # ---- on and on: the saturation goes - the client is told when none is left - and then the food
     sprint(True)
     told = len(b.health_log)
@@ -13115,6 +13161,7 @@ def a_player_hungers(srv: Server):
     settle(a, b)
     assert a.difficulty == b.difficulty == (3, False), (a.difficulty, b.difficulty)
     until(lambda: b.health == 0.0, ticks=400)
+    settle(a, b)        # (one round of two clients is answered in two ticks: what Bob has read, Alice may have yet to)
     assert any("death.attack.starve" in mc.snbt(m) for m in a.said(0)), a.chat
     settle(a, b, ticks=30)
     come_back(b)
@@ -13344,6 +13391,19 @@ def a_player_eats(srv: Server):
     def using():
         return a.entities[idb].data.get(D_USING, (BYTE, 0))[1]
 
+    def pace(rate: int) -> None:
+        """How many ticks a second the server has. A player's own are its loops - the ones of a game that stands still too -,
+        and at a hundred a second a meal of thirty-two is over in a third of one: less than a client may have to wait for its
+        turn on a machine that is busy. So what is asked of a meal while it lasts is asked at twenty."""
+        assert said_one(a, f"tick rate {rate}") == tr("commands.tick.rate.success", f"{rate}.0")
+
+    def begin(hand: int = 0) -> None:
+        """Bob begins to eat, and is seen to."""
+        pace(20)
+        eat(hand)
+        settle(a, b, ticks=3)
+        assert using() & 1, "LivingEntity's flags: using an item"
+
     for line in ("give Bob apple 3", "give Bob suspicious_stew", "give Bob golden_apple 2", "give Bob chorus_fruit 2"):
         said_one(a, line)
     settle(a, b)
@@ -13365,12 +13425,14 @@ def a_player_eats(srv: Server):
     settle(a, b)
     assert (b.food, b.saturation) == (19, 0.0)
     heard_a, heard_b, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
-    eat()
-    settle(a, b, ticks=3)
-    assert using() == 1, "LivingEntity's flags: using an item, with the main hand"
+    begin()
+    assert using() == 1, "...with the main hand"
     assert ("set_equipment", {0: plain("kApple", 3)}) in log_of(a, idb, shown), log_of(a, idb, shown)
-    took = 3 + until(lambda: finished() == 1, ticks=60)
-    assert 30 <= took <= 36, took
+    pace(TICK_RATE)
+    # (No round trip is less than a tick, so there are no more of them than ticks: three since it began to eat, three for the
+    # pace, and the rest. How long it takes at the least the munches below say: one with every fourth tick.)
+    took = 6 + until(lambda: finished() == 1, ticks=60)
+    assert took <= 36, took
     settle(a, b)
     assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
     assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
@@ -13391,30 +13453,29 @@ def a_player_eats(srv: Server):
     assert said_one(a, "data get entity Bob foodSaturationLevel")["with"][1]["extra"][0]["text"] == "9.6"
     # ---- another slot ends it, and so do the Q key, the F key and letting go
     b.send("set_carried_item", struct.pack(">h", 2))
-    eat()
-    settle(a, b, ticks=10)
-    assert using() == 1
+    begin()
     b.send("set_carried_item", struct.pack(">h", 0))
+    pace(TICK_RATE)
     settle(a, b, ticks=40)
     assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 2] == plain("kGoldenApple", 2)
     b.send("set_carried_item", struct.pack(">h", 2))
     for stop in (varint(6), varint(5), varint(7)):               # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
-        eat(1 if server_menu(b)[HOTBAR + 2] is None else 0)
-        settle(a, b, ticks=10)
-        assert using() & 1
+        begin(1 if server_menu(b)[HOTBAR + 2] is None else 0)
         b.send("player_action", stop + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        pace(TICK_RATE)
         settle(a, b, ticks=40)
         assert not using() & 1 and finished() == 2
     # (One was thrown away, the other is in the off hand now: eaten from there, the flags name that hand.)
     assert server_menu(b)[45] == plain("kGoldenApple", 1)
-    eat(1)
-    settle(a, b, ticks=3)
+    begin(1)
     assert using() == 3
+    pace(TICK_RATE)
     until(lambda: finished() == 3, ticks=60)
     settle(a, b)
     assert server_menu(b)[45] is None and using() == 2, "the hand it used stays the one the flags name"
-    # ---- chorus fruit: somewhere else within eight blocks, and not again for a second
+    # ---- chorus fruit: somewhere else within eight blocks, and not again for a second (which is one, at this pace)
     b.send("set_carried_item", struct.pack(">h", 3))
+    pace(20)
     eat()
     seen = []
     for _ in range(60):
@@ -13433,12 +13494,12 @@ def a_player_eats(srv: Server):
     tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
     assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
     b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+    eat()                                                               # (at once: long before the second is over)
     settle(a, b)
-    assert b.cooldowns == [("minecraft:chorus_fruit", 20)], b.cooldowns
+    assert b.cooldowns[0] == ("minecraft:chorus_fruit", 20), b.cooldowns
     assert a.sounds[-1][0] == mc.SOUND["kItemChorusFruitTeleport"]
-    eat()
-    settle(a, b, ticks=8)
     assert using() & 1 == 0, "on its cooldown: not begun"
+    pace(TICK_RATE)
     until(lambda: len(b.cooldowns) == 2, ticks=60)
     assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0)
     # ---- a creative player eats whatever it likes, and has as much as before
@@ -14865,6 +14926,7 @@ def a_chest_is_filled_from_its_loot_table():
 
         # A spectator is told that it cannot look, and the chest stays as it was.
         srv.console("gamemode spectator Bob")
+        srv.wait_log("game mode to")
         mode_packets(a), mode_packets(b)
         settle(a, b)
         mark = len(b.chat)
@@ -14892,7 +14954,10 @@ def a_chest_is_filled_from_its_loot_table():
         assert holds(w, DUNGEON_BY_SEQUENCE[0]), w["slots"][:27]
         close_window(a)
 
-        # Broken unopened, it spills what the table made (Containers.dropContents asks for each stack).
+        # Broken unopened, it spills what the table made (Containers.dropContents asks for each stack). In a game that stands: of
+        # two stacks that become one as they lie together the one that goes is told a tick or two before what the other holds.
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
         a.send("player_action", varint(0) + mc.pack_block_pos(*spilled) + b"\x01" + varint(3))
         collect(a, ticks=4)
         lying: dict = {}
@@ -14904,11 +14969,11 @@ def a_chest_is_filled_from_its_loot_table():
             want[I[item]] = want.get(I[item], 0) + count
         assert lying == want, (lying, want)
         srv.console("kill @e[type=item]")
-        collect(a)
 
-        # An item that names a table (CONTAINER_LOOT) makes a chest that names it.
+        # An item that names a table (CONTAINER_LOOT) makes a chest that names it. (What the console is told goes through the hub:
+        # no round trip of hers says that it is done.)
         srv.console('give Alice chest[container_loot={loot_table:%s,seed:%dL}]' % (table, DUNGEON_SEED))
-        collect(a)
+        until(a, lambda _: a.slots[36] is not None, ticks=1000)
         click(a, (placed[0], placed[1] - 1, placed[2]), 1, seq=4)
         collect(a)
         said = said_of(placed)
@@ -18790,8 +18855,9 @@ def jukebox(srv: Server):
 def campfire(srv: Server):
     """A campfire cooks what lies on it, each thing for itself, and drops it when its time is up; what lives is
     burnt in one that is lit - twice as much by a soul campfire; a shovel puts it out and what burns lights it
-    (server/blocks/campfires.cpp)."""
+    (server/blocks/campfires.cpp). The game stands still and is stepped: what cooks, cools and burns does so by its ticks."""
     a, put, hit, hold = block_start(srv)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     B, BE = mc.BLOCK, mc.BLOCK_ENTITY
     lit = B["kCampfire"]            # facing north, lit, no signal fire, dry; out: + 4; signal fire: - 2; wet: - 1
     fire = (8, -60, 11)
@@ -18816,44 +18882,46 @@ def campfire(srv: Server):
         hit(fire, face=2, cursor=(0.5, 0.2, 0.0))
     assert shown(fire) == [(n, "minecraft:beef") for n in range(4)], shown(fire)
     assert block_data(srv, fire, "CookingTotalTimes") == "[I; 600, 600, 600, 600]"
-    # A shovel puts it out - what lay on it cools - and flint and steel light it again.
+    step_game(a, 10)
+    assert block_data(srv, fire, "CookingTimes") == "[I; 10, 10, 10, 10]"
+    # A shovel puts it out - what lay on it cools, by two ticks a tick - and flint and steel light it again.
     hold(2, "kIronShovel", 1)
     settle(a)
     mark = len(a.level_events)
     assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8 + 4
     assert [e[:2] for e in a.level_events[mark:]] == [(1009, fire)], a.level_events[mark:]
-    settle(a, ticks=10)
+    step_game(a, 4)
+    assert block_data(srv, fire, "CookingTimes") == "[I; 2, 2, 2, 2]"
+    step_game(a, 1)
     assert block_data(srv, fire, "CookingTimes") == "[I; 0, 0, 0, 0]"
     hold(3, "kFlintAndSteel", 1)
     settle(a)
     assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8
-    # One whose beef is nearly done: it drops as steak, and is seen to be gone.
+    # One whose beef is nearly done: it drops as steak with its last tick, and is seen to be gone.
     done = (8, -60, 14)
     put(done, 'campfire{Items:[{Slot:1b,id:"minecraft:beef",count:1}],CookingTimes:[I;0,592,0,0],CookingTotalTimes:[I;0,600,0,0]}')
-    assert shown(done) == [(1, "minecraft:beef")]
-    until(a, lambda c: bool(items_of(a, "kCookedBeef")), ticks=20)
-    assert shown(done) == []
-    # What lives is burnt: one point every half second by a campfire, two by a soul campfire.
+    step_game(a, 7)
+    assert shown(done) == [(1, "minecraft:beef")] and not items_of(a, "kCookedBeef")
+    step_game(a, 1)
+    assert shown(done) == [] and len(items_of(a, "kCookedBeef")) == 1
+    # What lives is burnt: one point every half second by a campfire, two by a soul campfire. (Both fall onto theirs in one
+    # tick, and a hit is one in ten ticks: two or three of them in twenty-five.)
     put((12, -60, 14), "soul_campfire")
-    srv.console('summon pig 8.5 -59.5 14.5 {CustomName:"Warm",' + NO_SPEED + '}')
-    srv.console('summon pig 12.5 -59.5 14.5 {CustomName:"Hot",' + NO_SPEED + '}')
-    settle(a, ticks=25)
-    health = {}
-    for name in ("Warm", "Hot"):
-        srv.console(f"data get entity @e[name={name},limit=1] Health")
-        told = srv.wait_log(f"{name} has the following entity data: ")
-        health[name] = float(re.search(name + r" has the following entity data: ([\d.]+)f", told).group(1))
-    assert health["Hot"] < health["Warm"] < 10.0, health
+    for name, x in (("Warm", 8.5), ("Hot", 12.5)):
+        run_command(a, f'summon pig {x} -59.5 14.5 {{CustomName:"{name}",{NO_SPEED}}}')
+    step_game(a, 25)
+    lost = {name: 10.0 - float(_entity_tag(a, f"@e[name={name},limit=1]", "Health").rstrip("f")) for name in ("Warm", "Hot")}
+    assert lost["Warm"] in (2.0, 3.0) and lost["Hot"] == 2 * lost["Warm"], lost
     # What burns as it flies lights one that is out; water puts one out for good.
     out = (14, -60, 11)
     put(out, "campfire[lit=false]")
-    srv.console("summon arrow 14.5 -57 11.5 {Fire:300s}")
-    until(a, lambda c: c.get(out) == lit, ticks=30)
-    # It spills what lay on it.
+    run_command(a, "summon arrow 14.5 -57 11.5 {Fire:300s}")
+    assert step_game(a, 30).get(out) == lit
+    # It spills what lay on it: four stacks of one. (They become fewer as they lie together: not in a game that stands.)
     run_command(a, "kill @e[type=item]")
     put(fire, "air destroy")
-    # (Four stacks of one - or fewer of more, where two that lie together have become one.)
-    until(a, lambda c: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kBeef")) == 4, ticks=10)
+    until(a, lambda c: len(items_of(a, "kBeef")) == 4, ticks=10)
+    assert [e.data[D_ITEM][1][1] for e in items_of(a, "kBeef")] == [1] * 4, [e.data for e in items_of(a, "kBeef")]
     # One that is wet is not lit by anything.
     wet = lit + 4 - 1
     assert put(out, "campfire[lit=false,waterlogged=true]").get(out) == wet
@@ -21861,6 +21929,46 @@ def a_mob_that_does_not_think(srv: Server):
 
 
 @test()
+def a_mob_that_is_sent_somewhere_stands_as_it_was_turned(srv: Server):
+    """A mob a command turns to a place (`/tp ... facing`: LivingEntity.lookAt) is turned whole, its body with its head, and
+    stays so. One that is given angles alone (Entity.teleportTo) keeps its body as it was, and its head goes back to that,
+    ten degrees a tick (LookControl). And who was on its way as it was sent goes no further by it (TeleportCommand.
+    performTeleport: "getNavigation().stop()")."""
+    a = wet_start(srv)
+    PATHS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths"))
+    settle(a)
+    # Eight slow cows, too far from her to look at her. Each looks about itself once in fifty times and sets out once in
+    # sixty, asked every other tick (RandomLookAroundGoal, WaterAvoidingRandomStrollGoal): so most of them are asked for, one
+    # tick on. That four of eight would do either in it is one run in 140 000; that three would set out, one in 30 000.
+    at = [f"22.5 -60 {1.5 + 2 * i}" for i in range(8)]
+    herd = [_mob(a, "kCow", f'summon cow {place} {{attributes:[{{id:"minecraft:movement_speed",base:0.02d}}],Tags:["c{i}"]}}')
+            for i, place in enumerate(at)]
+    step_game(a, 2)
+
+    def sent(how) -> list:
+        """All of them put where they were, `how` turned, and their heads a tick later."""
+        for i, place in enumerate(at):
+            said_one(a, f"tp @e[tag=c{i},limit=1] {place} {how(place)}".rstrip())
+        step_game(a, 1)
+        return [cow.head for cow in herd]
+
+    heads = sent(lambda place: "facing " + place.replace("22.5", "32.5"))      # (east)
+    assert heads.count(packed_degrees(-90.0)) >= 5, heads
+    heads = sent(lambda _: "0 0")
+    assert heads.count(packed_degrees(-10.0)) >= 5, heads
+
+    # Hurt, they run (PanicGoal) - at this speed for much longer than the forty ticks they ask for a place to run to in.
+    for i in range(8):
+        said_one(a, f"damage @e[tag=c{i},limit=1] 1 minecraft:player_attack by @s")
+    step_game(a, 45)
+    going = [cow for cow in herd if a.debug_values.get((cow.id, PATHS)) is not None]
+    assert len(going) >= 6, [cow.pos for cow in herd]
+    sent(lambda _: "")
+    assert sum(a.debug_values[(cow.id, PATHS)] is not None for cow in going) <= 2, "they go on"
+
+
+@test()
 def a_cow_keeps_itself_up(srv: Server):
     """FloatGoal: a mob in water deeper than it may stand in jumps - four ticks in five - and so comes up and
     stays up; one that is hit runs (PanicGoal), and is told to be running."""
@@ -22289,9 +22397,22 @@ def amethyst_rings_under_a_player(srv: Server):
         step, rung = b.heard[mark:]
         assert step == _step("kBlockAmethystBlockStep", at) and rung[:3] == (chime, PLAYERS, step[2]), (step, rung)
         louder.append((rung[3] - 0.1) / 1.2)
+        assert len(louder) == 2 or abs(louder[0] - 0.07) < 1e-6, louder
         assert 0.5 <= rung[4] <= 0.5 + louder[-1] * 1.2 + 1e-6, rung
+        # The next step, six moves on and all of them in one write, does not ring again. (Unless the machine stood still: twenty
+        # ticks later it may, and says so itself - by how much of the last chime, 0.997 of it a tick, is left in it.)
+        mark = len(b.heard)
+        way = [(at[0] + WALKS * i, *at[1:]) for i in range(1, 7)]
+        a.send_together(*(("move_player_pos", struct.pack(">dddB", *place, 1)) for place in way))
+        settle(a, b, ticks=2)
+        at = way[-1]
+        step, *again = b.heard[mark:]
+        assert step == _step("kBlockAmethystBlockStep", at), step
+        assert all(math.log(((late[3] - 0.1) / 1.2 - 0.07) / louder[-1]) / math.log(0.997) > 19.9 for late in again), again
+        if again:
+            louder[-1] = (again[0][3] - 0.1) / 1.2
     # 0.07 a chime, of which 0.997 a tick are left with the next - twenty-four ticks of that and more here.
-    assert abs(louder[0] - 0.07) < 1e-6 and 0.07 < louder[1] < 0.07 + 0.07 * 0.997 ** 24 + 1e-6, louder
+    assert 0.07 < louder[1] < 0.07 + louder[0] * 0.997 ** 24 + 1e-6, louder
     assert not a.heard, a.heard
 
 
@@ -22336,7 +22457,8 @@ def a_player_is_heard_in_the_water(srv: Server):
     at, heard = _goes(a, b, at, 6, ground=0)
     assert not any(heard[:5]), heard
     (stroke,) = heard[5]
-    assert stroke[:3] == (mc.STEP["kEntityPlayerSwim"], PLAYERS, place(at)) and 0.0 < stroke[3] <= 0.025 * 0.35 + 1e-6, stroke
+    # (0.005 more a tick, of which eight tenths are left: 0.0208 with the eighth, and it has had more than those.)
+    assert stroke[:3] == (mc.STEP["kEntityPlayerSwim"], PLAYERS, place(at)) and 0.02 * 0.35 < stroke[3] <= 0.025 * 0.35 + 1e-6, stroke
 
     # Forty ticks in the air are 2.2 blocks a tick: hard. (Her client says that she is in the air: on the ground she would not fall.)
     at = (4.5, y + 6.0, 10.5)
@@ -22347,6 +22469,30 @@ def a_player_is_heard_in_the_water(srv: Server):
     at, _ = _goes(a, b, at, 1, (0.0, -8.0, 0.0), ground=0)
     (splash,) = splashes(mark)
     assert splash[:3] == (mc.SOUND["kEntityPlayerSplashHighSpeed"], PLAYERS, place(at)) and 0.4 < splash[3] < 0.785, splash
+
+    # Who glides does not fall like that, and a command that moves who does not end it: "if (!living.isFallFlying())" is what
+    # TeleportCommand.performTeleport takes the fall and puts on the ground.
+    at = (4.5, y + 6.0, 10.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    at, _ = _goes(a, b, at, 1, (0.0, 0.0, 0.0), ground=0)
+    a.send("player_command", varint(a.entity_id) + varint(6) + varint(0))       # START_FALL_FLYING
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b, ticks=40)
+    mark = len(b.sounds)
+    at, _ = _goes(a, b, at, 1, (0.0, -8.0, 0.0), ground=0)
+    (splash,) = splashes(mark)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplash"], PLAYERS, place(at)) and splash[3] < 0.25, splash
+
+    # Her travel goes by her attributes: of who has twice the air's drag, 0.96 of a tick of gravity is left - and of the fifth of it
+    # that is how hard she comes in.
+    run_command(a, "attribute @s minecraft:air_drag_modifier base set 2")
+    at = (3.5, y, 4.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b)
+    mark = len(b.sounds)
+    at, _ = _goes(a, b, at, 5)
+    (splash,) = splashes(mark)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplash"], PLAYERS, place(at)) and abs(splash[3] - 0.08 * 0.96 * 0.2) < 1e-7, splash
     assert not a.step_sounds and not a.sounds, (a.step_sounds, a.sounds)
 
 
@@ -22386,6 +22532,149 @@ def a_player_walks_on_where_it_is_taken(srv: Server):
     at, heard = _goes(b, a, (2.5, 70.0, 8.5), 3)
     assert heard == [[], [], [_step("kBlockNetherrackStep", at)]], heard
     assert not b.step_sounds, b.step_sounds
+
+
+@test()
+def a_client_says_where_it_is_once_a_tick(srv: Server):
+    """A client that names two places in one tick of its own is put out (ServerGamePacketListenerImpl.handleMovePlayer,
+    receivedPositionThisTick), and so is one that is nowhere. The tick is the client's and over when it says so (client_tick_end):
+    ten of them in one write, read in one loop of the server, are ten moves. All ten count towards the next step, and eight
+    are heard: as many as this server plays of one player in one of its ticks (Game::may_be_heard; vanilla plays them all)."""
+    a, b = _walkers(srv)
+    x, y, z = SPAWN
+    b.ends_ticks = False
+    ended, turns, stands = ("client_tick_end",), ("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1)), ("move_player_status_only", b"\x01")
+    reason = tr("multiplayer.disconnect.invalid_player_movement")
+
+    def place(at: tuple) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", *at, 1)
+
+    def taken_to(at: tuple) -> tuple:
+        """Bob is sent somewhere by a command: what he has to answer."""
+        run_command(a, "tp Bob {} {} {}".format(*at))
+        while True:
+            name, r = b.recv()
+            if name == "player_position":
+                return "accept_teleportation", varint(r.varint()) + struct.pack(">dddff", *at, 0.0, 0.0)
+
+    def put_out(c: Client) -> dict:
+        while True:
+            name, r = c.recv()
+            assert name != "pong_response", "it is still there"
+            if name == "disconnect":
+                why = r.nbt()
+                c.expect_closed()
+                return why
+
+    # To and fro by a block and three quarters: 1.05 of the way that counts, so each of the ten is a step - 1.05, 2.1 ... 10.5.
+    # How he is turned and that he stands he says as often as he likes, before the place and behind it.
+    way = [(x, y, z + (1.75 if i % 2 == 0 else 0.0)) for i in range(10)]
+    mark = len(a.step_sounds)
+    b.send_together(*[packet for at in way for packet in (turns, stands, place(at), stands, turns, ended)])
+    settle(a, b)
+    assert a.step_sounds[mark:] == [_step("kBlockGrassStep", at) for at in way[:8]], a.step_sounds[mark:]
+    # The eleventh is due behind 11: after three of his usual moves, of 0.16875 each.
+    b.ends_ticks = True
+    at, heard = _goes(b, a, way[-1], 3)
+    assert heard == [[], [], [_step("kBlockGrassStep", at)]], heard
+    b.ends_ticks = False
+
+    # The place in the answer to a teleport is not one he says by himself: another may follow in the same tick.
+    answer = taken_to((x, y, z + 4.0))
+    b.send_together(answer, place((x + 1.0, y, z + 4.0)), ended)
+    settle(a, b)
+    assert a.entities[b.entity_id].pos == (x + 1.0, y, z + 4.0), a.entities[b.entity_id].pos
+    # It is a way like any other, and one of nothing: what he throws behind it goes as he looks, to the west, and no more by the two
+    # blocks east of his last move besides (handlePlayerKnownMovement; Projectile.shootFromRotation adds that).
+    run_command(a, "tick freeze")
+    run_command(a, "give Bob snowball")
+    b.send(*place((x + 3.0, y, z + 4.0)))
+    settle(b)       # (read, before the command that she types)
+    answer = taken_to((x, y, z + 4.0))
+    b.send_together(answer, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 90.0, 0.0)), ended)
+    settle(a, b)
+    (ball,) = of_type(a, "kSnowball").values()
+    assert abs(ball.spawned[1][0] + 1.5) < 0.1, ball.spawned
+    # One that he says before he has answered is not where he is, and counts all the same: the next - in the same tick of his,
+    # however many the server has had meanwhile - is one too many.
+    answer = taken_to((x, y, z + 2.0))
+    b.send_together(place((x + 2.0, y, z + 4.0)), answer)
+    settle(a, b)
+    assert a.entities[b.entity_id].pos == (x, y, z + 2.0), a.entities[b.entity_id].pos
+    b.send_together(place((x + 1.0, y, z + 2.0)), ("ping_request", struct.pack(">q", 7)))
+    assert put_out(b) == reason
+
+    c = srv.client()
+    join(c, "Carol")
+    c.send_together(place((math.nan, y, z)), ("ping_request", struct.pack(">q", 7)))
+    assert put_out(c) == reason
+
+
+@test()
+def who_climbs_is_nobodys_to_push(srv: Server):
+    """LivingEntity.isPushable: "isAlive() && !isSpectator() && !onClimbable()". A pig that stands in a player pushes the two apart in
+    its tick, and the player does in its own, each time by 0.05 x sqrt(distance) - from where its body has been thrown by then,
+    which is put back behind that. One whose feet are in a vine is passed over by the pig, and not thrown by its own push
+    either: the pig has that one alone, and nobody hears of a player that moves."""
+    a, b = _walkers(srv)
+    x, y, z = 8.9, SPAWN[1], SPAWN[2]           # (in the cell of the vine: the pigs' feet are in the next one)
+    run_command(a, f"fill 8 {int(y)} 9 8 {int(y) + 1} 9 stone")
+    run_command(a, f"setblock 8 {int(y)} 8 vine[south=true]")
+    run_command(a, "tick freeze")
+    for who, at in ((a, z), (b, z - 4.0)):
+        who.send("move_player_pos", struct.pack(">dddB", x, y, at, 1))
+    settle(a, b)
+    for tag, at in (("vine", z), ("open", z - 4.0)):
+        run_command(a, f'summon pig {x + 0.3} {y} {at} {{{NO_SPEED},Tags:["{tag}"]}}')
+    settle(b)
+    mark_a, mark_b = len(a.entity_log), len(b.entity_log)
+    step_game(a, 4)
+    settle(b)
+    # How far from the player the pig is in each of its ticks. The air leaves 0.91 of its speed, and the ground, which it is on behind
+    # the second, 0.546 - as much as of the player's, who goes the other way by the same pushes. In the vine 0.3, 0.327386,
+    # 0.380916, 0.441003; in the open 0.3, 0.355995, 0.469547, 0.603777.
+    off = {tag: tag_numbers(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[0]"))[0] - x for tag in ("vine", "open")}
+    assert abs(off["vine"] - 0.441003) < 1e-5 and abs(off["open"] - 0.603777) < 1e-5, off
+    thrown = lambda ear, who, mark: [what for name, what in log_of(ear, who.entity_id, mark) if name == "set_entity_motion"]
+    assert thrown(a, b, mark_a) and not thrown(b, a, mark_b), (thrown(a, b, mark_a), thrown(b, a, mark_b))
+
+
+@test()
+def mobs_stay_when_the_last_player_is_gone(srv: Server):
+    """Mob.checkDespawn does nothing where the level has no player but those who only watch (Level.getNearestPlayer is null): what
+    was about stays. So it does when the last one's client brings two things in one tick: a step, for which the server looks
+    up who is near enough to hear it, and behind it what takes the player out of that count - a change of its mode, or a way to
+    another dimension. Bob watches all the while."""
+    a = monster_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    b.ignore |= PASSED_BY
+    settle(a, b)
+    change_mode(a, "gamemode spectator Bob")
+    x, y, z = SPAWN
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 2)
+    run_command(a, "tick unfreeze")     # (the entities tick in the loop that reads the packets)
+
+    def goes(z: float) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", x, y, z, 1)
+
+    # A block and three quarters are 1.05 of her way, and a step; as much again is 2.1, and the next.
+    a.send_together(goes(z + 1.75), ("chat_command", mc.mc_str("gamemode spectator")))
+    assert ("event", 3, 3.0) in mode_packets(a, ticks=6)
+    settle(b)
+    assert zombie.id in a.entities and zombie.id in b.entities, "removed, as if everybody were infinitely far"
+    change_mode(a, "gamemode creative")
+    a.send("player_abilities", b"\x00")      # (who watched flies on, until its client says that it does not)
+    a.send(*goes(z + 1.75))
+    settle(a, b)
+    a.order = []
+    a.send_together(goes(z), ("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 8.5 70 8.5")))
+    crossed(a)
+    settle(b)
+    assert a.entity_id not in b.entities and zombie.id in b.entities, "removed, as if everybody were infinitely far"
 
 
 def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:
@@ -22926,8 +23215,10 @@ def mobs_spawn_by_themselves(srv: Server):
 def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
     """Monster.isDarkEnoughToSpawn asks the dimension type: in the nether a block's light may be seven (the_nether.json:
     monster_spawn_block_light_limit 15, monster_spawn_light_level 7), in the end the sky's may be all there is, and a
-    block's none (the_end.json: 0 and 15) - where the overworld has none of a block's, and a draw below eight. Spawners
-    say where (Pos): each tries every tick until it has made one."""
+    block's none (the_end.json: 0 and 15) - where the overworld has none of a block's, and a draw below eight. And a monster
+    other than an enderman takes no place whose light is worth more than a half (PathfinderMob.checkSpawnRules), which the
+    dimension's ambient light adds to: a zombie not the end's open sky, at whatever hour, nor eleven of it, but nine.
+    Spawners say where (Pos): each tries every tick until it has made one."""
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
@@ -22969,6 +23260,74 @@ def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
     pass_ticks((a,), lambda _: made("kEnderman"), ticks=60)
     collect(a, ticks=20)
     assert made("kEnderman") == [(16.5, 70.0, 4.5)], made("kEnderman")
+
+    # An enderman has no word about where it is put; any other monster wants it darker than that, by half a point of light
+    # (Monster.getWalkTargetValue: "-(getLightLevelDependentMagicValue(pos) - 0.5f)", not under nought) - and the end's sky
+    # is as bright at the overworld's midnight as at its noon. Nor will eleven do, three columns in from the edge of a
+    # roof eleven wide: v = 11 / 15 is worth v / (4 - 3 v) = 0.407, and with the end's ambient light, a quarter of what is
+    # missing, 0.556. In the middle of it, at nine, that is 0.455.
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "setblock 2 70 4 air")
+    run_command(a, "fill 4 73 3 14 73 13 stone")
+    run_command(a, "time of minecraft:overworld set 18000")
+    collect(a, ticks=24)
+    spawner((16, 69, 2), "zombie", (17.5, 70.0, 6.5))
+    spawner((3, 69, 8), "zombie", (7.5, 70.0, 8.5))
+    collect(a, ticks=40)                    # (a draw of 32 against the sky's light lets fifteen by in 17 of them, eleven in 21)
+    assert not made("kZombie"), made("kZombie")
+    spawner((15, 69, 8), "zombie", (9.5, 70.0, 8.5))
+    pass_ticks((a,), lambda _: made("kZombie"), ticks=60)
+    collect(a, ticks=20)
+    assert made("kZombie") == [(9.5, 70.0, 8.5)], made("kZombie")
+
+
+@test()
+def the_end_is_as_bright_at_any_hour(srv: Server):
+    """The overworld's clock makes day and night of the overworld alone: the timeline `day` does not run in the end
+    (dimension_type/the_end.json: "#minecraft:in_end"). Nothing is ever missing of the light of its sky (Level.skyDarken) and
+    the sun stands at noon (SUN_ANGLE), whatever that clock says: a daylight detector gives fifteen, and none turned
+    over. No undead burns there (MONSTERS_BURN), and an eyeblossom stays as it is, open or shut (EYEBLOSSOM_OPEN)."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 2 69 2 14 69 14 stone")
+    run_command(a, "fill 10 69 10 12 69 12 dirt")
+    first = mc.BLOCK["kDaylightDetector"] - 16            # inverted (16; true, false), power (1)
+    plain_at, turned_at, open_at, shut_at = (4, 70, 4), (6, 70, 4), (10, 70, 10), (12, 70, 12)
+
+    def hour(ticks: int) -> None:
+        said = run_command(a, f"time of minecraft:overworld set {ticks}")["said"]
+        assert said == [tr("commands.time.set.absolute", "minecraft:overworld", ticks)], said
+
+    # Midnight. (A detector looks every twentieth tick.)
+    hour(18000)
+    after(a, ["setblock %d %d %d daylight_detector" % plain_at,
+              "setblock %d %d %d daylight_detector[inverted=true,power=9]" % turned_at],
+          lambda ch: ch.get(plain_at) == first + 16 + 15 and ch.get(turned_at) == first, ticks=25)
+    run_command(a, "setblock %d %d %d open_eyeblossom" % open_at)
+    run_command(a, "setblock %d %d %d closed_eyeblossom" % shut_at)
+    # A thousand draws a tick among a section's 4096 cells: a flower is asked in one tick of five.
+    run_command(a, "gamerule minecraft:random_tick_speed 1000")
+    watched = (plain_at, turned_at, open_at, shut_at)
+    changed = collect(a, ticks=80)
+    assert not any(at in changed for at in watched), changed
+
+    # Noon: the same - and the zombie in the open is no warmer for it. (By day in the overworld one in the light is set alight in
+    # one tick of 25: "random.nextFloat() * 30.0f < (br - 0.4f) * 2.0f".)
+    hour(6000)
+    zombie = _mob(a, "kZombie", f"summon zombie 4.5 70 12.5 {{{NO_SPEED}}}")
+    changed = collect(a, ticks=250)
+    assert not any(at in changed for at in watched), changed
+    assert not zombie.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1, zombie.data
+    assert _entity_tag(a, "@e[type=zombie,limit=1]", "Health") == "20.0f"
+    # Dusk and dawn, in which the light of the overworld's sky moves: the same.
+    for ticks in (12500, 23000):
+        hour(ticks)
+        changed = collect(a, ticks=60)
+        assert not any(at in changed for at in watched), (ticks, changed)
 
 
 @test()
@@ -24000,6 +24359,56 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
     assert said_one(a, f"summon cow {x} {y} {z}")["translate"] == "commands.summon.success"
     run_command(a, "difficulty easy")
     assert used("creeper_spawn_egg", "creeper") == 1
+
+
+@test()
+def peace_takes_every_monster(srv: Server):
+    """In the tick behind the one in which the difficulty turned peaceful every monster goes (Mob.checkDespawn: "getDifficulty() ==
+    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one that thinks here and one that does not, one
+    that is to stay, one that does nothing: none dies, none leaves anything. What is allowed stays - of the wild too, a
+    shulker, and what is no mob -, a game that stands still takes nobody, and neither does one that was peaceful for no
+    tick. Another dimension's monsters go as well: its game hears of it."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
+    there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
+    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
+    STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
+    for i, kind in enumerate(MONSTERS + STAY):
+        more = {"witch": "PersistenceRequired:1b", "zombie": "PersistenceRequired:1b", "creeper": "NoAI:1b"}.get(kind, "")
+        assert said_one(a, f"summon {kind} {x - 14 + 4 * (i % 7)} {y} {z + 5 + 8 * (i // 7)} {{{more}}}")["translate"] == \
+            "commands.summon.success", kind
+    step_game(a, 3)
+    assert there(MONSTERS) == set(MONSTERS) and there(STAY) == set(STAY)
+    # ---- peaceful, and normal again before a tick has passed: nobody has gone.
+    run_command(a, "difficulty peaceful")
+    settle(a, ticks=10)
+    assert there(MONSTERS) == set(MONSTERS)             # (the game stands still)
+    run_command(a, "difficulty normal")
+    step_game(a, 2)
+    assert there(MONSTERS) == set(MONSTERS)
+    # ---- one tick of peace
+    run_command(a, "difficulty peaceful")
+    mark = len(a.entity_log)
+    step_game(a, 1)
+    assert there(MONSTERS) == set() and there(STAY) == set(STAY), (there(MONSTERS), there(STAY))
+    assert not [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[2] == 3], a.entity_log[mark:]    # (DEATH)
+    assert not of_type(a, "kItem") and not of_type(a, "kExperienceOrb")
+
+    # ---- in the end, while the console says it in the overworld
+    run_command(a, "tick unfreeze")
+    run_command(a, "difficulty normal")
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 4 69 4 12 69 12 stone")
+    for kind, at in (("witch", "10.5 70 8.5"), ("zombie", "10.5 70 10.5"), ("wolf", "6.5 70 8.5")):
+        run_command(a, f"summon {kind} {at} {{PersistenceRequired:1b}}")
+    collect(a, ticks=10)
+    assert there(("witch", "zombie", "wolf")) == {"witch", "zombie", "wolf"}
+    srv.console("difficulty peaceful")
+    pass_ticks((a,), lambda _: not there(("witch", "zombie")), ticks=60)
+    assert there(("wolf",)) == {"wolf"}
 
 
 @test()
@@ -25159,6 +25568,79 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     step_game(a, 2)
     for tag in ("t", "u"):
         assert _entity_tag(a, f"@e[tag={tag},limit=1]", "anger_end_time") == "-1L" and angry_at(tag) is None, tag
+
+
+@test()
+def a_mob_remembers_who_hurt_it_for_a_hundred_ticks(srv: Server):
+    """Who hurt a mob is remembered with the mob's own count of its ticks (LivingEntity.setLastHurtByMob: tickCount), and an
+    iron golem goes for who did (HurtByTargetGoal) - as soon as that may be attacked: Alice may not while she is creative. It
+    does a hundred ticks behind the hit, and not a hundred and one behind it (LivingEntity.baseTick: "> 100"). One that is hit
+    before its first tick lets it be, however long it knows of it: it is hit at nought, which is what the goal begins with
+    (timestamp). What a tag of it says is how many ticks ago it was: none, before the next."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    one = "@e[tag=g,limit=1]"
+
+    def golem():
+        return _mob(a, "kIronGolem", f'summon iron_golem {x + 5} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["g"]}}')
+
+    def hit() -> None:
+        assert said_one(a, f"damage {one} 1 minecraft:player_attack by @s")["translate"] == "commands.damage.success"
+        assert _entity_tag(a, one, "ticks_since_last_hurt_by_mob") == "0"
+
+    def gone() -> None:
+        change_mode(a, "gamemode creative")
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+    def goes(ticks: int) -> bool:
+        """A golem is hit, and Alice may be attacked so many ticks later: whether it goes for her, for the look it has in the
+        next tick or ever. (A selector looks where the mob's tick and its id are even together: GoalSelector.tick. An attack
+        asks for a target once in twenty ticks.)"""
+        its = golem()
+        step_game(a, 2 + (ticks + 1 + its.id) % 2)
+        hit()
+        step_game(a, ticks)
+        change_mode(a, "gamemode survival")
+        step_game(a, 25)
+        after = "MeleeAttackGoal" in _running(a, its)
+        gone()
+        return after
+
+    assert goes(99), "forgotten a tick too soon"
+    assert not goes(100), "remembered a tick too long"
+
+    its = golem()
+    hit()
+    change_mode(a, "gamemode survival")
+    for _ in range(4):
+        step_game(a, 10)
+        assert "MeleeAttackGoal" not in _running(a, its), "it goes for who hit it before its first tick"
+    assert _entity_tag(a, one, "ticks_since_last_hurt_by_mob") == "40"
+    hit()
+    step_game(a, 25)
+    assert "MeleeAttackGoal" in _running(a, its), _running(a, its)
+    gone()
+
+
+@test()
+def a_shulker_that_is_sent_elsewhere_is_as_open_as_it_was(srv: Server):
+    """A shulker that comes to be in another block is shut (Shulker.setPos) - but to one that is sent there it is the block
+    it is in already, as that asks (Entity.teleportSetPosition: setPosRaw, then reapplyPosition): it stays as open as it was.
+    It is shut where the floor nearest to the place it is sent to is the next block's, over it - unless it has had no tick
+    yet (its tickCount is nought)."""
+    a = wet_start(srv)
+    one = "@e[tag=s,limit=1]"
+    run_command(a, 'summon shulker 11.5 -60 8.5 {NoAI:1b,Peek:100b,Tags:["s"]}')
+
+    def sent(to: str) -> tuple:
+        assert said_one(a, f"tp {one} {to}")["translate"] == "commands.teleport.success.location.single"
+        return _entity_tag(a, one, "Pos"), _entity_tag(a, one, "Peek")
+
+    assert (got := sent("12.5 -59.5 8.5")) == ("[12.5d, -59.0d, 8.5d]", "100b"), got
+    step_game(a, 1)
+    assert (got := sent("14.2 -57.6 10.9")) == ("[14.5d, -58.0d, 10.5d]", "100b"), got
+    assert (got := sent("12.5 -58.5 8.5")) == ("[12.5d, -58.0d, 8.5d]", "0b"), got
 
 
 @test()
@@ -27498,7 +27980,9 @@ def a_zoglin_fights(srv: Server):
     assert any(sound[0] == S["kEntityZoglinAngry"] for sound in a.sounds), a.sounds
     assert zoglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4, zoglin.data
     had = a.health
-    assert _until(a, lambda: a.health < had, 160) is not None, (zoglin.pos, _brain(a, zoglin))
+    # (In some thirty ticks - but one that strolls to within two blocks of her as it takes to her goes on at a stroll until that
+    # walk is given up, after 250 ticks at the most: a_hoglin_fights has why. It took over 160 once in 850 runs.)
+    assert _until(a, lambda: a.health < had, 300) is not None, (zoglin.pos, _brain(a, zoglin))
     assert 3.0 <= had - a.health <= 8.0, (had, a.health)        # (six points: three, and one of nought to five)
     assert any(name == "entity_event" and eid == zoglin.id and what == 4 for name, eid, what in a.entity_log[mark:])
     assert any(sound[0] == S["kEntityZoglinAttack"] for sound in a.sounds), a.sounds

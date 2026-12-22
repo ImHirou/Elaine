@@ -690,6 +690,9 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
     set_head_yaw(row, ents_.yaw[row]);
+    // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
+    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -714,15 +717,28 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
     if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
 }
 
-// Entity.teleportTo(level, x, y, z, relatives, yRot, xRot) as TeleportCommand.performTeleport
-// calls it: `x`, `y`, `z` and the rotation are where the entity is to be; `relatives` says
-// which of them its client is to take as an offset from where it is (a player keeps moving
+// TeleportCommand.performTeleport, within one dimension: teleport, and behind it "if (!(victim instanceof LivingEntity living)
+// || !living.isFallFlying()) { victim.setDeltaMovement(victim.getDeltaMovement().multiply(1.0, 0.0, 1.0));
+// victim.setOnGround(true); }" - which is the command's alone: whom a chorus fruit, a pearl or a block under its feet moves
+// falls on as it fell, and stands if it stood.
+bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch) {
+    const bool glides = row < players_.size() && players_[row].own.glides;
+    if (!teleport(row, x, y, z, relatives, yaw, pitch, true, nullptr, !glides)) return false;
+    // "if (victim instanceof PathfinderMob mob) mob.getNavigation().stop()": it goes nowhere from there by a way it had (whatever
+    // thinks here is one).
+    if (ai::Mind* m = mind_of(ents_.slot[row])) ai::nav_stop(m->nav, path_pool_);
+    return true;
+}
+
+// Entity.teleportTo(level, x, y, z, relatives, yRot, xRot): `x`, `y`, `z` and the rotation are where the entity is to be;
+// `relatives` says which of them its client is to take as an offset from where it is (a player keeps moving
 // through a "~ ~10 ~"). False - and nothing done - outside the world's bounds.
-// `moves`: no command's - a portal's, within one dimension (Entity.teleportSameDimension, and ServerPlayer.teleport's
-// "connection.teleport(...)" where the level is the same): how it moves when it is there is given, and nothing
-// is said of the ground.
+// `moves`: a portal's, within one dimension (Entity.teleportSameDimension, and ServerPlayer.teleport's
+// "connection.teleport(...)" where the level is the same): how it moves when it is there is given.
+// `lands`: the command's (perform_teleport): it falls no more, and stands.
+// What is no player and has neither is what a block that grew pushed up (Entity.teleportRelative): put there, and nobody told.
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
-                    const double* moves) {
+                    const double* moves, bool lands) {
     if (!spawnable(x, y, z)) return false;
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
@@ -736,18 +752,18 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     const float rpitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[row] : pitch);
     // PositionMoveRotation.calculateAbsolute
     const double old_x = ents_.x[row], old_z = ents_.z[row];
-    const i32 old_block_y = floor_int(ents_.y[row]);
     ents_.x[row] = relatives & kRelX ? ents_.x[row] + rx : rx;
     ents_.y[row] = relatives & kRelY ? ents_.y[row] + ry : ry;
     ents_.z[row] = relatives & kRelZ ? ents_.z[row] + rz : rz;
     // Shulker.setPos: the middle of a block's floor - and one that has had a tick and is in another block for it is
-    // shut, as far as anybody sees.
+    // shut, as far as anybody sees. But teleportSetPosition has put it where it goes before it asks that (setPosRaw, then
+    // reapplyPosition): it stays as open as it was wherever it is sent, unless the floor it is nearest to is the next one up.
     if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kShulker)) {
+        const i32 sent_to = floor_int(ents_.y[row]);
         ents_.x[row] = static_cast<double>(floor_int(ents_.x[row])) + 0.5;
         ents_.y[row] = static_cast<double>(floor_int(ents_.y[row] + 0.5));
         ents_.z[row] = static_cast<double>(floor_int(ents_.z[row])) + 0.5;
-        if (tick_count(row) != 0 && (floor_int(ents_.x[row]) != floor_int(old_x) || floor_int(ents_.y[row]) != old_block_y ||
-                                     floor_int(ents_.z[row]) != floor_int(old_z)))
+        if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
@@ -765,7 +781,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     // Entity.sendTeleportTransitionToPlayers: whoever sees an entity that clients move by
     // themselves (an item, a primed TNT), or one that is never updated otherwise, is told at
     // once - with what it is at this point; the others hear of it at its next update.
-    if (row >= players_.size()) {
+    if (row >= players_.size() && (lands || moves)) {
         const u32 type = ents_.type[row];
         if (entity_type::kInfo[type].update_interval == 0 || proto::gen::physics::kEntity[type].simulated) {
             scratch_.clear();
@@ -777,7 +793,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         }
     }
     // ...then TeleportCommand.performTeleport takes the fall out of it and puts it on the ground.
-    if (!moves) {
+    if (lands) {
         ents_.vy[row] = 0;
         ents_.flags[row] |= entity::flag::kOnGround;
     }
@@ -809,8 +825,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         if (mv.kind != proto::gen::physics::kMoverNone ||
             row < players_.size()) {  // (a player's body is its connection's to tick)
             phys::World w = phys_world();
-            if (!moves) phys::set_on_ground(w, size.width, size.height, motion_of(row), mv.body, true);
-            if (!moves && row < players_.size()) players_[row].own.on_ground = true;
+            if (lands) phys::set_on_ground(w, size.width, size.height, motion_of(row), mv.body, true);
+            if (lands && row < players_.size()) players_[row].own.on_ground = true;
         }
     }
     return true;
@@ -826,7 +842,9 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
 // does, and dies on where it arrives (LivingEntity.tickDeath is the entity's, whatever level it is in).
 bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch) {
     if ((ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) return false;
-    if (!mark_leaving(pi, dimension, exact_arrival(pi, x, y, z, relatives, yaw, pitch))) return false;
+    Arrival a = exact_arrival(pi, x, y, z, relatives, yaw, pitch);
+    if (!players_[pi].own.glides) a.vy = 0.0, a.on_ground = true;  // (performTeleport's part, as in perform_teleport)
+    if (!mark_leaving(pi, dimension, a)) return false;
     // ServerPlayer.teleportTo: who slept is up, and who looked through another's eyes looks through its own -
     // before it is anywhere else.
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
@@ -846,10 +864,9 @@ Arrival Game::exact_arrival(u32 pi, double x, double y, double z, u32 relatives,
     a.yaw = (relatives & kRelYRot ? ents_.yaw[pi] : 0.0f) + a.told_yaw;
     a.pitch = std::clamp((relatives & kRelXRot ? ents_.pitch[pi] : 0.0f) + a.told_pitch, -90.0f, 90.0f);
     a.vx = relatives & kRelDeltaX ? players_[pi].known[0] : 0.0;  // (PositionMoveRotation.of: getKnownMovement)
+    a.vy = relatives & kRelDeltaY ? players_[pi].known[1] : 0.0;
     a.vz = relatives & kRelDeltaZ ? players_[pi].known[2] : 0.0;
-    // ...then performTeleport takes the fall out of it and puts it on the ground, as Game::teleport does.
-    a.vy = 0.0;
-    a.on_ground = true;
+    a.on_ground = (ents_.flags[pi] & entity::flag::kOnGround) != 0;  // (of which no teleport says anything)
     return a;
 }
 
@@ -1504,8 +1521,8 @@ struct Game::Commands {
             if (across) {
                 g.teleport_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
                                   rotation ? pitch : g.ents_.pitch[row]);
-            } else if (!g.teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
-                                   rotation ? pitch : g.ents_.pitch[row])) {
+            } else if (!g.perform_teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
+                                           rotation ? pitch : g.ents_.pitch[row])) {
                 return in.fail(tr("commands.teleport.invalidPosition"));
             }
             if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
@@ -1532,7 +1549,7 @@ struct Game::Commands {
                 g.teleport_entity_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
             } else if (across) {
                 g.teleport_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
-            } else if (!g.teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch)) {
+            } else if (!g.perform_teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch)) {
                 return in.fail(tr("commands.teleport.invalidPosition"));
             }
         }

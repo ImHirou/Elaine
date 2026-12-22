@@ -458,6 +458,11 @@ def offline_uuid(name: str) -> str:
 
 # ----------------------------------------------------------------------------- connection
 
+# What says where a player is: a server cuts off whoever does it twice in one tick of its own
+# (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
+PLACES = {"move_player_pos", "move_player_pos_rot"}
+
+
 class Client:
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
@@ -471,6 +476,11 @@ class Client:
         self.threshold = -1
         self.enc = self.dec = None
         self.state = "handshake"
+        # A vanilla client says where it is once a tick, and says when that tick is over. This one has no
+        # ticks: each place it is sent to is the last word of one - `client_tick_end` goes out behind it, in the
+        # same write -, so a scenario may have it walk as fast as it likes. (Not so of a probe's, which
+        # says itself when a tick is over, nor of a scenario that is about just this.)
+        self.ends_ticks = True
         self.stored = self.deflated = 0  # frame statistics, for assertions about compression
         # What a client knows about the entities around it, kept up to date by recv(): tests that
         # are not about entities never see an entity packet, tests that are look here.
@@ -611,13 +621,18 @@ class Client:
                 body = b"\x00" + body
         return varint(len(body)) + body
 
+    def _said(self, name: str, payload: bytes = b"") -> bytes:
+        """A packet as it goes out - and behind a place the end of the tick it was said in."""
+        data = self.frame(name, payload)
+        return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
+
     def send(self, name: str, payload: bytes = b"") -> None:
-        self.send_raw(self.frame(name, payload))
+        self.send_raw(self._said(name, payload))
 
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
-        self.send_raw(b"".join(self.frame(*p) for p in packets))
+        self.send_raw(b"".join(self._said(*p) for p in packets))
 
     def _fill(self) -> None:
         chunk = self.sock.recv(65536)
