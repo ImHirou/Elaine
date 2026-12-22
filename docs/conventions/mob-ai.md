@@ -589,6 +589,7 @@ test of one has to know are `mob-brains.md`.
 | `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on (a saddle on a camel, a young one, a camel husk) and a blast leaves of an armor stand |
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner, water a chick floats in |
+| `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes. (Not compared yet) |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a vanilla
