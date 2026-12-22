@@ -24483,6 +24483,38 @@ def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
 
 
 @test()
+def a_stand_without_gravity_goes_through_everything(srv: Server):
+    """An armor stand whose tag says NoGravity has no physics (ArmorStand.readAdditionalSaveData: "noPhysics = !hasPhysics()"): a
+    velocity takes it nowhere, a shulker's lid opens through it, an arm pushes it into the wall behind it, and fire does not
+    light it. Any other falls, is lifted, is stopped by the wall, and burns."""
+    a = monster_start(srv)
+    y = -60
+    along = lambda tag, axis: float(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Pos[{axis}]").rstrip("d"))     # noqa: E731
+    for tag, more, z in (("free", "NoGravity:1b,", 3), ("held", "", 12)):
+        # Before an arm that will end at 6, where a wall begins: half a block wide, its side goes a hundredth further than the arm.
+        setblock(a, (4, y, z), "piston[facing=east]")
+        setblock(a, (6, y, z), "stone")
+        setblock(a, (6, y + 1, z), "stone")
+        setblock(a, (15, y - 1, z), "netherrack")
+        setblock(a, (15, y, z), "fire")
+        for line in (f'shulker 11.5 {y} {z + 0.5} {{NoAI:1b,AttachFace:0b,Peek:100b}}',
+                     f'armor_stand 11.5 {y + 1} {z + 0.5} {{{more}Tags:["{tag}_lid"]}}',
+                     f'armor_stand 5.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_arm"]}}',
+                     f'armor_stand 15.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_fire"]}}',
+                     f'armor_stand 13.5 {y + 3} {z + 2.5} {{{more}Motion:[0.1d,0.0d,0.0d],Tags:["{tag}_thrown"]}}'):
+            assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+        setblock(a, (3, y, z), "redstone_block")
+    step_game(a, 25)
+    assert abs(along("free_arm", 0) - 6.26) < 1e-3 and abs(along("held_arm", 0) - 5.75) < 1e-3, \
+        (along("free_arm", 0), along("held_arm", 0))
+    assert along("free_lid", 1) == y + 1 and abs(along("held_lid", 1) - (y + 2)) < 1e-3, (along("free_lid", 1), along("held_lid", 1))
+    assert (along("free_thrown", 0), along("free_thrown", 1)) == (13.5, y + 3)
+    assert along("held_thrown", 0) > 13.6 and along("held_thrown", 1) == y, along("held_thrown", 0)
+    burns = lambda tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Fire").rstrip("s"))     # noqa: E731
+    assert burns("free_fire") <= 0 < burns("held_fire"), (burns("free_fire"), burns("held_fire"))
+
+
+@test()
 def a_command_finds_what_there_is_of_a_mob(srv: Server):
     """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
     command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel

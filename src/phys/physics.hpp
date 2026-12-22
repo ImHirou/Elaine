@@ -230,7 +230,7 @@ struct Body {
     bool on_ground_no_blocks = false;
     bool on_ground = false;  // Entity.onGround()
     bool horizontal_collision = false, vertical_collision = false, vertical_collision_below = false;
-    bool no_physics = false;  // Entity.noPhysics: an item inside a block
+    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator
     bool no_gravity = false;  // Entity.isNoGravity()
     // What its effects say of how it moves, as they are when this tick moves it (a living entity's;
     // set by whoever keeps the effects: entity::moving_after_tick). Levitation as its level - the

@@ -907,10 +907,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.)
-        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) {
-            ents_.set_no_gravity(ents_.by_slot(slot), true);
-            if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
-        }
+        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
             // anger that is over, -1, where one that nothing was loaded into has 0.

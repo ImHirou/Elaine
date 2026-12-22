@@ -31,8 +31,12 @@ declares a fluid method it has no word for. A mob with a mind is moved by what t
 `living_tick` is the two with nothing wanted, and what the recordings above replay), and what a walk is - the input
 turned and scaled (`moveRelative`, `getFrictionInfluencedSpeed`), the jump and its ten ticks, a step - is held by
 the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conventions/mob-ai.md`). A `Mob` whose tag
-says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
-took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
+says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. Neither is an armor stand whose tag says
+`NoGravity`, which has no physics at all (`Body::no_physics`, `Game::take_gravity`): a piston and a shulker box's lid push it
+through whatever is in its way, a shulker's lid passes it by, and no block does anything to it. `phys` says what a tick
+did to an entity's fire and what lava and fire took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it
+was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's
+business (`Game::took_fire`: an item's).
 
 ## Who is a wall
 

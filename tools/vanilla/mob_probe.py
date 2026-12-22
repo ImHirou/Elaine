@@ -1419,6 +1419,28 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["...and that is dead"] = POSE_NAME.get(a.data.get(b_id, {}).get(mc.DATA["kPose"], mc.POSE["kStanding"]))
         out.append(("how a player holds itself under a shulker", facts))
 
+        # ---- an armor stand without gravity has no physics; any other has
+        begin()
+        facts, tags = {}, {}
+        LANES = ((3, "without gravity", ",NoGravity:1b"), (12, "with it", ""))
+        for z, what, more in LANES:
+            for cell, block in (((2, 0, z), "piston[facing=east]"), ((4, 0, z), "stone"), ((4, 1, z), "stone"), ((13, -1, z), "netherrack"),
+                                ((13, 0, z), "fire")):
+                lock.console(f"setblock {at(cell)} minecraft:{block}")
+            put("shulker", 8.5, 0.0, z + 0.5, ",NoAI:1b,AttachFace:0b,Peek:100b")
+            for where, x, y, off, tag in (("before an arm", 3.5, 0.0, 0.5, ",OnGround:1b"), ("on a lid", 8.5, 1.0, 0.5, ""),
+                                          ("in a fire", 13.5, 0.0, 0.5, ",OnGround:1b"), ("thrown", 6.5, 3.0, 2.5, ",Motion:[0.1d,0.0d,0.0d]")):
+                tags[f"{where}, {what}"] = put("armor_stand", x, y, z + off, more + tag)
+        lock.run(2)
+        for z, _, _ in LANES:
+            lock.console(f"setblock {at((1, 0, z))} minecraft:redstone_block")
+        lock.sync()
+        lock.run(25)
+        for who, tag in tags.items():
+            state = asked(tag)
+            facts[who] = state and ([v - o for v, o in zip(state["pos"], (X, Y, Z))], state["vel"], query(f"@e[tag={tag},limit=1]", "Fire"))
+        out.append(("an armor stand with gravity, and one without", facts))
+
         # ---- a spawner whose cow is to stand where that is
         begin()
         lock.console("time set 1000")

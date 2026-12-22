@@ -428,9 +428,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
     // it is put - in the air too - and the blocks it is in still do to it what they do.
-    // ...and so is what never moves at all (gen::physics: a shulker).
+    // ...and so is what never moves at all (gen::physics: a shulker), and an armor stand without physics, whatever velocity it
+    // was given (ArmorStand.isEffectiveAi, travel: "if (hasPhysics())" - Game::take_gravity).
     const bool put = (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving) ||
-                     UNLIKELY(kind.never_moves);
+                     UNLIKELY(kind.never_moves || mvp->body.no_physics);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
