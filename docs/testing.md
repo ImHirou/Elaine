@@ -38,8 +38,8 @@ The whole of them; AGENTS.md has the gate.
   has to know). And whoever has just been summoned stands on nothing until its second tick is over, whatever `OnGround` its
   tag says (`Entity.move` finds the ground by the way down, and what is new has no velocity in its first tick): what a mob
   does of itself only where it stands - a leap, a ram, a laying - is asked for from its third tick on.
-  The id of an entity that is gone is given to the next that is made: who has turned into another, or has died, is told
-  by its type beside its id.
+  The id of an entity that is gone is another's half a minute after it went, and no sooner (`Store::kRestMs`): who has
+  turned into another, or has died, is told by its type beside its id.
   What a mob says by itself now and then (`Mob.playAmbientSound`: a draw a tick) is not among a client's `sounds`
   but in its `ambient_sounds`: a scenario that lists the sounds it expects is not asked to expect those. Nor is what is
   heard of it as it goes: steps and strokes in water are in `step_sounds`. (`heard` has all three lists as one, in the
