@@ -1131,6 +1131,8 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
 }
 
+world::Who who_is(const Kind& k, const Motion& m, const Body& b) { return who_of(k, m, b); }
+
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
     b.on_ground = on_ground;
     check_supporting_block(w, k, m, b, on_ground, went);

@@ -31,6 +31,9 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
   what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
 - `removed_` is the slot of what is going, for as long as that takes: who gets off it is put beside where it was, not where it lets off.
+- Where one gets off is `dismount_location`, by `kRows[type].exit`: the places in vanilla's order, each asked for a floor (`floor_height`)
+  and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
+  horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.

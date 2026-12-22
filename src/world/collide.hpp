@@ -30,6 +30,8 @@
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
 
+#include <limits>
+
 #include <span>
 #include <vector>
 
@@ -149,6 +151,13 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, 
 // ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew, of the blocks: does the shape of one overlap `box`, and `old`
 // nowhere?
 bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
+
+// BlockState.getCollisionShape(level, pos) of the block that stands there, to nobody in particular, as VoxelShape.min and max of
+// Axis.Y have it: from the block's own floor. Of nothing: infinity and minus infinity (VoxelShape.isEmpty). A cold path's.
+struct Reach {
+    double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
+};
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z);
 
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
 // full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a

@@ -416,6 +416,8 @@ void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double wen
 // isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ))" - true: it is put back where it `was`.
 // `wrong`: the server's own move of it, that way, ended somewhere else.
 bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong);
+// CollisionContext.of(entity), of a body that asks for itself what it would be in somewhere (DismountHelper.canDismountTo).
+world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
