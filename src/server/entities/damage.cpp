@@ -780,8 +780,10 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         else
             try_reset_impulse(row);
     }
-    const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
-                                           ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
+                                     ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    // Frog.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 5"
+    if (UNLIKELY(kind == entity_type::kFrog)) damage = static_cast<i32>(static_cast<u32>(damage) - 5u);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);

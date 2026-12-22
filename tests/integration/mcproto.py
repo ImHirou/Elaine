@@ -105,6 +105,7 @@ FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FI
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
+FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -1560,7 +1561,7 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
 
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
-                                               "kChickenSoundVariant")}
+                                               "kChickenSoundVariant", "kFrogVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1581,7 +1582,7 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.svarint()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"]):
             value = r.varint()                          # (an armadillo's state, a Direction: ByteBufCodecs.idMapper)
-        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
@@ -1595,6 +1596,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64()) if r.bool() else None
         elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
             value = r.varint() or None
+        elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)
+            told = r.varint()
+            value = told - 1 if told else None
         elif ser == SERIALIZER["kParticles"]:
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).

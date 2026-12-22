@@ -205,6 +205,8 @@ struct Cold {
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
     u8 attach = 0;
     u32 carried = 0;  // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
+    // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
+    i32 tongue_target = 0;
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -448,6 +450,17 @@ class Store {
         if (carried(ei) == carried_state) return;
         make_cold(ei).carried = carried_state;
         dirty[ei] |= 1u << proto::gen::entity_data::enderman::kCarryState;
+    }
+    // What a frog's tongue is out for (Frog.getTongueTarget / setTongueTarget / eraseTongueTarget): a network id, 0 for
+    // nothing.
+    i32 tongue_target(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->tongue_target : 0;
+    }
+    void set_tongue_target(u32 ei, i32 id) {
+        if (tongue_target(ei) == id) return;
+        make_cold(ei).tongue_target = id;
+        dirty[ei] |= 1u << proto::gen::entity_data::frog::kTongueTarget;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {

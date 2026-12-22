@@ -16,6 +16,7 @@ import json
 import math
 from pathlib import Path
 
+import gen_mobs
 from mcgen import die
 
 REGISTRY = "minecraft:attribute"
@@ -32,6 +33,17 @@ MODIFIERS = [
     ("kWaypointCrouch", "net.minecraft.server.level.ServerPlayer", "WAYPOINT_TRANSMIT_RANGE_CROUCH_MODIFIER",
      "waypoint_transmit_range"),
 ]
+# What no supplier says: a cube's size sets bases of its own wherever one is made or read (AbstractCubeMob.setSize:
+# "getAttribute(MAX_HEALTH).setBaseValue(actualSize * actualSize)", "getAttribute(MOVEMENT_SPEED).setBaseValue(0.2f + 0.1f *
+# (float) actualSize)"; MagmaCube.setSize, behind it: "ATTACK_DAMAGE ... actualSize", "ARMOR ... size * 3"). Every one of
+# them is the smallest here - its `Size` is not kept - so these are what such an entity is made with: one health, which
+# is what a frog's tongue takes. {type: {attribute: base}}, held to the digests of the two classes.
+SMALLEST_CUBE = {
+    "minecraft:slime": {"minecraft:max_health": 1.0, "minecraft:movement_speed": 0.30000001192092896},
+    "minecraft:magma_cube": {"minecraft:max_health": 1.0, "minecraft:movement_speed": 0.30000001192092896,
+                             "minecraft:attack_damage": 1.0, "minecraft:armor": 3.0},
+}
+CUBES = {"AbstractCubeMob": "5fb4a00075ae", "Slime": "f817641911be", "MagmaCube": "3df148ebb676"}
 # ...and the ids of those whose amount is drawn when they are made.
 MODIFIER_IDS = [("kRandomSpawnBonus", "net.minecraft.world.entity.Mob", "RANDOM_SPAWN_BONUS_ID")]
 
@@ -47,7 +59,7 @@ def _double(x: float) -> str:
     return r if ("." in r or "e" in r) else r + ".0"
 
 
-def emit(header: str, d: Path, static_regs: dict, game: dict) -> str:
+def emit(header: str, version: str, d: Path, static_regs: dict, game: dict) -> str:
     path = d / "gamedata" / "registries.json"
     if not path.exists():
         die("gamedata/registries.json is missing - run: mcgen.py gamedata")
@@ -79,6 +91,10 @@ def emit(header: str, d: Path, static_regs: dict, game: dict) -> str:
         die(f"gamedata/enums.json: {OPERATION} is not three operations with the ids 0..2 any more")
     op_ids = {o["serialized"]: o["id"] for o in ops}
 
+    for cls, digest in CUBES.items():
+        if (now := gen_mobs._digest(version, f"net.minecraft.world.entity.monster.cubemob.{cls}")) != digest:
+            die(f"{cls} is not the one that was read ({now}): read its setSize, then gen_attributes.SMALLEST_CUBE")
+
     # ---- suppliers: one row for every set of bases, in the order the entity types first name it
     type_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
     types = {t["name"]: t for t in game["entities"]["types"]}
@@ -94,6 +110,10 @@ def emit(header: str, d: Path, static_regs: dict, game: dict) -> str:
             die(f"{name}: {'a LivingEntity without' if living else 'not a LivingEntity, with'} attributes")
         if not attrs:
             continue
+        if name in SMALLEST_CUBE:
+            if not set(SMALLEST_CUBE[name]) <= set(attrs):
+                die(f"gen_attributes.SMALLEST_CUBE: {name} has no such attributes any more")
+            attrs = {**attrs, **SMALLEST_CUBE[name]}
         bases = {}
         for attr, base in attrs.items():
             if attr not in ids:

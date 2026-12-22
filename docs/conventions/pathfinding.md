@@ -274,8 +274,10 @@ that is over is told as no value.
 - **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script: the same for every mob
   that thinks here (a cow, a pig: 51 scenarios), and no path for the others until they do (a chicken, a horse,
   an iron golem).
-- **A frog's paths** (`-k frog`) are asked for by its Brain: B's slimeball leads it once its sensor has seen it, up to
-  twenty ticks in, and a frog that set off for somewhere else before is played again. It drifts meanwhile, so where
+- **A frog's paths** (`-k paths -k 'a frog'`; `frog` alone is the part about what one does) are asked for by its
+  Brain: B's slimeball leads it once its sensor has seen it, up to twenty ticks in, and a frog that set off for
+  somewhere else before is played again. (It leapt just now, says its tag: it would be about a leap, and led by
+  nobody.) It drifts meanwhile, so where
   it was as the tick began is what is recorded (`asked`), not where it was summoned. A flat world's sea is at -63: no
   cell of it is deep, and the cost of the deep is held by `tests/unit/amphibious_test.cpp` alone.
 - **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays 22

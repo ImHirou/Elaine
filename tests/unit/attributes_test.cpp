@@ -137,6 +137,21 @@ TEST(Attributes, TheTablesAreTheGames) {
     EXPECT_FALSE(a.has(pig, attr::kAttackDamage));
     EXPECT_FALSE(a.living(item));
     EXPECT_FALSE(a.has(item, attr::kGravity));
+    // A slime and a magma cube of size one, which every one here is, and not what their suppliers say (AbstractCubeMob.setSize:
+    // "actualSize * actualSize", "0.2f + 0.1f * (float) actualSize"; MagmaCube.setSize: "actualSize * 3"): a frog's blow of
+    // ten kills one, and so does any other.
+    const u32 slime = w.make(et::kSlime), magma = w.make(et::kMagmaCube), frog = w.make(et::kFrog);
+    EXPECT_EQ(a.value(slime, attr::kMaxHealth), 1.0);
+    EXPECT_EQ(a.value(slime, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
+    EXPECT_EQ(a.value(magma, attr::kMaxHealth), 1.0);
+    EXPECT_EQ(a.value(magma, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
+    EXPECT_EQ(a.value(magma, attr::kArmor), 3.0);
+    EXPECT_EQ(a.value(magma, attr::kAttackDamage), 1.0);
+    // Frog.createAttributes
+    EXPECT_EQ(a.value(frog, attr::kMovementSpeed), 1.0);
+    EXPECT_EQ(a.value(frog, attr::kMaxHealth), 10.0);
+    EXPECT_EQ(a.value(frog, attr::kAttackDamage), 10.0);
+    EXPECT_EQ(a.value(frog, attr::kStepHeight), 1.0);
     // The modifiers the game's own code adds.
     EXPECT_EQ(attr::kSprinting.id, "minecraft:sprinting");
     EXPECT_EQ(attr::kSprinting.amount, 0.30000001192092896);

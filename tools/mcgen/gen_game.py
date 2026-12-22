@@ -1388,7 +1388,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (an iron golem - server/mobs/mob_iron_golem.cpp)
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
           # (a long jump of a goat's - server/mobs/behaviors_jump.cpp)
-          "entity.goat.long_jump", "entity.goat.step"]
+          "entity.goat.long_jump", "entity.goat.step",
+          # (a frog - server/mobs/mob_frog.cpp, behaviors_water.cpp, behaviors_jump.cpp - and what the tests hear of it)
+          "entity.frog.ambient", "entity.frog.eat", "entity.frog.lay_spawn", "entity.frog.long_jump", "entity.frog.step",
+          "entity.frog.tongue"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

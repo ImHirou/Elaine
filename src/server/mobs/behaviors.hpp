@@ -67,6 +67,18 @@ struct LongJumpState {  // LongJumpToRandomPos (a class of it begins with these:
     bool has_jump;
     bool more;  // jumpCandidates has some left (they are looked through in the tick it starts in: behaviors_jump.hpp)
 };
+struct FindLandState {  // TryFindLand, TryFindLandNearLiquid
+    i64 next_ok;        // nextOkStartTime
+};
+struct CroakState {  // Croak
+    i32 ticks;       // croakCounter
+};
+struct ShootTongueState {                           // ShootTongue
+    enum Step : u8 { kMove, kCatch, kEat, kDone };  // ShootTongue.State
+    i32 eat_timer;                                  // eatAnimationTimer
+    i32 path_counter;                               // calculatePathCounter
+    u8 step;                                        // state (read of one that runs only: start sets it)
+};
 
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
 struct Behaviors {
@@ -161,6 +173,26 @@ struct Behaviors {
     static bool long_jump_vector(T& t, const Row& row, proto::BlockPos pos, double out[3]);
     template <class Next, class Lands>
     static void long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpCandidates& left, Next&& next, Lands&& lands);
+    // ---- behaviors_water.cpp: what lives where land meets water
+    static bool trigger_if(T& t, const Row& row, void* state);
+    static bool random_swim_trigger(T& t, const Row& row, void* state);
+    static bool find_land_trigger(T& t, const Row& row, void* state);
+    static bool find_land_near_liquid_trigger(T& t, const Row& row, void* state);
+    static bool lay_spawn_trigger(T& t, const Row& row, void* state);
+    static void sense_in_water(T& t);
+    // ---- mob_frog.cpp: a frog's own
+    static void sense_frog_attackables(T& t);
+    static bool croak_can_start(T& t, const Row& row, void* state);
+    static void croak_start(T& t, const Row& row, void* state);
+    static bool croak_can_still_use(T& t, const Row& row, void* state);
+    static void croak_tick(T& t, const Row& row, void* state);
+    static void croak_stop(T& t, const Row& row, void* state);
+    static bool tongue_can_start(T& t, const Row& row, void* state);
+    static void tongue_start(T& t, const Row& row, void* state);
+    static bool tongue_can_still_use(T& t, const Row& row, void* state);
+    static void tongue_eat(T& t, u32 target);
+    static void tongue_tick(T& t, const Row& row, void* state);
+    static void tongue_stop(T& t, const Row& row, void* state);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

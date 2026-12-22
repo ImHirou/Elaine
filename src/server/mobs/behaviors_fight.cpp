@@ -39,6 +39,12 @@ bool Behaviors::start_attacking_trigger(T& t, const Row& row, void*) {
                 return type != gen::entity_type::kZoglin && type != gen::entity_type::kCreeper && attackable(t, who);
             });
             break;
+        case mobs::kFinderFrog:
+            // FrogAi: "canAttack(body)" - "!BehaviorUtils.isBreeding(body)" - and its NEAREST_ATTACKABLE (its sensor's).
+            if (ai::has_memory(*t.brain, *t.def, mobs::kMemoryBreedTarget)) return false;
+            if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestAttackable))
+                target = g.ents_.resolve(m->v.entity);
+            break;
         default: break;
     }
     if (target == kNone || !g.can_attack(t.row, target)) return false;

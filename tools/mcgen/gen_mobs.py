@@ -1073,6 +1073,27 @@ PORTED_MOBS = {
             "finalizeSpawn": "ported",
         },
     },
+    # server/mobs/mob_frog.cpp: an animal that is never young - what two of them have is frogspawn, which one of them lays
+    # where land meets water -, that swims and walks along one path, catches a small slime with its tongue, and leaps.
+    "Frog": {
+        "class": ENTITY + "animal.frog.Frog",
+        "ambient": "entity.frog.ambient", "food": "#frog_food", "offspring": "frog", "variants": "frog_variant",
+        "max_head_y": 5, "head_rot_speed": 35, "nav": "frog", "smooth_swim": (85, 10, 0.02, 0.1, True),
+        "declares": {
+            "makeBrain": "ported", "getBrain": "engine", "defineSynchedData": "ported", "eraseTongueTarget": "ported",
+            "getTongueTarget": "ported", "setTongueTarget": "ported", "getHeadRotSpeed": "engine", "getMaxHeadYRot": "engine",
+            "getVariant": "ported", "setVariant": "ported", "get": TO_STACK, "applyImplicitComponents": "ported",
+            "applyImplicitComponent": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            # (tick, onSyncedDataUpdated, updateWalkAnimation: what its client shows of its pose and its steps)
+            "customServerAiStep": "ported", "tick": "client", "onSyncedDataUpdated": "client", "updateWalkAnimation": "client",
+            "playEatingSound": "ported", "getBreedOffspring": "ported", "canBeABaby": "ported", "spawnChildFromBreeding": "ported",
+            "finalizeSpawn": "ported", "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "isPushedByFluid": "elsewhere", "travelInWater": "elsewhere",    # (gen_physics: Kind::pushed_by_fluid, water_travel)
+            "calculateFallDamage": "ported", "canEat": "ported", "createNavigation": "ported", "getTarget": "ported",
+            "isFood": "engine", "checkFrogSpawnRules": "elsewhere",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -1097,6 +1118,8 @@ SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": 
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
 SOUND_KEYS = ("ambient_sound", "hurt_sound", "death_sound", "step_sound", "eat_sound")
 VARIANT_BIOMES = {"warm": "#minecraft:spawns_warm_variant_farm_animals", "cold": "#minecraft:spawns_cold_variant_farm_animals"}
+# ...and a frog its own: other biomes.
+FROG_BIOMES = {"warm": "#minecraft:spawns_warm_variant_frogs", "cold": "#minecraft:spawns_cold_variant_frogs"}
 
 
 def _digest(version: str, cls: str) -> str:
@@ -1212,6 +1235,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             "max_head_y" in entry and methods["getMaxHeadYRot"] != ["if (!this.isScared()) goto L9;", "return 0;"]
             and methods["getMaxHeadYRot"] != [f"return {entry['max_head_y']};"]):
         die(f"{where}.max_head_y: {entry['class']}.getMaxHeadYRot reads {methods.get('getMaxHeadYRot')}")
+    says("head_rot_speed", "getHeadRotSpeed", f"return {entry.get('head_rot_speed')};")
+    # AgeableMob.canBeABaby, where a class of it says no: whatever its age is, it is never a young one (Game::can_be_baby).
+    if "canBeABaby" in methods and die_at != "AgeableMob" and first("canBeABaby") != "return 0;":
+        die(f"{where}: {entry['class']}.canBeABaby reads {methods['canBeABaby']}")
     if ("fall" in entry) != ("getMaxFallDistance" in methods):
         die(f"{where}: `fall` and {entry['class']}.getMaxFallDistance - one is there without the other")
     # isSensitiveToWater: "return 1" - water and rain hurt it (the tail of LivingEntity.aiStep: Game::mob_after).
@@ -1390,29 +1417,31 @@ def _sound_sets(data, registry: str, sound_ids: dict) -> tuple[list[tuple], int,
     return rows, names.index("minecraft:classic"), bool(young)
 
 
-def _climates(data, biome_tags: dict, biome_count: int) -> tuple[list[int], dict[str, int]]:
+def _climates(data, biome_tags: dict, biome_count: int, registries: tuple = ("cow_variant", "pig_variant", "chicken_variant"),
+              by_tag: dict = VARIANT_BIOMES) -> tuple[list[int], dict[str, int]]:
     """Which of a farm animal's variants a biome gives it - 0 temperate, 1 warm, 2 cold - and the ids of those in
-    the three registries (which must agree: one table serves the cow, the pig and the chicken)."""
+    the three registries (which must agree: one table serves the cow, the pig and the chicken). Of a frog the same,
+    of its own registry and by its own tags."""
     ids = None
-    for registry in ("cow_variant", "pig_variant", "chicken_variant"):
+    for registry in registries:
         names = data.entries(registry)
         for name in names:
             short = name.split(":", 1)[1]
             v = json.loads(data.zip.read(f"data/minecraft/{registry}/{short}.json"))
             want = [{"priority": 0}] if short == "temperate" else \
-                [{"condition": {"type": "minecraft:biome", "biomes": VARIANT_BIOMES.get(short)}, "priority": 1}]
+                [{"condition": {"type": "minecraft:biome", "biomes": by_tag.get(short)}, "priority": 1}]
             if v.get("spawn_conditions") != want:
                 die(f"{registry}/{short}: spawns where {v.get('spawn_conditions')} - VariantUtils.selectVariantToSpawn "
                     "is ported for a temperate variant anywhere and a warm and a cold one by a biome tag (gen_mobs._climates)")
         here = {short: names.index("minecraft:" + short) for short in ("temperate", "warm", "cold")}
         if len(names) != 3 or (ids is not None and here != ids):
-            die(f"{registry}: its variants are not the three, in the order, of the other farm animals' ({names})")
+            die(f"{registry}: its variants are not the three - of a farm animal, in the order of the others' ({names})")
         ids = here
     climate = [0] * biome_count
-    for which, (short, tag) in enumerate(VARIANT_BIOMES.items(), start=1):
+    for which, (short, tag) in enumerate(by_tag.items(), start=1):
         for biome in biome_tags[tag[1:]]:
             if climate[biome]:
-                die(f"a biome is in both {list(VARIANT_BIOMES.values())}: which variant spawns there is a draw nobody ported")
+                die(f"a biome is in both {list(by_tag.values())}: which variant spawns there is a draw nobody ported")
             climate[biome] = which
     return climate, ids
 
@@ -1613,6 +1642,13 @@ inline constexpr unsigned char kFloor[] = {
         die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
     biome_names = data.entries("worldgen/biome")
     climate, climate_ids = _climates(data, biome_tags, len(biome_names))
+    frog_climate, frog_ids = _climates(data, biome_tags, len(biome_names), ("frog_variant",), FROG_BIOMES)
+    frog_of = [frog_ids[("temperate", "warm", "cold")[c]] for c in frog_climate]
+    # Where TryFindLandNearLiquid is given FluidTags.FROG_TRIES_TO_FIND_LAND_NEAR - of the fluids water, and not
+    # flowing water - the port asks for a source.
+    if fluid_tags.get("minecraft:frog_tries_to_find_land_near") != [static_regs["minecraft:fluid"]["entries"]["minecraft:water"]["protocol_id"]]:
+        die("the fluid tag #frog_tries_to_find_land_near is not minecraft:water alone: server/mobs/behaviors_water.cpp asks "
+            "world::holds_water_source for it")
     dye_mix = _dye_mix(data, colors)
     if "minecraft:edible_for_sheep" not in block_tags:
         die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
@@ -1682,6 +1718,10 @@ inline constexpr unsigned char kFloor[] = {
         if not members:
             die(f"{who}: no entity type is a {cls}")
         return members
+
+    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
+    # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
+    frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
 
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
     if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
@@ -1881,7 +1921,9 @@ inline constexpr unsigned char kFloor[] = {
         food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
         if facts["offspring"] and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
-        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
+        # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
+        never_young = any("canBeABaby" in PORTED_MOBS[c]["declares"] for c in own if c != "AgeableMob")
+        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         baby = facts["baby"] or (0.0, 0.0, 0.0)
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
@@ -1892,7 +1934,7 @@ inline constexpr unsigned char kFloor[] = {
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):
             die(f"{t['name']}: a class of its chain declares makeBrain, and gen_brains.BRAINS has no brain for it")
         variants = {None: "kVariantsNone", "cow_variant": "kVariantsCow", "pig_variant": "kVariantsPig",
-                    "chicken_variant": "kVariantsChicken"}[facts["variants"]]
+                    "chicken_variant": "kVariantsChicken", "frog_variant": "kVariantsFrog"}[facts["variants"]]
         bow = facts["bow"] or (0, 0)
         arrow_effect, arrow_ticks, arrow_fire = "kNoArrowEffect", 0, 0.0
         if facts["arrow"] and facts["arrow"][0] == "fire":
@@ -2012,10 +2054,16 @@ inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) f
 // warm one, under the same ids - what a biome gives an animal that spawns in it is kClimate, by worldgen/biome's id
 // (VariantUtils.selectVariantToSpawn over their spawn_conditions; SheepColorSpawnRules asks the same two tags).
 inline constexpr unsigned char kVariantsNone = 0, kVariantsCow = 1, kVariantsPig = 2, kVariantsChicken = 3;
+inline constexpr unsigned char kVariantsFrog = 4;  // (a registry of the same three; by its own tags: kFrogVariantOf)
 inline constexpr unsigned char kTemperate = 0, kWarm = 1, kCold = 2;
 inline constexpr unsigned char kVariantOf[3] = {""" + ", ".join(str(climate_ids[k]) for k in ("temperate", "warm", "cold")) + """};  // by climate
 inline constexpr unsigned char kClimate[""" + str(len(climate)) + """] = {
 """ + "".join("    " + ", ".join(str(c) for c in climate[i:i + 32]) + ",\n" for i in range(0, len(climate), 32)) + """};
+// The variant a frog that spawns in a biome is of - an id of minecraft:frog_variant, by worldgen/biome's.
+inline constexpr unsigned char kFrogVariantOf[""" + str(len(frog_of)) + """] = {
+""" + "".join("    " + ", ".join(str(c) for c in frog_of[i:i + 32]) + ",\n" for i in range(0, len(frog_of), 32)) + """};
+// EntityTypeTags.FROG_FOOD: whom a frog catches with its tongue (Frog.canEat), by entity type id, sorted.
+inline constexpr unsigned short kFrogEats[] = {""" + ", ".join(str(t) for t in frog_eats) + """};
 // DyeColor.getMixedColor, of what the recipes say: the colour two dyes make in a crafting grid, by the two
 // colours' ids; kNoMix where no recipe takes the two (then it is one of them, by a draw).
 inline constexpr unsigned char kNoMix = 0xFF;

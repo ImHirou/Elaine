@@ -120,8 +120,11 @@ struct Client {
             // kept here with its serializer, so that a value under the wrong one is seen.
             else if (ser == ed::serializer::kCowVariant || ser == ed::serializer::kCowSoundVariant ||
                      ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
-                     ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant)
+                     ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant ||
+                     ser == ed::serializer::kFrogVariant)
                 into[accessor] = ser * 100.0 + r.varint();
+            else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
+                into[accessor] = ser * 100.0 + r.varint() - 1.0;
             else if (ser == ed::serializer::kDirection)  // Direction.STREAM_CODEC: its id (kept with its serializer too)
                 into[accessor] = ser * 100.0 + r.varint();
             else
@@ -1682,6 +1685,55 @@ TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {
     w.tick();
     EXPECT_EQ(w.view(a, sheep).data.at(ed::sheep::kWool), 11.0);
     EXPECT_EQ(w.view(a, calf).data.at(ed::ageable_mob::kAgeLocked), 0.0);
+}
+
+TEST(Tracker, AFrogIsShownWithItsKindAndItsTongue) {
+    // Frog.DATA_VARIANT_ID is a Holder<FrogVariant> (a registry id: cold, temperate, warm), DATA_TONGUE_TARGET_ID an
+    // OptionalInt: the id of what its tongue is out for, or that it is out for nothing. A frog is made temperate and with its
+    // tongue in, so that is not told; and AgeableMob's own value is told by its age alone, though it is never young
+    // (Frog.canBeABaby) - and never that its age is locked, which it cannot be.
+    namespace reg = proto::reg;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    EXPECT_EQ(ed::frog::kVariant, 18u);
+    EXPECT_EQ(ed::frog::kTongueTarget, 19u);
+    const u32 plain = w.add(et::kFrog, 2, 64, 2), warm = w.add(et::kFrog, 3, 64, 2), cold = w.add(et::kFrog, 4, 64, 2);
+    const u32 slime = w.add(et::kSlime, 3, 64, 3);
+    w.store.make_cold(plain).variant = reg::frog_variant::kTemperate + 1;  // (what a frog is anyway: not told)
+    w.store.make_cold(warm).variant = reg::frog_variant::kWarm + 1;
+    w.store.make_cold(cold).variant = reg::frog_variant::kCold + 1;
+    w.store.make_cold(cold).age = -24000;
+    w.store.set_tongue_target(warm, w.store.net_id(slime));
+    w.tick();
+    const auto as = [](u32 serializer, double id) { return serializer * 100.0 + id; };
+    const double slime_id = w.store.net_id(slime);
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, cold).data,
+              (std::map<u32, double>{{ed::ageable_mob::kBaby, 1.0},
+                                     {ed::frog::kVariant, as(ed::serializer::kFrogVariant, reg::frog_variant::kCold)}}));
+    EXPECT_EQ(w.view(a, warm).data,
+              (std::map<u32, double>{{ed::frog::kVariant, as(ed::serializer::kFrogVariant, reg::frog_variant::kWarm)},
+                                     {ed::frog::kTongueTarget, as(ed::serializer::kOptionalUnsignedInt, slime_id)}}));
+    // It is told when it changes - to who sees it: another target, and then none. The same again is nothing to tell.
+    w.store.set_tongue_target(plain, w.store.net_id(slime));
+    w.store.set_tongue_target(warm, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.at(ed::frog::kTongueTarget), as(ed::serializer::kOptionalUnsignedInt, slime_id));
+    EXPECT_EQ(w.view(a, warm).data.at(ed::frog::kTongueTarget), as(ed::serializer::kOptionalUnsignedInt, -1.0));
+    w.ticks(2);
+    take(w.client(a).log);
+    w.store.set_tongue_target(plain, w.store.net_id(slime));
+    EXPECT_EQ(w.store.dirty[plain], 0u);
+    // Who comes to see them is told what is not as they are made: a tongue that is out, and of the other's nothing.
+    const i32 plain_id = w.store.net_id(plain), warm_id = w.store.net_id(warm);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data,
+              (std::map<u32, double>{{ed::frog::kTongueTarget, as(ed::serializer::kOptionalUnsignedInt, slime_id)}}));
+    EXPECT_EQ(w.view(b, w.store.by_net_id(warm_id)).data,
+              (std::map<u32, double>{{ed::frog::kVariant, as(ed::serializer::kFrogVariant, reg::frog_variant::kWarm)}}));
 }
 
 TEST(Grid, SmallCellsForSmallQuestions) {

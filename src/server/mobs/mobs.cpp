@@ -346,8 +346,10 @@ void Game::think(MobTick& t) {
     }
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
-    else
-        ai::look_control(m, t.self);
+    else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
+        ai::look_control(m, t.self,
+                         UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
+                             ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
     ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);

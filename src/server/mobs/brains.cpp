@@ -12,8 +12,8 @@
 // The behaviours are server/mobs/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
 //
 // What is NOT here:
-//   * a memory of what is no entity, place or number (a GlobalPos, a set of block positions, a UUID): the brains
-//     that are built keep none;
+//   * a memory of what is no entity, place or number (a GlobalPos, a set of block positions): the brains that are
+//     built keep none (a List of UUIDs is kept as the entities they are of: ai::HandleList);
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
@@ -94,6 +94,11 @@ struct BrainHost {
     ALWAYS_INLINE bool gone() const { return UNLIKELY(t.row == kNoRow); }
     bool pre(u32 r) {
         if (gone()) return false;
+        switch (row(r).pre) {
+            case mobs::kPreOnGround: return t.self.on_ground;
+            case mobs::kPreInWater: return t.self.in_water;
+            default: break;
+        }
         const bool baby = Behaviors::is_baby(t.g, t.row);
         return row(r).pre == mobs::kPreBaby ? baby : !baby;
     }
@@ -162,6 +167,8 @@ void Game::brain_tick(MobTick& t) {
         armadillo_step(t);
     else if (t.type.classes & mobs::kClassZoglin)
         zoglin_step(t);
+    else if (t.type.classes & mobs::kClassFrog)
+        frog_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -329,6 +336,9 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorFoodTemptations: return sense_tempting(t);
         case mobs::kSensorNearestAdult: return sense_adult(t);
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
+        case mobs::kSensorFrogAttackables: return sense_frog_attackables(t);
+        case mobs::kSensorFrogTemptations: return sense_tempting(t);  // (#frog_food: what its Animal says is its food)
+        case mobs::kSensorIsInWater: return sense_in_water(t);
         default: return;
     }
 }
@@ -581,6 +591,16 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += m->v.hurt.by ? short_of_entity(m->v.hurt.by) : std::string{"DamageSource"};
                     break;
                 case mobs::kValuePath: line += "Path(length=" + std::to_string(m->v.number) + ")"; break;
+                case mobs::kValueUnit: line += "INSTANCE"; break;  // (Unit.toString: an enum's)
+                case mobs::kValueUuids: {  // (a UUID: the name of the entity it is of, "-" of one that is gone)
+                    line += "[";
+                    for (u32 i = 0; i < m->v.handles.count; ++i) {
+                        if (i) line += ", ";
+                        line += short_of_entity(m->v.handles.items[i]);
+                    }
+                    line += "]";
+                    break;
+                }
                 default: {  // a list: "[" + its entities, joined by "," + "]"
                     line += "[";
                     const ai::EntityList& list = m->v.list;
@@ -624,6 +644,10 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
             switch (mobs::kMemoryValue[memory]) {
                 case mobs::kValueFlag: w.put_byte("value", m->v.flag ? 1 : 0); break;
                 case mobs::kValueNumber: w.put_int("value", m->v.number); break;
+                case mobs::kValueUnit:  // (MapCodec.unitCodec writes a map with nothing in it)
+                    w.begin_compound("value");
+                    w.end_compound();
+                    break;
                 default: w.put_long("value", m->v.time);
             }
             if (m->ttl != ai::kNeverExpires) w.put_long("ttl", m->ttl);
@@ -657,9 +681,10 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
         key += mobs::kMemoryNames[memory];
         const nbt::Tag kept = memories.get(key);
         const nbt::Tag value = kept.type == nbt::kCompound ? kept.get("value") : nbt::Tag{};
-        if (!value.numeric()) continue;
+        const bool unit = mobs::kMemoryValue[memory] == mobs::kValueUnit;  // (any map is one: MapCodec.unitCodec)
+        if (unit ? value.type != nbt::kCompound : !value.numeric()) continue;
         const nbt::Tag ttl = kept.get("ttl");
-        out.push_back({static_cast<u8>(memory), value.as_long(), ttl.numeric() ? ttl.as_long() : ai::kNeverExpires});
+        out.push_back({static_cast<u8>(memory), unit ? 1 : value.as_long(), ttl.numeric() ? ttl.as_long() : ai::kNeverExpires});
     }
     return true;
 }
@@ -685,6 +710,7 @@ void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
         switch (mobs::kMemoryValue[s.memory]) {
             case mobs::kValueFlag: m->v.flag = s.value != 0; break;
             case mobs::kValueNumber: m->v.number = static_cast<i32>(s.value); break;
+            case mobs::kValueUnit: break;  // (that it is there is all of it)
             default: m->v.time = s.value;
         }
     }

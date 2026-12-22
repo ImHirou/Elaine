@@ -228,6 +228,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             why = "Mobs that are not grown up";
             return false;
         }
+    }
+    if (info.ageable || type == entity_type::kFrog) {  // (a frog is an animal too, and never young: no age is read of it)
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
         out.in_love = number(tag, "InLove", 0);
         if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
@@ -678,7 +680,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (info.mob) equipment::write_drop_chances(c->drop_chance, w);
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
-    if (c->age) w.put_int("Age", age_of(row));
+    if (c->age && info.ageable) w.put_int("Age", age_of(row));  // "if (canBeABaby())"
     if (c->variant | c->sound) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);
         if (c->variant && c->variant <= v.names.size())

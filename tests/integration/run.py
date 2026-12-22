@@ -22033,6 +22033,7 @@ def what_hatches_takes_the_eggs_components(srv: Server):
     assert hatched('sheep_spawn_egg[sheep/color="red"]', "sheep", "Color") == ("14b",)
     assert hatched('mooshroom_spawn_egg[mooshroom/variant="brown"]', "mooshroom", "Type") == ('"brown"',)
     assert hatched('shulker_spawn_egg[shulker/color="lime"]', "shulker", "Color") == ("5b",)
+    assert hatched('frog_spawn_egg[frog/variant="cold"]', "frog", "variant") == ('"minecraft:cold"',)
     assert hatched('zombie_spawn_egg[custom_data={a:1b}]', "zombie", "data") == ("{a: 1b}",)
     # A component and the egg's tag of the same: the tag's ("Color" as Sheep reads it) - and a shorn sheep's colour,
     # of a tag that says none, is finalizeSpawn's draw: not always white (one time in five in a temperate biome).
@@ -24238,7 +24239,7 @@ def a_zoglin_fights(srv: Server):
 def brains_are_kept():
     """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
     rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
-    scute -, a zoglin that is a baby."""
+    scute -, a zoglin that is a baby, a frog of its kind that is pregnant, and how long it does not leap."""
     world = tempfile.mkdtemp(prefix="world-brains-")
     srv = None
     try:
@@ -24254,6 +24255,8 @@ def brains_are_kept():
         x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
         shy = _mob(a, "kArmadillo", f'summon armadillo {x} {y} {z} {{{NO_SPEED},OnGround:1b,scute_time:5000,Tags:["shy"]}}')
         run_command(a, f'summon zombie {x + 3} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}')
+        run_command(a, f'summon frog {x} {y} {z - 12} {{{NO_SPEED},OnGround:1b,variant:"minecraft:warm",Tags:["frog"],Brain:{{memories:'
+                       '{"minecraft:is_pregnant":{value:{}},"minecraft:long_jump_cooling_down":{value:5000}}}}')
         run_command(a, f'summon zoglin {x} {y} {z + 20} {{NoAI:1b,IsBaby:1b,PersistenceRequired:1b,Tags:["baby"]}}')
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
@@ -24273,6 +24276,11 @@ def brains_are_kept():
         assert 4500 < int(_entity_tag(c, "@e[tag=shy,limit=1]", "scute_time")) < 5000
         kept = _entity_tag(c, "@e[tag=shy,limit=1]", "Brain")
         assert "danger_detected_recently" in kept and "ttl" in kept, kept
+        (frog,) = of_type(c, "kFrog").values()
+        assert frog.data[mc.FROG_DATA["kVariant"]] == (mc.SERIALIZER["kFrogVariant"], 2), frog.data
+        kept = _entity_tag(c, "@e[tag=frog,limit=1]", "Brain")
+        left = re.search(r'long_jump_cooling_down"?: \{value: (\d+)\}', kept)
+        assert "minecraft:is_pregnant" in kept and left and 4500 < int(left.group(1)) < 5000, kept
         (baby,) = of_type(c, "kZoglin").values()
         assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
         assert _entity_tag(c, "@e[tag=baby,limit=1]", "IsBaby") == "1b"
@@ -24282,6 +24290,246 @@ def brains_are_kept():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+def _frog(a: Client, tag: str, x: float, y: float, z: float, more: str = "", remembers: str = ""):
+    """A frog of a command remembers no leap (FrogAi.initMemories is its finalizeSpawn's, which one with a tag does
+    without), and leaps as soon as it may: this one leapt just now, and does not again for as long as a scenario lasts."""
+    brain = '{memories:{"minecraft:long_jump_cooling_down":{value:100000}' + remembers + "}}"
+    return _mob(a, "kFrog", f'summon frog {x} {y} {z} {{OnGround:1b,Tags:["{tag}"],Brain:{brain}{more}}}')
+
+
+PREGNANT = ',"minecraft:is_pregnant":{value:{}}'
+
+
+def _pose(e) -> int:
+    return e.data.get(mc.DATA["kPose"], (0, mc.POSE["kStanding"]))[1]
+
+
+def _tongue_target(e) -> int | None:
+    return e.data.get(mc.FROG_DATA["kTongueTarget"], (0, None))[1]
+
+
+@test()
+def a_frog_catches_a_slime(srv: Server):
+    """A frog is after the smallest slimes and magma cubes (FrogAttackablesSensor: the nearest it sees, less than ten
+    blocks away). It goes to one, shoots its tongue out from 1.75 blocks (ShootTongue; its client is told whom it is out
+    for), draws it in, and in the seventh tick from there eats it: it is gone at once, and a slime ball lies there - of
+    a magma cube a froglight of the frog's kind. One it finds no way to it lets be for a hundred ticks. A slime further
+    off and a cow it sees, and does not mind."""
+    a = brain_start(srv)
+    S, POSE, SER = mc.SOUND, mc.POSE, mc.SERIALIZER
+    lying = lambda item: sum(e.data[mc.ITEM_DATA["kItem"]][1][0] == I[item] for e in of_type(a, "kItem").values())
+    # Nine blocks above the ground, where there is next to nowhere to stroll to (LandRandomPos: seven blocks up or down):
+    # three blocks by thirteen, and the frog at one end.
+    run_command(a, "fill 10 -52 8 22 -52 10 stone")
+    frog = _frog(a, "one", 10.5, -51, 9.5, ',variant:"minecraft:warm"')
+    step_game(a, 1)
+    told = _brain(a, frog)
+    assert told["activities"] == ["core", "idle"] and (told["health"], told["max_health"]) == (10.0, 10.0), told
+    assert [line.partition(": ")[0] for line in told["memories"]] == [
+        "attack_target", "breed_target", "cant_reach_walk_target_since", "hurt_by", "hurt_by_entity", "is_in_water", "is_panicking",
+        "is_pregnant", "long_jump_cooling_down", "long_jump_mid_jump", "look_target", "mobs", "nearest_attackable", "path",
+        "temptation_cooldown_ticks", "tempting_player", "unreachable_tongue_targets", "visible_mobs", "walk_target"], told["memories"]
+    assert a.debug_values.get((frog.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) == [], "a frog has no goals"
+    assert frog.data[mc.FROG_DATA["kVariant"]] == (SER["kFrogVariant"], 2) and _tongue_target(frog) is None, frog.data
+
+    slime = _mob(a, "kSlime", 'summon slime 16.5 -51 9.5 {CustomName:"Blob"}')
+    del a.entity_sounds[:]
+    # The two sensors it takes look every twenty ticks each; and what it is at it finishes: a croak, of sixty, or a walk,
+    # of 250 at the most (MoveToTargetSink).
+    assert _until(a, lambda: _tongue_target(frog) == slime.id, 360) is not None, _brain(a, frog)
+    assert frog.data[mc.FROG_DATA["kTongueTarget"]][0] == SER["kOptionalUnsignedInt"], frog.data
+    assert "tongue" in _brain(a, frog)["activities"] and _does(a, frog, "ShootTongue"), _brain(a, frog)
+    memory = _memories(a, frog)
+    assert (memory["attack_target"], memory["nearest_attackable"], memory["look_target"]) == ("Blob", "Blob", "Blob"), memory
+    # It goes there - six blocks less 1.75, and a client is told where it is every third tick - and is heard.
+    assert _until(a, lambda: _pose(frog) == POSE["kUsingTongue"], 200) is not None, (frog.pos, _brain(a, frog))
+    assert frog.pos[0] > 14.0, frog.pos
+    assert a.entity_sounds == [(S["kEntityFrogTongue"], 6, frog.id, 2.0, 1.0)], a.entity_sounds     # (NEUTRAL)
+    mark = len(a.entity_log)
+    # "eatAnimationTimer++ >= 6", asked first in the tick after - and it does not lie there dying for twenty ticks.
+    assert _until(a, lambda: slime.id not in a.entities, 20) == 7
+    assert a.entity_sounds[1:] == [(S["kEntityFrogEat"], 6, frog.id, 2.0, 1.0)], a.entity_sounds
+    assert not any(name == "entity_event" and eid == slime.id and what == 60 for name, eid, what in a.entity_log[mark:])
+    assert _until(a, lambda: _pose(frog) == POSE["kStanding"], 5) == 1 and _tongue_target(frog) is None, frog.data
+    assert _brain(a, frog)["activities"] == ["core", "idle"] and _memories(a, frog)["attack_target"] == "-", _brain(a, frog)
+    (ball,) = of_type(a, "kItem").values()
+    assert ball.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kSlimeBall"], 1), ball.data
+    assert not of_type(a, "kExperienceOrb")
+
+    # A magma cube: a froglight, and a warm frog's is the pearlescent one.
+    _mob(a, "kMagmaCube", "summon magma_cube 17.5 -51 9.5")
+    for _ in range(50):
+        step_game(a, 10)
+        if not of_type(a, "kMagmaCube"):
+            break
+    step_game(a, 1)
+    assert (lying("kPearlescentFroglight"), lying("kSlimeBall"), lying("kMagmaCream")) == (1, 1, 0), of_type(a, "kItem")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # On a pillar of its own: a slime on another, eleven blocks away, and a cow on a third. It sees them both.
+    run_command(a, "fill 10 -52 8 22 -52 10 air")
+    for at in (10, 12, 19, 21):
+        run_command(a, f"setblock {at} -52 9 stone")
+    still = _frog(a, "still", 10.5, -51, 9.5, "," + NO_SPEED)
+    far = _mob(a, "kSlime", 'summon slime 21.5 -51 9.5 {CustomName:"Far",Tags:["far"]}')
+    _mob(a, "kCow", 'summon cow 12.5 -51 9.5 {NoAI:1b,CustomName:"Daisy"}')
+    step_game(a, 45)
+    memory = _memories(a, still)
+    assert "Far" in memory["visible_mobs"] and "Daisy" in memory["visible_mobs"], memory
+    assert (memory["nearest_attackable"], memory["attack_target"]) == ("-", "-"), memory
+    # Nine blocks away: it is after it, finds no way there ("canPathfindToTarget") and remembers that it did not.
+    run_command(a, "tp @e[tag=far,limit=1] 19.5 -51 9.5")
+    assert _until(a, lambda: _memories(a, still)["unreachable_tongue_targets"] == "[Far] (ttl)", 60) is not None, _memories(a, still)
+    # Its sensor's next turn, and there is nobody to be after ...
+    step_game(a, 21)
+    memory = _memories(a, still)
+    assert (memory["nearest_attackable"], memory["attack_target"], memory["unreachable_tongue_targets"]) == ("-", "-", "[Far] (ttl)"), memory
+    assert _brain(a, still)["activities"] == ["core", "idle"] and _tongue_target(still) is None, _brain(a, still)
+    # ... until the hundred ticks are over (and the sensor has had another).
+    step_game(a, 80)
+    assert _until(a, lambda: _memories(a, still)["attack_target"] == "Far", 60) is not None, _memories(a, still)
+    assert far.id in a.entities
+
+
+@test()
+def a_frog_croaks_on_land_and_leaves_the_water(srv: Server):
+    """On land a frog croaks now and then, for sixty ticks, in a pose of its own (Croak). In water it knows that it is
+    (IsInWaterSensor), swims (Activity.SWIM), and makes for the nearest place to stand (TryFindLand); there it climbs
+    out, and is in water no more."""
+    a = brain_start(srv)
+    POSE = mc.POSE
+    # On a block in the air: nothing to stroll to. It has four things to do, and tries them by a draw every tick.
+    run_command(a, "setblock 14 -50 20 stone")
+    frog = _frog(a, "croaks", 14.5, -49, 20.5)
+    assert _until(a, lambda: _pose(frog) == POSE["kCroaking"], 60) is not None, _brain(a, frog)
+    assert _does(a, frog, "RunOne: [Croak]"), _brain(a, frog)
+    assert _until(a, lambda: _pose(frog) == POSE["kStanding"], 70) == 60
+
+    # In the middle of a pool of nine by nine with a ring of slabs about it - a shore: over a wall as high as a block it
+    # gets by its impetus or not. In its first tick it looks for land: six blocks away on every side and one up (a slab's
+    # face holds nothing up) - and of those as near the one of the lowest x is the first.
+    run_command(a, "fill 11 -61 -1 21 -61 9 smooth_stone_slab")
+    run_command(a, "fill 12 -61 0 20 -61 8 water")
+    wet = _frog(a, "wet", 16.5, -61, 4.5)
+    step_game(a, 1)
+    assert _memories(a, wet)["walk_target"] == "BlockPos{x=10, y=-60, z=4}", _memories(a, wet)
+    # (It is not there yet when its sensor has its turn: four blocks, at a fifth of one a tick at the most and from
+    # nothing - some twenty-eight ticks.)
+    assert _until(a, lambda: _memories(a, wet)["is_in_water"] == "INSTANCE", 20) is not None, (wet.pos, _brain(a, wet))
+    assert _brain(a, wet)["activities"] != ["core", "idle"] and "swim" in _brain(a, wet)["activities"], _brain(a, wet)
+
+    # On the slab, or where that ends (as near as a block is near enough: "new WalkTarget(..., 1)") its sensor finds it.
+    for _ in range(40):
+        step_game(a, 5)
+        if _memories(a, wet)["is_in_water"] == "-":
+            break
+    assert _memories(a, wet)["is_in_water"] == "-" and _brain(a, wet)["activities"] == ["core", "idle"], (wet.pos, _brain(a, wet))
+    assert 10 < wet.pos[0] < 12.3 and 3.5 < wet.pos[2] < 5.5, wet.pos
+
+
+@test()
+def a_frog_lays_its_spawn_on_water(srv: Server):
+    """What is pregnant lays its spawn where it stands beside water (TryLaySpawnOnFluidNearLand): on the first of the
+    blocks north, east, south and west of the one it stands on that is a source with nothing but air above it. Where there
+    is none within eight blocks it stays pregnant. Two frogs that are fed fall in love like any animals, and have no young
+    one: one of them is pregnant then (Frog.spawnChildFromBreeding), and goes to the edge of the water
+    (TryFindLandNearLiquid)."""
+    a = brain_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    # An island in a pond, and a lily pad north of it.
+    run_command(a, "fill 15 -61 7 17 -61 9 water")
+    run_command(a, "setblock 16 -61 8 stone")
+    run_command(a, "setblock 16 -60 7 lily_pad")
+    mother = _frog(a, "island", 16.5, -60, 8.5, remembers=PREGNANT)
+    dry = _frog(a, "dry", 16.5, -60, 26.5, remembers=PREGNANT)
+    # Its first tick it idles, as every brain begins; and in its second it is about it.
+    assert B["kFrogspawn"] not in step_game(a, 1).values()
+    assert "lay_spawn" in _brain(a, mother)["activities"] and _memories(a, mother)["is_pregnant"] == "INSTANCE", _brain(a, mother)
+    del a.entity_sounds[:]
+    assert step_game(a, 1).get((17, -60, 8)) == B["kFrogspawn"]
+    assert a.entity_sounds == [(S["kEntityFrogLaySpawn"], 4, mother.id, 1.0, 1.0)], a.entity_sounds     # (BLOCKS)
+    assert _memories(a, mother)["is_pregnant"] == "-" and _brain(a, mother)["activities"] == ["core", "idle"], _brain(a, mother)
+    assert B["kFrogspawn"] not in step_game(a, 60).values()
+    assert _memories(a, dry)["is_pregnant"] == "INSTANCE" and "lay_spawn" in _brain(a, dry)["activities"], _brain(a, dry)
+    assert "minecraft:is_pregnant" in _entity_tag(a, "@e[tag=dry,limit=1]", "Brain")
+    run_command(a, "kill @e[type=frog]")
+    step_game(a, 22)
+
+    one, two = _frog(a, "one", 12.5, -60, 7.5), _frog(a, "two", 12.5, -60, 9.5)
+    del a.entity_sounds[:]
+    mark = len(a.entity_log)
+    _use_on(a, one, I["kSlimeBall"])
+    _use_on(a, two, I["kSlimeBall"])
+    give(a, 36, 0)
+    settle(a)
+    assert sorted(eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18) == sorted([one.id, two.id])
+    assert a.entity_sounds == [(S["kEntityFrogEat"], 6, e.id, 2.0, 1.0) for e in (one, two)], a.entity_sounds
+    # They see each other within twenty ticks, and are together for 60 to 109 (AnimalMakeLove).
+    assert _until(a, lambda: bool(of_type(a, "kExperienceOrb")), 140) is not None, (_brain(a, one), _brain(a, two))
+    assert len(of_type(a, "kFrog")) == 2
+    (mother,) = [e for e in (one, two) if _memories(a, e)["is_pregnant"] != "-"]
+    assert "lay_spawn" in _brain(a, mother)["activities"], _brain(a, mother)
+    laid: list = []
+    for _ in range(100):
+        laid = [pos for pos, state in step_game(a, 5).items() if state == B["kFrogspawn"]]
+        if laid:
+            break
+    assert len(laid) == 1 and laid[0][0] == 15 and laid[0][1] == -60 and 7 <= laid[0][2] <= 9, (laid, mother.pos, _brain(a, mother))
+    assert _memories(a, mother)["is_pregnant"] == "-", _memories(a, mother)
+    # Neither is fed into love again for five minutes; and of no frog an age is kept, which it has all the same.
+    _use_on(a, one, I["kSlimeBall"])
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    assert run_command(a, "data get entity @e[tag=one,limit=1] Age")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "Age"))]
+
+
+@test()
+def a_frog_is_never_young_and_falls_lightly(srv: Server):
+    """A frog's egg used on a frog makes nothing, and is not used up: it is an animal that is never young
+    (Frog.canBeABaby). On the grass it makes one, of the biome's kind, that leaps no sooner than five to seven seconds
+    from there (FrogAi.initMemories). A fall takes five points less of a frog than of others (calculateFallDamage). It
+    comes to who holds a slime ball."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    one = _frog(a, "one", x + 3, y, z, "," + NO_SPEED)
+    run_command(a, "give @s frog_spawn_egg 2")
+    hold(a, 0)
+    a.send("interact", mc.interact(one.id))
+    settle(a)
+    assert set(of_type(a, "kFrog")) == {one.id} and server_menu(a)[36] == (I["kFrogSpawnEgg"], 2, {}), server_menu(a)[36]
+    click(a, (math.floor(x), math.floor(y) - 1, math.floor(z) + 3), 1, seq=1)
+    collect(a)
+    assert len(of_type(a, "kFrog")) == 2 and server_menu(a)[36] == (I["kFrogSpawnEgg"], 1, {}), server_menu(a)[36]
+    hatched = "@e[type=frog,tag=!one,limit=1]"
+    assert _entity_tag(a, hatched, "variant") == '"minecraft:temperate"'        # (the plains')
+    cooldown = re.search(r'long_jump_cooling_down"?: \{value: (\d+)\}', _entity_tag(a, hatched, "Brain"))
+    assert cooldown and 100 <= int(cooldown.group(1)) <= 140, _entity_tag(a, hatched, "Brain")
+    change_mode(a, "gamemode creative")
+    run_command(a, "clear @s")
+    run_command(a, "kill @e[type=frog]")
+    step_game(a, 22)
+
+    # Twelve blocks: nine points of a pig's ten, and four of a frog's. Eight blocks: five less five.
+    _frog(a, "high", x + 4, y + 12, z + 2, "," + NO_SPEED)
+    _frog(a, "low", x + 4, y + 8, z - 2, "," + NO_SPEED)
+    run_command(a, f'summon pig {x + 4} {y + 12} {z + 6} {{{NO_SPEED},Tags:["pig"]}}')
+    step_game(a, 30)
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("high", "low", "pig")] == ["6.0f", "10.0f", "1.0f"]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # A slime ball in a hand: its sensor sees that within twenty ticks, and it comes (FollowTemptation, to 2.5 blocks).
+    tempted = _frog(a, "tempted", x + 6, y, z)
+    give(a, 36, I["kSlimeBall"])
+    hold(a, 0)
+    settle(a)
+    assert _until(a, lambda: _does(a, tempted, "FollowTemptation"), 21) is not None, _brain(a, tempted)
+    assert _memories(a, tempted)["tempting_player"] == "Alice", _memories(a, tempted)
+    step_game(a, 300)
+    assert _flat_distance(tempted, x, z) < 3.5, tempted.pos
 
 
 @test(alone=True, slow=True)
