@@ -476,8 +476,7 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
 // handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.
 void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
     if (!players_[pi].spectator()) return;
-    for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-        if (!(ents_.uuid[row] == uuid)) continue;
+    if (const u32 row = entity_with(uuid); row != kNone) {
         teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);
         return;
     }

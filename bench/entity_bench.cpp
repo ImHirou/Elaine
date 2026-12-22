@@ -447,8 +447,50 @@ void attribute_benchmarks() {
     g_sink = static_cast<u64>(sum) + out.len;
 }
 
+// Who has a UUID (Store::find, entity/identity.hpp), among ten thousand: what it costs whoever asks - beside a walk over all
+// of them, which is what there was - and what it costs an entity that is made, while nobody asks and while somebody does.
+void uuid_benchmarks() {
+    constexpr u32 kEntities = 10000;
+    Store store{500};
+    Store::Moves mv;
+    std::mt19937_64 rng(5);
+    std::vector<Uuid> ids;
+    for (u32 i = 0; i < kEntities; ++i) {
+        ids.push_back({rng(), rng()});
+        store.create(i % 4 ? et::kItem : et::kZombie, false, ids[i], i, 64, 0, 0, 0, mv);
+    }
+    u32 i = 0;
+    u64 sum = 0;
+    const auto come_and_go = [&] { store.destroy(store.create(et::kItem, false, Uuid{rng(), rng()}, 0, 64, 0, 0, 0, mv), mv); };
+    bench("entity: made and gone, nobody asks", 1, "M/s", come_and_go);  // (before anybody has: there is no index)
+    bench("entity: by its UUID, a walk over all", 1e3, "K/s", [&] {
+        i = (i + 7919) % kEntities;
+        for (u32 row = 0; row < store.size(); ++row) {
+            if (!(store.uuid[row] == ids[i])) continue;
+            sum += row;
+            break;
+        }
+    });
+    bench("entity: by its UUID", 1, "M/s", [&] {
+        i = (i + 7919) % kEntities;
+        sum += store.find(ids[i]);
+    });
+    bench("entity: by a UUID nobody has", 1, "M/s", [&] { sum += store.find(Uuid{rng(), rng()}); });
+    bench("entity: made and gone, while somebody asks", 1, "M/s", [&] {
+        if ((++i & 255) == 0) sum += store.find(ids[i % kEntities]);
+        come_and_go();
+    });
+    entity::UuidIndex index;
+    bench("entity: by its UUID, the index made", 1e3, "K/s", [&] {
+        index.make(store.uuid, store.slot, store.size());
+        sum += index.buckets();
+    });
+    g_sink = sum;
+}
+
 void entity_benchmarks() {
     attribute_benchmarks();
+    uuid_benchmarks();
     std::mt19937 rng(4);
     const auto uniform = [&](double span) { return (static_cast<double>(rng() % 100000) / 100000.0 - 0.5) * span; };
 

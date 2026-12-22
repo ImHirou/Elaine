@@ -238,10 +238,42 @@ a young one of a type whose young have no size here (a horse: `Game::can_be_baby
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
-(a villager's trades); `UUID` and passengers are not read, and "Spawn eggs" below lists the keys
-that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
+(a villager's trades); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
+(`/summon`, a spawner: `Game::summon`'s `named`), passengers are not read, and "Spawn eggs" below lists
+the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
 with its chunk.
+
+### Who an entity is (`entity/identity.hpp`, `Store::find`)
+
+A row moves, a slot is another's when its entity is gone, and a handle names nobody after a chunk has been away. What an
+entity keeps of another beyond that - who shot it, who hurt it, whom a bullet is after - vanilla keeps as an
+`EntityReference`: the object it was found to be, and its UUID, by which it is looked for again when the object is gone from
+the level or was never found. Here that is `entity::Ref` (a UUID, a handle, whether it is anybody) and `Game::referred`:
+the handle if it resolves, else whoever has the UUID now. So an arrow whose skeleton is in the next chunk to load is that
+skeleton's as soon as it is there, and a player who left and came back is the one. Nobody is told when somebody comes:
+whoever asks, asks again. `Game::entity_with` is `ServerLevel.getEntity(UUID)`; a player whose death is over
+(`flag::kGone`) is nobody to either, as a removed entity is to vanilla, and what is in another dimension is nobody here
+(`docs/conventions/dimensions.md`, "Ids and handles").
+
+The way from a UUID to its entity is an index, and the question is who pays for it. Vanilla enters every entity in a hash map
+as it is added and takes it out as it goes; here entities come and go by the thousand - items, orbs, arrows - and a second
+without a lookup is the rule. So `entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
+
+- Nobody asks: there is none, and an entity that is made costs one branch.
+- Somebody asked: what is made is entered (a hash and a store into a flat table of 4-byte entries: the slot, eight bits of the
+  hash). What goes is not taken out: an entry is believed if whoever is in its slot has the UUID that was asked for.
+- Half full of those and of the gone, it is made anew with at least four buckets for every entity there is - or given up,
+  if nobody has asked since the last time.
+
+What was weighed against it, for ten thousand entities - by counting, not by a clock (`bench 'entity: '` times what was
+built): a walk over the UUIDs is 160 KB for each who asks, and an arrow whose shooter is not here asks each tick it flies; an
+index that every entity enters and leaves is a hash and a store or two, twice for each, for ever; one of what lives alone
+leaves out what a selector, a camera and a tag's `Owner` may name; one made in every tick that somebody asks in is ten
+thousand hashes a tick for as long as one arrow flies.
+
+A UUID is in a level once (`PersistentEntitySectionManager.addEntityUuid`): `/summon` refuses a second, a spawner waits
+again, and a record in a chunk of one that is here already is passed over with a word in the log.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -301,8 +333,7 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
-`last_hurt_by_player` and how long that is remembered, `current_impulse_context_reset_grace_time`,
-`current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+`current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
 a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
@@ -328,10 +359,10 @@ is one varint. The same is done for a young one an egg makes of a mob of its kin
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
 egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
-dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet; an arrow
-does (`AbstractArrow`'s constructor, of the stack it is picked up as: a name, custom data, `Projectile`'s
-`can_break`), and a lingering potion's cloud (`AreaEffectCloud`: the potion's contents and duration scale) -
-those two are not done: a named arrow flies nameless here.
+dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
+lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
+(`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
+`Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
 
 The middle click on a mob (`pick_item_from_entity`, `Mob.getPickResult`) gives its egg -
 `SpawnEggItem.byId`, which the generator turns round into `kSpawnEggOf` - and on an armor stand
@@ -1018,7 +1049,9 @@ else's inventory and from the screens a block opens - a chest, a furnace, a craf
   as synchronized data), plus three timers kept beside the table by slot: created, aged from,
   pick-up from. Items of one kind within half a block merge after 40 ticks, are picked up by a
   player whose box (grown by 1 / 0.5) touches them, and expire after 6000 ticks - `ItemEntity`'s
-  rules. "Which items can this player reach" is asked by every player every tick, so items have
+  rules. One that lies there for somebody (`Cold::taker`, `Owner` in its tag: what `/give` had no
+  room for) nobody else picks up, and it merges with none that is not that one's too.
+  "Which items can this player reach" is asked by every player every tick, so items have
   a grid of their own with cells the size of the question (`BasicGrid<1>`: 2 blocks; the
   tracker's cells are 64). With no items in the world the pass is skipped.
 - **A dropped item is thrown**, as `LivingEntity.createItemStackToDrop` throws it: from 0.3
@@ -2621,8 +2654,9 @@ runs the tables with their draws written down.
 
 A player (`ServerPlayer.die`): its death message - `CombatTracker.getDeathMessage` over the hits
 it took since its fight began: the killing hit's type, who and what did it, a named item in a
-hand, the kill credit of a player's hit in the last hundred ticks, and for a fall where it fell
-from (`FallLocation`: what it last climbed, water, or nowhere) and who knocked it off - goes to
+hand, the kill credit (`getKillCredit`: the player whose hit it still remembers, in whichever
+dimension that one is by now, or else what hurt it last), and for a fall where it fell from
+(`FallLocation`: what it last climbed, water, or nowhere) and who knocked it off - goes to
 its own client (`player_combat_kill`, the death screen) and to everyone; what it carried falls
 (`Inventory.dropAll`; a spectator keeps its own); event 3; and after twenty ticks it is out of
 the level (`flag::kGone`: `Tracker::vanish`, nobody sees it and it sees nobody, it is in no grid).
@@ -3217,6 +3251,16 @@ candidates come from the indexes there are - the living by cell, primed TNT, fal
 one that was missing: what no tick moves (what flies or swims in a way of its own: `OWN_MOVEMENT`) was in no index at
 all, and is in `still_grid_` now, entered and left where such an entity is made, moved by a
 command, and removed.
+
+### Whose it is
+
+Who shot it is a reference (`Shot::owner_uuid`, with the handle in the entity table, where the tracker takes the id a client
+is told from): `Game::shot_owner` finds whoever has the UUID, a mob as well as a player, whenever it is asked ("Who an entity
+is"). The hit is that one's - who is blamed, who is gone for, what the difficulty makes of it -, and of an arrow whose shooter
+is nowhere the arrow's own. A bounce keeps the reference, not whom it finds ("`this.owner`"). A pearl asks for its owner
+among the dead too (`findOwnerIncludingDeadPlayer`: one that died takes its pearls with it), and takes one that is no player
+along as well, unhurt. Not as vanilla: who is in another dimension is nobody here but to a pearl (`Game::pull_owner`), and an
+arrow that lies in the ground does not ask again, so that who comes to see it may be told of nobody.
 
 ### What it does
 

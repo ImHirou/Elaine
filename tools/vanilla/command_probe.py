@@ -639,6 +639,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Rotation")
     run("data get entity @e[tag=nope,limit=1]")
     run("kill @e[tag=probe]")
+    # A UUID that a tag gives (one that no vanilla server has seen): the entity has it, a command finds it by it, and no
+    # second one of it is added - nor one of a player's; three ints are no UUID.
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("a pig of " + name_a)))
+    given, his = "[I;%d,%d,%d,%d]" % ints, "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+    found = "%s-%s-%s-%s-%s" % re.fullmatch("(.{8})(.{4})(.{4})(.{4})(.{12})", mc.offline_uuid("a pig of " + name_a)).groups()
+    run(f'summon pig ~ ~ ~3 {{Tags:["probe"],NoAI:1b,UUID:{given}}}')
+    run(f"data get entity {found} Tags")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{given}}}")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{his}}}")
+    run('summon cow ~ ~ ~5 {Tags:["probe"],NoAI:1b,UUID:[I;1,2,3]}')
+    run("kill @e[tag=probe]")
+    # Whom an entity has in mind is who has the UUID, here or not (EntityReference): who hurt it, whom an item is for.
+    run('summon pig ~ ~ ~3 {Tags:["probe"],NoAI:1b,last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:1000000,'
+        "last_hurt_by_mob:[I;5,6,7,8],ticks_since_last_hurt_by_mob:3}")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_player")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_mob")
+    run("kill @e[tag=probe]")
+    run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:[I;1,2,3,4]}')
+    run("data get entity @e[tag=probe,limit=1] Owner")
+    run("kill @e[tag=probe]")
     run('summon armor_stand ~ ~ ~3 {Tags:["probe"],ShowArms:1b,NoBasePlate:1b,Invisible:1b,Pose:{Head:[10f,20f,30f],Body:[0f,0f,0f]},'
         'equipment:{head:{id:"diamond_helmet",components:{damage:5}},mainhand:{id:"stone",count:3}}}')
     run("data get entity @e[tag=probe,limit=1] Pose")
@@ -1651,6 +1671,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     back(b)
     run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
     dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
+    dies(f"damage {name_b} 1 minecraft:mob_attack by {hog}", f"damage {name_b} 100 minecraft:lava")          # ...put down to the pig
     dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")
     run("kill @e[tag=dp]", ticks=25)
     dies("kill @s", bot=a)                            # the creative die of this too

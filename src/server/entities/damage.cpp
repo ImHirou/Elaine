@@ -426,7 +426,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
     if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
         entity::Vitals& v = vitals_of(row);
-        v.by_player = ents_.handle(by);
+        v.by_player = refer_to(by);
         v.by_player_time = entity::kPlayerMemory;
     }
     const bool full = taken.hit == entity::Hit::kFull;
@@ -763,7 +763,7 @@ bool Game::tick_vitals(u32 row) {
     if (now.by_player_time > 0)
         --now.by_player_time;
     else
-        now.by_player = 0;
+        now.by_player = {};
     // LivingEntity.tick: the arrows in it fall out one by one, the sooner the more there are -
     // "if (removeArrowTime <= 0) removeArrowTime = 20 * (30 - arrowCount); if (--removeArrowTime <= 0) setArrowCount(arrowCount -
     // 1)".
@@ -1193,10 +1193,16 @@ Text Game::death_message(u32 pi) {
         if (named_item(cause, held)) return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held));
         return tr(key).arg(victim).arg(name);
     }
-    // getKillCredit: whoever hit it last, if that was a player and a while ago at most
-    const entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
-    if (const u32 credit = row_of(v.by_player); credit != kNone && credit < players_.size())
+    // getKillCredit: the player whose hit it remembers - in whichever dimension that one is by now, and nobody else if that
+    // one is nowhere -, or else what hurt it last.
+    if (entity::Ref& hitter = movers_[ents_.slot[pi]].vitals.by_player; hitter.some) {
+        if (const u32 credit = referred(hitter); credit < players_.size())
+            return tr(key + ".player").arg(victim).arg(display_name(credit));
+        if (const Roster::Row* away = others_.who(hitter.id))
+            return tr(key + ".player").arg(victim).arg(player_display_name(away->name, away->uuid));
+    } else if (const u32 credit = last_hurt_by_mob(pi); credit != kNone) {
         return tr(key + ".player").arg(victim).arg(display_name(credit));
+    }
     return tr(key).arg(victim);
 }
 

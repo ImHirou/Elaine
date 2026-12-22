@@ -337,12 +337,15 @@ void Game::fake_item(u32 pi, ItemStack stack) {
 }
 
 // GiveCommand, of what the inventory had no room for: Player.createItemStackToDrop like any drop -
-// nobody's arm swings - and setNoPickUpDelay.
+// nobody's arm swings - setNoPickUpDelay, and "setTarget(player.getUUID())": nobody else may take it up.
 void Game::drop_at_feet(u32 pi, ItemStack stack) {
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
-    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 0);
+    const u32 slot = spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 0);
+    if (slot == kNone) return;
+    entity::Cold& c = ents_.make_cold(ents_.by_slot(slot));
+    c.has_taker = true, c.taker = players_[pi].uuid;
 }
 
 // handlePunch: the left mouse button, whatever it hit - the air, a block (the block itself is
