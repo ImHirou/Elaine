@@ -362,7 +362,8 @@ class Game {
         // What of the entity table's velocity - for a player, what a hit made of it until its client has been told - is in
         // `vel` already, or was never a hit's (Game::rest_velocity).
         double thrown[3] = {0, 0, 0};
-        bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
+        bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's

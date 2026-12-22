@@ -10788,7 +10788,6 @@ def things_are_thrown(srv: Server):
     # (Bob stands: a client tick in which he did not move, and what he is known to move by is nothing - it was the
     # two blocks he came here by, which a throw would have had added to it: Projectile.shootFromRotation.)
     b.send("client_tick_end")
-    b.send("client_tick_end")
     settle(a, b)
 
     # ---- a snowball, east and a little up: it is Bob's, appears a tenth of a block under his eyes, and flies the
@@ -10967,7 +10966,6 @@ def a_bow_shoots(srv: Server):
 
     assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
     b.send("client_tick_end")
-    b.send("client_tick_end")
     # A wall six blocks east of Bob, for what he shoots to stay in.
     wall = int(bx) + 6
     said_one(a, f"fill {wall} {int(by)} {int(bz) - 1} {wall} {int(by) + 3} {int(bz) + 1} stone")
@@ -11009,7 +11007,6 @@ def a_bow_shoots(srv: Server):
     assert not arrows() and [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
     assert server_menu(b)[HOTBAR + 1] == plain("kArrow", 16)
     b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
-    b.send("client_tick_end")
     b.send("client_tick_end")
     settle(a, b, ticks=3)
 
@@ -12117,8 +12114,7 @@ def a_spear(srv: Server):
     assert pig_health() == 197.0 and a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 1)
     b.send("move_player_pos_rot", struct.pack(">dddffB", bob_at[0], bob_at[1], bob_at[2] + 0.5, 0.0, down, 1))
     settle(a, b, ticks=2)
-    # (The client's ticks end: one in which it moved, one in which it did not - it stands again.)
-    b.send("client_tick_end")
+    # (The client's next tick ends, in which it did not move: it stands again.)
     b.send("client_tick_end")
     settle(a, b, ticks=4)
     assert pig_health() == 197.0 - 9.0, 197.0 - pig_health()
@@ -12126,7 +12122,6 @@ def a_spear(srv: Server):
     b.send("player_action", varint(RELEASE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
     b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
     settle(a, b, ticks=4)
-    b.send("client_tick_end")
     b.send("client_tick_end")
     assert a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 0)
 

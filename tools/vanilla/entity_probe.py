@@ -59,6 +59,7 @@ class Bot:
     def __init__(self, port: int, name: str):
         self.name = name
         self.c = mc.Client("127.0.0.1", port, timeout=10)
+        self.c.ends_ticks = False               # (tick_end: when, is a step's to say, or the lockstep's - pace.py)
         self.pos = None
         self.rot = (0.0, 0.0)
         self.entity_id = None

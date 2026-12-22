@@ -123,9 +123,19 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     Player& p = players_[pi];
     if (UNLIKELY((has_pos && (std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z))) ||
                  (has_rot && !(std::isfinite(m.yaw) && std::isfinite(m.pitch))))) {
-        kick(pi, "Invalid move player packet received");
+        kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
         return;
     }
+    // "if (packet.hasPosition()) { if (receivedPositionThisTick) { disconnect(...); return; } receivedPositionThisTick = true;
+    // }": a client says where it is once in a tick of its own, and says when that tick is over (client_tick_end). Whatever else
+    // there is to a place - its client is dead, asleep, or has yet to answer a teleport - it counts; the one in that answer
+    // (on_accept_teleport) does not.
+    if (has_pos && body) {
+        if (UNLIKELY(p.placed_this_tick))
+            return kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
+        p.placed_this_tick = true;
+    }
+    if (UNLIKELY(p.won_game) && body) return;  // "if (player.wonGame) return": it watches the credits, and is in no level
     const float yaw_before = ents_.yaw[pi], pitch_before = ents_.pitch[pi];
     if (has_rot) {  // absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot)); Entity.setXRot clamps
         ents_.yaw[pi] = wrap_degrees(m.yaw);
