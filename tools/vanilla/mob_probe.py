@@ -4854,6 +4854,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             del a.events[:]
 
         LEAPT = '"minecraft:long_jump_cooling_down":{value:100000}'
+        # (One that waits for nothing is asked for a leap in its second tick, when it stands on nothing yet - what is new touches
+        # the ground with that one -, and not again for half a wait: this one is asked in its third.)
+        SOON = '"minecraft:long_jump_cooling_down":{value:1}'
 
         def frog(where: tuple, more: str = STILL, remembers: str = "", leapt: str = LEAPT) -> tuple:
             """One of an even id in the middle of a cell of the plot, on the ground: its id and its tag."""
@@ -5062,10 +5065,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # ---- where there is no land within eight blocks: it is in water, and swims - to a place in it (a stroll it had
         # drawn before it knew goes to the land beyond: this one has no speed until then)
         begin(((-1, -3, -1), (SIZE, -1, SIZE), "water"))
-        eid, tag = frog((7, -2, 7))
+        # (Where one goes is drawn - into the water or to the land beyond -, and it keeps to that for up to 250 ticks: of nine
+        # that have made up their minds twice and more one has long gone for the water.)
+        pool = [frog((x, -2, z)) for x in (3, 7, 11) for z in (3, 7, 11)]
+        eid, tag = pool[4]
         knows = wait(lambda: remembers(eid, "is_in_water") == "INSTANCE", 21)
         facts = {"knows within 21": knows is not None, "activities": activities(eid)}
-        facts["swims within 500"] = wait(lambda: (goes_to(eid) or (0, 0, 0))[1] < 0, 500) is not None
+        swims = lambda: next((one for one in pool if (goes_to(one[0]) or (0, 0, 0))[1] < 0), None)
+        facts["swims within 500"] = wait(lambda: swims() is not None, 500) is not None
+        eid, tag = swims() or pool[4]
         first = asked(tag)
         walked(tag, 60)
         last = asked(tag)
@@ -5094,8 +5102,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # blocks over the frog's feet: of the four angles it may leap at, in an order that is drawn, 65 degrees alone passes
         # under that (2.51 at the highest with the half block it is high itself; the next 3.04)
         begin(((7, 0, 8), (7, 3, 8), "stone"), *lands_on(11, 3, 8, "lily_pad", "water"), ((6, 7, 7), (12, 7, 9), "glass"))
-        eid, tag = frog((7, 4, 8), leapt="")
-        lock.run(2)
+        eid, tag = frog((7, 4, 8), leapt=SOON)
+        lock.run(3)
         a.absorb()
         facts = {"activities": activities(eid), "runs": runs(eid, "LongJumpToPreferredBlock"), "looks at": goes_to(eid, "look_target")}
         facts["off after"] = wait(lambda: remembers(eid, "long_jump_mid_jump") == "true", 60)
@@ -5143,8 +5151,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             out.append((f"what a frog leaps onto: {', '.join(names)}", {name: goes.get(name) for name in names}))
         # ---- level ground: wherever it could leap to it can walk to
         begin()
-        eid, tag = frog(START, leapt="")
-        lock.run(3)
+        eid, tag = frog(START, leapt=SOON)
+        lock.run(4)
         a.absorb()
         left = remembers(eid, "long_jump_cooling_down") or ""
         facts = {"waits 50 to 70": left.isdigit() and 50 <= int(left) <= 70, "activities": activities(eid)}

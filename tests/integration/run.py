@@ -26555,12 +26555,15 @@ def a_goat_rams(srv: Server):
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
 
+    SOON = _cooldowns(3, 6000)
     # ---- A survivor, and in another place an armor stand. Each goat stands seven blocks east of the block of whom it
     # rams, which is as far as it goes for a run (RAM_MAX_DISTANCE) and the nearest to it of the four such places.
     change_mode(a, "gamemode survival")
     stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z + 14}")
-    goats = {"at_her": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["at_her"]}}'),
-             "at_it": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 14} {{{NO_SPEED},OnGround:1b,Tags:["at_it"]}}')}
+    # (They wait for three ticks yet: a goat that looks for whom to ram in its second - its sensor's first turn is drawn - finds
+    # no way to where it stands, for it stands on nothing before that one is over, and gives up.)
+    goats = {"at_her": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,{SOON},Tags:["at_her"]}}'),
+             "at_it": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 14} {{{NO_SPEED},OnGround:1b,{SOON},Tags:["at_it"]}}')}
     del a.entity_sounds[:]
     hits, told = len(a.damage_events), []
     rams = _ramming(a, goats, told=lambda tag: told.append(set(_brain(a, goats[tag])["activities"])))
@@ -26605,7 +26608,7 @@ def a_goat_rams(srv: Server):
     run_command(a, "give @s shield")
     hold(a, 0)
     settle(a)
-    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b,Tags:["loud"]}}')
+    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b,{SOON},Tags:["loud"]}}')
 
     def shield_up(_: str) -> None:
         use(a, 1, -90.0, 0.0)       # (to the east)
@@ -26647,7 +26650,7 @@ def a_goat_breaks_a_horn_off(srv: Server):
         run_command(a, f"fill 5 {y:.0f} {math.floor(z) - 1} 5 {y + 1:.0f} {math.floor(z) + 1} oak_log")
         run_command(a, f'summon armor_stand 6.5 {y} {z} {{Tags:["{tag}_bait"]}}')
     for tag, (z, more) in lanes.items():
-        goats[tag] = _mob(a, "kGoat", f'summon goat 13.7 {y} {z} {{{NO_SPEED},{more}OnGround:1b,Tags:["{tag}"]}}')
+        goats[tag] = _mob(a, "kGoat", f'summon goat 13.7 {y} {z} {{{NO_SPEED},{more}OnGround:1b,{_cooldowns(3, 6000)},Tags:["{tag}"]}}')
     assert {tag: _goats_values(goat) for tag, goat in goats.items()} == {
         "grown": {}, "bare": {LEFT: False, RIGHT: False}, "young": {}, "loud": {D["kIsScreamingGoat"]: True, LEFT: False}}
     del a.entity_sounds[:]
@@ -27485,10 +27488,12 @@ def a_frog_lays_its_spawn_on_water(srv: Server):
     run_command(a, "setblock 16 -60 7 lily_pad")
     mother = _frog(a, "island", 16.5, -60, 8.5, remembers=PREGNANT)
     dry = _frog(a, "dry", 16.5, -60, 26.5, remembers=PREGNANT)
-    # Its first tick it idles, as every brain begins; and in its second it is about it.
+    # Its first tick it idles, as every brain begins; in its second it is about it, but stands on nothing yet: what is new
+    # has no velocity in its first tick, and touches the ground with its second (Entity.move). In its third it lays.
     assert B["kFrogspawn"] not in step_game(a, 1).values()
     assert "lay_spawn" in _brain(a, mother)["activities"] and _memories(a, mother)["is_pregnant"] == "INSTANCE", _brain(a, mother)
     del a.entity_sounds[:]
+    assert B["kFrogspawn"] not in step_game(a, 1).values()
     assert step_game(a, 1).get((17, -60, 8)) == B["kFrogspawn"]
     assert a.entity_sounds == [(S["kEntityFrogLaySpawn"], 4, mother.id, 1.0, 1.0)], a.entity_sounds     # (BLOCKS)
     assert _memories(a, mother)["is_pregnant"] == "-" and _brain(a, mother)["activities"] == ["core", "idle"], _brain(a, mother)
@@ -27512,9 +27517,14 @@ def a_frog_lays_its_spawn_on_water(srv: Server):
     assert len(of_type(a, "kFrog")) == 2
     (mother,) = [e for e in (one, two) if _memories(a, e)["is_pregnant"] != "-"]
     assert "lay_spawn" in _brain(a, mother)["activities"], _brain(a, mother)
+    # She sets out for the edge of the water when she has not been asked to for forty ticks - and she is asked in every one in
+    # which she is on her way nowhere, so that takes a stroll as long (TryFindLandNearLiquid); and she lays if she comes there
+    # with her feet on the ground. (So it is drawn how often she tries, and walls keep her where the pond is near.)
+    for wall in ("10 -60 2 22 -58 2", "10 -60 14 22 -58 14", "10 -60 3 10 -58 13", "22 -60 3 22 -58 13"):
+        run_command(a, f"fill {wall} glass")
     laid: list = []
-    for _ in range(100):
-        laid = [pos for pos, state in step_game(a, 5).items() if state == B["kFrogspawn"]]
+    for _ in range(250):
+        laid = [pos for pos, state in step_game(a, 20).items() if state == B["kFrogspawn"]]
         if laid:
             break
     # On the pond, from whichever side it came: over water with air above it - not the stone, the lily pad or the first one's spawn.
@@ -27587,18 +27597,22 @@ def a_frog_leaps_onto_a_lily_pad(srv: Server):
     # over water that glass holds, which nothing that jumps far lands on (isSolidRender). And a glass roof three blocks over
     # its feet: of the four angles it may leap at, in an order that is drawn, 65 degrees alone passes under that (unit test
     # Frog.LeapsUnderARoofAtOneAngleAlone).
-    for z, landing in ((9, "lily_pad"), (17, "lily_pad"), (25, "oak_trapdoor")):
+    # (All of it within a player's hearing, who is at 8.5, -60, 8.5: a sound as loud as 1.0 is heard for sixteen blocks.)
+    for z, landing in ((9, "lily_pad"), (17, "lily_pad"), (1, "oak_trapdoor")):
         for build in (f"setblock 10 -52 {z} stone", f"fill 13 -54 {z - 1} 15 -53 {z + 1} glass", f"setblock 14 -53 {z} water",
                       f"setblock 14 -52 {z} {landing}", f"fill 9 -48 {z - 1} 15 -48 {z + 1} glass"):
             run_command(a, build)
-    leaps, other, walks = (_mob(a, "kFrog", f'summon frog {at} {{OnGround:1b,Tags:["{tag}"],{NO_SPEED}}}')
-                           for tag, at in (("leaps", "10.5 -51 9.5"), ("other", "10.5 -51 25.5"), ("walks", "24.5 -60 17.5")))
+    SOON = 'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:1}}}'
+    leaps, other, walks = (_mob(a, "kFrog", f'summon frog {at} {{OnGround:1b,Tags:["{tag}"],{NO_SPEED},{SOON}}}')
+                           for tag, at in (("leaps", "10.5 -51 9.5"), ("other", "10.5 -51 1.5"), ("walks", "24.5 -60 17.5")))
     rested = _frog(a, "rested", 10.5, -51, 17.5, "," + NO_SPEED)
     heard = lambda e: [sound for sound in a.entity_sounds if sound[2] == e.id]
     place = lambda tag: [float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")]
 
-    # In its first tick it idles, as every brain begins; in its second it has found where to.
-    step_game(a, 2)
+    # In its first tick it idles, as every brain begins; in its second its wait is over; in its third it has found where to.
+    # (One that waits for nothing is asked in its second, when it stands on nothing yet - what is new touches the ground
+    # with that one -, and is not asked again for half a wait.)
+    step_game(a, 3)
     assert "long_jump" in _brain(a, leaps)["activities"] and _does(a, leaps, "LongJumpToPreferredBlock"), _brain(a, leaps)
     assert _memories(a, leaps)["look_target"] == "BlockPos{x=14, y=-51, z=9}", _memories(a, leaps)
     # On the grass it has looked, too, and there was nowhere it could not have walked to: it waits, half of 100 to 140 ticks.
@@ -27633,7 +27647,7 @@ def a_frog_leaps_onto_a_lily_pad(srv: Server):
     assert heard(other) == [(S["kEntityFrogLongJump"], 6, other.id, 1.0, 1.0), (S["kEntityFrogStep"], 6, other.id, 2.0, 1.0)], (
         heard(other), _brain(a, other))
     x, y, z = place("other")
-    assert 14.5 < x < 14.6 and (y, z) == (-52 + 3 / 16, 25.5), (x, y, z)
+    assert 14.5 < x < 14.6 and (y, z) == (-52 + 3 / 16, 1.5), (x, y, z)
     # ... and neither of those two has stirred.
     assert not heard(rested) and place("rested") == [10.5, -51.0, 17.5], (heard(rested), place("rested"))
     assert not heard(walks) and place("walks") == [24.5, -60.0, 17.5], (heard(walks), place("walks"))
