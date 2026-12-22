@@ -1209,8 +1209,9 @@ TEST(Tracker, DespawnTellsViewersAndRowsKeepTheirPairs) {
     EXPECT_EQ(w.client(nc).seen.at(id_p1).base[0], 6.75);
     EXPECT_EQ(w.client(nfar).seen.at(id_p2).base[0], 1002.75);
 
-    // A pig dies; its id is taken by the next entity, which the same clients then see as new.
+    // A pig dies; its id, when it has rested, is taken by the next entity, which the same clients then see as new.
     w.remove(np1);
+    w.store.clock_ms += Store::kRestMs;
     w.tick();
     EXPECT_EQ(ids(w.client(w.store.resolve(hb))), (std::set<i32>{id_c}));
     const u32 cow = w.add(et::kCow, 3.5, 64, 0.5);
