@@ -368,9 +368,10 @@ bool Game::scaffolding_bottom(BlockPos pos, u32 distance) const {
 
 // ScaffoldingBlockItem.updatePlacementContext: used on scaffolding, the piece goes to the end of the row - up,
 // or the way its player looks when the top was clicked (a sneaking player's goes out of the face it clicked) -
-// seven pieces at most sideways; used anywhere else, it is placed where something would hold it. False: nowhere.
+// seven pieces at most sideways; used anywhere else, it is placed where something would hold it. False: nowhere -
+// and who would build over the top of the world with it is told so.
 // `at` is where a block would go, and where this one does.
-bool Game::scaffolding_place_at(u32 pi, const sb::UseItemOn& u, const ItemStack& held, BlockPos& at) const {
+bool Game::scaffolding_place_at(u32 pi, const sb::UseItemOn& u, const ItemStack& held, BlockPos& at) {
     const BlockInfo& there = world::block_info_of(state_for_client(at));
     if (there.kind != block_kind::kScaffolding) return scaffolding_distance(at) != 7;
     u32 dir;
@@ -380,7 +381,10 @@ bool Game::scaffolding_place_at(u32 pi, const sb::UseItemOn& u, const ItemStack&
         dir = u.direction == world::kUp ? horizontal_direction(ents_.yaw[pi]) : u32{world::kUp};
     BlockPos to = step(at, dir);
     for (u32 sideways = 0; sideways < 7;) {
-        if (to.y < world_.min_y() || to.y > world_.max_y()) return false;  // Level.isInWorldBounds
+        if (to.y < world_.min_y() || to.y > world_.max_y()) {  // Level.isInWorldBounds
+            if (to.y > world_.max_y()) build_limit_message(pi, true);
+            return false;
+        }
         const BlockState s = state_for_client(to);
         if (world::block_info_of(s).kind != block_kind::kScaffolding) {
             if (!can_be_replaced(pi, s, held, u, true)) return false;

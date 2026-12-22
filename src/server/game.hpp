@@ -2679,7 +2679,7 @@ class Game {
     void mossy_placed(proto::BlockPos pos, world::BlockState state);
     u32 scaffolding_distance(proto::BlockPos pos) const;
     bool scaffolding_bottom(proto::BlockPos pos, u32 distance) const;
-    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at) const;
+    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at);
     bool meal_hanging_moss(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_mossy_carpet(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_lichen(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -3228,6 +3228,7 @@ class Game {
     // ---- blocks (server/blocks/block_actions.cpp)
     void on_player_action(u32 pi, const proto::sb::PlayerAction& a);
     void on_use_item_on(u32 pi, const proto::sb::UseItemOn& u);
+    void build_limit_message(u32 pi, bool too_high);
     void on_use_item(u32 pi, const proto::sb::UseItem& u);
     void on_pick_block(u32 pi, const proto::sb::PickItemFromBlock& pk);
     void on_pick_entity(u32 pi, const proto::sb::PickItemFromEntity& pk);

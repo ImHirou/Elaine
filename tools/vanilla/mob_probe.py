@@ -1359,6 +1359,42 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         b.give(45, None)
         out.append(("an eye goes in under somebody", facts))
 
+        # ---- past the top of the world, and past its bottom: what B reads over its hotbar
+        def over_hotbar(cell: tuple, item: str | None, face: int) -> list:
+            b.give(36, item)
+            b.select(0)
+            lock.sync()
+            mark = len(b.log)
+            sequence[0] += 1
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(X + cell[0], cell[1], Z + cell[2]) + mc.varint(face) +
+                     struct.pack(">fff", 0.5, float(face), 0.5) + b"\x00\x00" + mc.varint(sequence[0]))
+            lock.sync()
+            told = []
+            for name, data in b.log[mark:]:
+                if name == "system_chat":
+                    r = mc.Reader(bytes.fromhex(data))
+                    text = r.nbt()
+                    told += [text] if r.bool() else []
+            return told
+
+        begin()
+        facts = {}
+        HIGH, LOW = 319, MIN_Y
+        lock.console(f"setblock {X + 11} {HIGH} {Z + 8} minecraft:stone")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(HIGH + 1)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
+        for what, item in (("a stone", "kStone"), ("water", "kWaterBucket"), ("powder snow", "kPowderSnowBucket"), ("an empty bucket", "kBucket"),
+                           ("a stick", "kStick"), ("nothing", None)):
+            facts[f"{what} on the highest block"] = over_hotbar((11, HIGH, 8), item, 1)
+        facts["a stick on a block over that"] = over_hotbar((11, HIGH + 1, 8), "kStick", 1)
+        lock.console(f"setblock {X + 11} {HIGH} {Z + 8} minecraft:air")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
+        for what, item in (("a stone", "kStone"), ("a stick", "kStick")):
+            facts[f"{what} under the lowest block"] = over_hotbar((9, LOW, 8), item, 0)
+        facts["a stick on a block under that"] = over_hotbar((9, LOW - 1, 8), "kStick", 1)
+        out.append(("where nobody builds", facts))
+
         # ---- who is a wall: a shulker while it lives, as far as it is open, and a boat
         def watched(name: str, ticks: int, lying: dict | None = None, **tags: str) -> None:
             """So many ticks, and where each of these is behind each, how it moves, whether it stands and how far it fell - of what

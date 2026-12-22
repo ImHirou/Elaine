@@ -18527,6 +18527,83 @@ def block_start(srv: Server) -> tuple:
 
 
 @test()
+def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
+    """Where a click would put a block over the top of the world or under its bottom none is put, and whoever clicked reads over
+    their hotbar, in red, how high one may build, or how low (ServerPlayer.sendBuildLimitMessage) - of the top twice, which
+    both of the two branches of handleUseItemOn that ask about the click say. Not whose click did something, nor who holds
+    nothing to build with. Of a click on a block that is past the world, or that comes before the answer to a teleport, it is
+    said once."""
+    a, put, hit, hold = block_start(srv)
+    B, high, low = mc.BLOCK, 319, -64
+    HIGH, LOW = {**tr("build.tooHigh", high), "color": "red"}, {**tr("build.tooLow", low), "color": "red"}
+
+    def click_on(pos: tuple, face: int = 1, cursor: tuple = (0.5, 1.0, 0.5)) -> tuple:
+        """What the click says over her hotbar, and the blocks it tells of."""
+        mark = len(a.chat)
+        got = hit(pos, face, cursor=cursor)
+        said = [component for kind, component, overlay in a.chat[mark:] if overlay]
+        a.mark_chat_read()
+        return said, got
+
+    top, table, stack = (10, high, 8), (8, high, 10), (6, high, 8)
+    run_command(a, f"tp @s 8.5 {high + 1} 8.5")
+    put(top, "stone")
+    put(table, "crafting_table")
+    put((stack[0], high - 1, stack[2]), "stone")
+    put(stack, "scaffolding")
+    for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
+                                ("kStone", 64, True)):
+        hold(0, item, count)
+        said, got = click_on(top)
+        assert said == ([HIGH, HIGH] if builds else []), (item, said)
+        assert got == {top: B["kStone"], (10, high + 1, 8): B["kVoidAir"]}, (item, got)
+    # On its side there is room; and a table takes the click for itself.
+    said, got = click_on(top, 5, (1.0, 0.5, 0.5))
+    assert (said, got.get((11, high, 8))) == ([], B["kStone"]), (said, got)
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    assert click_on((10, high + 1, 8)) == ([HIGH], {})
+    # Scaffolding goes to the end of its row: up from the piece that is clicked on its side, or on its top by one who sneaks.
+    hold(0, "kScaffolding")
+    assert click_on(stack, 5, (1.0, 0.5, 0.5))[0] == [HIGH]
+    a.send("player_input", bytes([0x20]))
+    settle(a)
+    assert click_on(stack)[0] == [HIGH] * 3
+    a.send("player_input", bytes([0]))
+    settle(a)
+    # A spectator places nothing anywhere; the table's menu is shown to one.
+    change_mode(a, "gamemode spectator")
+    assert click_on(top)[0] == [HIGH, HIGH]
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    change_mode(a, "gamemode creative")
+    # The bottom.
+    run_command(a, "tp @s 8.5 -60 8.5")
+    under = (9, low, 8)
+    said, got = click_on(under, 0, (0.5, 0.0, 0.5))
+    assert said == [LOW] and got == {under: B["kBedrock"], (9, low - 1, 8): B["kVoidAir"]}, (said, got)
+    assert click_on((9, low - 1, 8)) == ([LOW], {})
+    hold(0, "kStick", 1)
+    assert click_on(under, 0, (0.5, 0.0, 0.5))[0] == []
+    # A teleport that is not answered yet.
+    a.send("chat_command", mc.mc_str("tp @s 8.5 -60 8.5"))
+    while True:
+        name, r = a.recv()
+        if name == "player_position":
+            break
+    at = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+          "relative": r.i32()}
+    r.done()
+    hold(0, "kStone")
+    said, got = click_on((10, -61, 8))
+    assert said == [HIGH] and got[(10, -60, 8)] == AIR, (said, got)
+    accept_teleport(a, at)
+    settle(a)
+    said, got = click_on((10, -61, 8))
+    assert said == [] and got[(10, -60, 8)] == B["kStone"], (said, got)
+
+
+@test()
 def what_lies_on_a_block_and_hangs_from_one(srv: Server):
     """Carpets, the ladder, layers of snow, glow lichen, hanging moss, the spore blossom, the dirt path, the pale
     moss carpet, the lily pad: each is placed where its class says it may be, as the state its class says, and
