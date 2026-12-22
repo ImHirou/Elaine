@@ -814,6 +814,25 @@ double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, cons
 
 // ---------------------------------------------------------------------------- lines
 
+std::span<const Box> collision_boxes_now(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, NowBoxes& own) {
+    const u32 p = physics::kState[s];
+    // (block_collisions has the same question.)
+    if (UNLIKELY((p & 6) == physics::kLarge) &&
+        (physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kMovingShape)) {
+        double boxes[Dimension::kMovingBoxes][6];
+        const i32 count = w.moving_shape(x, y, z, s, boxes);
+        if (count != Dimension::kTableShape) {
+            const double at[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+            for (i32 i = 0; i < count; ++i)
+                for (u32 a = 0; a < 3; ++a)
+                    own[static_cast<usize>(i)].min[a] = boxes[i][a] - at[a],
+                    own[static_cast<usize>(i)].max[a] = boxes[i][3 + a] - at[a];
+            return {own.data(), static_cast<usize>(std::max(count, 0))};
+        }
+    }
+    return collision_boxes_at(s, x, z, own[0]);
+}
+
 namespace {
 
 // BlockGetter.clip: does the line from `from` to `to` hit a block? `boxes_of(state, x, y, z)` gives
@@ -958,8 +977,12 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
                                                                    : collision_boxes(s, dynamic);
         // (What vanilla moves by where the block stands is moved: an outline, a flower's, and the shape that stops a body -
         // bamboo's, a dripstone's -, which is what is seen of those, too: BlockBehaviour.getVisualShape.)
-        Box own;
-        if (UNLIKELY(dynamic)) boxes = collision_boxes_at(s, x, z, own);
+        // (And what its block entity says of its shape: a shulker box's lid is seen, too - ShulkerBoxBlock.getShape -, a block
+        // that a piston moves has no outline.)
+        NowBoxes own;
+        if (UNLIKELY(dynamic || (physics::kState[s] & 6) == physics::kLarge) && (shape != ClipBlock::kOutline || !boxes.empty()))
+            if (dynamic || (physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kMovingShape))
+                boxes = collision_boxes_now(w, s, x, y, z, own);
         double moved[3];
         const bool moves = shape == ClipBlock::kOutline && outline_offset(s, x, z, moved);
         if (clip_shape(boxes, x, y, z, from, to, block, moves ? moved : nullptr) &&
@@ -1005,8 +1028,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
 }
 
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
-    Box own;
-    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32, i32 z) { return collision_boxes_at(s, x, z, own); });
+    NowBoxes own;
+    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) { return collision_boxes_now(w, s, x, y, z, own); });
 }
 
 bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]) {

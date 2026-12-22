@@ -255,13 +255,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def walk(bot, x: float, z: float):
-        for _ in range(400):    # (two blocks a move: as far as the last place is from the first, when the ones between are left out)
+        for _ in range(1000):    # (two blocks a move: as far as the last place is from the first, when the ones between are left out)
             dx, dz = x - bot.pos[0], z - bot.pos[2]
             if abs(dx) < 1e-9 and abs(dz) < 1e-9:
                 return
             bot.move(dx=max(-2.0, min(2.0, dx)), dz=max(-2.0, min(2.0, dz)))
             bot.tick_end()
             lock.mark()     # (one move a loop of the server)
+        raise SystemExit(f"{bot.name} is at {bot.pos}, and not where it walks to: {x}, {z}")
 
     def idle(ticks: int) -> None:
         if wanted():
@@ -3907,7 +3908,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("...goes a block along the path", lambda: go(dz=1.0), ticks=4)
         step("...to the end of its block", lambda: go(dz=0.4), ticks=4)
         step("...two blocks in the air", lambda: go(dy=1.2, dz=1.6, ground=False), ticks=2)
-        step("...and comes down", lambda: go(dy=-1.2), ticks=4)
+        # (Who comes down says that it stands before the server has it stand: it is told what is under it - forceSendPlayerSupportBlocks,
+        # every two hundred of its ticks at most, which go on while the game stands. So such a step says which blocks it is about.)
+        pools = [at(dx, 0, dz) for dx in range(-6, 7) for dz in range(1, 13)]
+        step("...and comes down", lambda: go(dy=-1.2), ticks=4, about=pools)
         step("...with frost walker I, two blocks on", lambda: (wears(frost_walker=1), lock.sync(), go(dz=2.0)), ticks=4)
         step("...with none, two blocks on", lambda: (wears(), lock.sync(), go(dz=2.0)), ticks=4)
         x, y, z = at(0, 3, 10)
@@ -3932,7 +3936,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                           ("...down on that", lambda: go(dy=-1.2)),
                           ("...with soul speed I in the place of III", lambda: wears(soul_speed=1)),
                           ("...with none", lambda: wears())):
-            step(name, lambda act=act: act(), ticks=3)
+            step(name, lambda act=act: act(), ticks=3, about=pools)
             step(name + ": how fast it is", asks, ticks=2, said=True)
         step("the console clears the place", ticks=4, loose=True,
              action=lambda: (console(f"deop {name_b}"), console("time set 6000"), fill(at(-6, 0, 1), at(6, 0, 12), "minecraft:grass_block")))
