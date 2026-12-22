@@ -654,13 +654,14 @@ bool Game::push_entities(u32 row, float width, float height) {
     for (const u32 slot : push_scratch_) {
         const u32 other = ents_.by_slot(slot);
         if (other == row) continue;
+        // LivingEntity.isPushable: "... && !onClimbable()": a spider at a wall, a player on a ladder
+        if (UNLIKELY(movers_[slot].body.climbs)) continue;
         float w, h;
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
             w = player_width(ents_.pose[other]), h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
-            if (UNLIKELY(movers_[slot].body.climbs)) continue;     // "... && !onClimbable()": a spider at a wall
             const PoseSize size = size_of(other);                  // (a young one is the box it is now)
             w = size.width, h = size.height;
         }

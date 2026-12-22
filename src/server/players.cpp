@@ -305,11 +305,13 @@ phys::Kind Game::player_kind(u32 pi) const {
     k.water_slow_down = k.sprints ? 0.9f : 0.8f;  // travelInWater: "isSprinting() ? 0.9f : getWaterSlowDown()"
     k.jump_threshold = gen::physics::kEntity[entity_type::kPlayer].jump_threshold;
     // What else its travel asks of its attributes is what a Kind has by itself, until one of them is a player's own.
-    static constexpr u64 kTravels = (1ull << attr::kFrictionModifier) | (1ull << attr::kAirDragModifier) |
-                                    (1ull << attr::kBounciness) | (1ull << attr::kWaterMovementEfficiency) |
-                                    (1ull << attr::kMovementEfficiency) | (1ull << attr::kJumpStrength);
+    static constexpr u64 kTravels = (1ull << attr::kStepHeight) | (1ull << attr::kFrictionModifier) |
+                                    (1ull << attr::kAirDragModifier) | (1ull << attr::kBounciness) |
+                                    (1ull << attr::kWaterMovementEfficiency) | (1ull << attr::kMovementEfficiency) |
+                                    (1ull << attr::kJumpStrength);
     if (UNLIKELY(ents_.attrs.touched(slot) & kTravels)) {
         const phys::AttributeValues v = physics_values(slot);
+        k.max_up_step = static_cast<float>(v.step_height);
         k.friction_modifier = v.friction_modifier, k.air_drag_modifier = v.air_drag_modifier, k.bounciness = v.bounciness;
         k.water_efficiency = v.water_movement_efficiency, k.movement_efficiency = v.movement_efficiency;
         k.jump_strength = static_cast<float>(v.jump_strength);
