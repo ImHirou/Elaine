@@ -175,6 +175,8 @@ std::span<const Box> collision_boxes(BlockState s, bool& dynamic);
 // ...and of the ones vanilla moves by where the block stands (bamboo, a speleothem: state::kDynamicCollision with
 // a box of its own): that box, x0 x1 y0 y1 z0 z1, before it is moved (outline_offset). Null for any other state.
 const double* moved_collision_box(BlockState s);
+// ...the same boxes where vanilla has them of such a state that stands at (x, z): `own` is room for the one that is moved.
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own);
 // What a look is stopped by: the state's outline (BlockState.getShape for nobody in particular),
 // and the shape that says which face was clicked where the outline is hollow
 // (getInteractionShape: a cauldron, a hopper; nothing for nearly every state).

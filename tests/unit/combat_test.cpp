@@ -35,7 +35,10 @@ namespace {
 ItemStack enchanted(u32 what, std::initializer_list<std::pair<u32, u32>> levels) {  // (by enchantment id, as a patch holds them)
     std::vector<u8> value{static_cast<u8>(levels.size())};
     for (const auto& [enchantment, level] : levels)
-        value.push_back(static_cast<u8>(enchantment)), value.push_back(static_cast<u8>(level));
+        for (const u32 number : {enchantment, level}) {
+            u8 bytes[8];  // (put_varint stores eight bytes, whatever the number's length)
+            value.insert(value.end(), bytes, proto::put_varint(bytes, number));
+        }
     item::PatchBuilder b;
     b.set(comp::kEnchantments, value);
     item::PatchId id = 0;

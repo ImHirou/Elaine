@@ -63,6 +63,10 @@ void set_thread_name(const char* name);  // of the calling thread; fifteen chara
 // From here on the calling thread gives way: where there is not a processor for each, the threads that did not ask for this
 // run first. For work that is long and nobody waits for by the tick.
 void set_thread_background();
+// How many processors this process may keep busy: those it is let run on, and no more than it has a share of - on Linux a
+// container's or a service's quota (base/cgroup.hpp), a part of a processor as a whole one. At least one.
+// (More threads at work than that, and what is left of the period all of them stand still, the one that ticks as well.)
+u32 usable_processors();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);

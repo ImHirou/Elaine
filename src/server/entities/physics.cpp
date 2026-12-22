@@ -170,6 +170,7 @@ void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
     ticked_ = 0;
+    if (UNLIKELY(shot_cells_kept_) && tick_ - shots_asked_ > kShotCellsKept) keep_shot_cells(false);
     if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
     if (UNLIKELY(!ages_apart_.empty())) ages_apart_wait();
@@ -179,6 +180,7 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!curing_.empty())) tick_curing();
+    if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
@@ -240,9 +242,12 @@ void Game::tick_entities() {
             tick_falling(slot, row);
         else if (kind == gp::kMoverOrb)
             tick_orb(slot, row);
-        else if (kind == gp::kMoverShot)
+        else if (kind == gp::kMoverShot) {
+            ticking_shot_ = slot;
             tick_shot(slot, row);
-        else if (kind == gp::kMoverDragon)
+            ticking_shot_ = kNone;
+            if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
+        } else if (kind == gp::kMoverDragon)
             tick_dragon(slot, row);
         else if (UNLIKELY(kind == kMoverCrystal))
             tick_crystal(slot, row);  // server/end/crystals.cpp
@@ -396,6 +401,10 @@ bool Game::stays_put(u32 row) const {
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.push: "xa * xa + ya * ya + za * za > 0.0"
+        if (x * x + y * y + z * z > 0.0) push_hung(row);
+        return;
+    }
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
     if (UNLIKELY(creaking_frozen(row))) return;  // Creaking.push: "if (!canMove()) return"
     // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
@@ -853,8 +862,10 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
 // out of its own (shulker_box).
-// ...and a large salmon is half as large again as its type.
+// - as a painting may be four blocks wide, and a frame with a map in it is one. And a large salmon is half as large again as its
+// type.
 float Game::side_of(u32 type, float width) {
+    if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
     if (UNLIKELY(type == entity_type::kShulker)) return 1.5f;
     return UNLIKELY(type == entity_type::kSalmon) ? width * 0.75f : width / 2.0f;
 }

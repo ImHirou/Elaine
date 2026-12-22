@@ -19,7 +19,7 @@
 // comes sooner waits, its thrower's hand held up, and is thrown at the head of the first loop that knows (throw_waiting_eyes) -
 // by who is still here and has an eye in that hand.
 //
-// What is NOT here: the statistic, the criterion (USED_ENDER_EYE) and the game event (PROJECTILE_SHOOT).
+// What is NOT here: the statistic, and the criterion (USED_ENDER_EYE).
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -156,6 +156,9 @@ Game::Used Game::launch_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
     s.has_target = true;
     s.life = 0;
     s.survives = random_int(5) > 0;  // "surviveAfterDeath = random.nextInt(5) > 0"
+    // "level.gameEvent(PROJECTILE_SHOOT, eyeOfEnder.position(), GameEvent.Context.of(player))": as it is thrown and by who threw
+    // it. (Of its own it says nothing as it flies: it is no Projectile.)
+    game_event(events::kProjectileShoot, pos[0], pos[1], pos[2], pi);
     // "float pitch = Mth.lerp(level.getRandom().nextFloat(), 0.33f, 0.5f)"
     play_sound(gen::sound::kEntityEnderEyeLaunch, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f,
                0.33f + random_float() * (0.5f - 0.33f));

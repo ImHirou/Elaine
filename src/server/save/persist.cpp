@@ -723,7 +723,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 ||
+        if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
             type == entity_type::kEndCrystal || (shot && shot_tells(slot)) ||
             (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
@@ -867,14 +867,20 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             LOG_DEBUG("an entity of type %u is not made in peace: passed over", type);
             return true;
         }
+        // The dragon of a fight that is over: a server that ended between the writing of the fight's file and of the chunk it
+        // died in - or of an older copy of it - has it here, alive. (Not one that comes from another dimension.)
+        if (UNLIKELY(fight_ != nullptr) && !at && fight_->killed && fight_->has_dragon && fight_->dragon == uuid) {
+            LOG_DEBUG("the dragon of the fight is dead (%s): passed over", text::uuid_string(uuid).c_str());
+            return true;
+        }
         // PersistentEntitySectionManager.addEntity: "if (!addEntityUuid(entity)) return false" - a UUID is in the level once,
         // and the second that comes with it is not added ("UUID of added entity already exists"): one that two chunks kept,
         // as when a server ended between the writing of the one it left and of the one it went to.
         if (UNLIKELY(ents_.find(uuid) != kNone)) {
             LOG_WARN("an entity of type %u is here already (%s): passed over", type, text::uuid_string(uuid).c_str());
-            // (The fight's dragon as it was a while before it was written last: when it is dead these bytes are to go, too.)
-            if (UNLIKELY(fight_ != nullptr) && fight_->has_dragon && fight_->dragon == uuid)
-                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true);
+            // (The fight's dragon as it was at another time: these bytes are to go, too.)
+            if (UNLIKELY(fight_ != nullptr) && !at && fight_->has_dragon && fight_->dragon == uuid)
+                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true, false);
             return true;
         }
         if (record == kItem) {
@@ -954,6 +960,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 keep_untickable(slot);
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
+            } else if (entity::is_attached(type)) {
+                // (Entity.load: in the block that holds its place, until its tag says which. Of a record from before anything
+                // hung here, that says nothing: the way such a tag is read.)
+                hang(slot, {floor_int(x), floor_int(y), floor_int(z)},
+                     told.empty() && entity::is_frame(type) ? u32{world::kDown} : 3u);
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
             } else if (type != entity_type::kItem) {
@@ -971,11 +982,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew, a cloud, and what hangs over a trial spawner's players: it had
-        // the flag only because nothing moved it. Nor of a crystal of before crystals were anything here - its record says
-        // nothing of what it shows.)
+        // the flag only because nothing moved it. Nor of a crystal, or of what hangs on a block, of before they were anything
+        // here - its record says nothing of what it shows.)
         if ((flags & kNoGravity) &&
             !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || is_item_spawner(slot))) &&
-            !(type == entity_type::kEndCrystal && told.empty()))
+            !((type == entity_type::kEndCrystal || entity::is_attached(type)) && told.empty()))
             take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
@@ -988,8 +999,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             std::string why;
             if (doc.parse(told, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                 read_entity_tag(type, doc.root(), tag, why)) {
-                tag.item = {};  // (of the tag only what is cold: the rest has its record)
+                if (!entity::is_attached(type)) tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
+                if (at) tag.hung.has_pos = false;  // (one that hangs is where it is put: teleportSetPosition)
                 if (is_shot(slot)) shot_told(slot, tag);
                 CloudTag cloud = std::move(tag.cloud);
                 ItemSpawnerTag item_spawner = std::move(tag.item_spawner);

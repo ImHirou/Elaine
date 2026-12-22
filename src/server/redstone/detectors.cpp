@@ -22,8 +22,9 @@
 //
 // What is NOT here:
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
-//     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
-//     nothing; statistics, the note's particle (the client's, by the block event).
+//     its path against the string's shape); a boat or a minecart, which nothing moves here, does not press
+//     a plate that is up - it holds down one that something else has pressed, as a cushion does in vanilla too;
+//     statistics, the note's particle (the client's, by the block event).
 #include <cmath>
 #include <cstring>
 
@@ -63,8 +64,21 @@ bool string_joins(BlockState there, u32 dir) {
 
 // ---------------------------------------------------------------------------- who is there
 
+// Entity.isIgnoringBlockTriggers, of the classes that say so. (A marker armor stand is not made.)
+static bool ignores_block_triggers(u32 type) {
+    switch (type) {
+        case entity_type::kBat:
+        case entity_type::kBlockDisplay:
+        case entity_type::kItemDisplay:
+        case entity_type::kTextDisplay:
+        case entity_type::kInteraction:
+        case entity_type::kMarker:
+        case entity_type::kOminousItemSpawner: return true;
+        default: return false;
+    }
+}
+
 // Level.getEntitiesOfClass(Entity / LivingEntity, box, NO_SPECTATORS and not isIgnoringBlockTriggers): how many.
-// (What ignores block triggers and can be here: a bat. A marker armor stand is not made.)
 u32 Game::count_entities(const world::Aabb& box, bool living_only) {
     u32 count = 0;
     const u32 np = static_cast<u32>(players_.size());
@@ -78,6 +92,16 @@ u32 Game::count_entities(const world::Aabb& box, bool living_only) {
                                 if (row < np || ents_.type[row] == entity_type::kBat) return;
                                 count += there(row);
                             });
+    }
+    // ...and of what nothing moves here (still_grid_): a cushion that lies on it, a frame on the floor under it, a boat.
+    if (still_grid_.size() != 0) {
+        const double wide = static_cast<double>(still_half_width_);
+        still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
+                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
+                                 const u32 row = ents_.by_slot(slot), type = ents_.type[row];
+                                 if (ignores_block_triggers(type) || (living_only && !entity_type::kInfo[type].living)) return;
+                                 count += there(row);
+                             });
     }
     if (living_only) return count;
     const auto in_grid = [&](const ItemGrid& grid, u32 type) {

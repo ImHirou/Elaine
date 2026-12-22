@@ -12,9 +12,7 @@
 // A heart is a Gadget with an entry of Game::hearts_ (CreakingHeart). The creaking - what it looks at, how it is hurt and
 // falls to pieces - is server/mobs/mob_creaking.cpp's.
 //
-// What is NOT here:
-//   * the game events (ENTITY_PLACE of one it made, BLOCK_PLACE of its resin): nothing listens;
-//   * animateTick: a client's.
+// What is NOT here: animateTick, a client's.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -433,6 +431,7 @@ u32 Game::spawn_protector(BlockPos pos) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return kNone;
         if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
+        game_event_of(events::kEntityPlace, row);  // "level.gameEvent(creaking, GameEvent.ENTITY_PLACE, creaking.position())"
         entity_event_of_new(row, kPoof);
         set_transient(row, pos);
         return row;
@@ -471,9 +470,12 @@ void Game::heart_hurt(u32 gadget) {
     if (awakeness(world_.block(pos.x, pos.y, pos.z)) == kAwake) {
         const i32 clumps = static_cast<i32>(random_int(2)) + 2;  // "nextIntBetweenInclusive(2, 3)"
         for (i32 i = 0; i < clumps; ++i)
-            if (BlockPos at{}; spread_resin(pos, at))
+            if (BlockPos at{}; spread_resin(pos, at)) {
                 play_sound(gen::sound::kBlockResinPlace, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f,
                            1.0f);
+                // "level.gameEvent(BLOCK_PLACE, blockPos, GameEvent.Context.of(getBlockState()))": the heart's state, by nobody
+                game_event(events::kBlockPlace, at, kNone, world_.block(pos.x, pos.y, pos.z));
+            }
         if (!(h = heart_of(gadget))) return;
     }
     h->emitter = kHurtTicks;

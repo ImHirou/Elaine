@@ -1586,9 +1586,9 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
     const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
     const BlockState in = block_at(w, {bx, by, bz});
     if (UNLIKELY(!world::is_air(in)) && physics) {
-        bool dynamic = false;
+        world::Box own;
         const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
-        for (const world::Box& box : world::collision_boxes(in, dynamic)) {
+        for (const world::Box& box : world::collision_boxes_at(in, bx, bz, own)) {
             // "aabb.move(blockPos).contains(position)"
             bool contains = true;
             for (u32 axis = 0; axis < 3; ++axis)
@@ -1600,8 +1600,9 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         }
     }
     if (a.shake > 0) --a.shake;
-    // "if (isInWaterOrRain()) clearFire()" - of the rain, where the blocks' effects do not say so already (apply_effects).
-    if (b.in_water || (UNLIKELY(!physics) && b.fire_ticks > 0 && w.rains_at != nullptr && in_rain(w, kArrow, m)))
+    // "if (isInWaterOrRain()) clearFire()": ahead of what the blocks and the rain do to it at the end of its way (apply_effects),
+    // which find nothing left that burns - so the rain puts one out unheard.
+    if (b.in_water || (UNLIKELY(b.fire_ticks > 0) && w.rains_at != nullptr && in_rain(w, kArrow, m)))
         b.fire_ticks = std::min(0, b.fire_ticks);
     if (a.in_ground && physics) {
         ArrowTick tick = ArrowTick::kInGround;

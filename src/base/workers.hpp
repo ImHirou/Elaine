@@ -19,10 +19,15 @@
 // queue per worker means a short task can stand behind a long one, and this keeps that rare. What
 // an owner has out with a worker is a count of its own that the other owners may read, as
 // Reactor::sockets() is read by whoever asks. A task that takes tens of milliseconds - chunks to
-// generate - is said to be long (submit_long), and the last worker of a pool is never given one:
-// what is short finds it free. The others are there for the long ones, and give way to every other
-// thread of the machine (set_thread_background): there may be as many of them as it has processors, and a
-// tick that is due runs when it is due.
+// generate, a region to write - is said to be long (submit_long), and the last worker of a pool is
+// never given one: what is short finds it free, or at something as short. (The longest of those are
+// the steps of a search, `/locate`: five milliseconds, and the end of a ring. An import, which gives
+// every worker whole regions to read, is over before anybody can join.) The others are there for the
+// long ones, and give way to every other thread of the machine (set_thread_background): there may be
+// as many of them as it has processors, and a tick that is due runs when it is due.
+//
+// What gives way takes longer on a machine that is busy with other things, and so does whoever waits
+// for it - a tick that cannot go on without a chunk (world::Dimension::load) among them.
 //
 // Workers(0) has no threads: submit() runs the work at once, poll() the `done`s. Tests use it, and
 // so does anything that wants the pipeline without the timing.

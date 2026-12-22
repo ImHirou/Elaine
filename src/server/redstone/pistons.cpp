@@ -679,9 +679,16 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     };
     in_grid(item_grid_, entity_type::kItem);
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
+    if (UNLIKELY(!hung_.empty())) {  // (of what nothing moves, what hangs: it is taken down)
+        const double wide = static_cast<double>(still_half_width_);
+        still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
+                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
+                                 if (const u32 row = ents_.by_slot(slot); hangs(row)) take(row);
+                             });
+    }
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
-    // (Of what stands in still_grid_ an end crystal alone can be moved: Game::move_entity.)
+    // (...and beside that an end crystal alone can be moved: Game::move_entity.)
     if (UNLIKELY(type_count(entity_type::kEndCrystal) != 0)) {
         std::vector<u32>& rows = crystal_rows_;
         crystals_in(box, rows);
@@ -695,6 +702,10 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
 void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0"
+        if (delta != 0.0) push_hung(row);
+        return;
+    }
     Mover& mv = movers_[slot];
     double d[3] = {delta * world::kStepX[movement], delta * world::kStepY[movement], delta * world::kStepZ[movement]};
     // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51. (Not of what goes
@@ -723,6 +734,11 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
 // is touched: what it stands on and how far it fell is asked when that report comes (phys::player_moved). But the way
 // counts towards its next step, which may be due with it.
 void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
+    // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0" takes it down - a lid, a shulker that opens. (Its row is gone then.)
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {
+        if (dx * dx + dy * dy + dz * dz > 0.0) push_hung(row);
+        return;
+    }
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];

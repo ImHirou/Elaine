@@ -6,7 +6,8 @@ What is in which file. The short map is in AGENTS.md.
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
               among.hpp (is an id in a generated, sorted table), each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
-              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
+              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), cgroup.hpp (what
+              Linux says of a process's share of the processors, read), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may
               sleep until one is done - WorkerPool is the threads, Workers one owner's port of them: a pair of rings
@@ -121,11 +122,12 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               locate.cpp, bossbar.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
-              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, map_frames.cpp, framed_line.hpp, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
               tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.cpp,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp,
+              hanging.*, cushions.cpp, armor_stands.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
@@ -149,7 +151,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), dispense_items.cpp (what a dispenser does with what is used on the block before it or on who stands there), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), steps.cpp (what is heard of whoever goes: a mob's step by its type's row, a player's to the others,
-              strokes, splashes, the chime of amethyst, the hiss of a fire put out), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
+              strokes, splashes, the chime of amethyst, the hiss of a fire put out), hanging.* (item frames and paintings: hung by their item, filled, turned, taken down, whether they still hang, their tag; where the box of one is), cushions.cpp (a cushion: where one may lie, what takes it away), armor_stands.cpp (one put up by its item or a dispenser, and what a hand puts on it and takes off - docs/conventions/placed-entities.md), map_frames.cpp (the maps in those frames: who is told what they show, and the frame's mark on the map), framed_line.hpp (whose turn it is to be told a whole one, and how much goes in a loop: pure), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
@@ -288,8 +290,13 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
-              which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
+              ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              which block, and the rows; hanging_test.cpp: where what hangs on a block is, and how large; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
+              bundle_test.cpp: what goes into a bundle and what a click makes of one; clouds_test.cpp: what a cloud, a thrown
+              potion and a dispenser go by; creaking_test.cpp: how far a creaking goes from its heart, what hides it;
+              end_test.cpp: the end's fight as tables and arithmetic; ender_eye_test.cpp: how an eye flies and where to;
+              listeners_test.cpp: who listens, and the rows of the game events; trial_test.cpp: a trial spawner's configs, its
+              tag, how many mobs and when; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
               them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
@@ -317,7 +324,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
               both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
-              `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
+              `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
@@ -339,8 +346,8 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               beside it); roadmap.html's lists and README.md's Roadmap table are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              blocks.html, items.html and commands.html are lists drawn by app.js from data.js, which
-              tools/mcgen/roadmap.py generates (every block, item that is no block and vanilla command, done or not;
+              items.html and commands.html are lists drawn by app.js from data.js, which
+              tools/mcgen/roadmap.py generates (every item that is no block and every vanilla command, done or not;
               the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
               jsDelivr (the npm package minecraft-textures: Mojang's art stays out of the repository); area.html is the
               page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py

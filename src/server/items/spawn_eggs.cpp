@@ -122,8 +122,10 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
 }
 
 // EntityType.spawn / create: what the egg makes, in the block `at`; its slot, kNone where nothing was made. `pi`: whose egg it is
-// - kNone: nobody's, a dispenser's.
-u32 Game::hatch(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up) {
+// - kNone: nobody's, a dispenser's. `turned`: which way it looks, where the caller says it. (An armor stand's item makes one the
+// same way: server/entities/armor_stands.cpp. What it costs - may_use, dispenser_may_use - and who is told are the caller's.)
+u32 Game::hatch(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up,
+                const float* turned) {
     const u32 type = egg.type;
     const std::span<const u8> rest = egg.rest;
     const char* const whose = pi == kNone ? "a dispenser" : players_[pi].name.c_str();
@@ -131,7 +133,8 @@ u32 Game::hatch(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, 
     const entity_type::Info& info = entity_type::kInfo[type];
     const double x = static_cast<double>(at.x) + 0.5, z = static_cast<double>(at.z) + 0.5;
     const double y = try_move_down ? place_to_hatch(type, at, moved_up) : static_cast<double>(at.y);
-    const float yaw = wrap_degrees(random_float() * 360.0f);
+    float yaw = wrap_degrees(random_float() * 360.0f);
+    if (turned) yaw = *turned;  // (a PostSpawnProcessor of the caller's: it has its say before what the stack brings with it)
 
     // The egg's own tag (its type's id is no part of it). It counts for an operator only on the types vanilla keeps to them
     // (EntityType.onlyOpCanSetNbt).

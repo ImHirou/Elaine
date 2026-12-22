@@ -5,7 +5,7 @@
 //   LightningBolt (tick, spawnFire, powerLightningRod, clearCopperOnLightningStrike, randomWalkCleaningCopper,
 //     randomStepCleaningCopper), LightningRodBlock.onLightningStrike, WeatheringCopper (getFirst, getPrevious)
 //   Entity.thunderHit and those that are a class's own: Creeper's, Pig's, Villager's, MushroomCow's, Turtle's, ArmorStand's,
-//     BlockAttachedEntity's
+//     BlockAttachedEntity's, Cushion's
 //
 // A bolt is a row of the entity table that shows nothing but where it is, and a Bolt (bolts_). It moves nowhere, and has its turn
 // among the entities that tick for the second or so it is there: what is lit, cleaned and powered is so in its first tick, whom
@@ -27,7 +27,6 @@
 //   * CopperGolem.thunderHit, behind Entity's: a stage less weathered - none weathers here, and none is shown weathered;
 //   * a boat and a minecart: VehicleEntity.hurtServer has ten times the five points, and one bolt breaks either. Whoever brings
 //     them has it from Game::hurt, which knows no such entity yet and says no;
-//   * Cushion.thunderHit (it breaks, and what falls of it withstands a second of the bolt): there are no cushions;
 //   * the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE).
 #include <algorithm>
 #include <limits>
@@ -263,6 +262,9 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
         case entity_type::kItemFrame:
         case entity_type::kGlowItemFrame:
         case entity_type::kLeashKnot: return;
+        case entity_type::kCushion:  // Cushion.thunderHit: "kill(level, lightningBolt); dropItem(level, lightningBolt)"
+            take_down(slot, ents_.by_slot(bolt));
+            return;
         case entity_type::kTurtle:  // Turtle.thunderHit: "hurtServer(level, damageSources().lightningBolt(), Float.MAX_VALUE)"
             hurt(row, source, std::numeric_limits<float>::max());
             return;

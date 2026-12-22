@@ -65,7 +65,8 @@ swallows, then an egg, then a drop. All of them:
 | `EquipmentDispenseItemBehavior` | what is worn and has none of its own | `Game::dispense_equipment` (`server/mobs/pickup.cpp`) |
 | `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT before it is lit | `dispense_use` -> `feed_sulfur_cube` |
 | `SpawnEggItemBehavior` | an egg that names somebody | `dispense_use` -> `Game::hatch` |
-| `BoatDispenseItemBehavior`, `MinecartDispenseItemBehavior`, `bootStrap`: an armor stand, a chest | | not here: it stays in, with a click |
+| `bootStrap`: an armor stand | | `dispense_armor_stand` (`server/entities/armor_stands.cpp`) |
+| `BoatDispenseItemBehavior`, `MinecartDispenseItemBehavior`, `bootStrap`: a chest | | not here: it stays in, with a click |
 
 `dispense_use` (`server/redstone/dispense_items.cpp`) is where one that uses its item on the block before it, or on whoever stands
 there, is a case: it uses the function the hand's use is made of, and answers what became of the item (`Dispensed`), by which

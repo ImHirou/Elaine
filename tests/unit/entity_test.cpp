@@ -80,8 +80,8 @@ void PrintTo(const Stack& s, std::ostream* os) { *os << "item " << s.item << " x
 
 struct Seen {  // one entity as a client holds it
     Uuid uuid;
-    u32 type = 0;
-    double base[3] = {};  // VecDeltaCodec base
+    u32 type = 0, object = 0;  // (`object`: ClientboundAddEntityPacket.data)
+    double base[3] = {};       // VecDeltaCodec base
     double vel[3] = {};
     float yaw = 0, pitch = 0;
     i8 head = 0;
@@ -147,7 +147,11 @@ struct Client {
                 into[accessor] = kind * 4294967296.0 + static_cast<double>(r.be32());
             } else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
                 into[accessor] = ser * 100.0 + r.varint() - 1.0;
-            else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
+            else if (ser == ed::serializer::kDirection ||  // Direction.STREAM_CODEC: its id (kept with its serializer too)
+                     ser == ed::serializer::kDyeColor ||   // DyeColor.STREAM_CODEC: likewise
+                     // PaintingVariant.STREAM_CODEC: ByteBufCodecs.holder - its number in the registry and one, or zero and all
+                     // of it
+                     ser == ed::serializer::kPaintingVariant ||
                      ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
             else if (ser ==
@@ -232,7 +236,9 @@ struct Client {
                 e.pitch = unpack_degrees(r.u8v());
                 e.yaw = unpack_degrees(r.u8v());
                 e.head = static_cast<i8>(r.u8v());
-                EXPECT_EQ(r.varint(), 0u);
+                // HangingEntity.getAddEntityPacket: "getDirection().get3DDataValue()"; of all else here nothing
+                e.object = r.varint();
+                EXPECT_TRUE(entity::hangs(e.type) || e.object == 0u) << e.object;
                 e.bundled = in_bundle;
                 log.push_back("add " + std::to_string(eid));
             } else if (id == cbid::kSetEntityData) {
@@ -2065,6 +2071,59 @@ TEST(Tracker, AnArrowIsNotWhatItIsPickedUpAs) {
         EXPECT_EQ(w.view(a, arrow).data.at(ed::abstract_arrow::kIdFlags), i % 2 == 0 ? entity::shot::kCritical : 0) << i;
         EXPECT_FALSE(w.tracker.purses().waiting());
     }
+}
+
+TEST(Tracker, WhatHangsIsShownWithTheWayItFacesAndWhatItShows) {
+    // HangingEntity.DATA_DIRECTION is a DIRECTION, ItemFrame.DATA_ITEM an ITEM_STACK, DATA_ROTATION an INT,
+    // Painting.DATA_PAINTING_VARIANT_ID a PAINTING_VARIANT, Cushion.DATA_COLOR a DYE_COLOR. Who comes is told what is not as it
+    // is made: to the south, empty, not turned, the first picture there is, white.
+    const auto as = [](u32 serializer, u32 v) { return serializer * 100.0 + v; };
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    const auto hung = [&](u32 type, double x, u32 dir) {
+        const u32 e = w.add(type, x, 64, 2.5);
+        w.store.set_hung(e, 0, dir);
+        w.store.dirty[e] = 0;
+        return e;
+    };
+    const u32 south = hung(et::kItemFrame, 2.5, 3), full = hung(et::kGlowItemFrame, 3.5, 4), first = hung(et::kPainting, 4.5, 3),
+              other = hung(et::kPainting, 5.5, 2), white = w.add(et::kCushion, 6.5, 64, 2.5),
+              red = w.add(et::kCushion, 7.5, 64, 2.5);
+    w.store.set_framed(full, item::ItemStack(it::kElytra, 1));
+    w.store.set_framed_turn(full, 5);
+    w.store.set_painting(other, reg::painting_variant::kWither);
+    w.store.set_cushion(red, 14);
+    w.tick();
+    EXPECT_EQ(w.view(a, south).object, 3u);
+    EXPECT_EQ(w.view(a, full).object, 4u);
+    EXPECT_EQ(w.view(a, other).object, 2u);
+    EXPECT_TRUE(w.view(a, south).data.empty());
+    EXPECT_TRUE(w.view(a, first).data.empty());
+    EXPECT_TRUE(w.view(a, white).data.empty());
+    EXPECT_EQ(w.view(a, full).data, (std::map<u32, double>{{ed::hanging_entity::kDirection, as(ed::serializer::kDirection, 4)},
+                                                           {ed::item_frame::kItem, 1.0},
+                                                           {ed::item_frame::kRotation, 5.0}}));
+    EXPECT_EQ(w.view(a, full).item, (Stack{it::kElytra, 1, -1}));
+    EXPECT_EQ(w.view(a, other).data,
+              (std::map<u32, double>{
+                  {ed::hanging_entity::kDirection, as(ed::serializer::kDirection, 2)},
+                  {ed::painting::kPaintingVariant, as(ed::serializer::kPaintingVariant, reg::painting_variant::kWither + 1)}}));
+    EXPECT_EQ(w.view(a, red).data, (std::map<u32, double>{{ed::cushion::kColor, as(ed::serializer::kDyeColor, 14)}}));
+
+    // What changes is told, and what does not is not.
+    w.ticks(3);
+    take(w.client(a).log);
+    w.store.set_framed(south, {});  // (it was empty)
+    w.store.set_framed_turn(full, 5);
+    w.store.set_painting(other, reg::painting_variant::kWither);
+    w.store.set_cushion(red, 14);
+    w.tick();
+    EXPECT_TRUE(take(w.client(a).log).empty());
+    w.store.set_framed(full, {});
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"data " + std::to_string(w.store.net_id(full))}));
+    EXPECT_EQ(w.view(a, full).item.count, 0u);
 }
 
 // AbstractArrow.PIERCE_LEVEL: whoever comes to see an arrow is told how many it goes through, if that is any, and whoever sees it
