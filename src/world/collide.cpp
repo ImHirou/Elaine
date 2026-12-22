@@ -360,10 +360,10 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
-                    // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it; to who is
-                    // not, the floor of a piece that hangs with nothing under it - if they are above that - and
-                    // nothing else. (Nothing here descends: only a player sneaks.)
-                    if (!(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
+                    // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it and does not
+                    // sneak; to who is not, the floor of a piece that hangs with nothing under it - if they are above
+                    // that - and nothing else.
+                    if (who.sneaks || !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
                         const u32 at = s - block_info_of(s).first_state;
                         const bool bottom = at / proto::gen::props::scaffolding::kBottomStride % 2 == 0;
                         const u32 distance = at / proto::gen::props::scaffolding::kDistanceStride % 8;
