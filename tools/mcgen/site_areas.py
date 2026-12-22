@@ -194,7 +194,7 @@ MOBS_PART = {
     "mule": "What a horse and a donkey have; carries a chest.",
     "skeleton_horse": "In a thunderstorm one that is a trap waits, and is four horsemen once you are near; a tame one is ridden.",
     "zombie_horse": "Comes by night with a zombie on it, whose spear it does not use yet; a tame one is ridden.",
-    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Walks in no caravan yet.",
+    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Llamas walk in a row behind the one you lead.",
     "trader_llama": "As a llama. Comes only by an egg or a command: there is no wandering trader yet.",
     "creaking": "Comes for whoever looked at it from near, and stands still while anybody looks. One that a creaking heart made is "
                 "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it.",
@@ -482,12 +482,13 @@ AREAS: list = [
          ("Pigs and striders, steered by a stick", "done", ""),
          ("Camels, for two, that dash", "done", ""),
          ("Horses, donkeys and mules", "done", ""),
-         ("Llamas", "part", "They walk in no caravan yet."),
+         ("Llamas, in a caravan too", "done", ""),
          ("Cushions", "done", ""),
          ("Minecarts", "done", ""),
          ("Minecarts with a chest, a hopper, a furnace, TNT, a command block, a spawner", "done", ""),
-         ("Leads", "part", "A boat cannot be led yet."),
+         ("Leads, for boats too", "done", ""),
          ("Mobs that ride mobs", "part", "Skeletons on spiders, young zombies on chickens, husks on camel husks, horsemen; no piglin rides a hoglin and no raider a ravager yet."),
+         ("/ride, and stacks of anything on anything", "done", ""),
          ("Happy ghasts and nautiluses", "todo", "Nobody gets on one yet."),
      ])]),
 ]
@@ -534,10 +535,9 @@ IN_PROGRESS = [
     ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
     ("Projectiles", "projectiles"), ("Vehicles", "vehicles"), ("Mobs", "mobs"),
 ]
-NEXT: list[str] = []
+NEXT = ["Villagers & trading", "World border"]
 LATER = [
-    "Villagers & trading", "Advancements & statistics",
-    "Scoreboards & teams", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
+    "Advancements & statistics", "Scoreboards & teams", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
     "Secure chat", "500 players in online mode", "Lua plugins",
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
@@ -557,7 +557,7 @@ RECENT = [
     ("2026-12-22", "Vehicles", "Minecarts run on rails, start and stop on powered ones, and take you and the animals in their way along - "
      "and those with chests, hoppers, furnaces and TNT work; detector rails feel them and hoppers fill them.", "area.html?a=vehicles"),
     ("2026-12-22", "Mobs", "Horses are tamed, saddled, armoured, bred and ridden, donkeys and mules carry chests, and llamas as much as "
-     "they are strong enough for - and spit at who hits them. In a thunderstorm a lone skeleton horse may be a trap.",
+     "they are strong enough for, in a row behind the one you lead - and spit at who hits them. In a thunderstorm a lone skeleton horse may be a trap.",
      "area.html?a=mobs"),
     ("2026-12-22", "Fishing", "Cast a rod into the water and wait: fish, junk and - in open water - treasure come out of it, with lure and "
      "luck of the sea. A hook that hits somebody pulls them along.", ""),
@@ -588,9 +588,9 @@ RECENT = [
     ("2026-12-22", "Mobs", "Pigs are ridden, steered by a carrot on a stick, which makes them run. Striders walk the nether's lava, and "
      "carry you across with a warped fungus on a stick. Camels carry two and dash.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "Leads: put a cow on one and it follows, is pulled along when you run, and comes off when you are too far away. "
-     "A click on a fence ties up everything you lead, and shears cut it loose.", "area.html?a=mobs"),
+     "A click on a fence ties up everything you lead, and shears cut it loose. Boats go on a lead too.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "Jockeys: skeletons come riding on spiders, young zombies on chickens and husks on camel husks. A saddle goes "
-     "on by hand, and shears take it off again.", "area.html?a=mobs"),
+     "on by hand, and shears take it off again. /ride puts anybody on anything.", "area.html?a=mobs"),
     ("2026-12-22", "Redstone", "Dispensers use what they hold: buckets, bone meal, shears, honeycomb, glowstone, spawn eggs, fire "
      "charges, boats, minecarts.", ""),
     ("2026-12-22", "Items", "Fish, axolotls, tadpoles and sulfur cubes go into a bucket and come out as they went in.", "items.html"),

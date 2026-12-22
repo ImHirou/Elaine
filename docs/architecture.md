@@ -4922,7 +4922,7 @@ stands there as `/summon` makes one: it is seen, hit and looted, and keeps what 
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
 entity here stays a tag in the chunk, and is asked about again whenever
-the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
+the chunk begins to tick, so the day it can be made it is. Who came riding is seated on its mount (`Passengers`).
 
 **What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
 start in the chunk it begins in and a reference to it in each chunk it reaches, for as long as the world is there, and its

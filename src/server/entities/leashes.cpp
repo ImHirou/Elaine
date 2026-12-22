@@ -14,7 +14,6 @@
 //   holder_*             a player who holds leads leaves the level: vanilla's lead has hold of the object
 //
 // What is NOT here:
-//   * a llama's caravan;
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
 //     one that can hold four) is pulled as it is there;
 //   * mob_griefing, whose rule is as it is made;

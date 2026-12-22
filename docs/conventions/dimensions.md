@@ -826,6 +826,11 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
 
+**New, and waiting for the user's word** (2026-12-22; not agreed to yet):
+
+8. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
+   dimension it left, sits on it, and is moved to its seat with the vehicle's next tick.
+
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
 

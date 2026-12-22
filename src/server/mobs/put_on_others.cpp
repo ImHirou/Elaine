@@ -9,7 +9,7 @@
 // Which items (Equippable.equipOnInteract, canBeSheared, shearingSound) is gen::combat's (kPutOnOthers, kShornOff).
 //
 // What is NOT here:
-//   * the leashes that shears cut (Entity.shearOffAllLeashConnections, which goes first): nobody is led here;
+//   * the leashes that shears cut (Entity.shearOffAllLeashConnections), which goes first: server/entities/leashes.cpp;
 //   * a wolf's armor: only its owner's shears take that (Wolf.canShearEquipment), and a wolf has no mind that knows one;
 //   * what a Shearable leaves (a sheep, a mooshroom, a snow golem, a bogged): its class's (Game::mob_interact);
 //   * the advancement of it (PLAYER_SHEARED_EQUIPMENT).

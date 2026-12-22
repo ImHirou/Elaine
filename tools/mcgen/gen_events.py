@@ -81,7 +81,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "CopperGolem.mobInteract": ("SHEAR", "server/mobs/shearing.cpp"),
     "SnowGolem.aiStep": ("BLOCK_PLACE", "server/mobs/mob_snow_golem.cpp"),
     "SnowGolem.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
-    "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "left out: nothing rides"),
+    "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "left out: it has no mind here"),
     "Panda.handleEating": ("EAT", "left out: it has no mind here"),
     "Rabbit$RaidGardenGoal.tick": ("BLOCK_CHANGE", "left out: it has no mind here"),
     "Sheep.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
