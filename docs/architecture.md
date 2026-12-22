@@ -1209,12 +1209,20 @@ milliseconds. The map itself is `MapItemSavedData`: `MapData`, by its number in 
 uuid): `tick_maps` puts the player's mark on (and takes away who left or wears a carved pumpkin),
 adds the stack's own marks once a patch (`Patches::first_look`: a stack is not read again), draws the
 world on a map that is in a hand (`map_draw`, `MapItem.update`: a sixteenth of the columns a tick),
-and sends each holder what changed for it - the dirty rectangle of colours, and the marks every fifth
-tick they are due. Vanilla bounds neither how many marks stacks bring to a map nor how fast maps are
-made, and both stay - the marks until the server stops, a map for good. So a map takes 1024 marks of
-stacks (`MapData::kMostBrought`: the longest command a client can type names 930), a player makes 370
-maps at once and one a second from there on (`MapThrottle`: the key held down for a minute and a half
-is below it), and a map that nothing was drawn on has no colours to hold (`MapColors`).
+and sends each holder what changed for it - the dirty rectangle of colours, and the marks: with the
+first packet, and every fifth tick they are due from there on. Everybody who carries a map is looked
+at once a loop (`Game::carry_map`, `MapData::Look`), where vanilla looks at all of them for every
+stack of it that ticks. A map of the nether shows dirt and stone by chance (`ceiling_color`) -
+vanilla's answer to a sky that is stone - half as far around, and its marks spin (`map_spin`).
+Vanilla bounds neither how many marks stacks bring to a map nor how fast maps are made, and both
+stay - the marks until the server stops, a map for good. So a map takes 1024 marks of stacks
+(`MapData::kMostBrought`: the longest command a client can type names 930), a player makes 370 maps
+at once and one a second from there on (`MapThrottle`: the key held down for a minute and a half is
+below it) - with empty maps, on tables, out of the loot tables of what it opens and breaks; crafters
+and hoppers have a count of their own - and a map that nothing was drawn on has no colours to hold
+(`MapColors`). What is not to be made yet costs nobody anything but the one whose count it is: an
+empty map is not used, a chest stays shut and full, a crafter clicks and keeps what lies in it; a
+table alone, which has taken its paper by then, hands out the map it was given.
 Known differences: a point whose chunk is not loaded is not drawn (vanilla's `level.getChunk`
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;

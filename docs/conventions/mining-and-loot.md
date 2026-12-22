@@ -30,11 +30,14 @@ and the container is filled - and opens for who clicked, or spills where it stoo
 that fills a container may look for a structure on the tick thread. A map is `MapItemSavedData` (`MapData`: its colours, its marks, who
 carries it and what each has still to be told), kept in a file of its own (`<world>/maps/<id>.bin`), its number and the starts maps led
 to in `world.json`; `tick_maps` is `Inventory.tick` and `synchronizeSpecialItemUpdates` for the maps a player carries - a world without
-maps does not ask. A map is there for good, so whatever makes one asks a `MapThrottle` first (the player's, the crafters', the chests').
+maps does not ask. A map is there for good, so whatever makes one asks a `MapThrottle` first: a container's loot table that of the player
+who opens or breaks it (`unpack_loot`'s `by`; a hopper, a comparator, an explosion: the dimension's), before the search begins - and a
+container that has to wait keeps its table and is asked again.
 What a map shows is two functions with no game in them (`map_preview`, `map_draw`), and a block's colour is the
-jar's (`world::map_color`). Held to a vanilla server in a world of the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`,
-`-k camp`): what the chest holds, the map's number, mark and first picture point for point, and - of what holding it draws - the points
-both servers drew. A block entity's part of a drop is asked before the
+jar's (`world::map_color`) - but in the nether, where what is drawn is no block (`ceiling_color`). Held to a vanilla server in a world of
+the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`, `-k camp`, `-k nether`): what the chest holds, the map's number, mark
+and first picture point for point, all that is drawn in the nether and how a mark is turned there, and - of what holding a map draws
+elsewhere - the points both servers drew. A block entity's part of a drop is asked before the
 block goes: its name (`kCopyName`), or the components a table lists (`kCopyComponents`, of the lists in `gen_mining.READ_COPIES`) -
 each asked of `Game::block_entity_component`, which is where a block entity that comes to be read says what it has; a list of a
 block entity nobody reads stays in `UNREAD_COPIES`. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
