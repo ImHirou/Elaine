@@ -27987,6 +27987,542 @@ def rails_join_and_carry_power(srv: Server):
     assert len(items_of(a, "kRail")) == 2
 
 
+# ----------------------------------------------------------------------------- carts
+
+ON_RAIL = -60 + 0.0625      # where a cart stands on a rail that lies on the flat world's ground
+
+
+def track(c: Client, x0: int, x1: int, z: int, block: str = "rail") -> None:
+    """Rails along x on the ground, laid as they are told to lie."""
+    for x in range(x0, x1 + 1):
+        run_command(c, f"setblock {x} -60 {z} minecraft:{block}[shape=east_west]", ticks=1)
+    collect(c)
+
+
+def put_cart(c: Client, kind: str, x: float, z: float, tag: str = "") -> int:
+    """`/summon` of a cart that stands on a rail at (x, z): its id."""
+    had = set(c.entities)
+    run_command(c, f"summon {kind} {x} {ON_RAIL} {z} {{{tag}}}")
+    (cart,) = set(c.entities) - had
+    return cart
+
+
+def cart_says(c: Client, kind: str, path: str) -> str:
+    """What `/data get entity` says of the one cart there is of a kind."""
+    return _entity_tag(c, f"@e[type={kind},limit=1]", path)
+
+
+def cart_number(c: Client, kind: str, path: str) -> float:
+    return float(cart_says(c, kind, path).rstrip("bsLfd"))
+
+
+@test()
+def a_cart_is_put_on_a_rail_and_runs(srv: Server):
+    """A cart is put on a rail that is clicked - a sixteenth of a block over its foot, half a block higher on a slope -, on
+    nothing else, and is used up; with a push it runs along the rail and keeps 0.96 of its speed a tick (MinecartItem.useOn,
+    OldMinecartBehavior.moveAlongTrack, AbstractMinecart.applyNaturalSlowdown)."""
+    a = wet_start(srv)
+    track(a, 4, 12, 11)
+    setblock(a, (10, -60, 6), "stone")
+    setblock(a, (9, -60, 6), "rail[shape=ascending_east]")
+    give(a, 36, I["kMinecart"], 4)
+    hold(a, 0)
+    change_mode(a, "gamemode survival")
+    click(a, (8, -61, 10), 1, seq=1)        # the ground is no rail
+    collect(a)
+    assert of_type(a, "kMinecart") == {} and server_menu(a)[36][:2] == (I["kMinecart"], 4), server_menu(a)[36]
+    click(a, (7, -60, 11), 1, seq=2)
+    collect(a)
+    (cart,) = of_type(a, "kMinecart").values()
+    assert cart.pos == (7.5, ON_RAIL, 11.5) and server_menu(a)[36][:2] == (I["kMinecart"], 3), (cart.pos, server_menu(a)[36])
+    click(a, (9, -60, 6), 1, seq=3)
+    collect(a)
+    assert sorted(e.pos for e in of_type(a, "kMinecart").values()) == [(7.5, ON_RAIL, 11.5), (9.5, ON_RAIL + 0.5, 6.5)]
+    run_command(a, "kill @e[type=minecart]")
+
+    put_cart(a, "minecart", 5.5, 11.5, "Motion:[0.2d,0.0d,0.0d]")
+    step_game(a, 1)
+    assert math.isclose(cart_number(a, "minecart", "Pos[0]"), 5.7) and math.isclose(cart_number(a, "minecart", "Motion[0]"), 0.2 * 0.96)
+    step_game(a, 9)
+    x = 5.5 + sum(0.2 * 0.96 ** k for k in range(10))
+    assert math.isclose(cart_number(a, "minecart", "Pos[0]"), x) and cart_number(a, "minecart", "Pos[1]") == ON_RAIL
+    settle(a)
+    (cart,) = of_type(a, "kMinecart").values()
+    assert abs(cart.pos[0] - x) < 0.1 and cart.pos[2] == 11.5, (cart.pos, x)
+    # Its middle click is its item; one that runs commands gives itself, though it breaks into a plain one.
+    run_command(a, "kill @e[type=minecart]")
+    change_mode(a, "gamemode creative")
+    cart = put_cart(a, "command_block_minecart", 8.5, 11.5)
+    hold(a, 4)
+    a.send("pick_item_from_entity", varint(cart) + b"\x00")
+    settle(a)
+    assert any(s and s[0] == I["kCommandBlockMinecart"] for s in server_menu(a)[36:45]), server_menu(a)[36:45]
+
+
+@test()
+def a_powered_rail_starts_a_cart_and_stops_it(srv: Server):
+    """A cart that stands on a powered rail against a block is sent off when the rail gets its signal, faster every tick, and is
+    held within a few ticks when the signal goes; without a signal it stays where it is."""
+    a = wet_start(srv)
+    setblock(a, (3, -60, 11), "stone")
+    track(a, 4, 12, 11, "powered_rail")
+    put_cart(a, "minecart", 4.5, 11.5)
+    step_game(a, 5)
+    assert cart_number(a, "minecart", "Pos[0]") == 4.5 and cart_number(a, "minecart", "Motion[0]") == 0
+    setblock(a, (8, -60, 12), "redstone_block")
+    step_game(a, 1)
+    assert cart_number(a, "minecart", "Motion[0]") == 0.02
+    step_game(a, 9)
+    assert cart_number(a, "minecart", "Pos[0]") > 5.5 and cart_number(a, "minecart", "Motion[0]") > 0.3
+    setblock(a, (8, -60, 12), "air")
+    step_game(a, 10)
+    x = cart_number(a, "minecart", "Pos[0]")
+    assert cart_number(a, "minecart", "Motion[0]") == 0 and x < 12, x
+    step_game(a, 5)
+    assert cart_number(a, "minecart", "Pos[0]") == x
+
+
+@test()
+def a_detector_rail_feels_a_cart_and_reads_it(srv: Server):
+    """A detector rail is down while a cart is on it - and nobody else -, gives a signal, and looks again every twenty ticks; a
+    comparator beside it reads how full the cart is (DetectorRailBlock.checkPressed, getAnalogOutputSignal)."""
+    a = wet_start(srv)
+    rail_at, lamp, comparator = (8, -60, 11), (8, -60, 12), (8, -60, 10)
+    setblock(a, rail_at, "detector_rail[shape=east_west]")
+    setblock(a, lamp, "redstone_lamp")
+    setblock(a, comparator, "comparator[facing=south]")
+    down, up = rail("east_west", "kDetectorRail", True), rail("east_west", "kDetectorRail", False)
+    run_command(a, "summon armor_stand 8.5 -60 11.5")
+    assert rail_at not in step_game(a, 5)
+    run_command(a, "kill @e[type=armor_stand]")
+    items = ",".join('{Slot:%db,id:"minecraft:stone",count:64}' % i for i in range(9))
+    put_cart(a, "chest_minecart", 8.5, 11.5, f"Items:[{items}]")
+    assert shows(step_game(a, 1), {rail_at: down, lamp: LAMP_LIT})
+    step_game(a, 2)
+    # A third of it full: floor(9 / 27 * 14) + 1.
+    assert "'text': '5'" in tag_of(a, comparator, "OutputSignal"), tag_of(a, comparator, "OutputSignal")
+    assert rail_at not in step_game(a, 25)
+    run_command(a, "kill @e[type=chest_minecart]")
+    assert shows(step_game(a, 26), {rail_at: up, lamp: LAMP_OFF})
+    assert "'text': '0'" in tag_of(a, comparator, "OutputSignal")
+    settle(a)
+    assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kStone")) == 9 * 64   # (what it held lies there)
+
+
+@test()
+def an_activator_rail_does_to_each_cart_what_is_its_own(srv: Server):
+    """An activator rail with a signal shuts a hopper's cart (and opens it again without), lights one of TNT, which goes off
+    eighty ticks later and leaves the rails and what is under them, and runs the command of one with a command block every fourth
+    tick: as that cart, where that is (activateMinecart of the kinds; MinecartTNT.shouldBlockExplode)."""
+    a = wet_start(srv)
+    run_command(a, "gamerule minecraft:command_block_output false")
+    for x in (4, 12):
+        setblock(a, (x, -61, 11), "redstone_block")
+        setblock(a, (x, -60, 11), "activator_rail[shape=east_west]")
+    put_cart(a, "hopper_minecart", 4.5, 11.5)
+    assert cart_says(a, "hopper_minecart", "Enabled") == "1b"
+    step_game(a, 1)
+    assert cart_says(a, "hopper_minecart", "Enabled") == "0b"
+    setblock(a, (4, -61, 11), "stone")
+    step_game(a, 1)
+    assert cart_says(a, "hopper_minecart", "Enabled") == "1b"
+    # Its first tick is its first: the command waits for the fourth.
+    put_cart(a, "command_block_minecart", 12.5, 11.5, 'Command:"setblock ~ ~3 ~ stone"')
+    assert (12, -57, 11) not in step_game(a, 3)
+    assert shows(step_game(a, 1), {(12, -57, 11): mc.BLOCK["kStone"]})
+    assert cart_says(a, "command_block_minecart", "SuccessCount") == "1"
+    run_command(a, "kill @e[type=command_block_minecart]")
+    put_cart(a, "command_block_minecart", 12.5, 11.5, 'Command:"/kill @s"')
+    step_game(a, 5)
+    settle(a)
+    assert of_type(a, "kCommandBlockMinecart") == {}
+    run_command(a, "kill @e[type=hopper_minecart]")
+
+    change_mode(a, "gamemode spectator")    # (nothing a blast throws)
+    setblock(a, (12, -61, 14), "redstone_block")
+    setblock(a, (12, -60, 14), "activator_rail[shape=east_west]")
+    cart = put_cart(a, "tnt_minecart", 12.5, 14.5)
+    step_game(a, 1)
+    assert cart_says(a, "tnt_minecart", "fuse") == "79"
+    settle(a)
+    assert ("entity_event", cart, 70) in [e[:3] for e in a.entity_log]
+    assert (13, -61, 14) not in step_game(a, 79) and cart_says(a, "tnt_minecart", "fuse") == "0"
+    gone = step_game(a, 1)
+    settle(a)
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 1
+    assert gone.get((13, -61, 14)) == AIR and (12, -60, 14) not in gone and (12, -61, 14) not in gone, gone
+
+
+@test()
+def a_cart_of_tnt_is_set_off_by_what_burns_it(srv: Server):
+    """A cart of TNT that something of fire hurts is lit, with a short fuse, instead of broken; one that falls three blocks goes
+    off where it lands, and so does one a burning arrow hits (MinecartTNT.destroy, causeFallDamage, hurtServer)."""
+    a = wet_start(srv)
+    change_mode(a, "gamemode spectator")
+    put = lambda y, tag="": run_command(a, f"summon tnt_minecart 12.5 {y} 14.5 {{{tag}}}")  # noqa: E731
+    setblock(a, (12, -60, 14), "fire")
+    put(-60)
+    step_game(a, 41)                        # (twice a number under twenty)
+    settle(a)
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 1 and items_of(a, "kTntMinecart") == []
+    run_command(a, "fill 6 -61 8 18 -61 20 stone")
+    run_command(a, "fill 6 -60 8 18 -54 20 air")
+    put(-57.5)                              # not three blocks: it stands there
+    step_game(a, 20)
+    assert cart_says(a, "tnt_minecart", "fuse") == "-1"
+    run_command(a, "kill @e[type=tnt_minecart]")
+    put(-56)
+    step_game(a, 20)
+    settle(a)
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 2
+    run_command(a, "fill 6 -61 8 18 -61 20 stone")
+    put(-60)
+    run_command(a, "summon arrow 9.5 -59.7 14.5 {Motion:[1.5d,0.0d,0.0d],Fire:200s}")
+    step_game(a, 5)
+    settle(a)
+    assert of_type(a, "kTntMinecart") == {} and len(a.explosions) == 3
+
+
+@test()
+def a_hoppers_cart_takes_and_a_hopper_takes_from_it(srv: Server):
+    """A cart with a hopper takes one item a tick out of the chest over it, or what lies about it; a hopper under a cart takes an
+    item from it every eighth tick, a hopper beside one gives it an item (MinecartHopper.tryConsumeItems,
+    HopperBlockEntity.getEntityContainer)."""
+    a = wet_start(srv)
+    under = (8, -61, 11)
+    setblock(a, under, "hopper[facing=down]")
+    setblock(a, (8, -60, 11), "rail[shape=east_west]")
+    setblock(a, (8, -59, 11), 'chest{Items:[{Slot:3b,id:"minecraft:stone",count:3}]}')
+    put_cart(a, "hopper_minecart", 8.5, 11.5)
+    step_game(a, 3)
+    assert "minecraft:stone" not in tag_of(a, (8, -59, 11), "Items"), tag_of(a, (8, -59, 11), "Items")
+    step_game(a, 30)
+    assert "'text': '3'" in tag_of(a, under, "Items[0].count") and "stone" not in cart_says(a, "hopper_minecart", "Items")
+    # What lies beside it, a quarter of a block from it, it takes too. (With what the hopper under it spilled.)
+    setblock(a, under, "stone")
+    setblock(a, (8, -59, 11), "air")
+    run_command(a, 'summon item 9.2 -60 11.5 {Item:{id:"minecraft:gravel",count:5}}')
+    step_game(a, 3)
+    settle(a)
+    assert items_of(a, "kGravel") == [] and "gravel" in cart_says(a, "hopper_minecart", "Items")
+    # A hopper that points at a cart gives it what it has.
+    setblock(a, (12, -60, 11), "rail[shape=east_west]")
+    put_cart(a, "chest_minecart", 12.5, 11.5)
+    setblock(a, (11, -60, 11), 'hopper[facing=east]{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}')
+    step_game(a, 9)
+    assert "apple" in cart_says(a, "chest_minecart", "Items[0].id")
+
+
+@test()
+def a_chests_cart_opens_and_spills(srv: Server):
+    """A cart with a chest shows its three rows to who clicks it, filled from its loot table the first time; broken, it spills what
+    it holds, and its screen closes (MinecartChest.interact, ContainerEntity)."""
+    a = wet_start(srv)
+    setblock(a, (8, -60, 11), "rail[shape=east_west]")
+    cart = put_cart(a, "chest_minecart", 8.5, 11.5, 'LootTable:"minecraft:chests/abandoned_mineshaft",LootTableSeed:5L')
+    assert "abandoned_mineshaft" in cart_says(a, "chest_minecart", "LootTable")
+    a.send("interact", mc.interact(cart))
+    collect(a)
+    assert a.window and a.window["type"] == "kGeneric9x3" and any(a.window["slots"][:27]), a.window
+    held = sum(s[1] for s in a.window["slots"][:27] if s)
+    a.send("attack", varint(cart))
+    collect(a, ticks=4)
+    assert a.window is None and of_type(a, "kChestMinecart") == {}
+    lie = [e.data[D_ITEM][1] for e in of_type(a, "kItem").values()]
+    assert sum(s[1] for s in lie) == held and all(s[0] != I["kChestMinecart"] for s in lie), (held, lie)     # (a creative blow)
+
+
+@test()
+def a_furnaces_cart_is_stoked_and_goes(srv: Server):
+    """Coal in a cart with a furnace makes it go away from who stoked it, a fifth of a block a tick, with smoke while it burns; an
+    hour and a half of it at the most, and nothing else burns in it (MinecartFurnace.addFuel, tick, getMaxSpeed)."""
+    a = wet_start(srv)
+    track(a, 0, 7, 11)
+    cart = put_cart(a, "furnace_minecart", 6.5, 11.5)
+    give(a, 36, I["kStick"], 1)
+    give(a, 37, I["kCoal"], 64)
+    hold(a, 0)
+    a.send("interact", mc.interact(cart))
+    settle(a)
+    assert cart_says(a, "furnace_minecart", "Fuel") == "0s"
+    hold(a, 1)
+    for _ in range(10):                     # (nine and more: 32400 is more than it takes)
+        a.send("interact", mc.interact(cart))
+    settle(a)
+    assert cart_says(a, "furnace_minecart", "Fuel") == "28800s" and cart_number(a, "furnace_minecart", "PushX") == -2.0
+    step_game(a, 1)
+    settle(a)
+    assert a.entities[cart].data[mc.CART_DATA["kIdFuel"]] == (mc.SERIALIZER["kBoolean"], True), a.entities[cart].data
+    x = cart_number(a, "furnace_minecart", "Pos[0]")
+    step_game(a, 10)
+    now = cart_number(a, "furnace_minecart", "Pos[0]")
+    assert x - 2.0 - 1e-9 <= now < x - 1.0, (x, now)
+    assert cart_says(a, "furnace_minecart", "Fuel") == "28789s"
+    run_command(a, "kill @e[type=furnace_minecart]")
+    # One that has burnt out stands and does not smoke.
+    cart = put_cart(a, "furnace_minecart", 6.5, 11.5, "Fuel:2s,PushX:-1.0d,PushZ:0.0d")
+    step_game(a, 1)
+    settle(a)
+    assert a.entities[cart].data[mc.CART_DATA["kIdFuel"]][1] is True
+    step_game(a, 1)
+    settle(a)
+    assert a.entities[cart].data[mc.CART_DATA["kIdFuel"]][1] is False and cart_number(a, "furnace_minecart", "PushX") == 0
+
+
+@test()
+def a_command_blocks_cart_is_set_from_its_screen(srv: Server):
+    """What the screen of a cart with a command block sends sets its command and whether it tracks what it is told, and its viewers
+    are shown both; who is no game master is told that they may not (handleSetCommandMinecart, MinecartCommandBase.onUpdated)."""
+    a = wet_start(srv)
+    run_command(a, "gamerule minecraft:command_block_output false")
+    setblock(a, (12, -61, 11), "redstone_block")
+    setblock(a, (12, -60, 11), "activator_rail[shape=east_west]")
+    cart = put_cart(a, "command_block_minecart", 12.5, 11.5)
+    COMMAND, OUTPUT = mc.CART_DATA["kIdCommandName"], mc.CART_DATA["kIdLastOutput"]
+    say = lambda command, track: a.send("set_command_minecart", varint(cart) + mc.mc_str(command) + (b"\x01" if track else b"\x00"))  # noqa: E731
+    mark = len(a.chat)
+    say("setblock ~ ~2 ~ stone", True)
+    settle(a)
+    assert [m for _, m, *_ in a.chat[mark:]] == [tr("advMode.setCommand.success", "setblock ~ ~2 ~ stone")], a.chat[mark:]
+    assert a.entities[cart].data[COMMAND][1] == "setblock ~ ~2 ~ stone" and OUTPUT not in a.entities[cart].data
+    assert shows(step_game(a, 4), {(12, -58, 11): mc.BLOCK["kStone"]})
+    settle(a)
+    assert "commands.setblock.success" in str(a.entities[cart].data[OUTPUT][1]), a.entities[cart].data
+    say("time query day", False)
+    settle(a)
+    assert cart_says(a, "command_block_minecart", "TrackOutput") == "0b"
+    assert "setblock" not in str(a.entities[cart].data[OUTPUT][1])
+    change_mode(a, "gamemode survival")
+    mark = len(a.chat)
+    say("say c", True)
+    settle(a)
+    assert [m for _, m, *_ in a.chat[mark:]] == [tr("advMode.notAllowed")], a.chat[mark:]
+    assert "time query" in cart_says(a, "command_block_minecart", "Command")
+
+
+@test()
+def a_spawners_cart_spawns_where_it_is(srv: Server):
+    """A cart with a spawner makes what its tag says while a player is near, as a spawner's block does, and waits again; its
+    viewers are told by an event of the cart (MinecartSpawner)."""
+    a = wet_start(srv)
+    setblock(a, (12, -60, 11), "rail[shape=east_west]")
+    cart = put_cart(a, "spawner_minecart", 12.5, 11.5,
+                    'Delay:2s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:{entity:{id:"minecraft:pig",NoAI:1b,'
+                    'Pos:[12.5d,-60.0d,14.5d]},custom_spawn_rules:{}}')
+    step_game(a, 2)
+    settle(a)
+    assert of_type(a, "kPig") == {}
+    step_game(a, 1)
+    settle(a)
+    assert [e.pos for e in of_type(a, "kPig").values()] == [(12.5, -60.0, 14.5)]
+    assert ("entity_event", cart, 1) in [e[:3] for e in a.entity_log] and cart_says(a, "spawner_minecart", "Delay") == "400s"
+
+
+@test()
+def a_dispenser_puts_a_cart_on_a_rail(srv: Server):
+    """A dispenser puts a cart on the rail before it, or on the one below an edge; where there is none it drops it
+    (MinecartDispenseItemBehavior)."""
+    a = wet_start(srv)
+    level, edge, none = (6, -60, 11), (6, -59, 13), (6, -60, 15)
+    for pos in (level, edge, none):
+        setblock(a, pos, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:chest_minecart",count:1}]}')
+    setblock(a, (7, -60, 11), "rail[shape=east_west]")
+    setblock(a, (7, -60, 13), "rail[shape=east_west]")
+    for x, y, z in (level, edge, none):
+        setblock(a, (x - 1, y, z), "redstone_block")
+        step_game(a, 5)
+        settle(a)
+    at = sorted((e.pos for e in of_type(a, "kChestMinecart").values()), key=lambda p: p[2])
+    assert [(x, z) for x, _, z in at] == [(7.625, 11.5), (7.625, 13.5)] and all(-60 < y < -59.85 for _, y, _ in at), at
+    assert len(items_of(a, "kChestMinecart")) == 1
+
+
+@test()
+def carts_push_each_other_and_take_in_who_is_in_their_way(srv: Server):
+    """A cart that runs into another pushes it on; a plain one takes in the cow in its way, carries it along, and an activator rail
+    with a signal shakes it out; one with a chest takes nobody in (OldMinecartBehavior.pushAndPickupEntities,
+    Minecart.activateMinecart)."""
+    a = wet_start(srv)
+    track(a, 4, 12, 11)
+    first, second = put_cart(a, "minecart", 5.5, 11.5, "Motion:[0.38d,0.0d,0.0d]"), put_cart(a, "chest_minecart", 7.5, 11.5)
+    step_game(a, 12)
+    settle(a)
+    assert a.entities[second].pos[0] > 7.7 and a.entities[first].pos[0] < a.entities[second].pos[0] - 0.5
+    run_command(a, "kill @e[type=minecart]")
+    run_command(a, "kill @e[type=chest_minecart]")
+    settle(a)
+
+    setblock(a, (11, -61, 11), "redstone_block")
+    setblock(a, (11, -60, 11), "activator_rail[shape=east_west]")
+    had = set(a.entities)
+    run_command(a, "summon cow 7.5 -60 11.5 {NoAI:1b}")
+    (cow,) = set(a.entities) - had
+    chest = put_cart(a, "chest_minecart", 5.5, 11.5, "Motion:[0.38d,0.0d,0.0d]")
+    step_game(a, 10)
+    settle(a)
+    assert a.entities[chest].passengers == [] and a.entities[cow].pos[0] < 8.5
+    run_command(a, "kill @e[type=chest_minecart]")
+    run_command(a, "kill @e[type=cow]")
+    step_game(a, 25)                        # (what dies lies there for a second)
+    run_command(a, "summon cow 7.5 -60 11.5 {NoAI:1b}")
+    settle(a)
+    (cow,) = of_type(a, "kCow")
+    # (Whom it touches stops it, and one that is stopped takes nobody in: it has to come within a fifth of a block of the cow,
+    # and no nearer than touching, at the end of a tick - its second, here.)
+    cart = put_cart(a, "minecart", 5.85, 11.5, "Motion:[0.3d,0.0d,0.0d]")
+    step_game(a, 2)
+    settle(a)
+    assert a.entities[cart].passengers == [cow], a.entities[cart].passengers
+    step_game(a, 40)
+    settle(a)
+    assert a.entities[cart].passengers == [] and a.entities[cart].pos[0] > 10.5, (a.entities[cart].pos, a.entities[cart].passengers)
+
+
+@test()
+def a_rider_goes_along_with_their_cart(srv: Server):
+    """Who clicks a cart sits in it, is taken along by powered rails, pushes it off a plain rail with the keys, and gets off by the
+    sneak key, or as an activator rail has it; nobody gets in who sneaks, or where somebody sits (Minecart.interact,
+    getLastClientMoveIntent, activateMinecart)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(b)
+    collect(a)
+    setblock(a, (4, -60, 11), "stone")
+    track(a, 5, 12, 11, "powered_rail")
+    cart = put_cart(a, "minecart", 5.5, 11.5)
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    a.send("interact", mc.interact(cart, secondary=True))
+    collect(a)
+    assert a.rides() is None
+    a.send("player_input", bytes([0]))
+    settle(a)
+    a.send("interact", mc.interact(cart))
+    collect(a, teleports=[])
+    assert a.rides() == cart
+    b.send("interact", mc.interact(cart))
+    collect(b)
+    assert b.rides() is None and b.entities[cart].passengers == [a.entity_id]
+    setblock(a, (8, -60, 12), "redstone_block")
+    let(a, lambda: a.entities[cart].pos[0] > 9.0, ticks=200)
+    assert a.rides() == cart
+    setblock(a, (8, -60, 12), "air")
+    # (Off the powered rails the cart has rolled out on: put back on a plain one, and pushed by the key to the left - east.)
+    run_command(a, "fill 5 -60 11 12 -60 11 rail[shape=east_west]")
+    run_command(a, "kill @e[type=minecart]")
+    let(a, lambda: a.rides() is None, ticks=20)
+    run_command(a, "tp @s 8.5 -60 8.5 0 0")
+    cart = put_cart(a, "minecart", 7.5, 11.5)
+    a.send("interact", mc.interact(cart))
+    collect(a, teleports=[])
+    a.send("player_input", bytes([4]))
+    let(a, lambda: a.entities[cart].pos[0] > 7.9, ticks=300)
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    let(a, lambda: a.rides() is None, ticks=20)
+    collect(b)
+    assert b.entities[cart].passengers == []
+    # An activator rail with a signal has whoever gets in out again.
+    a.send("player_input", bytes([0]))
+    run_command(a, "kill @e[type=minecart]")
+    setblock(a, (10, -61, 11), "redstone_block")
+    setblock(a, (10, -60, 11), "activator_rail[shape=east_west]")
+    run_command(a, "tp @s 8.5 -60 8.5 0 0")
+    cart = put_cart(a, "minecart", 10.5, 11.5)
+    mark = len(a.entity_log)
+    a.send("interact", mc.interact(cart))
+    collect(a, ticks=5, teleports=[])
+    sat = [who for name, on, who in a.entity_log[mark:] if (name, on) == ("set_passengers", cart)]
+    assert sat and sat[0] == (a.entity_id,) and sat[-1] == (), sat
+
+
+@test(heavy=True)
+def a_mineshaft_has_its_carts():
+    """A mineshaft's corridor comes with carts that have a chest, each on its rail, with the loot table of a mineshaft and a seed of
+    its own - and the world is made with them once (MineShaftCorridor.createChest; the two nearest to where this world begins)."""
+    carts = {(-21.5, -8.5, -1.5): "-2567215578478019413L", (-24.5, -9.5, 44.5): "8266324569839800813L"}
+    world = tempfile.mkdtemp(prefix="world-mineshaft-")
+    srv = None
+    try:
+        for new in (True, False):
+            srv = Server(EXE, world=world, **({"level_type": "minecraft:normal", "level_seed": 20261123} if new else {}))
+            srv.console("tick freeze")
+            srv.wait_log("The game is frozen")
+            a = srv.client()
+            j = join(a, "Alice")
+            a.send("player_loaded")
+            if new:
+                a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 10.5, 0))
+            a.sync_chunks(j["view"], (-2, 0))
+            collect(a, ticks=4)
+            if new:                         # (she is one when she comes back)
+                make_op(srv, a, "Alice")
+            made = {e.pos for e in of_type(a, "kChestMinecart").values()}
+            assert set(carts) <= made and len(made) == len(of_type(a, "kChestMinecart")), (new, made)
+            for (x, y, z), seed in carts.items():
+                at = f"@e[type=chest_minecart,x={x},y={y},z={z},distance=..0.5]"
+                assert _entity_tag(a, at, "LootTableSeed") == seed
+                assert "minecraft:chests/abandoned_mineshaft" in _entity_tag(a, at, "LootTable")
+            assert srv.stop() == 0, srv.read_log()
+            os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def carts_are_kept_across_a_restart():
+    """What each cart has comes back with its chunk: what it holds, whether it is shut, its fuel and its push, how hard it goes off,
+    its command and what that was told, what it spawns, the block it shows - and where it stands and which way it is turned."""
+    world = tempfile.mkdtemp(prefix="world-carts-")
+    srv = None
+    kinds = [("minecart", 'DisplayState:"minecraft:sponge",DisplayOffset:9,FlippedRotation:1b,Rotation:[90f,0f],CustomName:"Kart"'),
+             ("chest_minecart", 'Items:[{Slot:4b,id:"minecraft:apple",count:7}]'),
+             ("hopper_minecart", 'Enabled:0b,Items:[{Slot:2b,id:"minecraft:stone",count:1}]'),
+             ("furnace_minecart", "PushX:0.0d,PushZ:0.0d,Fuel:0s"),
+             ("tnt_minecart", "explosion_power:7.5f,explosion_speed_factor:2.0f"),
+             ("command_block_minecart", 'Command:"say kept",TrackOutput:1b,LastOutput:"told",UpdateLastExecution:0b'),
+             ("spawner_minecart", 'RequiredPlayerRange:1s,Delay:77s,SpawnData:{entity:{id:"minecraft:cow"}}')]
+    asked = [("minecart", "DisplayOffset", "9"), ("minecart", "FlippedRotation", "1b"), ("minecart", "Rotation[0]", "90.0f"),
+             ("chest_minecart", "Items[0].count", "7"), ("chest_minecart", "Items[0].Slot", "4b"), ("hopper_minecart", "Enabled", "0b"),
+             ("furnace_minecart", "Fuel", "0s"), ("tnt_minecart", "fuse", "-1"), ("tnt_minecart", "explosion_power", "7.5f"),
+             ("tnt_minecart", "explosion_speed_factor", "2.0f"), ("command_block_minecart", "UpdateLastExecution", "0b"),
+             ("spawner_minecart", "Delay", "77s")]
+    try:
+        for new in (True, False):
+            srv = Server(EXE, world=world)
+            a = srv.client()
+            join(a, "Alice")
+            a.send("player_loaded")
+            settle(a)
+            if new:                         # (she is one when she comes back)
+                make_op(srv, a, "Alice")
+                for i, (kind, tag) in enumerate(kinds):
+                    setblock(a, (2 + 2 * i, -60, 13), "rail[shape=east_west]")
+                    put_cart(a, kind, 2.5 + 2 * i, 13.5, tag)
+                collect(a, ticks=5)
+            for i, (kind, _) in enumerate(kinds):
+                assert cart_number(a, kind, "Pos[0]") == 2.5 + 2 * i and cart_number(a, kind, "Pos[1]") == ON_RAIL, (new, kind)
+            for kind, path, want in asked:
+                assert cart_says(a, kind, path) == want, (new, kind, path, cart_says(a, kind, path))
+            assert "sponge" in cart_says(a, "minecart", "DisplayState") and "say kept" in cart_says(a, "command_block_minecart", "Command")
+            assert "told" in cart_says(a, "command_block_minecart", "LastOutput")
+            assert "cow" in cart_says(a, "spawner_minecart", "SpawnData.entity.id")
+            (cart,) = of_type(a, "kMinecart").values()
+            assert cart.data[mc.CART_DATA["kIdCustomDisplayBlock"]][1] == mc.BLOCK["kSponge"] and \
+                cart.data[mc.CART_DATA["kIdDisplayOffset"]][1] == 9, cart.data
+            assert srv.stop() == 0, srv.read_log()
+            os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def crafter_crafts_what_its_grid_makes(srv: Server):
     """A crafter's menu shows its nine stacks and what they make; an empty slot of it can be shut; a signal
