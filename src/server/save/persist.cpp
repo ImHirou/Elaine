@@ -682,12 +682,13 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
         // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
         // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold, what
-        // burns and what a projectile's record has no place for - shot_tells -: an item, an orb and an arrow have their records.)
+        // burns, what a boat or a cart carries, and what a projectile's record has no place for - shot_tells -: an item, an orb
+        // and an arrow have their records.)
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
-            (shot && shot_tells(slot))) {
+            entity::is_hull(type) || (shot && shot_tells(slot))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
@@ -927,8 +928,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew, and a cloud: it had the flag only because nothing moved it.
-        // Nor of a crystal of before crystals were anything here - its record says nothing of what it shows.)
-        if ((flags & kNoGravity) && !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot))) &&
+        // Nor of a crystal of before crystals were anything here - its record says nothing of what it shows -, nor of a boat or a
+        // cart that was kept before those had a tick: by version 7.)
+        if ((flags & kNoGravity) &&
+            !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || (version < 8 && entity::is_hull(type)))) &&
             !(type == entity_type::kEndCrystal && told.empty()))
             take_gravity(slot);
         if (told.empty()) {

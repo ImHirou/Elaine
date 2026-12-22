@@ -17,8 +17,8 @@
 //   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what else flies (fire charges, wind charges), boats and minecarts: there are no such entities. (A
-//     pearl is no ProjectileItem: it is dropped, as in vanilla.)
+//   * what else flies (fire charges, wind charges): there are no such entities. (A
+//     pearl is no ProjectileItem: it is dropped, as in vanilla. A boat, a cart: dispense_boat, dispense_minecart.)
 //   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a brush, honeycomb: each is a behaviour of
 //     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).

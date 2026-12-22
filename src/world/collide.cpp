@@ -688,6 +688,47 @@ double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, cons
     return spawn_offset_impl<false>(w, x, y, z, moved_up, box, scratch.colliders, walls);
 }
 
+bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aabb& box) {
+    const u32 p = physics::kState[s];
+    const u32 kind = p & physics::kShapeMask;
+    static constexpr unsigned long long kOneCell = 1;
+    BoxShape asked;
+    // (A shape that is its block entity's: see block_collisions, whose cases these are.)
+    if (UNLIKELY((p & 6) == physics::kLarge) &&
+        (physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kMovingShape)) {
+        double boxes[Dimension::kMovingBoxes][6];
+        const i32 count = w.moving_shape(x, y, z, s, boxes);
+        if (count != Dimension::kTableShape || kind == physics::kShapeNone) {
+            if (count <= 0) return false;
+            make_box_shape(box, asked);
+            if (asked.empty) return false;
+            for (i32 i = 0; i < count; ++i) {
+                const double* b = boxes[i];
+                const double coords[6] = {b[0], b[3], b[1], b[4], b[2], b[5]};
+                if (join_is_not_empty({{coords, coords + 2, coords + 4}, {0.0, 0.0, 0.0}, {1, 1, 1}, &kOneCell}, asked.v))
+                    return true;
+            }
+            return false;
+        }
+    }
+    if (kind == physics::kShapeNone) return false;
+    make_box_shape(box, asked);
+    if (asked.empty) return false;
+    const double bx = static_cast<double>(x), by = static_cast<double>(y), bz = static_cast<double>(z);
+    const u32 shape = state::collision_of(s);
+    if (UNLIKELY(shape == state::kDynamicCollision)) {  // (moved by where it stands: bamboo, a speleothem)
+        double off[3];
+        outline_offset(s, x, z, off);
+        const double* b = moved_collision_box(s);
+        const double m[6] = {b[0] + off[0], b[1] + off[0], b[2] + off[1], b[3] + off[1], b[4] + off[2], b[5] + off[2]};
+        return join_is_not_empty({{m, m + 2, m + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell}, asked.v);
+    }
+    if (LIKELY(kind == physics::kShapeCube && asked.plain))
+        return cells_meet(0.0 + bx, 1.0 + bx, box.min[0], box.max[0]) && cells_meet(0.0 + by, 1.0 + by, box.min[1], box.max[1]) &&
+               cells_meet(0.0 + bz, 1.0 + bz, box.min[2], box.max[2]);
+    return join_is_not_empty(voxels_of(shape, x, y, z), asked.v);
+}
+
 namespace slow {
 
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],

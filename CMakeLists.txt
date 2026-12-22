@@ -392,6 +392,7 @@ add_library(core STATIC
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
+  src/phys/boat.cpp
   src/phys/dragon.cpp
   src/phys/riding.cpp
   src/ai/path_type.cpp

@@ -15,7 +15,7 @@
 //   ScaffoldingBlock (getDistance, isBottom, tick), ScaffoldingBlockItem.updatePlacementContext
 //
 // What is NOT here:
-//   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): there are no boats;
+//   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): Game::entity_inside (server/redstone/detectors.cpp);
 //   * snow that falls (ServerLevel.tickPrecipitation): rain falls on no block yet. A layer melts by a light all the same;
 //   * the "build limit" message of a row of scaffolding that leaves the world.
 #include "server/game.hpp"

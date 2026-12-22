@@ -801,6 +801,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }
+    if (UNLIKELY(mv.kind == gp::kMoverBoat)) boat_moved(row, dy, false);  // (AbstractBoat.checkFallDamage: "lastYd = ...")
     phys::move(w, kind, m, mv.body, dx, dy, dz);
     if (effects) phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
     // (Entity.move puts it there by setPos - and a shulker's is the middle of a block: Shulker.setPos.)
@@ -819,10 +820,11 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_orb_cell(slot, before[0], before[2]);
     else if (UNLIKELY(mv.kind == kMoverCrystal))
         move_in_still_grid(slot, m.pos[0], m.pos[2]);
-    else if (living) {
+    else if (living || mv.kind == gp::kMoverBoat || mv.kind == gp::kMoverMinecart) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)
         wake_touching(box_of(row), slot);
+        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);  // (and a boat is a wall to what lies there)
     }
 }
 

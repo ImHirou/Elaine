@@ -1463,7 +1463,7 @@ void Game::tick_player_body(u32 pi) {
     const bool uses = p.use.remaining > 0;
     if (UNLIKELY(uses)) {
         {
-            phys::World w = phys_world();
+            phys::World w = phys_world(slot);  // (its slot: who sits in a boat is in no water that stands lower than that)
             phys::player_base_tick(w, kind, m, movers_[slot].body);
             keep_velocity(pi, m);
         }
@@ -1488,7 +1488,7 @@ void Game::tick_player_body(u32 pi) {
             wear_wings(pi);
     }
     {
-        phys::World w = phys_world();
+        phys::World w = phys_world(slot);
         phys::Body& body = movers_[slot].body;
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);

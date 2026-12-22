@@ -1148,12 +1148,12 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
 
 // ---------------------------------------------------------------------------- what nothing moves
 
-// Where what nothing moves is (still_grid_): a chicken, a bat, a boat - what Game::summon and a chunk that comes
+// Where what nothing moves is (still_grid_): an allay, a bat, a painting - what Game::summon and a chunk that comes
 // back leave standing where they are. Kept so that what flies finds them (pickable_in).
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
-    // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
+    // (What lives has been given a new one: keep_untickable. A painting has none of what a hit left to who had the slot.)
     if (!living(ents_.by_slot(slot)) && mv.kind == gp::kMoverNone) mv = {};  // (a crystal has just been given a new one)
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
@@ -1161,7 +1161,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
     still_half_width_ = std::max(still_half_width_, width / 2.0f);
-    if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
+    if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));
 }
 
 void Game::leave_still_grid(u32 slot) {
