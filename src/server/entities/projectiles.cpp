@@ -435,9 +435,11 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     // "piercingIgnoreEntityIds == null || !piercingIgnoreEntityIds.contains(entity.getId())": whom it has gone through.
     if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;
     // AbstractHurtingProjectile.canHitEntity: "super.canHitEntity(entity) && !entity.noPhysics" (an armor stand that nothing
-    // holds up).
+    // holds up. A dragon goes through everything too - but what is asked is a part of it, which does not).
     if (UNLIKELY(hurting_kind(s.kind)) && target >= np)
-        if (const u32 its = ents_.slot[target]; its < movers_.size() && movers_[its].body.no_physics) return false;
+        if (const u32 its = ents_.slot[target];
+            its < movers_.size() && movers_[its].body.no_physics && movers_[its].kind != gp::kMoverDragon)
+            return false;
     // AbstractWindCharge's, before it: "if (entity instanceof AbstractWindCharge) return false; if (entity.is(END_CRYSTAL))
     // return false".
     if (UNLIKELY(wind_charge_kind(s.kind)))
