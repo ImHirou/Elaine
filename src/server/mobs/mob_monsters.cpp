@@ -68,6 +68,8 @@ ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 const mobs::Mob& mob_of(const ai::Mind& m) { return mobs::kMobs[mobs::kMobOf[m.type]]; }
 
+constexpr std::string_view kBabySpeed = "minecraft:baby";  // Zombie.SPEED_MODIFIER_BABY_ID
+
 }  // namespace
 
 // A ConversionTracker, as the constructor of its class makes it.
@@ -136,6 +138,8 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         if (tag.monster & cold::kBabyZombie) {
             ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
             set_baby_zombie(row, true);
+        } else if (ents_.attrs.has_modifier(slot, attr::kMovementSpeed, kBabySpeed)) {
+            set_baby_zombie(row, false);  // (finalizeSpawn made a baby, and a spawn egg's tag says that it is none)
         }
         set_can_break_doors(row, (tag.monster & cold::kBreaksDoors) != 0);
         // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
@@ -309,11 +313,11 @@ void Game::burn_undead(u32 row, ai::Mind&) {
 // refreshDimensions) - and half as fast again ("speed.removeModifier(SPEED_MODIFIER_BABY_ID); if (baby)
 // speed.addTransientModifier(SPEED_MODIFIER_BABY)": 0.5, of its base).
 void Game::set_baby_zombie(u32 row, bool baby) {
-    static constexpr std::string_view kId = "minecraft:baby";
     ents_.set_monster(row, cold::kBabyZombie, baby, ed::zombie::kBaby);
     change_attribute(row, attr::kMovementSpeed, [&](entity::Attributes& at, u32 s) {
-        at.remove_modifier(s, attr::kMovementSpeed, kId);
-        if (baby) at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kId, 0.5, attr::kAddMultipliedBase), false);
+        at.remove_modifier(s, attr::kMovementSpeed, kBabySpeed);
+        if (baby)
+            at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kBabySpeed, 0.5, attr::kAddMultipliedBase), false);
     });
     wake(ents_.slot[row]);
 }

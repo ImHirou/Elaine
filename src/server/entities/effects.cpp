@@ -25,6 +25,7 @@
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "item/food.hpp"
 #include "phys/mth.hpp"
@@ -78,11 +79,19 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
 // LivingEntity.canBeAffected, and the two that answer every addEffect with no.
 bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !((fx::kImmune[ents_.type[row]] >> effect) & 1); }
 
-// Entity.tickCount as an effect that lasts for ever counts by it.
+// Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
+// and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
+// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (A
+// player's is counted where it ticks, in a game that stands too: Player::ticks. What nothing moves here has no place among
+// those that tick: its turn is as a pass begins - tick_untickable_vitals, tick_untickable_effects.)
 i32 Game::tick_count(u32 row) const {
     if (row < players_.size()) return static_cast<i32>(players_[row].ticks);
     const u32 slot = ents_.slot[row];
-    return slot < movers_.size() ? static_cast<i32>(entity_tick_ - movers_[slot].born + 1) : 0;
+    if (slot >= movers_.size()) return 0;
+    if (entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_))
+        return static_cast<i32>(tick_count_in_turn(slot));
+    // (What was made in this pass has its first tick in the next.)
+    return entity_tick_ > movers_[slot].born ? static_cast<i32>(entity_tick_ - movers_[slot].born) : 0;
 }
 
 void Game::effects_dirty(u32 row) { effects_dirty_.push_back(ents_.handle(row)); }
@@ -153,8 +162,7 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
         if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
             play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
-        if (row >= players_.size() && slot < movers_.size() && movers_[slot].kind == gp::kMoverNone)
-            effects_pending_.push_back(ents_.handle(row));  // nothing ticks it: its effects are counted with the entities' tick
+        queue_effects(row);
     } else if (have->update(e)) {
         on_effect_updated(row, have->now, true);
         changed = true;
@@ -383,17 +391,33 @@ bool Game::tick_effects(u32 row) {
     return ents_.resolve(self) != kNone;
 }
 
-// What lives and has no tick here, and effects: counted with the entities' tick, while it has any.
+// What lives and has no tick here (a player has its own), and effects: they are counted with the entities' tick, from the
+// next one on - all it has of them in one turn, so it is queued for one, however many it is given.
+void Game::queue_effects(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (row < players_.size() || slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone) return;
+    if (std::exchange(movers_[slot].effects_queued, true)) return;
+    effects_pending_.push_back(ents_.handle(row));
+}
+
+// ...and counted, while it has any.
 void Game::tick_untickable_effects() {
     if (LIKELY(effects_pending_.empty())) return;
     std::vector<entity::Handle> now;
     now.swap(effects_pending_);
     for (const entity::Handle h : now) {
         u32 row = ents_.resolve(h);
-        if (row == kNone || !ents_.effects.any(ents_.slot[row])) continue;
+        if (row == kNone) continue;
+        movers_[ents_.slot[row]].effects_queued = false;
+        if (!ents_.effects.any(ents_.slot[row])) continue;
+        if (UNLIKELY(!ticks_where_it_is(row))) {  // (it waits there, as everything does: passed_by)
+            ++movers_[ents_.slot[row]].born;
+            queue_effects(row);
+            continue;
+        }
         if (!tick_effects(row)) continue;
         row = ents_.resolve(h);
-        if (row != kNone && ents_.effects.any(ents_.slot[row])) effects_pending_.push_back(h);
+        if (row != kNone && ents_.effects.any(ents_.slot[row])) queue_effects(row);
     }
 }
 
@@ -613,8 +637,8 @@ void Game::load_effects(u32 row, std::vector<Active>&& effects) {
         put.hidden = std::move(a.hidden);
     }
     effects_dirty(row);
-    if (row >= players_.size() && !effects.empty()) {
-        if (slot < movers_.size() && movers_[slot].kind == gp::kMoverNone) effects_pending_.push_back(ents_.handle(row));
+    if (row >= players_.size() && !(effects.empty() && had.empty())) {
+        queue_effects(row);
         effect_moves(row, 0);
     }
 }

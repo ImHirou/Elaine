@@ -191,9 +191,11 @@ bool Game::meal_dripleaf(u32 how, BlockState state, const BlockInfo& info, Block
 
 // ---------------------------------------------------------------------------- the eyeblossom
 
-// EnvironmentAttributes.EYEBLOSSOM_OPEN where there is a day: the timeline "day" says yes from 12600 of the day to
-// 23401.
-bool Game::eyeblossoms_open() const {
+// EnvironmentAttributes.EYEBLOSSOM_OPEN, asked by one that is open or is not ("toBoolean(this.type.open)"): the timeline
+// "day" says yes from 12600 of the day to 23401 - and where there is no day nothing says anything (its default,
+// TriState.DEFAULT): each stays as it is.
+bool Game::eyeblossom_opens(bool open) const {
+    if (!type_of(kDimensions[dimension_]).has_day) return open;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= 12600 && day < 23401;
 }
@@ -202,7 +204,7 @@ bool Game::eyeblossoms_open() const {
 // length at a random tick, shortly at one it was asked for - and asks the ones of its old kind around it, three
 // blocks to each side and two up and down, for theirs: five to ten ticks a block of distance.
 void Game::tick_eyeblossom(BlockState state, const BlockInfo& info, BlockPos pos, bool random) {
-    const bool open = info.alt[2] != 0, should = eyeblossoms_open();
+    const bool open = info.alt[2] != 0, should = eyeblossom_opens(open);
     if (open == should) return;
     set_block(pos, static_cast<BlockState>(info.alt[1]));
     // (In an order of our own: only the order the delays are drawn in differs.)

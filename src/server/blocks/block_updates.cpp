@@ -942,7 +942,8 @@ void Game::random_tick(BlockState state, BlockPos pos) {
             lava_random_tick(pos);
             lava_random_tick(pos);
             break;
-        default: tick_grower(state, pos); break;  // server/blocks/growers.cpp
+        case block_kind::kNetherPortal: random_tick_portal(pos); break;  // server/blocks/portal_blocks.cpp
+        default: tick_grower(state, pos); break;                         // server/blocks/growers.cpp
     }
 }
 

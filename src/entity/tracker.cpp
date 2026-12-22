@@ -187,6 +187,15 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     return e;
 }
 
+void Tracker::created_as_it_is(u32 e) {
+    Sent& t = sent_[e];
+    DCHECK(t.viewers == 0);
+    t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
+    created_turned(e);
+    created_with_velocity(e);
+    created_on_ground(e);
+}
+
 // A non-player entity crossed into another section: keep it in the Grid cell it stands in.
 void Tracker::regrid(u32 e, u64 from, u64 to) {
     const i32 fx = cell_x(from), fz = cell_z(from), tx = cell_x(to), tz = cell_z(to);
@@ -392,6 +401,9 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->horse) mask |= bit_of(ed::abstract_horse::kIdFlags);
                 if (c->last_pose_tick) mask |= bit_of(ed::camel::kLastPoseChangeTick);
             }
+            if (UNLIKELY(c->villager_level) && villager_data_of(s_.type[e]) != kNoData)
+                mask |= bit_of(villager_data_of(s_.type[e]));
+            if (UNLIKELY(c->horse_variant) && s_.type[e] == entity_type::kHorse) mask |= bit_of(ed::horse::kIdTypeVariant);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -574,6 +586,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::camel::kLastPoseChangeTick))
                     p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
             }
+            // What a villager and a zombie villager are, where a tag said it. (DATA_VILLAGER_DATA_FINALIZED, which vanilla sets
+            // with it, is read by no client.)
+            if (const u8 at = villager_data_of(s_.type[e]); UNLIKELY(at != kNoData) && (mask & bit_of(at)))
+                p = cb::put_entity_villager_data(p, at, c->villager_type, c->villager_profession, std::max(c->villager_level, 1));
+            if ((mask & bit_of(ed::horse::kIdTypeVariant)) && s_.type[e] == entity_type::kHorse)
+                p = cb::put_entity_varint(p, ed::horse::kIdTypeVariant, ed::serializer::kInt, static_cast<u32>(c->horse_variant));
             // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
             if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
                 p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);

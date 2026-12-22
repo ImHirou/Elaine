@@ -49,6 +49,7 @@
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -238,7 +239,6 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
-    s.max_fall = max_fall_of(slot, row);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
@@ -265,7 +265,11 @@ ai::NavEnv Game::nav_env() {
             (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
             [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
             this,
-            sea_level_};
+            sea_level_,
+            [](void* game, u32 slot) {
+                const Game& g = *static_cast<const Game*>(game);
+                return g.max_fall_of(slot, g.ents_.by_slot(slot));
+            }};
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
@@ -329,15 +333,11 @@ void Game::think(MobTick& t) {
     ++m.no_action_time;
     // The two selectors, targets first: on the mob's even ticks - by its id - and on its first they look
     // (GoalSelector.tick), on the others only the goals that ask for every tick are ticked.
-    const u64 tick_count = entity_tick_ - movers_[t.slot].born + 1;
+    const u64 tick_count = tick_count_in_turn(t.slot);
     const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
     const Layout& lay = layout();
-    const u64 target_before = m.target;
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
-        // A target taken in this tick is one the goals' paths of this tick know of (getMaxFallDistance is asked
-        // when a path is made): a golem that finds one jumps off a drop of five to it at once.
-        if (sel == 0 && UNLIKELY(m.target != target_before)) t.self.max_fall = max_fall_of(t.slot, t.row);
         if (count == 0) continue;
         Host host{t, first, sel ? 0u : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
@@ -362,7 +362,7 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
-    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
+    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);   // Camel.CamelMoveControl
     if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
         // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
         // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
@@ -424,8 +424,9 @@ bool Game::think_at_rest(u32 slot) {
     const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer)) != 0;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it)
-    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
-                                            mobs::kClassAbstractHorse)) != 0;
+    const bool after =
+        picks ||
+        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)) != 0;
     u32 at = row;
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -524,6 +525,20 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
     return {{near_players_.data() + cell.first, cell.count}, cell.within8};
+}
+
+// Mob.checkDespawn's first question - "level().getDifficulty() == Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()":
+// discard() - of the monsters that have no mind here. What thinks is asked in its turn of every pass (despawn_check);
+// nobody comes to these, whether something moves them or not, so they are looked for once, as the first pass behind the
+// change begins. (One that would come later is not made: can_spawn. And a game that stands still takes nobody, as
+// vanilla's: ServerLevel.tick asks "isEntityFrozen" first.)
+void Game::take_monsters() {
+    turned_peaceful_ = false;
+    constexpr u8 kMonster = gen::spawning::kMob | gen::spawning::kPeaceful;
+    // (From the last row down: what comes into the place of one that goes was behind it, and has been asked.)
+    for (u32 row = ents_.size(); row-- > players_.size();)
+        if ((gen::spawning::kTypes[ents_.type[row]].flags & kMonster) == gen::spawning::kMob && !mind_of(ents_.slot[row]))
+            remove_entity(ents_.slot[row]);
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
@@ -656,10 +671,12 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
 }
 
 // LevelReader.getLightLevelDependentMagicValue(pos): "v = getMaxLocalRawBrightness(pos) / 15f; curved = v / (4 - 3 *
-// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought.
+// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought, the nether's a
+// tenth, the end's a quarter: so much is left of the brightness of a place without any light.
 float Game::light_magic(BlockPos pos) const {
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
-    return v / (4.0f - 3.0f * v);
+    const float curved = v / (4.0f - 3.0f * v);
+    return curved + type_of(kDimensions[dimension_]).ambient_light * (1.0f - curved);
 }
 
 // ---------------------------------------------------------------------------- what the game tells a mind
@@ -1103,8 +1120,10 @@ bool Game::sees_sky(BlockPos pos) const {
 // the clock they share with the overworld says.
 bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
 
-// EnvironmentAttributes.MONSTERS_BURN where there is a day: what its timeline says (gen::mobs::kBurnFrom).
+// EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so
+// (gen::mobs::kBurnFrom) - never in the end, under whose sky it is as bright as on any day.
 bool Game::monsters_burn() const {
+    if (!type_of(kDimensions[dimension_]).has_day) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
@@ -1121,9 +1140,11 @@ float Game::effective_difficulty(BlockPos) const {
     scale = scale + global;
     float local = 0.0f;
     local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first.
+    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
+    // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    const float moon = kMoon[((total % 192000) + 192000) % 192000 / 24000];
+    const bool phases = type_of(kDimensions[dimension_]).has_moon;
+    const float moon = kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0];
     local = local + hit::clamp(moon * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;

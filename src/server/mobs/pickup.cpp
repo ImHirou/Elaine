@@ -6,8 +6,8 @@
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
-//   getPreferredWeaponType), Pig (canUseSlot, canDispenserEquipIntoSlot, getEquipSound), ArmorStand.canUseSlot,
-//   EquipmentDispenseItemBehavior.dispenseEquipment.
+//   getPreferredWeaponType), Pig and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig and Camel (getEquipSound,
+//   getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -19,7 +19,8 @@
 //   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
 //   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...).
+//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
+//     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
 
 #include <algorithm>
@@ -143,10 +144,28 @@ namespace {
 constexpr u32 kNone = entity::kNone;
 constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: withGuaranteedDrop
 
+// Whose classes have a word of their own on a saddle: a pig and, by AbstractHorse, a camel and a camel husk. Each has it
+// on while it lives and is no baby (canUseSlot: Pig's "isAlive() && !isBaby()"; AbstractHorse's "&& isTamed()" beside that,
+// which a camel always is), and takes it from a dispenser though it picks nothing up (canDispenserEquipIntoSlot: Pig's
+// "slot == SADDLE || super..."; AbstractHorse's "(slot == BODY || slot == SADDLE) && isTamed() || super..." - nothing that is
+// worn on a body is made for a camel).
+constexpr bool wears_saddle(u32 type) { return type == entity_type::kPig || entity::is_camel(type); }
+
+// LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE, and
+// Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
+u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
+    if (slot == eq::kSaddle) {
+        if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;
+        if (type == entity_type::kCamel) return gen::sound::kEntityCamelSaddle;
+        if (type == entity_type::kCamelHusk) return gen::sound::kEntityCamelHuskSaddle;
+    }
+    return stack.info().equip_sound;
+}
+
 }  // namespace
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
-// DisabledSlots shut, a hand while it shows no arms), and a pig's saddle ("isAlive() && !isBaby()").
+// DisabledSlots shut, a hand while it shows no arms), and the saddle of who has a word on it (wears_saddle).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     const entity::Cold* c = ents_.cold(row);
@@ -157,7 +176,7 @@ bool Game::can_use_slot(u32 row, u32 slot) const {
         if (c && ((c->disabled_slots >> kFilter[slot]) & 1)) return false;
         return slot > eq::kOffhand || (c && (c->bits & entity::cold::kShowArms));
     }
-    if (type == entity_type::kPig && slot == eq::kSaddle) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    if (slot == eq::kSaddle && wears_saddle(type)) return !dead_or_dying(row) && !(c && is_small(row, *c));
     return true;
 }
 
@@ -175,11 +194,9 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     // "if (!isSilent() && equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(),
     // getZ(), getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong())"
     if (other && !first_tick && !(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
-        // Pig.getEquipSound: "slot == EquipmentSlot.SADDLE ? SoundEvents.PIG_SADDLE : super.getEquipSound(...)"
-        const u32 sound =
-            ents_.type[row] == entity_type::kPig && slot == eq::kSaddle ? gen::sound::kEntityPigSaddle : stack.info().equip_sound;
-        play_sound(sound, gen::physics::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
-                   1.0f);
+        const u32 type = ents_.type[row];
+        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
+                   ents_.z[row], 1.0f, 1.0f);
     }
     if (player) {
         Inventory& inv = players_[row].menu.inv;
@@ -294,7 +311,7 @@ void Game::keep_equipped(u32 row, u32 slot) {
 
 // EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed): one of `stack` - which has a slot it is worn in - is
 // put on whoever stands in the block `at` with that slot empty, may wear it and lets a dispenser: a player and an
-// armour stand do, a mob that may pick things up does, and a pig its saddle. False: nobody there.
+// armour stand do, a mob that may pick things up does, and a pig and a camel their saddle. False: nobody there.
 bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
     const world::Aabb area{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)},
                            {at.x + 1.0, at.y + 1.0, at.z + 1.0}};
@@ -304,10 +321,10 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
         const u32 type = ents_.type[row];
         const bool mob = entity_type::kInfo[type].mob;
-        if (mob && mobs::kMobOf[type] == mobs::kNoMob) return false;
+        if (mob && mobs::kMobOf[type] == mobs::kNoMob && !entity::is_camel(type)) return false;
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
         if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
-        if (!mob || (type == entity_type::kPig && where == eq::kSaddle)) return true;  // canDispenserEquipIntoSlot
+        if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

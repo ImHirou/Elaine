@@ -5,11 +5,10 @@
 `net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
 `WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
 took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,
-`AmphibiousPathNavigation`, a frog's classes of both) is ported from the jar; its paths are compared by the probe
-(`paths`: the seventeen scenarios of a frog, all the same) and are not recorded yet. The other kinds of navigation and
-their evaluators are not built: each comes with its first mob. A part that is built keeps its paragraph as its rule;
-what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
-mob along one, is `docs/conventions/mob-ai.md`.
+`AmphibiousPathNavigation`, a frog's classes of both) is held by a frog's paths, seventeen of the recorded ones. The
+other kinds of navigation and their evaluators are not built: each comes with its first mob. A part that is built
+keeps its paragraph as its rule; what building it shows to be otherwise is changed here in the same commit. Who asks
+for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
 
 **A path is vanilla's, node for node.** Which way a zombie takes round a fence is seen, and farms are built on it.
 `ai::find_path` gives the nodes `PathFinder.findPath` gives for the same blocks, the same mob and the same targets -
@@ -111,8 +110,9 @@ that cannot move a step gets the node it stands in.
 - **`Walker`** is what `NodeEvaluator` reads of its `mob`, as plain numbers made by whoever asks, for this one
   search: where it is, its box, whether it stands, whether it is in a fluid it floats in, its width and height
   (`entityWidth = floor(width + 1)`: a zombie is one cell by two, a spider two by one by two), `maxUpStep` (its
-  attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number - asked again after the
-  target goals of a tick, `Game::max_fall_of`, so a target taken in that tick is in the paths its goals ask for), its malus for
+  attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number, as they are when the path
+  is made: the search asks the game for it - `NavEnv::max_fall`, `Game::max_fall_of` -, so a target that a goal or a
+  behaviour took in this very tick is in the paths this tick asks for), its malus for
   each path type (a row of `gen::mobs::kMalus` - what its classes' constructors set - or the mind's own, once a
   goal has changed one, or what this search alone goes by: `Self::search_malus`, `Mob.onPathfindingStart`), `canFloat` /
   `canOpenDoors` (a zombie that breaks doors: `Nav::can_open_doors`) / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
@@ -262,7 +262,7 @@ that is over is told as no value.
   `compare.py mob_probe -k paths --keep <dir>`, then `mob_probe.py emit <dir>/mob_probe.vanilla.json`, writes
   fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound` builds the same blocks at
   the same coordinates and compares the nodes and the open set in order - every float by its bits - and the closed
-  set as a set (it is a `HashSet`'s order there). 69 scenarios, all the same. What the probe says of a mob by hand,
+  set as a set (it is a `HashSet`'s order there). 86 scenarios, all the same. What the probe says of a mob by hand,
   until its goals are generated rows (`mob-ai.md`, step 4): what it follows, and that a `FloatGoal` made it float.
 - **Mobs** of every box that changes the search: a chicken (under half a block wide, and water costs it nothing),
   a cow and a pig (one cell; a pig one cell tall), a horse (two cells wide, a step of one), an iron golem (two

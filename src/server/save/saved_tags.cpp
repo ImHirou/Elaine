@@ -1461,8 +1461,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
                                   static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
             w.put_int_array("last_hurt_by_mob", parts);
-            // (Entity.tickCount between two ticks is the ticks it has had: one less than the next will count.)
-            w.put_int("ticks_since_last_hurt_by_mob", java_sub(tick_count(row) - 1, hit.by_mob_tick));
+            w.put_int("ticks_since_last_hurt_by_mob", java_sub(tick_count(row), hit.by_mob_tick));
         }
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
@@ -1471,8 +1470,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", 0);
-        write_brain_tag(row, w);  // Brain.pack: the memories it keeps (server/mobs/brains.cpp)
-        if (is_player) {          // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
+        nbt::Doc unread;  // (what nothing here reads of one without a mind may have its brain in it: below)
+        if (c.unread.empty() || unread.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+            !unread.root().get("Brain"))
+            write_brain_tag(row, w);  // Brain.pack: the memories it keeps (server/mobs/brains.cpp)
+        if (is_player) {              // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
             const Inventory& inv = players_[row].menu.inv;
             static constexpr struct {
                 u32 index;
@@ -1541,7 +1543,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
-    if (is_item) {                       // ---- ItemEntity
+    if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
+    if (is_item) {                                                                 // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const i32 age = item_age(k), delay = item_pickup_delay(k);
         w.put_short("Health", item_health_[k]);

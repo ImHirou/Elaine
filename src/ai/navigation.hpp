@@ -28,6 +28,10 @@ struct NavEnv {
     bool (*sees_sky)(void* ctx, proto::BlockPos pos) = nullptr;
     void* ctx = nullptr;
     i32 sea_level = 0;  // Level.getSeaLevel(): what a frog calls deep is by it
+    // Mob.getMaxFallDistance() of a mob, by its slot: the search asks its mob as it looks down a drop, and it is by the
+    // target and the health of that moment - which a goal or a behaviour of this very tick may have changed. The game's to
+    // answer, once a search; null: Self::max_fall.
+    i32 (*max_fall)(void* ctx, u32 slot) = nullptr;
 };
 // AmphibiousPathNavigation, or a class of it.
 ALWAYS_INLINE bool amphibious(const Nav& nav) {

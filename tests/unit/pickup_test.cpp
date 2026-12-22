@@ -184,6 +184,17 @@ TEST(MobPickup, WhomAPieceFits) {
     EXPECT_TRUE(fits(carpet, et::kLlama) && fits(carpet, et::kTraderLlama) && !fits(carpet, et::kSheep));
     EXPECT_TRUE(fits(ItemStack(it::kIronHelmet, 1), et::kZombie) && fits(ItemStack(it::kIronHelmet, 1), et::kCow));
     for (usize i = 1; i < std::size(mobs::kWearers); ++i) EXPECT_LT(mobs::kWearers[i - 1].item, mobs::kWearers[i].item);
+    // A camel and a camel husk: a saddle, and nothing that is worn on a body - all of which is made for somebody else, so what
+    // AbstractHorse.canDispenserEquipIntoSlot says of that slot (`wears_saddle`, server/mobs/pickup.cpp) is never asked.
+    EXPECT_TRUE(fits(saddle, et::kCamel) && fits(saddle, et::kCamelHusk));
+    u32 on_a_body = 0;
+    for (const mobs::Wearers& w : mobs::kWearers) {
+        const ItemStack worn(w.item, 1);
+        if (worn.equip_slot() != eq::kBody) continue;
+        ++on_a_body;
+        EXPECT_FALSE(fits(worn, et::kCamel) || fits(worn, et::kCamelHusk)) << w.item;
+    }
+    EXPECT_GT(on_a_body, 0u);
 
     EXPECT_EQ(taken_of(eq::kMainhand, 40), 40u);
     EXPECT_EQ(taken_of(eq::kOffhand, 40), 40u);

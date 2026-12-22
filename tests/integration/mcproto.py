@@ -108,6 +108,11 @@ SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
+COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
+CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
+VILLAGER_DATA = _constants("entities.hpp", "villager")    # ...of a villager: VILLAGER_DATA["kVillagerData"] (its kind, its trade, its level)
+ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the same of a zombie villager
+ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
@@ -118,6 +123,8 @@ AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.e
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
+VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
+VILLAGER_PROFESSION = _constants("static_ids.hpp", "villager_profession")   # ...and minecraft:villager_profession's: ["kNitwit"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
@@ -125,6 +132,16 @@ STEP = _constants("steps.hpp", "sound")                 # what a step or a strok
 STEP_SOUNDS = set(STEP.values())
 DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
+
+
+def _minds() -> list[str]:
+    """The entity types that have a mind (gen::mobs::kMobOf: 255 is one that has none), as ENTITY_TYPE names them."""
+    body = re.search(r"kMobOf\[[^\]]*\] = \{([^}]*)\}", (_gen_dir() / "mobs.hpp").read_text()).group(1)
+    rows = [int(v) for v in body.split(",") if v.strip()]
+    return [name for name, at in ENTITY_TYPE.items() if at < len(rows) and rows[at] != 255]
+
+
+MINDS = _minds()                                          # ["kArmadillo", "kBlaze", ...]
 
 
 def load_item_table() -> dict[str, dict]:
@@ -1591,7 +1608,8 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
 
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
-                                               "kChickenSoundVariant", "kFrogVariant")}
+                                               "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
+                                               "kZombieNautilusVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1615,8 +1633,10 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
                      SERIALIZER["kSnifferState"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
-        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's: a registry id (holderRegistry)
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
+            value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
         elif ser == SERIALIZER["kOptionalComponent"]:   # whether there is one, then the text component as a tag

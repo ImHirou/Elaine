@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - the animals that think
-// (gen::mobs: a cow, a pig, a sheep, a chicken, a mooshroom), and a turtle, a sniffer and a happy ghast, which
-// eggs hatch (server/blocks/eggs.cpp). Ports of (26.3):
+// (gen::mobs: a cow, a pig, a sheep, a chicken, a mooshroom), a turtle, a sniffer and a happy ghast, which
+// eggs hatch (server/blocks/eggs.cpp), and a villager, which a village has children of. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -9,19 +9,22 @@
 // An age is a tick: the pass over the entities in which it is nought (entity::Cold::grows_at), and how far from
 // nought it is now is counted from there - a thousand chicks cost a tick nothing until one of them grows, and
 // neither do the two that were bred and are not to be again for five minutes (an age above nought).
-// (Vanilla counts a tick of every one, and only where it ticks: here one in a chunk that is loaded and does not
-// tick grows up all the same.)
+// Vanilla counts a tick of every one, and only where it ticks. So in a chunk that is loaded and does not tick that
+// pass goes along by one with each that goes by (Game::passed_by; of what the passes do not come by, ages_apart_wait), and
+// who is due while it waits there is looked at again with the next (grow_up_due).
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
 // a tag that asks for one is refused), what a small one sounds like where its kind has other sounds for it (a
 // turtle). What is fed to one to grow sooner, what keeps one from growing, and breeding are an animal's
 // (server/mobs/mob_animals.cpp).
 #include <algorithm>
+#include <utility>
 
 #include "item/codec.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -29,6 +32,7 @@ namespace server {
 using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 namespace ed = proto::gen::entity_data;
+namespace gp = proto::gen::physics;
 
 namespace {
 
@@ -38,12 +42,12 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
 }  // namespace
 
-// The kinds whose young there are: every animal that thinks - its class says how large one is - and what an
-// egg hatches.
+// The kinds whose young there are: every animal that thinks - its class says how large one is -, what an
+// egg hatches, and what a village's templates have.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kHappyGhast;
+    return type == entity_type::kTurtle || type == entity_type::kHappyGhast || type == entity_type::kVillager;
 }
 
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
@@ -85,6 +89,8 @@ PoseSize Game::size_by_age(u32 row) const {
             return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
         // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
         if (ents_.type[row] == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
+        // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
+        if (ents_.type[row] == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
         // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
         const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
         return {info.width * scale, info.height * scale, info.eye_height * scale};
@@ -110,7 +116,9 @@ i32 Game::age_of(u32 row) const {
 // nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
 // can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
@@ -124,9 +132,10 @@ void Game::set_age(u32 row, i32 age) {
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
+    if (c.grows_at != entity::kNotGrowing) count_apart(row);
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }
@@ -167,6 +176,35 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
+// The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast), and of what rests and
+// has no mind (a horse a tag gave one; a camel husk's love, the same). Few, nearly always none: who thinks is not among
+// them - it is come by in every pass, at rest too, and waits as the pass finds it (passed_by) -, nor is anybody whose age
+// is nought.
+void Game::count_apart(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (mind_of(slot) || slot >= movers_.size() || std::exchange(movers_[slot].ages_apart, true)) return;
+    ages_apart_.push_back(ents_.handle(row));
+}
+
+// ...and they wait like the others' where their chunk does not tick.
+void Game::ages_apart_wait() {
+    usize kept = 0;
+    for (usize i = 0; i < ages_apart_.size(); ++i) {
+        const entity::Handle who = ages_apart_[i];
+        const u32 row = ents_.resolve(who);
+        if (row == kNone) continue;
+        const u32 slot = ents_.slot[row];
+        const entity::Cold* c = ents_.cold(row);
+        if (!c || ((c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) && c->love_until <= entity_tick_)) {
+            movers_[slot].ages_apart = false;  // (it is over)
+            continue;
+        }
+        if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
+        ages_apart_[kept++] = who;
+    }
+    ages_apart_.resize(kept);
+}
+
 // The babies whose time has come, as a pass over the entities begins: grown (AgeableMob.aiStep: "setAge(age + 1)"
 // reaching nought), each as large as its kind is - and moved to where that fits, if it does not where it is
 // (Entity.refreshDimensions: fudgePositionAfterSizeChange).
@@ -179,8 +217,15 @@ void Game::grow_up_due() {
         const u32 row = ents_.resolve(due.who);
         if (row == kNone) continue;
         const entity::Cold* had = ents_.cold(row);
-        // (Set again since, or gone; "if (isAlive())".)
-        if (!had || had->age >= 0 || had->grows_at != due.at || dead_or_dying(row)) continue;
+        // (Grown since, or held back; "if (isAlive())".)
+        if (!had || had->age >= 0 || had->grows_at == entity::kNotGrowing || dead_or_dying(row)) continue;
+        // Later than it was entered with - it has waited, or its age was set again - or waiting now: not yet. (Set again
+        // it was entered again: then there are two of it, until it is grown.)
+        if (had->grows_at > entity_tick_ || !ticks_where_it_is(row)) {
+            growing_.push_back({std::max(had->grows_at, entity_tick_ + 1), due.who});
+            std::push_heap(growing_.begin(), growing_.end(), later);
+            continue;
+        }
         set_age(row, 0);
     }
 }

@@ -233,12 +233,15 @@ command's tag is read by.
 
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
-whole before an entity is made of it; what this server cannot make is refused in words of our
-own: a baby (`Age` below 0), a small armor stand, a marker - each another body to the physics,
-which has no recording of them - and a name with a part of a text that is not read. Not read
-at all: what a class below those saves (a pig's variant, a villager's trades), `UUID`,
-passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
-TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
+whole before an entity is made of it; what this server cannot make is refused in words of our own:
+a young one of a type whose young have no size here (a horse: `Game::can_be_baby`), a small armor
+stand, a marker - each another body to the physics, which has no recording of them - and a name
+with a part of a text that is not read. What the classes below those save is read of a type that
+has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
+(a villager's trades); `UUID` and passengers are not read, and "Spawn eggs" below lists the keys
+that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
+what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
+with its chunk.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -283,22 +286,44 @@ wide the body: an iron golem beside a pillar it overlaps stands on the ground
 (`world::spawn_offset`, held to `slow::spawn_offset` by the collision tests). It looks a way drawn
 at random, its head the same way.
 
-What it is told is vanilla's `TypedEntityData.loadInto`: what the new entity would save - of a
-fresh one, nothing but what the stack gave it (`CUSTOM_NAME`, `CUSTOM_DATA`:
-`applyComponentsFromItemStack`) - with the egg's own tag merged over it (`nbt::merge`: two `data`
-compounds become one), read as `/summon` reads a tag, `Pos` included. A tag this server cannot
-make an entity of (a baby, a small armor stand) makes nothing, as it makes `/summon` fail; on the
-three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
-minecarts - the tag counts for an operator only: whoever else gets a falling block of sand.
+What it is, is vanilla's, in vanilla's order (`EntityType.create` with `createDefaultStackConfig`). A mob is made as a
+new one and finished (`Game::finalize_spawn`); it takes what the stack's components give it
+(`applyComponentsFromItemStack`: `Game::take_stack_components` - a name, custom data, and what the `applyImplicitComponents`
+of Cow, Pig, Chicken, MushroomCow, Frog, Sheep and Shulker take: a variant, a sound variant, a colour); and the egg's own tag
+is loaded over that (`TypedEntityData.loadInto`: `Game::load_over`): what the mob saves - every key, as `/data get` shows
+them -, the tag merged over it (`nbt::merge`: two `data` compounds become one, `{id:"stick"}` over an enchanted sword is an
+enchanted stick), read as `/summon` reads a tag, `Pos` included (held to the world's edges; with a number in it that is none
+the mob is nowhere, where vanilla throws: nothing is made), and put onto the mob. So the tag has the last word on
+every key this server reads, whatever was drawn, and none on what it does not name. Every egg has a tag, so a mob is saved
+and loaded with nothing in it too, and what does not come back as it was is another then, as in vanilla: a camel says that
+it is tame, and is shown so. (What a mob is made as and saves is kept: an enderman's anger ends at 0, where
+`/summon`'s `{id}` reads as -1.)
 
-What its class takes of the stack (`applyImplicitComponents` of Cow, Pig, Chicken, MushroomCow, Sheep, Shulker:
-a variant, a sound variant, a colour) vanilla applies before the tag too, but behind `finalizeSpawn`, which here
-comes after the tag: `Game::take_stack_components` puts it on once the mob is finished, and leaves a key of the
-egg's tag as its class's reader makes it (`variant` and `sound_variant` that name an entry - one that does not
-leaves the component's -, any `Type`: red where it names none, any `Color`: white where it is no colour). A sheep's
-colour that no tag says is drawn by `finalize_spawn` shorn or not (it cannot tell a tag's white from none, so a
-tag's white is put back here). The components are held as their
-wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
+What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
+`invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
+`last_hurt_by_player` and how long that is remembered, `current_impulse_context_reset_grace_time`,
+`current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
+camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
+a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
+a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+`server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
+the coat of a cat and of a horse, a zombie nautilus's variant.
+
+It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
+vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
+and what `finalizeSpawn` did to its navigation are kept by no save. `Game::apply_entity_tag` therefore takes a mob that
+has been drawn over and dressed: what the tag's keys are the whole of is replaced - `Cold`, the effects, what its class keeps
+behind its mind -, an age crosses nought as `setAge` does, and an attribute is put over what is there. Nobody has been shown
+the mob, and the tracker is told to take it as it is then (`Tracker::created_as_it_is`: vanilla makes the
+`ServerEntity` when the entity is added to its level).
+
+What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby horse, a
+small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
+it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
+minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
+their wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
@@ -318,9 +343,9 @@ Compared with a vanilla 26.3 server (`tools/vanilla/command_probe.py`, section e
 mob appears and how it looks, a name, the merge, `Pos`, another type, none, a monster's egg, the
 middle click - the same bytes. What differs, and why:
 
-- What an egg makes is what `/summon` makes, then `Mob.finalizeSpawn` and its class's as far as they
-  are ported (`Game::finalize_spawn`; what is drawn there is vanilla's, so not compared here); the
-  components that set a variant (`pig/variant`, `sheep/color`...) are not read.
+- `Mob.finalizeSpawn` and its class's are run as far as they are ported (`Game::finalize_spawn`; what is
+  drawn there is vanilla's, so not compared here: `tools/vanilla/mob_probe.py`, part `eggs`, asks what must hold
+  whatever was drawn).
 - A mob says what it says now and then as it appears (`EntityType.spawn`: `Mob.playAmbientSound`,
   `Game::play_ambient_sound`, the one the ambient sound of `Mob.baseTick` plays) - of a type that has
   a mind; one that has none is silent, its class's sound being unknown here. Vanilla's sound comes
@@ -743,11 +768,11 @@ lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), opt
 - The locator bar (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a
   player walk). (`update_attributes` is sent, and compared: "Attributes", above - with what a
   viewer is not told of another's left out of both recordings.)
-- Vanilla 26.x simulates a player's movement on the server as well as on the client. From that it
-  knows a player stands on the ground before the client says so, and it infers jumps, which
-  viewers get as `set_entity_motion`. We take the on-ground flag from the client's packets and
-  never give a player a velocity - visible in the stream as one `entity_position_sync` arriving
-  with the client's first packet instead of right after the join, and no motion packet on a jump.
+- Vanilla 26.x simulates a player's movement on the server as well as on the client, and so do we as
+  far as its velocity goes ("A player's body"): a jump is told to its viewers as `set_entity_motion`.
+  What vanilla knows from that and we do not is the ground: there a player stands on it before its
+  client says so, here the flag is that of the client's packets - visible in the stream as one
+  `entity_position_sync` arriving with the client's first packet instead of right after the join.
 - Movement checks: vanilla refuses a 12-block step, we pass it on.
 
 ### Mobs and AI
@@ -1321,9 +1346,10 @@ twice the radius by how much of them the centre can see (`world::clip_hits`, the
 shapes again) - each as large as it is now, a calf as a calf -, the blocks. What a block drops is
 its loot table, run for no tool and with what set the explosion off as the entity that broke it
 (stone: cobblestone; glass: nothing; glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining").
-TNT in the blast goes off on a short fuse instead of dropping; players get their push in the
-`explode` packet, which is where a client takes it from; items, primed TNT and mobs get theirs as
-velocity (`Entity.push`), an item its damage first (five points of health), and an armor stand in reach is broken, what it wears left where it stood
+TNT in the blast goes off on a short fuse instead of dropping. Whatever is in reach gets its push as
+velocity (`Entity.push`) behind its hit - an item its damage first (five points of health) -, and players
+in the `explode` packet too, which is where a client takes it from: what it is told next, for it was
+hurt, has the push in it. An armor stand in reach is broken, what it wears left where it stood
 (`Game::hurt_armor_stand`) - one that nobody sees is passed by (`ArmorStand.ignoreExplosion`).
 
 ### What it costs
@@ -2302,7 +2328,10 @@ and a test throws 300 000 random boxes at a cluttered patch of world through bot
   anything, hold a shape that reaches out of its cell, a block that acts on entities, one that
   breaks a fall). Nothing but air around: nothing is read. No tall shape around: the cells
   beside the box are not read - at most 8 cells instead of 56 for an item. An entity's tick asks once,
-  for all of its queries;
+  for all of its queries - but not for what the blocks do to it along a way of 64 blocks or more: a
+  client may say that it stands at the other end of the world, and the chunks between are as many as
+  it likes. The legs of such a way are walked unasked, and end after sixteen blocks
+  (`Entity.checkInsideBlocks`);
 - compares a shape of one box with the entity's box in closed form (`cells_meet`: the index
   mergers of `joinIsNotEmpty` for two lists of two, written out) and sweeps against it without
   the grid (`collide_cell`).
@@ -2505,8 +2534,10 @@ latter, and one cache miss an item was two thirds of the pass.
   swims, hangs, climbs or flops (`gen_physics.OWN_MOVEMENT`) - are not moved at all.
 - What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
   game's, by what `phys` says of the tick: "Health and damage".
-- A player is moved by its client. It pushes the mobs it walks into, and is not pushed back
-  here (vanilla gives it a velocity that its viewers are told).
+- A player is moved by its client. It and the mobs it walks into push each other: what it gets is a
+  velocity, which its viewers are told ("A player's body"). Players do not push each other here.
+  Vanilla has them do so every tick, and tells whoever sees them each new velocity: a crowd that
+  stands in itself would pay a look at the grid, a travel and a packet a viewer for each of them.
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
@@ -2642,16 +2673,36 @@ the dying.
 A player is moved by its client. Vanilla 26.x also lets every player's body travel by itself each
 tick (`Player.getMoveSimulationType`, `LivingEntity.travel` with no input) and then puts it back
 where the client had it (`ServerGamePacketListenerImpl.tickPlayer`); what stays of that is a
-velocity of the server's own. This server does not do that, and takes what vanilla takes from it
-by rule (`Game::on_move`, `Game::tick_player_body`, `phys::player_moved`, `phys::player_tick`):
+velocity of the server's own. So does this server (`phys::player_tick`), by the physics a mob
+travels by - walls, ice, slime, fluids, ladders, cobwebs - and, for one that glides or flies, by
+the formulas of those. The velocity is the entity table's, as anybody's is, and there is one:
+
+- a hit, a push, a blast, a piston and a geyser change it, and it dies away from there: a second
+  hit halves what is left of the first. A player is told what the tracker finds in the next tick
+  (`Game::mark_hurt`), so what threw it among the entities has been through one travel by then - 0.4
+  up is told as 0.3136, 2.475 along the grass as 1.351 -, and what did so between two ticks, in a
+  packet or a command, has not;
+- a packet that goes up from the ground is a jump (`phys::player_moved`): 0.42 up, told to whoever
+  sees it. Whether it stood is a flag of the server's own body, so a second one before that is down
+  again is none, and costs nothing;
+- who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
+  under it: that travel is a handful of compares, and asks nothing of the world;
+- no axis of it goes faster than 63 blocks a tick, and what is no number is nought
+  (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
+
+What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Game::tick_player_body`,
+`phys::player_moved`, `phys::player_tick`):
 
 - a fall is its packets' (`handleMovePlayer` -> `doCheckFallDamage`: down is further, up is over,
   "on the ground" ends it - in a packet that names no place too), and is over on something to
   climb (`handleOnClimbable`), in water, in a cobweb, half as long in lava;
 - its own tick, which is a loop of the server and goes on while the game is frozen, is the base
   ticks and `applyEffectsFromBlocks` over the legs its packets made;
-- the ground is where the client says; honey is asked about the velocity that travel would have
-  left a body that moved as its client did.
+- the ground is where the client says, to everything but that velocity and the steps that are heard.
+
+Left out: what one that glides runs into (`fly_into_wall`), and its velocity told with every update
+of it; the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
+had taken it, which is from where its client has it here.
 
 ### Compared with vanilla
 
@@ -2661,9 +2712,6 @@ and a return bring to the one it happens to and to one who watches. They are the
 - which of a loot table's draws come up: vanilla draws them from a sequence by the world's seed and
   the table's name (`RandomSequences`), here they are the game's. And an item a death made is
   shown at once there, here with the tick's other entities - a row that moves a step, at times;
-- the velocity of a player. Vanilla sends what its own travel made of it - 0.42 up when a client
-  leaves the ground, and after a hit whatever that body was doing - where ours sends that of a
-  body at rest (`Game::rest_velocity`: -0.0784, as a vanilla server has it of one that stands);
 - `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
   says it stands where the server's own body does not. A movement check, and not here;
 - the saturation a client is told, in these two sections: a peaceful world - the one the other
@@ -2766,18 +2814,13 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 
 - of an entity it merely sees a client is told fewer attributes here ("Attributes"): a vanilla
   server tells everyone the attack speed of whoever changes weapon;
-- a player's velocity as *others* are told it: vanilla's own body of it stands with a tick of
-  gravity in it, or has jumped; and the blocks vanilla sends again to one that hits from the air
-  (`forceSendPlayerSupportBlocks`);
+- the blocks vanilla sends again to one that hits from the air (`forceSendPlayerSupportBlocks`);
 - what the tracker tells in one tick comes entity by entity in an order that is each server's own;
 - a pig on a vanilla server grunts and, now and then, hops: its own doing is left out, and a hop
   in the very tick of a hit shows as a difference - run it again.
 
 ### What differs, and what is not there
 
-- **A player's own velocity.** The server moves no player, so one that is thrown back is thrown
-  from rest (`Game::rest_velocity`) where vanilla halves what its body of the player was moving
-  by, and the attacker has nothing to lose "0.6 of". A client that stood still is told the same.
 - **A mob's speed, to a spear held out**, is what it moves by - its velocity, none of it downward
   on the ground - where vanilla has where it was a tick ago (`Entity.lastKnownSpeed`).
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
@@ -2807,7 +2850,10 @@ what the tick asks of the player (a heal of so much, a hit of starvation) and le
 the game. The expressions are vanilla's, in float; `tests/unit/food_test.cpp` walks every branch.
 
 It is ticked where `ServerPlayer.doTick` ticks it - after the body's tick, before the client is
-told its health (`Game::tick_player_health`): first what the player is using (`tick_use`), then a
+told its health (`Game::tick_player_health`). What the player is using comes in the middle of the
+body's tick (`tick_use`, as `LivingEntity.tick` has it: behind the base tick and the effects, before
+the body travels - a draught of harming throws who drinks it, a chorus fruit takes its eater away);
+behind it what it may not use yet (`tick_cooldowns`), then a
 peaceful world's regeneration (`ServerPlayer.tickRegeneration`: by the player's own `tickCount`),
 then `FoodData.tick`. A player's ticks are the server's loops, frozen game or not. `set_health`
 goes out when the health, the food, or *whether there is any saturation* is another than the
@@ -2872,12 +2918,7 @@ nothing and starves, on normal, easy and hard, and comes back; after every step 
 are read (`/data get`), and every `set_health` is compared with its saturation. Section
 `difficulty`: `/difficulty` and the game rule, every answer. They are the same, but for:
 
-- a jump. A vanilla server moves a player's body by itself as well (see "A player's body"), and
-  that body is in the air for some ticks after a jump whatever the client says: a second packet
-  "up from the ground" within them is no jump there. Here the client's word is taken. A client
-  cannot jump again before it has landed; a bot can, so the probe lets a while pass;
-- the velocity a jump has on a vanilla server (0.42 up, told to the others) and the blocks under
-  a player that are sent again: both of that same body, both in "Health and damage";
+- the blocks under a player that are sent again ("Health and damage");
 - a peaceful world heals by the player's `tickCount` and FoodData by a timer of its own: how
   the two fall together is each run's chance, so of that step only "healed whole" is compared.
 
@@ -2980,9 +3021,10 @@ makes something of. Splash and lingering potions and tipped arrows want things t
 beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
 a brain.
 
-A player's body is not moved by the server (see "A player's body"): its levitation, its jump and
-its slow fall are its client's, which has been told the effects and the attributes it computes
-them from; the server only counts no fall under the two that reset it.
+Where a player goes its client says (see "A player's body"): its levitation, its jump and its slow
+fall are its client's, which has been told the effects and the attributes it computes them from.
+The server's own travel of the body has them too, for the velocity it leaves; and no fall is counted
+under the two that reset it.
 
 ### Compared with vanilla
 
@@ -2997,8 +3039,8 @@ server), which of two effects comes first (the map's order: sorted), what a husk
 `swing_probe.py`: `eat` - a golden apple and an enchanted one, a potion with a custom effect in it,
 a potion of harming, a stew, an ominous bottle, honey under poison, milk under three effects, a
 totem; `mine` - stone under haste V, glass under mining fatigue II; `hit` - strength, weakness, a
-blind fist from the air, bane of arthropods on a spider. They are the same but for one step: after
-a potion of harming a vanilla server plays the footstep of the body it moves by itself.
+blind fist from the air, bane of arthropods on a spider. They are the same - the footstep, too, of
+whom a potion of harming throws: that of its own body's travel ("A player's body").
 
 What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
 server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).
@@ -3427,7 +3469,8 @@ block state is saved as its block's name alone when it is the default one and as
   due so many ticks after the chunk ticks again - unless the list holds anything that is not a
   fluid's tick in this world, in which case it is kept as the tag it is.
 - **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
-  kept as tags, with the chunk. No entity of an imported world is in the game yet.
+  kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
+  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made.
 - **The generator**: a flat world goes on as it was made (its layers and biome are read from
   `world_gen_settings.dat`). For vanilla's terrain there is no generator here: beyond what was
   explored there, the world ends (`world::EmptyGenerator`). What a stand-in generates is marked as
@@ -4349,15 +4392,14 @@ not followed: a pyramid whose lowest ground lies under y 0 - over an open ravine
 finds its height anew in every chunk in vanilla, and gathers the sand of every height it had;
 here it finds the height anew too, and takes the sand of the last.)
 
-**Mobs.** A hut makes a witch and a cat. Nothing here makes an entity of them: each is put into
-its chunk as the tag it is to be made of - what it is, where it stands, that it stays
-(`Region::add_entity`, `GenChunk::entities`) - and goes with what the chunk keeps unread
-(`Chunk::keep`), as the entities of an imported world do, until mobs live. One thing of making
-them is done all the same: `Mob.finalizeSpawn` draws from the *region's* source - how far the
+**Mobs.** A hut makes a witch and a cat. Each is put into its chunk as the tag it is to be made
+of - what it is, where it stands, that it stays (`Region::add_entity`, `GenChunk::entities`) -, and
+the game makes the two when the chunk first ticks ("Who lives in a structure", below). What
+`Mob.finalizeSpawn` makes of them is in the tag: it draws from the *region's* source - how far the
 mob follows, whether it is left-handed; a cat then its look, among the variants a cat in a hut
 can be, and its voice - and that source is one for the whole decoration of a chunk. A patch of
-sculk under the swamp asks it later. So the draws are made where vanilla makes them
-(`finalize_mob`), and the script holds the source after every chunk to vanilla's.
+sculk under the swamp asks it later. So it is drawn where vanilla draws it
+(`worldgen/mobs.cpp`), and the script holds the source after every chunk to vanilla's.
 
 **Where a tree meets a wall.** A tree tells the blocks at its edge that it is there
 (`updateShapeAtEdge`), and so does a template. Until now nothing stood in a world that such a
@@ -4433,8 +4475,8 @@ this kind, each with what its class does around the template.
 `JigsawPlacement` statement for statement - the lists shuffled with the start's source in vanilla's order, room as a box less the
 boxes taken out of it, the expansion hack, pieces that lie on the ground, junctions, placement priorities, the pools a start's
 seed gives other names. A start saves each piece with its element's tag as the game wrote it. The mobs that stand in a village's
-templates are kept as tags, and what `Mob.finalizeSpawn` of each kind draws from the region's source is drawn, so that whatever
-asks that source next goes on as it does in vanilla.
+templates are put into the chunk as their tags, turned and moved with the template, and what `finalizeSpawn` of each kind draws from
+the region's source is put over what the template saved - so whatever asks that source next goes on as it does in vanilla.
 
 **The ocean monument** (`monument.cpp`) is one piece in a chunk's file; its rooms are made of the piece's source every time it
 is read (`OceanMonumentStructure.regeneratePiecesAfterLoad`). Here they are made once, with the start, and kept behind the piece
@@ -4451,12 +4493,25 @@ allays) and the cobblestone `afterPlace` sets under it.
 C++ statements by a script (loops and conditions put back from javac's patterns), then mended and named by hand. They read as
 vanilla's do, call for call, on purpose - a difference from the jar is a difference from a line that can be found.
 
+**Who lives in a structure** (`worldgen/mobs.*`, `server/mobs/structure_mobs.cpp`). A chunk in the making keeps the entities of its
+structures as tags in vanilla too - saved once their `finalizeSpawn` (`STRUCTURE`) is done -, and has them loaded when it becomes a
+chunk of the world (`ChunkStatusTasks.full`: `EntityType.loadEntitiesRecursive`, which finalizes nothing again). Here the generator
+writes the same tags, they go with the chunk as a part of its own (`Chunk::made_entities`, on disk since version 5 of its bytes), and
+the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
+is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
+finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
+Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, an elder guardian, a piglin - is a body that
+stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
+here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
+the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
+
 **Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
 every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk
 of the world. Where a chunk differs, `structure_probe.py window` asks whether the generator is wrong or the replay (it replays
 the server's steps around the chunk with the jar's own classes too): in the run that entered the villages eight chunks of 5545
 differed, and around all of them the jar's classes gave what `src/worldgen` gave - what the server did there its flight
-recording does not tell, and it is not known.
+recording does not tell, and it is not known. `structure_probe.py people` sends a bot to a village, a hut, an igloo, a mansion, a ruin
+and a monument on both servers: who stands there, where, and how each looks.
 
 ### What is there, and what is not
 
@@ -4488,8 +4543,8 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: what is in a structure's chest (it names its loot table and keeps its seed; nothing rolls it), the mobs of a
-structure as mobs (they are tags a chunk keeps), `/locate`. Beyond those: only the overworld, only the preset `normal`; an
+Not there yet: what of a structure is an entity and does not live - its minecarts with chests, its item frames: tags the chunk
+keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: only the preset `normal`; an
 imported vanilla world does not go on with this generator yet.
 
 ## NBT and text components (src/nbt/, src/text/)
@@ -4808,13 +4863,12 @@ None of it is touched unless a command runs.
   a storage, so every one is the empty compound vanilla gives one nobody wrote to. What an
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
-  stand's; of what the server does not keep, the value a fresh one has. Not written: the
-  entries of the classes below those (a pig's `variant`, an animal's `InLove`); of a player
+  stand's; of what the server does not keep, the value a fresh one has. Not written: what the
+  classes below those add where a type has no mind here (a slime's `Size`; a villager's `Offers` are, if a tag said them); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
-  follow range is made of its UUID here. A mob is never
-  left-handed (one in twenty is). A player's `Motion` is zero where vanilla's stands under one
+  follow range is made of its UUID here. A player's `Motion` is zero where vanilla's stands under one
   tick of gravity.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes

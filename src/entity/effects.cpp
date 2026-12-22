@@ -84,12 +84,14 @@ bool Active::downgrade() {
     return true;
 }
 
-Moving moving_after_tick(std::span<const Active> effects) {
+Moving moving_after_tick(std::span<const Active> effects, bool ticked) {
     Moving out;
     for (const Active& have : effects) {
         if (!((kMovingEffects >> have.now.effect) & 1) || !have.now.remaining()) continue;
         Effect then = have.now;
-        if (UNLIKELY(!have.hidden.empty())) {  // (MobEffectInstance.tickServer, of a copy)
+        if (UNLIKELY(ticked)) {
+            // (as it is)
+        } else if (UNLIKELY(!have.hidden.empty())) {  // (MobEffectInstance.tickServer, of a copy)
             Active copy = have;
             copy.tick_down();
             copy.downgrade();

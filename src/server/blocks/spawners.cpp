@@ -47,7 +47,7 @@ constexpr u8 kPoof = 20;
 
 // Entity.getDimensions of what is about to be made of a tag and is no entity yet: as large as its type is - or, where the tag
 // says it is young (an AgeableMob's `Age`, a zombie's `IsBaby`), as its class says its young are. (Taken for grown: a young
-// one of what hatches and has no mind, for there is no row to say how large it is - and a camel that is to lie.)
+// one of what has no mind - what hatches, a villager -, for there is no row to say how large it is; and a camel that is to lie.)
 PoseSize size_to_be(u32 type, const entity::Cold& cold) {
     const entity_type::Info& info = entity_type::kInfo[type];
     const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
@@ -461,7 +461,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        const float yaw = random_float() * 360.0f;  // "entity.snapTo(..., random.nextFloat() * 360.0f, 0)"
+        const float yaw = random_float() * 360.0f;
         const bool mob = sp::kTypes[type].flags & sp::kMob;
         // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
         // getBoundingBox of the mob its tag has been read into.
@@ -469,11 +469,15 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw);
+        const u32 slot = summon(type, x, y, z, doc.root(), why);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;
         }
+        // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over
+        // its tag's Rotation - of which its head and its body stay turned.
+        ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
+        tracker_.created_turned(ents_.by_slot(slot));
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
         if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet

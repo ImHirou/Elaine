@@ -388,6 +388,9 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         const Mover& mv = movers_[seat];
         c->vitals = mv.vitals;
         c->age = entity_tick_ - mv.born;
+        c->move_dist = mv.body.move_dist, c->next_step = mv.body.next_step;
+        c->in_water = mv.body.in_water;
+        c->chimed = mv.chimed, c->chime = mv.chime;
     }
     // (Who hurt it is an entity of this world: a handle that names nobody where it goes.)
     c->vitals.by_player = 0, c->vitals.by_player_time = 0, c->vitals.last_damage_by = 0, c->vitals.by_mob = 0;
@@ -510,7 +513,6 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.chat_spam_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
-    move(p.woke_tick);
     move(p.last_damage_tick);
     move(p.combat_start_tick);
     move(p.combat_end_tick);
@@ -571,6 +573,11 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     }
     mv.vitals = c.vitals;
     mv.born = entity_tick_ - c.age;
+    // How it walks: on from where it was. And it is no new entity, whose first look at the water it is in makes no splash
+    // (Entity.firstTick).
+    mv.body.move_dist = c.move_dist, mv.body.next_step = c.next_step;
+    mv.body.in_water = c.in_water, mv.body.first_tick = false;
+    mv.chimed = c.chimed, mv.chime = c.chime;
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
     ents_.skin_parts[pi] = c.skin_parts;
@@ -580,10 +587,13 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
     update_player_attributes(pi);
     if (exact) {
-        ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
+        put_down(pi, a.vx, a.vy, a.vz);
+        p.own.on_ground = on_ground;
         ents_.head_yaw[pi] = a.yaw;
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
                                            (on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
+        tracker_.created_on_ground(pi);
+        tracker_.created_with_velocity(pi);  // (a new ServerEntity: whoever sees it come is told how it moves)
     }
     // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
     // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level

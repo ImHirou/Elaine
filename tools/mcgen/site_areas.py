@@ -169,7 +169,7 @@ MOBS_PART = {
     "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is called "
                   "Johnny. There are no raids or patrols yet, and no mansion has one.",
     "camel": "Strolls, lies down and gets up by itself, follows a cactus and is bred with one; hurt or in water it is up at "
-             "once. Cannot be ridden, saddled or leashed yet.",
+             "once; a dispenser puts a saddle on it. Cannot be saddled by hand, ridden or leashed yet.",
     "hoglin": "Attacks players and throws what it hits, calls its kind when hurt, keeps away from piglins and flees when there "
               "are more of them; warped fungus drives it off, crimson fungus breeds it; outside the nether it becomes a "
               "zoglin. Cannot be leashed yet, and no piglin hunts it.",
@@ -546,45 +546,39 @@ LATER = [
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
     "The End": "Its islands, cities and ships are made; the dragon and its fight are what is left.",
-    "500 players in online mode": "Encryption moves off the tick thread.",
+    "500 players in online mode": "Encryption moves off the tick threads.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
-    ("2026-12-22", "Mobs", "Goats: they ram whoever stands about - a shield halves the throw -, break a horn off on "
-     "a log or a stone and leave it lying as a goat horn, leap up to five blocks to where they cannot walk, give "
-     "milk and breed. One in fifty screams. They live on snowy slopes and on frozen and jagged peaks, and cannot be "
-     "leashed yet.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Frogs: they croak, swim, leap onto lily pads and come for a slime ball, and two that are "
-     "fed lay frogspawn on the water. They catch small slimes and magma cubes with their tongue - a magma cube "
-     "leaves a froglight of the frog's colour -, but those come out of their eggs alone yet. Frogs live in the "
-     "swamps.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Camels: they stroll through the desert, lie down for a while and get up again, come for "
-     "a cactus and have young ones - and are on their feet at once when something hurts them. Riding is still to "
-     "come.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Hoglins: they charge at players and toss what they hit, call each other when one is "
-     "hurt, and turn into zoglins outside the nether. Warped fungus keeps them off, crimson fungus breeds them, and "
-     "they live in crimson forests.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Sniffers: they sniff out a place and dig up torchflower seeds and pitcher pods, follow "
-     "torchflower seeds, and two that are fed leave a sniffer egg. They cannot be leashed yet.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Goats, on snowy slopes and peaks, ram whoever stands about - a shield halves the throw -, break a "
+     "horn off on a log or a stone, leap up to five blocks to where they cannot walk, and give milk; one in fifty screams. "
+     "Frogs, in the swamps, croak, leap onto lily pads, lay frogspawn on the water and catch small slimes and magma cubes "
+     "with their tongue - a magma cube leaves a froglight; both come out of their eggs alone yet.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Camels, in the desert, stroll, lie down for a while and get up again, come for a cactus and have "
+     "young ones - and are on their feet at once when something hurts them; riding is still to come. Sniffers sniff out a "
+     "place and dig up torchflower seeds and pitcher pods, and two that are fed leave a sniffer egg.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Hoglins, in crimson forests, charge at players and toss what they hit, call each other when one is "
+     "hurt, keep away from warped fungus and turn into zoglins outside the nether. Vindicators, out of their egg, are after "
+     "players, villagers and iron golems with an axe - and after everything that lives, once you name one Johnny.",
+     "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Mobs are heard as they walk and swim: each by its own step, or by the block it walks on. "
+     "Other players' footsteps are still to come.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "On hard, some zombies break down doors of wood and copper, and a zombie that is hurt may "
      "call another out of the dark. Whatever the difficulty, zombies go for a turtle's eggs and trample them until "
      "they are gone.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "Some zombies and skeletons pick up a better weapon or better armour that lies about, and "
      "drop it whole when they die. A dispenser puts armour and heads on whoever stands before it - a player, an "
-     "armor stand, one of those mobs - and a saddle on a pig.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Vindicators: out of their egg they are after players, villagers and iron golems with an "
-     "axe - and after everything that lives, once you name one Johnny. No raid or mansion has them yet.",
-     "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Mobs are heard as they walk and swim: each by its own step, or by the block it walks on. "
-     "Other players' footsteps are still to come.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "Monsters come by themselves in the nether and the end by the light there, whatever the "
-     "hour in the overworld: hoglins and zombified piglins, and endermen in the end.", "area.html?a=mobs"),
-    ("2026-12-22", "Mobs", "A young mob is as small as it looks: a calf is hit, thrown, pushed and looked at as a calf and "
-     "not as a cow, and a chick floats in water a hen stands in.", "area.html?a=mobs"),
+     "armor stand, one of those mobs - and a saddle on a pig or a camel.", "area.html?a=mobs"),
     ("2026-12-22", "Health & hunger", "What a monster's blow, its arrow or an explosion takes of you goes by the "
      "difficulty: less on easy, half as much again on hard - and in a peaceful world nothing, though a blast still "
      "throws you.", ""),
+    ("2026-12-22", "Mobs", "What a spawn egg says of its mob holds, whatever is drawn as it hatches: a zombie that is to be "
+     "grown is never a baby, one that is to pick nothing up never does. One mob in twenty is left-handed. And a young mob "
+     "is as small as it looks: a calf is hit, thrown, pushed and looked at as a calf and not as a cow, and a chick floats "
+     "in water a hen stands in.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Monsters come by themselves in the nether and the end by the light there, whatever the "
+     "hour in the overworld: hoglins and zombified piglins, and endermen in the end.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Zombies and skeletons are made dressed: as the world grows older and harder, now and then in a set of armour from leather "
      "to diamond, sometimes enchanted, a zombie with an iron sword, spear or shovel, a skeleton with an enchanted bow - "
      "and a pumpkin on the head on Halloween. What a mob wears drops by the chance its tag gives it.", "area.html?a=mobs"),
