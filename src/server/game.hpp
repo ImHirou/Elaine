@@ -1067,6 +1067,8 @@ class Game {
         i32 gx = 0, gz = 0;
         // ...and so is one that a piston has pushed loose, up to this time of the game: the rest of the push is to find it.
         u64 loose_until = 0;
+        // ThrownEnderpearl.ticketTimer: so many ticks more, and the chunks about it are held anew (Game::hold_pearl).
+        u8 ticket_timer = 0;
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
@@ -1100,6 +1102,7 @@ class Game {
     u32 shot_owner(u32 slot, bool though_dead = false);
     void tick_shot(u32 slot, u32 row);
     void tick_thrown(u32 slot, u32 row);
+    void hold_pearl(u32 slot);
     void tick_arrow(u32 slot, u32 row);
     void shot_took_fire(u32 slot, const double began[3]);
     bool can_be_hit(u32 row) const;
@@ -3291,7 +3294,6 @@ class Game {
     void collision_free_position(double pos[3], float width, float height) const;
     void create_end_platform(proto::BlockPos origin);
     void place_portal_ticket(i32 cx, i32 cz);
-    bool ticketed(i32 cx, i32 cz);
     void describe_arrival(u32 row, Arrival& a) const;
     void after_arrival(u32 row, const Placed& at);
     void arrive_here(u32 row, const Arrival& a);
@@ -4120,6 +4122,18 @@ class Game {
     bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
+    // TicketType.PORTAL, ENDER_PEARL: the chunks within `radius` of (cx, cz) stay in the world, and run (Game::place_ticket),
+    // for `left` ticks more.
+    struct Ticket {
+        i32 cx = 0, cz = 0, radius = 0, left = 0;
+        // ServerChunkCache's level of it: 33 - radius at the middle, one more a chunk; at 31 entities tick, at 32 blocks do.
+        i32 entities() const { return radius - 2; }
+        i32 blocks() const { return radius - 1; }
+    };
+    void place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks);
+    void run_ticketed(const Ticket& t, i32 by);
+    void tend_tickets();
+    bool ticketed(i32 cx, i32 cz) const;
     i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
 
@@ -4509,10 +4523,6 @@ class Game {
     // an arrival, changed once a portal: no table of a tick's.
     std::unordered_map<u64, std::vector<u32>> portal_blocks_;
     bool portals_unsaved_ = false;
-    struct Ticket {  // TicketType.PORTAL: the chunks about (cx, cz) stay in the world until `until`
-        i32 cx = 0, cz = 0;
-        u64 until = 0;
-    };
     std::vector<Ticket> tickets_;
     std::vector<Departure> departures_;  // who is marked to leave when this loop ends
     std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's

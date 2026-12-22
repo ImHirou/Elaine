@@ -25069,6 +25069,60 @@ def a_piston_pushes_an_arrow_out_of_its_block(srv: Server):
     assert number("above", "Pos[1]") > -58.8, arrow("above", "Pos")
 
 
+@test(chunk_unload_seconds=1, view_distance=2)
+def a_pearl_flies_on_with_nobody_near(srv: Server):
+    """ThrownEnderpearl.tick holds the chunks about it (registerAndUpdateEnderPearlTicket) for a player who is on the server: it flies
+    on far from everybody, where no chunk would tick, and hangs there for longer than a chunk nobody needs stays; leaves the world
+    with its owner and goes on when that one is back (loadAndSpawnEnderPearl: placeEnderPearlTicket); and one that lands far away
+    brings its owner there. One of nobody's holds nothing, and stops where the chunks end."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+    where = lambda tag: float(_entity_tag(a, f"@e[type=ender_pearl,tag={tag},limit=1]", "Pos[0]").rstrip("d"))      # noqa: E731
+
+    def flies(tag: str, x: float) -> None:
+        for _ in range(200):
+            if where(tag) > x:
+                return
+            collect(a, ticks=10)
+        raise AssertionError((tag, where(tag)))
+
+    # (At two blocks a tick, a hundredth less with every tick: two hundred blocks in all. Her view and what is about it end at 80.)
+    summon = "summon ender_pearl 20.5 -40 8.5 {%sLeftOwner:1b,NoGravity:1b,Motion:[2.0d,0.0d,0.0d]}"
+    run_command(a, summon % f'Tags:["hers"],Owner:[I;{owner}],')
+    run_command(a, summon % 'Tags:["nobodys"],')
+    flies("hers", 170.0)
+    assert where("nobodys") < 120.0, where("nobodys")
+    run_command(a, "kill @e[tag=nobodys]")
+    run_command(a, "data merge entity @e[tag=hers,limit=1] {Motion:[0.0d,0.0d,0.0d]}")
+    collect(a, ticks=100)
+    at = where("hers")
+    run_command(a, "data merge entity @e[tag=hers,limit=1] {Motion:[0.5d,0.0d,0.0d]}")
+    collect(a, ticks=20)
+    assert where("hers") > at + 5.0, (at, where("hers"))
+    # She leaves, and it with her; when she is back it goes on, as far away as it was.
+    a.close()
+    srv.wait_log("Alice left the game")
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    before = where("hers")
+    assert before > at + 5.0
+    flies("hers", before + 3.0)
+    run_command(a, "kill @e[tag=hers]")
+    # One that comes down does so a hundred blocks away, and she is there.
+    a.send("chat_command", mc.mc_str(f"summon ender_pearl 20.5 60 8.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[2.0d,0.0d,0.0d]}}"))
+    got = pass_ticks((a,), lambda got: any(name == "player_position" for _, name, _ in got), ticks=2000)
+    (r,) = [r for _, name, r in got if name == "player_position"]
+    r.varint()
+    x, y = r.f64(), r.f64()
+    assert x > 100.0 and -60.0 <= y < -55.0, (x, y)
+
+
 @test()
 def an_end_crystal_is_put_on_obsidian_and_bedrock(srv: Server):
     """EndCrystalItem.useOn: on top of obsidian or bedrock, whichever face was clicked, a crystal without its slab in the middle of

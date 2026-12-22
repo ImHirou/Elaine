@@ -218,7 +218,7 @@ void Game::restart_view(u32 pi, i32 cx, i32 cz) {
 // A view around (cx, cz) is no more. The chunks it asked for that have not come and that nobody's
 // view holds now are not waited for: one that is still to be made (world::GenPipeline) or read is not
 // for the sake of a player who has gone on, ahead of what the player needs where it is now. (Who else
-// waits for a chunk asks for it in every loop - but for a portal's ticket, which asks once.)
+// waits for a chunk asks for it in every loop - but for a ticket, which asks once.)
 void Game::forget_view(i32 cx, i32 cz, i32 distance) {
     if (world_.loading_count() == 0) return;
     const u32 n = static_cast<u32>(players_.size());
@@ -266,7 +266,62 @@ void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i
     }
 }
 
-// A chunk that has just entered the world: the players that have it within their simulation distance.
+// TicketStorage.addTicketWithRadius, of a ticket that is there for a while (TicketType.PORTAL, ENDER_PEARL): the chunks about
+// something that is there without a player are in the world, tick, and are simulated as those near a player are - "FLAG_LOADING |
+// FLAG_SIMULATION". One that is there already begins anew ("resetTicksLeft").
+void Game::place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks) {
+    for (Ticket& t : tickets_) {
+        if (t.cx != cx || t.cz != cz || t.radius != radius) continue;
+        t.left = ticks;
+        return;
+    }
+    const Ticket placed{cx, cz, radius, ticks};
+    tickets_.push_back(placed);
+    run_ticketed(placed, 1);
+    for (i32 ring = 0; ring <= radius; ++ring)
+        for (i32 z = cz - ring; z <= cz + ring; ++z)
+            for (i32 x = cx - ring; x <= cx + ring; ++x)
+                if (std::max(std::abs(x - cx), std::abs(z - cz)) == ring && !world_.find(x, z)) world_.request(x, z);
+}
+
+void Game::run_ticketed(const Ticket& t, i32 by) {
+    const i32 r = t.blocks();
+    for (i32 z = t.cz - r; z <= t.cz + r; ++z)
+        for (i32 x = t.cx - r; x <= t.cx + r; ++x)
+            if (world::Chunk* c = world_.find(x, z))
+                world_.simulate(*c, std::max(std::abs(x - t.cx), std::abs(z - t.cz)) <= t.entities() ? by : 0, by);
+}
+
+// TicketStorage.purgeStaleTickets, once a tick of a game that runs: "decreaseTicksLeft(); return isTimedOut()" - below nought it
+// is gone. Not while its chunks are still on their way (canTicketExpire: "updatingChunk.isReadyForSaving()"): what it is there
+// for has not had its time in them yet.
+void Game::tend_tickets() {
+    const auto on_their_way = [&](const Ticket& t) {
+        if (world_.loading_count() == 0) return false;
+        for (i32 z = t.cz - t.radius; z <= t.cz + t.radius; ++z)
+            for (i32 x = t.cx - t.radius; x <= t.cx + t.radius; ++x)
+                if (world_.loading(x, z)) return true;
+        return false;
+    };
+    for (usize i = 0; i < tickets_.size();) {
+        if (on_their_way(tickets_[i]) || --tickets_[i].left >= 0) {
+            ++i;
+            continue;
+        }
+        const Ticket gone = tickets_[i];
+        tickets_[i] = tickets_.back();
+        tickets_.pop_back();
+        run_ticketed(gone, -1);
+    }
+}
+
+bool Game::ticketed(i32 cx, i32 cz) const {
+    for (const Ticket& t : tickets_)
+        if (std::abs(t.cx - cx) <= t.radius && std::abs(t.cz - cz) <= t.radius) return true;
+    return false;
+}
+
+// A chunk that has just entered the world: the players that have it within their simulation distance, and the tickets.
 void Game::simulate_adopted(world::Chunk& c) {
     const i32 r = simulated_radius();
     i32 sim = 0, block = 0;
@@ -280,6 +335,11 @@ void Game::simulate_adopted(world::Chunk& c) {
         const i32 d = std::max(std::abs(c.x), std::abs(c.z));
         sim += d <= kArenaEntities;
         block += d <= kArenaBlocks;
+    }
+    for (const Ticket& t : tickets_) {
+        const i32 d = std::max(std::abs(c.x - t.cx), std::abs(c.z - t.cz));
+        sim += d <= t.entities();
+        block += d <= t.blocks();
     }
     if (sim | block) world_.simulate(c, sim, block);
 }

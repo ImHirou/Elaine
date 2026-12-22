@@ -3420,9 +3420,9 @@ clicks, and then the arrow is heard.
 
 An ender pearl takes its owner to where the pearl was at the *start* of the tick it landed in
 (`oldPosition`), which is the side of the wall it came from. It is kept in its owner's file, not
-in a chunk: vanilla gives a pearl a chunk ticket so that it lands while its thrower is far away,
-and takes it out of the world with the player who leaves - the second is done, the first is not
-(a pearl in a chunk that does not tick waits, like everything here).
+in a chunk: it leaves the world with the player who leaves, and is in the air again when that one is
+back. While its thrower is on the server it holds the chunk it is in and two about it
+(`Game::hold_pearl`, `ThrownEnderpearl.tick`), so that it lands however far away that one is.
 
 ### A chick
 

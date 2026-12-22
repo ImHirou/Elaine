@@ -358,6 +358,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
             tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
@@ -1133,6 +1134,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (ents_.full() || ents_.find(pearl.uuid) != kNone) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
+            place_ticket(chunk_of(pearl.pos[0]), chunk_of(pearl.pos[2]), 2,
+                         40);  // placeEnderPearlTicket: it may be far from here
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
             shots_[slot].has_been_shot = (pearl.flags & record::kPearlHasBeenShot) != 0;
             if (pearl.flags & record::kPearlNoGravity) {

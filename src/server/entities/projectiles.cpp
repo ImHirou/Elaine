@@ -562,10 +562,26 @@ void Game::tick_shot(u32 slot, u32 row) {
     if (UNLIKELY(wind_charge_kind(s.kind))) return tick_wind_charge(slot, row);
     if (UNLIKELY(s.kind == kShotEye)) return tick_ender_eye(slot, row);
     if (UNLIKELY(s.kind == kShotHook)) return tick_fishing_hook(slot, row);
-    if (arrow_kind(s.kind))
-        tick_arrow(slot, row);
-    else
-        tick_thrown(slot, row);
+    if (arrow_kind(s.kind)) return tick_arrow(slot, row);
+    tick_thrown(slot, row);
+    if (is_shot(slot) && shots_[slot].kind == kShotPearl) hold_pearl(slot);
+}
+
+// ThrownEnderpearl.tick, behind the rest of it: "if ((--ticketTimer <= 0L || previousChunkX != ... || previousChunkZ != ...) &&
+// owner instanceof ServerPlayer) ticketTimer = registerAndUpdateEnderPearlTicket(this)" - the chunk it is in, and two about it,
+// are held for forty ticks, and anew when they are nearly over or it is in another chunk; for a player that is on the server,
+// wherever in it, and one that is dead (findOwnerIncludingDeadPlayer). So it flies on with nobody near, and lands.
+void Game::hold_pearl(u32 slot) {
+    constexpr i32 kRadius = 2, kTicks = 40;
+    Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    const i32 cx = chunk_of(ents_.x[row]), cz = chunk_of(ents_.z[row]);
+    if (s.ticket_timer > 0) --s.ticket_timer;
+    if (LIKELY(s.ticket_timer > 0 && chunk_of(s.old_pos[0]) == cx && chunk_of(s.old_pos[2]) == cz)) return;
+    const u32 owner = shot_owner(slot, true);
+    if (owner != kNone ? owner >= players_.size() : !s.has_owner || others_.who(s.owner_uuid) == nullptr) return;
+    place_ticket(cx, cz, kRadius, kTicks);
+    s.ticket_timer = kTicks - 1;
 }
 
 // Projectile.tick: "if (!hasBeenShot) { gameEvent(PROJECTILE_SHOOT, getOwner()); hasBeenShot = true; }" - the "super.tick()" of

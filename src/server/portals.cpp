@@ -1235,31 +1235,7 @@ void Game::create_end_platform(BlockPos origin) {
 // PortalForcer.TICKET_RADIUS: "addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(pos), 3)" - the chunks
 // about where something came through a portal stay in the world for a while with nobody near (TicketType.PORTAL:
 // 300 ticks), so that what came is not left standing in a chunk that does not tick.
-void Game::place_portal_ticket(i32 cx, i32 cz) {
-    constexpr u64 kPortalTicketTicks = 300;
-    for (Ticket& t : tickets_) {
-        if (t.cx != cx || t.cz != cz) continue;
-        t.until = tick_ + kPortalTicketTicks;
-        return;
-    }
-    tickets_.push_back({cx, cz, tick_ + kPortalTicketTicks});
-    for (i32 z = cz - 3; z <= cz + 3; ++z)
-        for (i32 x = cx - 3; x <= cx + 3; ++x)
-            if (!world_.find(x, z)) world_.request(x, z);
-}
-
-bool Game::ticketed(i32 cx, i32 cz) {
-    for (usize i = 0; i < tickets_.size();) {
-        if (tickets_[i].until <= tick_) {
-            tickets_[i] = tickets_.back();
-            tickets_.pop_back();
-            continue;
-        }
-        if (std::abs(tickets_[i].cx - cx) <= 3 && std::abs(tickets_[i].cz - cz) <= 3) return true;
-        ++i;
-    }
-    return false;
-}
+void Game::place_portal_ticket(i32 cx, i32 cz) { place_ticket(cx, cz, 3, 300); }
 
 // ---------------------------------------------------------------------------- a portal that leads here
 
