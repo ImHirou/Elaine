@@ -239,7 +239,6 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
-    s.max_fall = max_fall_of(slot, row);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
@@ -266,7 +265,11 @@ ai::NavEnv Game::nav_env() {
             (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
             [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
             this,
-            sea_level_};
+            sea_level_,
+            [](void* game, u32 slot) {
+                const Game& g = *static_cast<const Game*>(game);
+                return g.max_fall_of(slot, g.ents_.by_slot(slot));
+            }};
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
@@ -333,12 +336,8 @@ void Game::think(MobTick& t) {
     const u64 tick_count = tick_count_in_turn(t.slot);
     const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
     const Layout& lay = layout();
-    const u64 target_before = m.target;
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
-        // A target taken in this tick is one the goals' paths of this tick know of (getMaxFallDistance is asked
-        // when a path is made): a golem that finds one jumps off a drop of five to it at once.
-        if (sel == 0 && UNLIKELY(m.target != target_before)) t.self.max_fall = max_fall_of(t.slot, t.row);
         if (count == 0) continue;
         Host host{t, first, sel ? 0u : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};

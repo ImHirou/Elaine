@@ -345,14 +345,14 @@ class Watcher(Actor):
                 if name == "sound" and holder:
                     self.heard.append((holder - 1, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
                 self.sounds.append(holder - 1 if holder else r.str())
+                if name == "sound_entity" and holder:
+                    r.varint()          # (its SoundSource)
+                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "take_item_entity":
                 eid, collector, count = r.varint(), r.varint(), r.varint()
                 stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
                 # (an orb of experience is taken too, and has a number there)
                 self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
-                if name == "sound_entity" and holder:
-                    r.varint()          # (its SoundSource)
-                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -5107,9 +5107,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a zoglin", {**about(eid), "memories": memories(eid, {}, ZOGLIN), "baby": a.data.get(eid, {}).get(mc.ZOGLIN_DATA["kBaby"]),
                                  "arms up": bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4),
                                  "tag": of_tag(tag, "IsBaby")}))
-        # ---- a player it may attack: it fights - angry, its arms up -, comes and hits; one given everything it lets be
-        begin("survival", at=GOAL)
-        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
+        # ---- a player it may attack: it fights - angry, its arms up -, comes and hits; one given everything it lets be.
+        # (Thirteen blocks off, as the hoglin's further down: from nine it goes on at a stroll in one run of sixty.)
+        (nx, ny, nz) = w((1, 0, 8))
+        begin("survival", at=(14, 0, 8))
+        eid, tag = summon_even("zoglin", nx + 0.5, float(ny), nz + 0.5, ",OnGround:1b")
         del a.sounds[:]
         del a.events[:]
         fights = wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)

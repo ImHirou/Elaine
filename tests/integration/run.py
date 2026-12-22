@@ -21574,6 +21574,46 @@ def a_mob_that_does_not_think(srv: Server):
 
 
 @test()
+def a_mob_that_is_sent_somewhere_stands_as_it_was_turned(srv: Server):
+    """A mob a command turns to a place (`/tp ... facing`: LivingEntity.lookAt) is turned whole, its body with its head, and
+    stays so. One that is given angles alone (Entity.teleportTo) keeps its body as it was, and its head goes back to that,
+    ten degrees a tick (LookControl). And who was on its way as it was sent goes no further by it (TeleportCommand.
+    performTeleport: "getNavigation().stop()")."""
+    a = wet_start(srv)
+    PATHS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths"))
+    settle(a)
+    # Eight slow cows, too far from her to look at her. Each looks about itself once in fifty times and sets out once in
+    # sixty, asked every other tick (RandomLookAroundGoal, WaterAvoidingRandomStrollGoal): so most of them are asked for, one
+    # tick on. That four of eight would do either in it is one run in 140 000; that three would set out, one in 30 000.
+    at = [f"22.5 -60 {1.5 + 2 * i}" for i in range(8)]
+    herd = [_mob(a, "kCow", f'summon cow {place} {{attributes:[{{id:"minecraft:movement_speed",base:0.02d}}],Tags:["c{i}"]}}')
+            for i, place in enumerate(at)]
+    step_game(a, 2)
+
+    def sent(how) -> list:
+        """All of them put where they were, `how` turned, and their heads a tick later."""
+        for i, place in enumerate(at):
+            said_one(a, f"tp @e[tag=c{i},limit=1] {place} {how(place)}".rstrip())
+        step_game(a, 1)
+        return [cow.head for cow in herd]
+
+    heads = sent(lambda place: "facing " + place.replace("22.5", "32.5"))      # (east)
+    assert heads.count(packed_degrees(-90.0)) >= 5, heads
+    heads = sent(lambda _: "0 0")
+    assert heads.count(packed_degrees(-10.0)) >= 5, heads
+
+    # Hurt, they run (PanicGoal) - at this speed for much longer than the forty ticks they ask for a place to run to in.
+    for i in range(8):
+        said_one(a, f"damage @e[tag=c{i},limit=1] 1 minecraft:player_attack by @s")
+    step_game(a, 45)
+    going = [cow for cow in herd if a.debug_values.get((cow.id, PATHS)) is not None]
+    assert len(going) >= 6, [cow.pos for cow in herd]
+    sent(lambda _: "")
+    assert sum(a.debug_values[(cow.id, PATHS)] is not None for cow in going) <= 2, "they go on"
+
+
+@test()
 def a_cow_keeps_itself_up(srv: Server):
     """FloatGoal: a mob in water deeper than it may stand in jumps - four ticks in five - and so comes up and
     stays up; one that is hit runs (PanicGoal), and is told to be running."""
@@ -26818,7 +26858,9 @@ def a_zoglin_fights(srv: Server):
     assert any(sound[0] == S["kEntityZoglinAngry"] for sound in a.sounds), a.sounds
     assert zoglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4, zoglin.data
     had = a.health
-    assert _until(a, lambda: a.health < had, 160) is not None, (zoglin.pos, _brain(a, zoglin))
+    # (In some thirty ticks - but one that strolls to within two blocks of her as it takes to her goes on at a stroll until that
+    # walk is given up, after 250 ticks at the most: a_hoglin_fights has why. It took over 160 once in 850 runs.)
+    assert _until(a, lambda: a.health < had, 300) is not None, (zoglin.pos, _brain(a, zoglin))
     assert 3.0 <= had - a.health <= 8.0, (had, a.health)        # (six points: three, and one of nought to five)
     assert any(name == "entity_event" and eid == zoglin.id and what == 4 for name, eid, what in a.entity_log[mark:])
     assert any(sound[0] == S["kEntityZoglinAttack"] for sound in a.sounds), a.sounds

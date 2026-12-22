@@ -196,8 +196,7 @@ void Game::ages_apart_wait() {
             movers_[slot].ages_apart = false;  // (it is over)
             continue;
         }
-        if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row)))
-            cold_waits(row);
+        if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
         ages_apart_[kept++] = who;
     }
     ages_apart_.resize(kept);

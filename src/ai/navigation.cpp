@@ -101,6 +101,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i
     if (!can_update_path(nav, self)) return nullptr;
     if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
     Walker who = walker_of(self, nav);
+    if (LIKELY(env.max_fall != nullptr)) who.max_fall = env.max_fall(env.ctx, m.slot);
     float swimming[path::kTypeCount];
     if (UNLIKELY(who.amphibious)) {
         swimming_malus(self.malus, swimming);

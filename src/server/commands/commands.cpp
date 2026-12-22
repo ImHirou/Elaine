@@ -690,6 +690,9 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
     set_head_yaw(row, ents_.yaw[row]);
+    // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
+    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -791,8 +794,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
-    // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
+    // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it. And that has a mob go
+    // nowhere from there by a way it had: "if (victim instanceof PathfinderMob mob) mob.getNavigation().stop()" (whatever
+    // thinks here is one).
     const u32 slot = ents_.slot[row];
+    if (ai::Mind* m = moves ? nullptr : mind_of(slot)) ai::nav_stop(m->nav, path_pool_);
     wake(slot);
     const PoseSize size = size_of(row);
     wake_touching(box_of(row, size), slot);
