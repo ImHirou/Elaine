@@ -26512,14 +26512,17 @@ def a_pearl_flies_on_with_nobody_near(srv: Server):
             collect(a, ticks=5)
         raise AssertionError((x, where(which)))
 
-    # (At two blocks a tick, a hundredth less with every tick: two hundred blocks in all. What is in the world for her sake ends at
-    # 112, and west of her at -96. The other flies that way: in the chunks this one holds it would go on as well.)
+    # (At two blocks a tick, a hundredth less with every tick: two hundred blocks in all. For her sake the chunks within three of
+    # hers run: up to 64 and down to -48. The other flies that way, for in the chunks this one holds it would go on as well: it stops
+    # in the first that does not run.)
     summon = "summon ender_pearl 20.5 -40 8.5 {%s,LeftOwner:1b,NoGravity:1b,Motion:[%s,0.0d,0.0d]}"
     run_command(a, summon % (f'Tags:["hers"],Owner:[I;{owner}]', "2.0d"))
     run_command(a, summon % ('Tags:["nobodys"]', "-2.0d"))
     flies(125.0, "tag=hers,")
     collect(a, ticks=20)
-    assert -100.0 < where("tag=nobodys,") < -50.0, where("tag=nobodys,")
+    stopped = where("tag=nobodys,")
+    collect(a, ticks=20)
+    assert -64.0 <= stopped < -48.0 and where("tag=nobodys,") == stopped, (stopped, where("tag=nobodys,"))
     run_command(a, "kill @e[tag=nobodys]")
     # She leaves, and it with her; when she is back it goes on, as far away as it was. (Of what it was summoned with its file has
     # no tags.)
@@ -26557,7 +26560,7 @@ def blocks_run_about_a_pearl_with_nobody_near(srv: Server):
     run_command(a, f"summon ender_pearl 200.5 -40 8.5 {{Owner:[I;{owner}],LeftOwner:1b,NoGravity:1b}}")
     collect(a, ticks=5)
     sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
-    collect(a, ticks=150)
+    collect(a, ticks=400)       # (a second is a hundred ticks here, and the walk over the chunks takes half as long again)
     # (In the chunk beside the pearl's, on either side: "keep" sets a block where there is none, and only there.)
     setblock = lambda x, what: run_command(a, f"setblock {x} -55 8 {what}")["said"][0]      # noqa: E731
     for x in (188, 212):
@@ -26566,8 +26569,12 @@ def blocks_run_about_a_pearl_with_nobody_near(srv: Server):
     for x in (188, 212):
         assert setblock(x, "stone keep").get("translate") == "commands.setblock.success", "the sand has fallen"
     run_command(a, "kill @e[type=ender_pearl]")
-    collect(a, ticks=150)
-    assert "argument.pos.unloaded" in repr(setblock(212, "stone"))
+    for _ in range(100):
+        if "argument.pos.unloaded" in repr(setblock(212, "stone")):
+            break
+        collect(a, ticks=10)
+    else:
+        raise AssertionError("the chunk stays with nothing there that holds it")
 
 
 @test()
