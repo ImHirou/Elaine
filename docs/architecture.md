@@ -4039,6 +4039,25 @@ density should be of another make falls back on the first (`CellPlans::whole`). 
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
+**What a chunk costs** - of the overworld, in thousands of cycles of user space, which a busy machine does not blur
+(`bench "gen stages"`, i5-9300H, 2026-12-22): as vanilla goes about it, which is how it was done here until then, and now.
+
+| Step | block by block | now |
+|---|---|---|
+| its share of what starts around | 750 | 100 |
+| the climates and the biomes | 21 700 | 320 |
+| densities and aquifers | 28 500 | 3 160 |
+| the surface, the depths, the ore veins | 23 400 | 1 370 |
+| tunnels: where they are, what they open | 3 200 | 940 |
+| decoration, four passes | 9 300 | 4 760 |
+| finished: packed, lit by itself | 380 | 440 |
+| light where it meets its neighbours, on the tick thread | 1 400 | 130 |
+| the packet, deflated | 1 370 | 1 400 |
+
+A view is more than its chunks, though: for the 473 a player at a view of ten is sent, the terrain of 1216 is made and a
+thousand are decorated - what decorating in one order takes (below) -, and the ring waits for the player to move on. With that
+a chunk that is sent costs 9.8 ms of CPU for a player who joins a new world (it was 79), and 7.0 for eight who fly apart (161).
+
 ### Held to the jar
 
 `mcgen.py worldgen golden --emit` runs vanilla's own classes - no world, no server - and writes
