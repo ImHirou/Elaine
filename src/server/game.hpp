@@ -1011,6 +1011,8 @@ class Game {
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
+    static float side_of(u32 type, float width);
+    void left_grid(u32 type, float& widest, bool still);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
 
@@ -3504,7 +3506,7 @@ class Game {
     phys::Scratch phys_scratch_;
     // Where the living and the players are, by 4 x 4 block cell and entity slot: who may be
     // touching whom (LivingEntity.pushEntities, an explosion). A query reaches as far as the
-    // widest of them is wide.
+    // widest of them is wide: of those there are now (enter_push_grid, left_grid).
     using PushGrid = entity::BasicGrid<2>;
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;

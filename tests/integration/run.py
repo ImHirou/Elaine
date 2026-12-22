@@ -22460,35 +22460,44 @@ def a_blast_finds_what_there_is_of_a_mob(srv: Server):
 
 @test()
 def a_piston_pushes_what_there_is_of_a_mob(srv: Server):
-    """What a piston pushes goes as far as it - as large as it is now - fits (Entity.move, collide: getBoundingBox): a calf goes on
-    under a ceiling a block over the floor, a cow is stopped at its edge. And an arm a block over the floor pushes what is
-    higher than that alone (PistonMovingBlockEntity.moveCollidedEntities): a cow and not a calf, a camel that stands and not
-    one that lies."""
+    """What a piston pushes goes as far as it - as large as it is now - fits (Entity.move, collide: getBoundingBox): a calf, and a
+    camel that lies, go on under a ceiling a block over the floor, at whose edge a cow and a camel that stands are stopped; and
+    a shulker on a wall goes on past a stone that stands beside its lid if it is shut, and stays if it is open. And an arm a
+    block over the floor pushes a cow and not a calf (PistonMovingBlockEntity.moveCollidedEntities)."""
     a = monster_start(srv)
-    x, y = 10, -60
-    lies = f"LastPoseTick:{-_game_time(a)}L"
+    x, y, now = 10, -60, _game_time(a)
 
-    def pushed(z: int, up: int, mob: str, at: float, more: str = "") -> float:
+    def pushed(z: int, up: int, mob: str, at: float, more: str = "", ticks: int = 2) -> float:
         """How far from the piston's back a mob that stood `at` from it is when the arm is out, two blocks from its back."""
         setblock(a, (x, y + up, z), "piston[facing=east]")
         assert run_command(a, f'summon {mob} {x + at} {y} {z + 0.5} {{{NO_SPEED},OnGround:1b,Tags:["m{z}"]{more}}}')["said"][0][
             "translate"] == "commands.summon.success"
-        step_game(a, 2)
+        step_game(a, ticks)
         setblock(a, (x - 1, y + up, z), "redstone_block")
         step_game(a, 4)
         return float(_entity_tag(a, f"@e[tag=m{z},limit=1]", "Pos[0]").rstrip("d")) - x
 
     # Under the ceiling, which begins where the arm will end: a hundredth ahead of the arm and half a calf's 0.45 on - and a
-    # cow, whose side is 0.05 from the ceiling's, goes that far and no further.
-    for z in (4, 7):
-        run_command(a, f"fill {x + 2} {y + 1} {z} {x + 4} {y + 1} {z} stone")
+    # cow, whose side is 0.05 from the ceiling's, goes that far and no further. Of a camel's 1.7 the half is 0.85: its ceiling
+    # begins a block further on, a quarter of a block from its side. (One that stands has stood since this moment, and holds
+    # still for fifty-two ticks: Camel.refuseToMove.)
+    for z, begins in ((4, 2), (7, 2), (16, 3), (20, 3)):
+        run_command(a, f"fill {x + begins} {y + 1} {z} {x + 5} {y + 1} {z} stone")
     calf, cow = pushed(4, 0, "cow", 1.5, ",Age:-24000"), pushed(7, 0, "cow", 1.5)
     assert abs(calf - 2.235) < 1e-3 and abs(cow - 1.55) < 1e-3, (calf, cow)
-    # The arm over the floor, a hundredth ahead of which is the side of what it reaches (half a cow is 0.45, half a camel 0.85).
+    low, high = (pushed(z, 0, "camel", 1.9, f",LastPoseTick:{pose}L") for z, pose in ((16, -now), (20, now)))
+    assert abs(low - 2.86) < 1e-3 and abs(high - 2.15) < 1e-3, (low, high)
+    # A shulker on the south side of a stone, which open is a block longer to the south, and a stone beside that block: shut it is
+    # pushed half a block on and is in the middle of the next (Shulker.setPos), open it is stopped where it is.
+    for z in (25, 30):
+        setblock(a, (x + 1, y, z - 1), "stone")
+        setblock(a, (x + 2, y, z + 1), "stone")
+    shut, opened = (pushed(z, 0, "shulker", 1.5, f",NoAI:1b,AttachFace:2b,Peek:{peek}b", ticks=22) for z, peek in ((25, 0), (30, 100)))
+    assert (shut, opened) == (2.5, 1.5), (shut, opened)
+    # The arm over the floor, a hundredth ahead of which is the side of what it reaches (half a cow is 0.45). This alone was right
+    # before the rest was: whom an arm reaches has always been asked of the box of the moment.
     calf, cow = pushed(10, 1, "cow", 1.5, ",Age:-24000"), pushed(13, 1, "cow", 1.5)
     assert calf == 1.5 and abs(cow - 2.46) < 1e-3, (calf, cow)
-    low, high = pushed(16, 1, "camel", 1.9, "," + lies), pushed(20, 1, "camel", 1.9)
-    assert abs(low - 1.9) < 1e-9 and abs(high - 2.86) < 1e-3, (low, high)
 
 
 @test()
@@ -22564,22 +22573,49 @@ def a_chick_floats_where_a_hen_stands(srv: Server):
 
 @test()
 def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
-    """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what stands in that out of it
-    (LivingEntity.pushEntities: getBoundingBox); what stands as far from one that is shut stays there."""
+    """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what is in that out of it
+    (LivingEntity.pushEntities: getBoundingBox) - what was put there and what walked in by itself, though it was at rest; what
+    is as far from one that is shut is let be. And when the shulkers are gone those that are left are found as they were."""
     a = monster_start(srv)
-    y = -60
-    for x, peek in ((12, 100), (17, 0)):
-        setblock(a, (x, y, 10), "stone")
-        run_command(a, f"summon shulker {x + 0.5} {y} 11.5 {{NoAI:1b,AttachFace:2b,Peek:{peek}b}}")
-    step_game(a, 30)        # (it is open after twenty, and at rest since)
+    x, y, z = SPAWN
+    # The first two are for what is put before them, the others beside the line two cows will walk.
+    for at, beside, peek in ((20, 11, 100), (25, 11, 0), (12, 7, 100), (4, 7, 0)):
+        setblock(a, (at, -60, beside - 1), "stone")
+        run_command(a, f"summon shulker {at + 0.5} {y} {beside + 0.5} {{NoAI:1b,AttachFace:2b,Peek:{peek}b}}")
+    step_game(a, 30)        # (one is open after twenty, and at rest since)
     # It sits at 11 and is open to 13; the pig's side is at 12.75. (That is in the next four blocks, by which mobs are looked for.)
-    for x in (12, 17):
-        run_command(a, f'summon pig {x + 0.5} {y} 13.2 {{{NO_SPEED},OnGround:1b,Tags:["p{x}"]}}')
+    for at in (20, 25):
+        run_command(a, f'summon pig {at + 0.5} {y} 13.2 {{{NO_SPEED},OnGround:1b,Tags:["p{at}"]}}')
     step_game(a, 15)
-    pushed, left = (float(_entity_tag(a, f"@e[tag=p{x},limit=1]", "Pos[2]").rstrip("d")) for x in (12, 17))
+    pushed, left = (float(_entity_tag(a, f"@e[tag=p{at},limit=1]", "Pos[2]").rstrip("d")) for at in (20, 25))
     # By 0.05 a tick, of which the ground leaves 0.546 for the next, until its side is out: with half its 0.9, at 13.45 - and no
     # further than what the last push, of at most 0.11 a tick by then, still slides (0.11 / (1 - 0.546)) behind that.
     assert 13.45 <= pushed < 13.45 + 0.25 and left == 13.2, (pushed, left)
+
+    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat), one through the lid of the open one, which ends at 9, the
+    # other past the shut one, which ends at 8: a cow's side is at 8.05. (Vanilla's cow does not get in: a shulker is a wall to
+    # whoever moves, Shulker.canBeCollidedWith, and here nobody is one yet.) It is pushed south by 0.05 a tick for as long as it is
+    # in it, a dozen ticks and more at 0.14 a tick, while it walks on: by these numbers three quarters of a block off its line.
+    by_open, by_shut = (_mob(a, "kCow", f"summon cow {at} {y} {z}") for at in (x + 7, x - 7))
+    give(a, 36, I["kWheat"])
+    hold(a, 0)
+    settle(a)
+    mark = len(a.entity_log)
+    step_game(a, 60)
+    off = lambda cow: max(abs(what[1][2] - z) for name, what in log_of(a, cow.id, mark)     # noqa: E731
+                          if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync"))
+    assert by_open.pos[0] < 12.0 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)       # (they came by)
+    assert off(by_open) > 0.3 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
+
+    # A cow at rest, whose middle is in one four blocks and whose side in the next, and then no shulker any more: a hen that is put
+    # at that side is pushed off it (it was at 12.56, and is out of the cow at 12.62).
+    run_command(a, f"summon cow 11.97 {y} 20.5 {{NoAI:1b}}")
+    step_game(a, 3)
+    run_command(a, "kill @e[type=shulker]")
+    step_game(a, 22)
+    run_command(a, f'summon chicken 12.56 {y} 20.5 {{{NO_SPEED},OnGround:1b,Tags:["hen"]}}')
+    step_game(a, 6)
+    assert float(_entity_tag(a, "@e[tag=hen,limit=1]", "Pos[0]").rstrip("d")) >= 12.6, _entity_tag(a, "@e[tag=hen,limit=1]", "Pos")
 
 
 @test()
