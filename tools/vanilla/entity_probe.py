@@ -379,8 +379,8 @@ def record_steps(lock: Lockstep, a: Bot, b: Bot) -> list:
     # ---- up a step, along it
     lane()
     type_in(f"fill {x0} {y0} {z - 2} {x0 + 8} {y0} {z + 2} minecraft:stone_slab")
-    stand(-1.75)
-    note("to a slab", go(5))
+    stand(-1.46875)                                     # (four moves short of its edge: the next step is the fifth's)
+    note("to a slab", go(4))
     note("up on to it", go(1, (WALKS, 0.5, 0.0)))
     note("along it", go(12))
     # ---- held by a cobweb, a quarter of the way counts
