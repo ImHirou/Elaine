@@ -54,7 +54,7 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   (`entity::is_attached`), and whatever hurts or pushes them takes it away as well, but it has no face, and stands where it was put, not in
   the middle of a box (`put_cushion`; `hung_goes` asks which it is). Whether it stays asks the outline of the block below and
   what suffocates it; with that go fire and lava, which burn it - and burn what falls of it. Its colour is in the column of a painting's
-  picture. Nobody sits on one yet: nothing rides here.
+  picture. A click of who does not sneak sits down on it (`Game::sit_on_cushion`; `riding.md`).
 - **An armor stand** (`server/entities/armor_stands.cpp`) lives and falls, so it is none of these: what is its own there is its item, a hand
   on it (`Game::use_armor_stand`: which slot is by how high it was clicked, `sb::Interact::y`) and a dispenser. What it wears is its Cold's and
   goes on by `Game::equip_in_world`, as a mob's; what hurts and breaks it is `Game::hurt_armor_stand`. It is made by `Game::hatch_egg`, the one way
@@ -64,4 +64,4 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast. A step in which nothing is
   to happen says so (`nothing=True`), and one that does not do what it says fails the run: two servers that both do nothing are the same.
   Not compared, by name in the script: that an armor stand has the health its type is made with (nobody is told of it here), the
-  parts of a map's picture for which vanilla loads chunks, and a hand on a cushion, on which vanilla sits down.
+  parts of a map's picture for which vanilla loads chunks, and a hand on a cushion, on which one sits down.

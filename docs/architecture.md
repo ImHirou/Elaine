@@ -3359,9 +3359,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
 entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
-`keep_inventory`; the dragon's experience, a baby's (there are no babies), a slime's by its size
-(it is the smallest); what else *takes* levels - the enchanting table (an anvil does: `Game::anvil_taken`); bottles
-o' enchanting, fishing, breeding, trading; statistics and advancements.
+`keep_inventory`; a slime's by its size (it is the smallest); trading; statistics and advancements.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
