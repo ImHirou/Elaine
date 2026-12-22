@@ -2879,6 +2879,9 @@ class Game {
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
     static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
     bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
+    // ...with everybody its tag says rides it (`Passengers`), as /summon and a spawner make one: named, all of them.
+    u32 summon_with_riders(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
+    u32 make_tagged(u32 type, double x, double y, double z, EntityTag&& read, float yaw, bool named);
     void write_cold_tag(u32 row, nbt::Writer& w) const;
 
     // ---- what the game holds, as the tags vanilla saves it as (server/save/saved_tags.cpp)

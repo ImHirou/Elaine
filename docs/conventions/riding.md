@@ -37,6 +37,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
+- **Out of a tag** (`Passengers`: `/summon`, a spawner) everybody is made by `summon_with_riders`, all of them or none; a list and not a
+  call in a call, a thousand at the most. A spawn egg's tag and a hive's bee say nothing of riders in vanilla either.
 
 ## The tick
 

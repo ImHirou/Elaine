@@ -12,7 +12,7 @@
 // spawning.md: the same draws, not the same numbers).
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
-// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// loot table's); the game event ENTITY_PLACE (nothing listens); the
 // delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
 // packet as it is sent).
 #include <algorithm>
@@ -454,7 +454,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
         // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it
         // makes once, and not again while that one is here.
-        const u32 slot = summon(type, x, y, z, doc.root(), why, 0.0f, true);
+        const u32 slot = summon_with_riders(type, x, y, z, doc.root(), why);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;

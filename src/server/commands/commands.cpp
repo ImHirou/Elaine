@@ -1406,6 +1406,40 @@ struct Game::Commands {
             [](u32 all) { return tr("commands.swing.success.multiple").arg(all); }, &failed);
     }
 
+    // ---- /ride <target> mount <vehicle> | /ride <target> dismount
+    // RideCommand: onto it whether it wants to or not, and whether there is room or not ("target.startRiding(vehicle, true,
+    // true)"). The vehicle is read: it may be in another dimension, and then it is refused as such.
+    static i32 ride_mount(Invocation& in) {
+        Game& g = in.game;
+        u32 target = kNone;
+        cmd::Named vehicle;
+        if (!entity(in, "target", target) || !entity_read(in, "vehicle", vehicle)) return 0;
+        const u32 row = g.ents_.by_slot(target), on = slot_here(in, vehicle);
+        const Text who = g.display_name(row), what = Text::encoded(vehicle.shown);
+        if (const u32 now = g.vehicle_of(row); now != kNone)
+            return in.fail(tr("commands.ride.already_riding").arg(who).arg(g.display_name(now)));
+        if (vehicle.type == entity_type::kPlayer) return in.fail(tr("commands.ride.mount.failure.cant_ride_players"));
+        if (on == target || (on != kNone && g.ents_.riding.carries(target, on)))
+            return in.fail(tr("commands.ride.mount.failure.loop"));
+        if (on == kNone) return in.fail(tr("commands.ride.mount.failure.wrong_dimension"));
+        if (!g.start_riding(row, g.ents_.by_slot(on), true))
+            return in.fail(tr("commands.ride.mount.failure.generic").arg(who).arg(what));
+        in.success(tr("commands.ride.mount.success").arg(who).arg(what));
+        return 1;
+    }
+    static i32 ride_dismount(Invocation& in) {
+        Game& g = in.game;
+        u32 target = kNone;
+        if (!entity(in, "target", target)) return 0;
+        const u32 row = g.ents_.by_slot(target), vehicle = g.vehicle_of(row);
+        const Text who = g.display_name(row);
+        if (vehicle == kNone) return in.fail(tr("commands.ride.not_riding").arg(who));
+        const Text what = g.display_name(vehicle);
+        g.stop_riding(row);
+        in.success(tr("commands.ride.dismount.success").arg(who).arg(what));
+        return 1;
+    }
+
     // ---- /rotate <target> (<rotation> | facing entity <facingEntity> [<facingAnchor>] | facing <facingLocation>)
     // RotateCommand: a rotation - "~" against the source's own (Coordinates.getRotation) - is the entity's from now on,
     // handed to Entity.forceSetRotation as what is added to the entity's own where it was written with "~"; `facing`
@@ -1911,7 +1945,7 @@ struct Game::Commands {
         if (tag) {  // SummonCommand.createEntity: the entity the tag describes, here
             if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
             std::string why;
-            const u32 slot = g.summon(type, at[0], at[1], at[2], tag, why, 0.0f, true);
+            const u32 slot = g.summon_with_riders(type, at[0], at[1], at[2], tag, why);
             // "if (!level.tryAddFreshEntityWithPassengers(entity)) throw ERROR_DUPLICATE_UUID.create()"
             if (slot == kNone && why.empty()) return in.fail(tr("commands.summon.failed.uuid"));
             if (slot == kNone) return in.fail(Text::literal(why + " are not supported by this server yet"));
@@ -3221,6 +3255,8 @@ void Game::init_commands() {
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
+    r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);
