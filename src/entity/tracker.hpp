@@ -90,6 +90,8 @@ class Tracker {
     // is not loaded yet is not one of those (PlayerChunkSender.isPending): set_pending_chunks and set_cameras are
     // to be as of now.
     void appear(u32 player, base::ByteBuf* const* outs);
+    // A player's client took an entity away that it sees, and was wrong to: it is shown it anew.
+    void show_again(u32 player, u32 e, base::ByteBuf& out);
 
     // An entity that is created moving, right after spawn(): the ServerEntity constructor takes
     // its velocity as the one viewers know - it is in the add_entity they get.

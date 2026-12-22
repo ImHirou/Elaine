@@ -73,6 +73,8 @@ there, is a case: it uses the function the hand's use is made of, and answers wh
 vanilla would use the item. Who stands there, in the order they are asked, is `Game::living_in_block`. **What is heard is not always
 what was done**: only an `OptionalDispenseItemBehavior` clicks (an egg that hatches nothing does not), a bucket that is thrown out is
 heard and seen twice, and the brush's success stays false once it was (`brush_failed_`). What is thrown out has no pickup delay.
+What makes somebody of a stack copies its components, and nobody stands behind a dispenser who could pay: `Game::dispenser_may_use`
+is asked first - one purse for all the dispensers of a dimension, as large as one player's; over it the item stays, with a click.
 Compared by `shot_probe -k dispense` (blocks) and `mob_probe -k pickup` (who stands there).
 
 **Tests and probes.** Scenarios freeze the game and count ticks (`step_game`, `after`; run.py "redstone"). New

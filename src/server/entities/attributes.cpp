@@ -125,7 +125,11 @@ void Game::attributes_loaded(u32 row) {
 
 // LivingEntity.setHealth: "Mth.clamp(health, 0, getMaxHealth())". (What takes health off an
 // entity goes through Game::hurt, which ends here: server/entities/damage.cpp.)
-void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(health, 0.0f, max_health(row))); }
+void Game::set_health(u32 row, float health) {
+    const bool waited = row < players_.size() || !vitals_of(row).at_rest() || dead_or_dying(row);
+    ents_.set_health(row, std::clamp(health, 0.0f, max_health(row)));
+    if (UNLIKELY(!waited && dead_or_dying(row))) count_vitals_apart(row);  // (its death is something to count)
+}
 
 // LivingEntity.refreshDirtyAttributes at the end of an entity's tick, of what onAttributeUpdated
 // does about each attribute that changed: of MAX_HEALTH "if (getHealth() > getMaxHealth()) setHealth(max)".

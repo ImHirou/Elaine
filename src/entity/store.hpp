@@ -288,6 +288,9 @@ struct Cold {
     // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
     // where that is below nought, which nothing counts.
     u64 love_until = 0;
+    // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
+    // a golden dandelion is taken again (Game::lock_age_mindless).
+    u64 age_lock_until = 0;
     i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;

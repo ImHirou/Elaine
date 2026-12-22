@@ -40231,12 +40231,13 @@ def a_dispenser_shears_and_brushes(srv: Server):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "kill @e[type=item]")
-        return _mob(a, kind, f"summon {kind[1:].lower() if kind != 'kSnowGolem' else 'snow_golem'} {gun.middle} {{NoAI:1b{more}}}")
+        return _mob(a, kind, f"summon {_item_id(kind)} {gun.middle} {{NoAI:1b{more}}}")
 
     for kind, gives, least, sound in (("kSheep", "kWhiteWool", 1, "kEntitySheepShear"), ("kBogged", None, 2, "kEntityBoggedShear"),
                                       ("kSnowGolem", "kCarvedPumpkin", 1, "kEntitySnowGolemShear"),
+                                      ("kCopperGolem", "kPoppy", 1, "kEntityCopperGolemShear"),
                                       ("kMooshroom", "kRedMushroom", 5, "kEntityMooshroomShear")):
-        stands(kind)
+        stands(kind, ',equipment:{saddle:{id:"minecraft:poppy"}}' if kind == "kCopperGolem" else "")
         events, holds, _ = gun.fire("shears")
         lies = list(of_type(a, "kItem").values()) if gives is None else items_of(a, gives)
         assert sum(e.data[D_ITEM][1][1] for e in lies) >= least and events == [DISPENSED, SMOKE] and worn(holds) == 1, (kind, events, holds, lies)
@@ -40358,7 +40359,8 @@ def a_bucket_takes_somebody_up_and_lets_it_out(srv: Server):
     x, y, z = SPAWN
 
     def with_a(item: str) -> None:              # (a survivor is given nothing by its own client)
-        run_command(a, f"item replace entity @s hotbar.0 with minecraft:{_item_id(item)}")
+        run_command(a, "clear @s")
+        run_command(a, f"give @s minecraft:{_item_id(item)}")
 
     for kind, bucket, takes, empties, fills in BUCKETED:
         one = _mob(a, kind, f"summon {_item_id(kind)} {x + 2} {y} {z} {{Health:2f,Silent:1b,NoAI:1b}}")
@@ -40449,7 +40451,7 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "clear @s")
-        run_command(a, f"item replace entity @s hotbar.0 with {bucket}")
+        run_command(a, f"give @s {bucket}")
         hold(a, 0)
         use(a, 1, -90.0, 60.0)
         step_game(a, 1)
@@ -40545,6 +40547,176 @@ def who_was_in_a_bucket_is_kept_across_a_restart():
         if srv is not None:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def who_goes_into_a_bucket_is_so_large(srv: Server):
+    """Salmon.getSalmonScale and Pufferfish.getScale: a block is set beside one only where its body does not reach - a large salmon is
+    1.05 wide, a medium one 0.7, a small one 0.35; a pufferfish 0.35, and 0.7 when it is blown up."""
+    a = wet_start(srv)
+    give(a, 36, I["kStone"], 64)
+    hold(a, 0)
+    x, z = 10, 8
+    beside = (x + 1, -60, z)
+    for n, (kind, tag, at, fits) in enumerate((("salmon", 'type:"large"', 0.5, False), ("salmon", 'type:"medium"', 0.5, True),
+                                               ("salmon", 'type:"medium"', 0.75, False), ("salmon", 'type:"small"', 0.75, True),
+                                               ("pufferfish", "PuffState:0", 0.75, True), ("pufferfish", "PuffState:2", 0.75, False))):
+        run_command(a, f"summon {kind} {x + at} -60 {z + 0.5} {{NoAI:1b,{tag}}}")
+        a.send(*clicking((x + 1, -61, z), 1, n + 1))
+        settle(a)
+        assert a.block_at(beside) == (mc.BLOCK["kStone"] if fits else AIR), (kind, tag, at)
+        run_command(a, "kill @e[type=!player]")
+        setblock(a, beside, "air")
+        step_game(a, 22)
+
+
+@test()
+def what_a_dispenser_uses_is_heard_of(srv: Server):
+    """The game events of what a dispenser does with shears, an egg and full buckets, and of a hand that takes a fish up: which, and
+    where - an egg's at the dispenser, a fish's where its water is, and its water by itself is no event."""
+    a, put, hit, hold_, told = ears_start(srv)
+    gun = Gun(a)
+    front = gun.front
+    put((14, -60, 14), "sculk_sensor")
+
+    def heard() -> list:
+        return [e for e in told() if e[0] in ("Shear", "EntityPlace", "FluidPlace", "EntityInteract")]
+
+    for item, before, events in (("shears", "beehive[honey_level=5]", [("Shear", front)]), ("shears", "beehive", []),
+                                 ("water_bucket", "air", [("FluidPlace", front)]), ("powder_snow_bucket", "air", [("FluidPlace", front)]),
+                                 ("pig_spawn_egg", "air", [("EntityPlace", gun.at)]), ("cod_bucket", "air", [("EntityPlace", front)]),
+                                 ("sulfur_cube_bucket", "air", [("EntityPlace", front)])):
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        told()
+        gun.fire(item, before)
+        assert (got := heard()) == events, (item, before, got)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    _mob(a, "kCopperGolem", f'summon copper_golem {gun.middle} {{NoAI:1b,equipment:{{saddle:{{id:"minecraft:poppy"}}}}}}')
+    told()
+    gun.fire("shears", "air")
+    assert (got := heard()) == [("Shear", front)], got
+    cod = _mob(a, "kCod", "summon cod 10.5 -60 10.5 {NoAI:1b}")
+    told()
+    _use_on(a, cod, I["kWaterBucket"])
+    step_game(a, 1)
+    assert (got := heard()) == [("EntityInteract", (10, -60, 10))], got
+
+
+@test()
+def who_is_dead_in_a_bucket_does_not_stay(srv: Server):
+    """Bucketable.loadDefaultDataFromBucketTag, "Health": a bucket may hold a fish that has none, as /summon may make one - it dies like
+    any other, twenty ticks long, though nothing here moves it. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
+    of any other's."""
+    a = wet_start(srv)
+    hold(a, 0)
+    front = (9, -60, 8)
+
+    def let_out(bucket: str) -> object:
+        run_command(a, "clear @s")
+        run_command(a, f"give @s {bucket}")
+        before = set(of_type(a, "kCod"))
+        use(a, 1, -90.0, 60.0)
+        step_game(a, 1)
+        settle(a)
+        (eid,) = set(of_type(a, "kCod")) - before
+        setblock(a, front, "air")
+        return a.entities[eid]
+
+    dead = let_out("cod_bucket[bucket_entity_data={Health:0f}]")
+    made = _mob(a, "kCod", "summon cod 11.5 -60 11.5 {Health:0f}")
+    whole = _mob(a, "kCod", "summon cod 11.5 -60 5.5")
+    step_game(a, 25)
+    settle(a)
+    assert dead.id not in a.entities and made.id not in a.entities and whole.id in a.entities, a.entities
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    for data, tags in (('id:"minecraft:cod",Tags:["told"]', '["told"]'), ('id:"minecraft:salmon",Tags:["told"]', "[]")):
+        let_out(f"cod_bucket[entity_data={{{data}}}]")
+        got = run_command(a, "data get entity @e[tag=told,limit=1] Tags")["said"][0]["translate"]
+        assert (got == "commands.data.entity.query") == (tags != "[]"), (data, got)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+
+@test()
+def the_young_of_a_bucket_are_fed(srv: Server):
+    """SulfurCube.mobInteract of a young cube: food alone - shears leave it the block it has -, Tadpole's and Axolotl's: food makes one
+    a tenth of what it lacks older, an axolotl's bucket of tropical fish is one of water then; a golden dandelion keeps one young, and
+    lets it grow again forty ticks later at the soonest."""
+    a = wet_start(srv)
+    change_mode(a, "gamemode survival")
+    hold(a, 0)
+    x, y, z = SPAWN
+
+    def uses(e, item: str) -> tuple | None:
+        """That in her hand, on it; what is in her hand then."""
+        run_command(a, "clear @s")
+        run_command(a, f"give @s minecraft:{item} 1")
+        _use_on(a, e, None)
+        return server_menu(a)[36]
+
+    body = mc.EQUIPMENT_SLOT["kBody"]
+    cube = _mob(a, "kSulfurCube", f'summon sulfur_cube {x + 2} {y} {z} {{Tags:["cube"],Age:-24000,equipment:{{body:{{id:"minecraft:stone"}}}}}}')
+    tadpole = _mob(a, "kTadpole", f'summon tadpole {x} {y} {z + 2} {{Tags:["tadpole"],Age:1000}}')
+    axolotl = _mob(a, "kAxolotl", f'summon axolotl {x - 2} {y} {z} {{Tags:["axolotl"],NoAI:1b,Age:-24000}}')
+    age = lambda who: int(_entity_tag(a, f"@e[tag={who},limit=1]", "Age"))      # noqa: E731
+    assert uses(cube, "shears") == plain("kShears") and cube.equipment == {body: plain("kStone")}, cube.equipment
+    assert uses(cube, "dirt") == plain("kDirt") and cube.equipment == {body: plain("kStone")}, cube.equipment
+    assert uses(cube, "slime_ball") is None and age("cube") == -21600, age("cube")
+    assert uses(tadpole, "slime_ball") is None and age("tadpole") == 3300, age("tadpole")
+    assert uses(axolotl, "tropical_fish_bucket") == plain("kWaterBucket") and age("axolotl") == -21600, age("axolotl")
+    for who, e in (("tadpole", tadpole), ("axolotl", axolotl), ("cube", cube)):
+        locked = lambda: _entity_tag(a, f"@e[tag={who},limit=1]", "AgeLocked")       # noqa: E731, B023
+        young = 0 if who == "tadpole" else -24000
+        assert uses(e, "golden_dandelion") is None and locked() == "1b" and age(who) == young, (who, age(who))
+        assert uses(e, "golden_dandelion") == plain("kGoldenDandelion") and locked() == "1b", who
+        food = "tropical_fish_bucket" if who == "axolotl" else "slime_ball"
+        assert uses(e, food)[1] == 1 and age(who) == young, (who, age(who))
+        step_game(a, 40)
+        assert age(who) == young and uses(e, "golden_dandelion") is None and locked() == "0b", who
+
+
+@test()
+def a_bucket_is_emptied_where_water_does_not_last(srv: Server):
+    """BucketItem.emptyContents in the nether: the water is gone with a hiss, and who was in the bucket is there all the same."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    settle(a, ticks=5)
+    for at in ((8, 69, 8), (9, 69, 8)):
+        setblock(a, at, "stone")
+    for at in ((8, 70, 8), (8, 71, 8), (9, 70, 8), (9, 71, 8), (10, 70, 8)):
+        setblock(a, at, "air")
+    give(a, 36, I["kCodBucket"])
+    hold(a, 0)
+    use(a, 1, -90.0, 60.0)
+    settle(a, ticks=5)
+    (cod,) = of_type(a, "kCod").values()
+    assert tuple(math.floor(v) for v in cod.spawned[0]) == (9, 70, 8) and a.block_at((9, 70, 8)) == AIR, cod.spawned
+
+
+@test()
+def dispensers_use_heavy_eggs_at_a_measure(srv: Server):
+    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps.
+    Sixteen mebibytes may be copied so at once, by all the dispensers of a dimension: in those that are over it the egg stays, and
+    they click."""
+    a = wet_start(srv)
+    egg = 'id:"minecraft:pig_spawn_egg",count:1,components:{"minecraft:custom_data":{a:"' + "x" * 30_000 + '"}}'
+    got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
+    assert got[0]["translate"] == "commands.fill.success", got
+    a.level_events.clear()
+    run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
+    step_game(a, 5)
+    settle(a)
+    done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
+    assert len(done) == len(of_type(a, "kPig")) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
+    assert block_data(srv, clicks[0], "Items[0].id") == '"minecraft:pig_spawn_egg"' and "[]" in block_data(srv, done[0], "Items")
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")

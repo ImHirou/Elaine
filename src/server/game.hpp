@@ -872,6 +872,8 @@ class Game {
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
+    bool dispenser_may_use(const ItemStack& held);
+    u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
     bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
     // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
@@ -2405,6 +2407,7 @@ class Game {
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
+    void count_vitals_apart(u32 row);
     bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
@@ -4165,11 +4168,15 @@ class Game {
     bool empty_snow_bucket(proto::BlockPos pos);
     // ---- a bucket with somebody in it, and who goes into one (server/items/mob_buckets.cpp)
     Used use_mob_bucket(u32 pi, const ItemStack& held, u32 hand);
-    bool dispense_mob_bucket(proto::BlockPos front, const ItemStack& stack);
-    void let_out_of_bucket(u32 pi, const ItemStack& stack, proto::BlockPos at);
+    Dispensed dispense_mob_bucket(proto::BlockPos front, const ItemStack& stack);
+    bool let_out_of_bucket(u32 pi, const ItemStack& stack, proto::BlockPos at);
     void load_from_bucket(u32 row, nbt::Tag tag);
     Used take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& held);
     bool save_to_bucket(u32 row, ItemStack& bucket) const;
+    Used feed_young(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    static bool can_lock_age(u32 type, u32 item);
+    void lock_age(u32 pi, u32 row, u32 hand);
+    Used lock_age_mindless(u32 pi, u32 row, u32 hand, const ItemStack& held);
     i32 figure(u32 row) const;
     void set_figure(u32 row, i32 figure);
     void set_from_bucket(u32 row);

@@ -7,6 +7,8 @@
 //   CopperGolem.shear, readyForShearing         the flower off its antenna - by a hand too (mobInteract)
 //   SulfurCube.shear, readyForShearing, equipItem   the block it has swallowed out of it, and another into it - by a hand
 //                                               too (mobInteract), and by a dispenser: SulfurCubeBlockDispenseItemBehavior
+//   SulfurCube, Tadpole, Animal.mobInteract, AgeableMob.setAgeLocked   what the young of those without a mind eat out of a hand,
+//                                               and the golden dandelion that keeps them young
 //
 // Both of the two stand and do nothing here. Of a copper golem's hand what it holds, its wax and its weather are left out
 // (CopperGolem.mobInteract: nothing keeps them); of a sulfur cube what the block in it makes of it (SulfurCubeArchetype: its
@@ -16,8 +18,8 @@
 // What is NOT here: a leash that shears cut (Entity.shearOffAllLeashConnections, which a dispenser asks of each before
 // anything else: there is none).
 #include <algorithm>
-#include <iterator>
 
+#include "base/among.hpp"
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
 
@@ -38,11 +40,6 @@ namespace {
 constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: Mob.setGuaranteedDrop
 constexpr u32 kAntenna = eq::kSaddle;    // CopperGolem.EQUIPMENT_SLOT_ANTENNA
 
-template <usize N>
-bool among(const unsigned short (&items)[N], const ItemStack& stack) {
-    return !stack.empty() && std::binary_search(std::begin(items), std::end(items), static_cast<u16>(stack.item()));
-}
-
 }  // namespace
 
 // Shearable.readyForShearing, of whoever is one. False: no such thing, or nothing to take off it.
@@ -59,7 +56,10 @@ bool Game::shears_ready(u32 row) const {
         case entity_type::kSnowGolem:  // "hasPumpkin()"
         case entity_type::kBogged:     // "!isSheared()"
             return !ents_.monster(row, entity::cold::kSheared);
-        case entity_type::kCopperGolem: return among(proto::gen::kShearableFromCopperGolem, equipment(row, kAntenna));
+        case entity_type::kCopperGolem: {
+            const ItemStack& flower = equipment(row, kAntenna);
+            return !flower.empty() && base::among(gen::kShearableFromCopperGolem, flower.item());
+        }
         case entity_type::kSulfurCube: return !equipment(row, eq::kBody).empty();  // "hasBodyItem()"
         default: return false;
     }
@@ -137,16 +137,33 @@ bool Game::feed_sulfur_cube(BlockPos at, const ItemStack& stack) {
     return false;
 }
 
-// Mob.mobInteract of a mob without a mind: the shears that take a copper golem's flower and a sulfur cube's block, and the block
-// that a cube is given - and the bucket that takes up who goes into one (server/items/mob_buckets.cpp). kPass: there is nothing
-// of it here.
+// Mob.mobInteract of a mob without a mind, of the classes that are here: the shears that take a copper golem's flower and a
+// sulfur cube's block, the block that a cube is given, the bucket that takes up who goes into one (server/items/mob_buckets.cpp),
+// what a young axolotl, a tadpole and a young cube eat, and the flower that keeps them young. kPass: there is nothing of it here.
 Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
     const Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];  // (a copy: it changes)
     const u32 type = ents_.type[row], slot = ents_.slot[row];
     if (held.empty()) return Used::kPass;
-    if (type != entity_type::kCopperGolem && type != entity_type::kSulfurCube)  // (AbstractFish, Tadpole, Axolotl.mobInteract)
-        return entity::bucketed_of(type).is_one ? take_into_bucket(pi, row, hand, held) : Used::kPass;
+    const entity::Cold* const c = ents_.cold(row);
+    const bool young = c && is_small(row, *c);
+    const auto fed = [&] {
+        const Used used = feed_young(pi, row, hand, held);
+        return used != Used::kPass ? used : lock_age_mindless(pi, row, hand, held);
+    };
+    switch (type) {
+        case entity_type::kCopperGolem: break;
+        case entity_type::kSulfurCube:  // "if (isBaby())": it is asked for food alone, whatever block is in it
+            if (young) return fed();
+            break;
+        case entity_type::kTadpole:  // Tadpole.mobInteract: food, the flower, then the bucket
+            if (const Used used = fed(); used != Used::kPass) return used;
+            return take_into_bucket(pi, row, hand, held);
+        case entity_type::kAxolotl:  // Axolotl.mobInteract: the bucket, then Animal's
+            if (const Used used = take_into_bucket(pi, row, hand, held); used != Used::kPass) return used;
+            return young ? fed() : Used::kPass;
+        default: return entity::bucketed_of(type).is_one ? take_into_bucket(pi, row, hand, held) : Used::kPass;
+    }
     if (held.item() == it::kShears && shears_ready(row)) {
         if (type == entity_type::kCopperGolem)
             shear_copper_golem(row, cb::Sound::kSourcePlayers);
@@ -156,15 +173,53 @@ Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
-    // SulfurCube.mobInteract: "boolean itWorked = equipItem(heldItem)" - of a grown one; a young one is asked for food alone.
     if (type != entity_type::kSulfurCube) return Used::kPass;
-    if (!among(proto::gen::kSulfurCubeSwallowable, held)) return take_into_bucket(pi, row, hand, held);
-    if (const entity::Cold* c = ents_.cold(row); c && is_small(row, *c)) return Used::kPass;
+    if (!base::among(gen::kSulfurCubeSwallowable, held.item())) return take_into_bucket(pi, row, hand, held);
     if (!may_use(pi, held)) return Used::kFail;  // (what the stack says is kept with the cube)
     if (!sulfur_cube_swallows(row, held)) return Used::kPass;
     consume(pi, hand);
     if ((row = ents_.by_slot(slot)) != kNone) game_event_of(events::kEntityInteract, row);
     return Used::kSuccessServer;
+}
+
+// Animal.mobInteract, SulfurCube's and Tadpole's, of a young one and its food: it is so much nearer to grown
+// (getSpeedUpSecondsWhenFeeding: a tenth of what it lacks) - unless it is kept young. An axolotl eats out of a bucket, which is
+// one of water then (Axolotl.usePlayerItem). kPass: it is no food of its, or it does not grow.
+// (Left out: a grown axolotl, which falls in love in vanilla and has no mind to be in love with - its client foresees nothing of
+// that (CONSUME) and the bucket stays; the sparks over one that was fed or kept young, whose timers are behind a mind; a tadpole
+// whose tag says that it is old enough stays one: by food alone none gets there.)
+Game::Used Game::feed_young(u32 pi, u32 row, u32 hand, const ItemStack& held) {
+    const u32 type = ents_.type[row], slot = ents_.slot[row], item = held.item();
+    const auto seconds = [](i32 lacks) { return static_cast<i32>(static_cast<float>(lacks / 20) * 0.1f); };
+    if (type == entity_type::kTadpole) {
+        const entity::Cold* const c = ents_.cold(row);
+        if (!base::among(gen::kTadpoleFood, item) || (c && (c->bits & entity::cold::kAgeLocked))) return Used::kPass;
+        consume(pi, hand);
+        const i32 age = figure(row);  // "Math.max(0, ticksToBeFrog - age)", of 24000
+        set_figure(row, java_add(age, seconds(std::max(0, java_sub(24000, age))) * 20));
+        return Used::kSuccess;
+    }
+    const bool axolotl = type == entity_type::kAxolotl;
+    if (!(axolotl ? base::among(gen::kAxolotlFood, item) : base::among(gen::kSulfurCubeFood, item)) || !can_age_up(row))
+        return Used::kPass;
+    if (axolotl && item == it::kTropicalFishBucket)
+        filled_result(pi, hand, ItemStack(it::kWaterBucket, 1));
+    else
+        consume(pi, hand);
+    age_up(row, seconds(java_sub(0, age_of(row))), true);
+    if (!axolotl && (row = ents_.by_slot(slot)) != kNone)
+        make_sound(row, gen::sound::kEntitySmallSulfurCubeEat);  // playEatingSound
+    return Used::kSuccess;
+}
+
+// AgeableMob.mobInteract, and Tadpole's, of a young one that has no mind: a golden dandelion keeps it young, or lets it grow
+// again - and none is taken for forty ticks then.
+Game::Used Game::lock_age_mindless(u32 pi, u32 row, u32 hand, const ItemStack& held) {
+    if (!can_lock_age(ents_.type[row], held.item())) return Used::kPass;
+    if (const entity::Cold* c = ents_.cold(row); c && next_pass() < c->age_lock_until) return Used::kPass;
+    lock_age(pi, row, hand);
+    ents_.make_cold(row).age_lock_until = next_pass() + 40;
+    return Used::kSuccess;
 }
 
 }  // namespace server

@@ -81,6 +81,19 @@ bool Game::may_use(u32 pi, const ItemStack& held) {
     return false;
 }
 
+// ...and of what a dispenser uses that is kept with whom it makes: a spawn egg, a bucket with somebody in it. Nobody stands
+// behind it who could pay, so the dispensers of a dimension have a purse of their own among them, as large as one player's. Where
+// it is empty the item stays in, and the dispenser clicks.
+bool Game::dispenser_may_use(const ItemStack& held) {
+    const u64 bytes = item::patch_bytes(held);
+    if (LIKELY(bytes == 0)) return true;
+    dispensed_bytes_ -= std::min(dispensed_bytes_, (tick_ - dispensed_tick_) * kCopiedPerTick);
+    dispensed_tick_ = tick_;
+    if (dispensed_bytes_ > kCopiedAtOnce) return false;
+    dispensed_bytes_ += bytes;
+    return true;
+}
+
 // ...and of what its client is told of its menus.
 bool Game::menu_in_time(Player& p) {
     const u64 forgiven = (tick_ - p.menu_told_tick) * kMenuPerTick;

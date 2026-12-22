@@ -1498,7 +1498,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "item.bucket.fill_fish", "item.bucket.fill_axolotl", "item.bucket.fill_tadpole", "item.bucket.fill_sulfur_cube",
           "entity.cod.ambient", "entity.salmon.ambient", "entity.tropical_fish.ambient", "entity.axolotl.idle_air",
           # (what a sulfur cube swallows and gives back, the flower of a copper golem - server/mobs/shearing.cpp)
-          "entity.sulfur_cube.absorb", "entity.sulfur_cube.eject", "entity.copper_golem.shear"]
+          "entity.sulfur_cube.absorb", "entity.sulfur_cube.eject", "entity.small_sulfur_cube.eat", "entity.copper_golem.shear"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block", "splash", "dragon_breath",

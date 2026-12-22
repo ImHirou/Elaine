@@ -4,7 +4,7 @@ What is in which file. The short map is in AGENTS.md.
 
 ```
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
-              each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
+              among.hpp (is an id in a generated, sorted table), each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
               stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
               java_number.* (a float as Java prints it),
@@ -154,7 +154,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
               its slots in a tag), pickup.* (what a mob takes of what lies by it, and what a dispenser puts on whom; which of
-              two weapons or two helmets is the better one, as pure functions), shearing.cpp (whom a dispenser's shears shear, a copper golem's flower, a sulfur cube's block), reinforcements.cpp (the zombie a hurt zombie
+              two weapons or two helmets is the better one, as pure functions), shearing.cpp (whom a dispenser's shears shear, a copper golem's flower, a sulfur cube's block, what the young without a mind eat), reinforcements.cpp (the zombie a hurt zombie
               calls: where it may stand, what both pay), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the

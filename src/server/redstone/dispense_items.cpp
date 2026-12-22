@@ -10,9 +10,7 @@
 // Each uses what a hand's use of the item is made of: nothing is ported twice. What they are heard by - 1000, or the click -,
 // what leaves the dispenser and what stays in it is Game::dispense_from's (server/redstone/dispensers.cpp), by what is returned
 // here.
-#include <algorithm>
-#include <iterator>
-
+#include "base/among.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "world/fluid.hpp"
@@ -30,11 +28,6 @@ namespace it = proto::gen::item;
 namespace {
 
 constexpr u32 kEventGrowth = 1505, kEventWaxOn = 3003;  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH, _WAX_ON
-
-template <usize N>
-bool among(const unsigned short (&items)[N], u32 item) {
-    return std::binary_search(std::begin(items), std::end(items), static_cast<u16>(item));
-}
 
 }  // namespace
 
@@ -103,19 +96,20 @@ Game::Dispensed Game::dispense_use(BlockPos pos, u32 facing, ItemStack& stack, I
         default: break;
     }
     if (stack.info().kind == gen::item_kind::kMobBucket) {  // (the same behaviour as a bucket of water's: "checkExtraContent")
-        if (!dispense_mob_bucket(front, stack)) return Dispensed::kDroppedTwice;
-        remainder = ItemStack(it::kBucket, 1);
-        return Dispensed::kDone;
+        const Dispensed how = dispense_mob_bucket(front, stack);
+        if (how == Dispensed::kDone) remainder = ItemStack(it::kBucket, 1);
+        return how;
     }
     // DispenserBlock.getDefaultDispenseMethod, of what is in no registry of behaviours: what is worn, then what a cube swallows,
     // then an egg that says whose it is.
-    if (among(gen::dispenser::kSpecial, item) || stack.equip_slot() != gen::kNoEquipSlot) return Dispensed::kNotMine;
-    if (among(gen::kSulfurCubeSwallowable, item)) return feed_sulfur_cube(front, stack) ? used_up() : Dispensed::kNotMine;
+    if (base::among(gen::dispenser::kSpecial, item) || stack.equip_slot() != gen::kNoEquipSlot) return Dispensed::kNotMine;
+    if (base::among(gen::kSulfurCubeSwallowable, item)) return feed_sulfur_cube(front, stack) ? used_up() : Dispensed::kNotMine;
     if (stack.info().kind == gen::item_kind::kSpawnEgg &&
         item::effective(stack, item::component::kEntityData).state == item::Patches::State::kSet) {
         // "type.spawn(level, dispensed, null, source.pos().relative(direction), DISPENSER, direction != UP, false)". Where that
         // makes nothing - a monster in peace - the egg stays, and nothing says so: it is no OptionalDispenseItemBehavior.
         const EggType egg = egg_type(stack);
+        if (egg.ok && !dispenser_may_use(stack)) return Dispensed::kFailed;
         if (!egg.ok || !can_spawn(egg.type) || hatch(kNone, stack, egg, front, facing != world::kUp, false) == kNone)
             return Dispensed::kDone;
         game_event(events::kEntityPlace, pos);  // (at the dispenser)

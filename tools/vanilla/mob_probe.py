@@ -7370,7 +7370,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             begin()
             eid, tag = summon(mob, more)
             lock.console(f"clear {name_b}")
-            lock.console(f"item replace entity {name_b} hotbar.0 with minecraft:{takes}")
+            lock.console(f"give {name_b} minecraft:{takes}")
             b.select(0)
             lock.sync()
             b.c.send("interact", mc.interact(eid))
@@ -7385,10 +7385,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
             lock.sync()
             lock.run(5)
-            lock.console(f"tag @e[type=minecraft:{mob}] add mp")
-            lock.sync()
             for key in keys + ("Health", "Silent"):
                 facts[f"let out, its {key}"] = query(f"@e[type=minecraft:{mob},limit=1]", key)
+            lock.console(f"kill @e[type=minecraft:{mob}]")
             out.append((f"a bucket: {mob}{' ' + more if more else ''}", facts))
 
         KEPT = '"minecraft:bucket_entity_data":{Health:2.0f,Silent:1b%s}'

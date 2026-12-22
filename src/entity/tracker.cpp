@@ -287,6 +287,13 @@ void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
     s_.flags[player] &= static_cast<u16>(~flag::kMoved);
 }
 
+void Tracker::show_again(u32 player, u32 e, base::ByteBuf& out) {
+    if (!sees(player, e)) return;
+    unpair(player, e, out);
+    pair(player, e, out);
+    drop_bundles();  // (as behind appear)
+}
+
 // Whether any player is hidden from some other, or sees nothing: what shown_to is asked for.
 void Tracker::find_hiding() {
     u32 player_flags = 0;

@@ -21,6 +21,7 @@
 //     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
+#include "base/among.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -45,11 +46,6 @@ namespace entity_type = proto::gen::entity_type;
 namespace pickup {
 
 namespace {
-
-template <usize N>
-bool among(const unsigned short (&ids)[N], const ItemStack& stack) {
-    return std::binary_search(std::begin(ids), std::end(ids), static_cast<unsigned short>(stack.item()));
-}
 
 // The value ENCHANTMENTS begins with: how many there are ("getOrDefault(ENCHANTMENTS, EMPTY).entrySet().size()").
 u32 enchantment_count(const ItemStack& stack) {
@@ -86,7 +82,7 @@ bool fits(const ItemStack& stack, u32 type) {
 
 bool can_hold(mobs::ClassMask classes, const ItemStack& stack) {
     // WitherSkeleton.canHoldItem: "!itemStack.is(ItemTags.WITHER_SKELETON_DISLIKED_WEAPONS) && super.canHoldItem(itemStack)"
-    return !(classes & mobs::kClassWitherSkeleton) || !among(mobs::kWitherSkeletonDislikedWeapons, stack);
+    return !(classes & mobs::kClassWitherSkeleton) || !base::among(mobs::kWitherSkeletonDislikedWeapons, stack.item());
 }
 
 bool wants(mobs::ClassMask classes, const ItemStack& stack) {
@@ -95,7 +91,7 @@ bool wants(mobs::ClassMask classes, const ItemStack& stack) {
     if ((classes & mobs::kClassZombie) && !(classes & mobs::kClassZombifiedPiglin) && stack.item() == gen::item::kGlowInkSac)
         return false;
     // AbstractSkeleton.wantsToPickUp: "itemStack.is(ItemTags.SPEARS) ? false : super.wantsToPickUp(level, itemStack)"
-    if ((classes & mobs::kClassAbstractSkeleton) && among(mobs::kSpears, stack)) return false;
+    if ((classes & mobs::kClassAbstractSkeleton) && base::among(mobs::kSpears, stack.item())) return false;
     return can_hold(classes, stack);
 }
 

@@ -699,9 +699,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         v.by_mob = {t.hurt_by, 0, t.has_hurt_by};
         v.by_player = t.hurt_by_player, v.by_player_time = t.hurt_by_player_time;
-        // (What nothing ticks has its counters looked at beside the others' ticks from then on, as from a hit: hurt_living.)
-        if (was_at_rest && !v.at_rest() && movers_[slot].kind == proto::gen::physics::kMoverNone)
-            vitals_pending_.push_back(ents_.handle(row));
+        // (What nothing ticks has its counters looked at beside the others' ticks from then on, as from a hit: hurt_living. And
+        // one whose tag says that it is dead - "Health:0f" - has its death counted.)
+        const bool was_dead = dead_or_dying(row);
+        const bool dies = healthy && health <= 0.0f;
+        if (was_at_rest && !was_dead && (!v.at_rest() || dies)) count_vitals_apart(row);
     }
     const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.anger_end,
                              t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at,    t.lifetime};

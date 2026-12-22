@@ -839,32 +839,46 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     }
     // ---- AgeableMob.mobInteract: a golden dandelion keeps a young one young, or lets it grow again
     if ((mob.classes & mobs::kClassAgeableMob) && item == it::kGoldenDandelion && baby) {
+        // canUseGoldenDandelion: its cooldown, and who takes none
         ai::Mind* m = mind_of(slot);
-        bool refused =
-            !m || own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer != 0;  // canUseGoldenDandelion: its cooldown
-        for (const unsigned short type : mobs::kCannotBeAgeLocked) refused |= type == ents_.type[row];
-        if (!refused) {
-            // setAgeLockedData: "setAgeLocked(!isAgeLocked()); setAge(getBabyStartAge()); ageLockParticleTimer = 40"
-            entity::Cold& c = ents_.make_cold(row);
-            c.bits ^= entity::cold::kAgeLocked;
-            const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
-            ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
-            set_age(row, baby_start_age(ents_.type[row]));
+        if (m && own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer == 0 && can_lock_age(ents_.type[row], item)) {
             own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer = 40;
             m->bits |= ai::kOwnStep;
-            wake(slot);
-            // AgeableMob.setAgeLocked(mob, ...): the flower is used up, one that is kept young is kept (setPersistenceRequired),
-            // and it is heard - at the block it stands in, by everybody.
-            consume(pi, hand);
-            if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
-            play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse,
-                       cb::Sound::kSourcePlayers, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
-                       static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
-                       1.0f, 1.0f);
+            lock_age(pi, row, hand);
             return Used::kSuccess;
         }
     }
     return Used::kPass;
+}
+
+// AgeableMob.canUseGoldenDandelion, but for how old the mob is and its cooldown.
+bool Game::can_lock_age(u32 type, u32 item) {
+    if (item != it::kGoldenDandelion) return false;
+    for (const unsigned short never : mobs::kCannotBeAgeLocked)
+        if (never == type) return false;
+    return true;
+}
+
+// AgeableMob.setAgeLocked(mob, ...) around its class's setAgeLockedData: "setAgeLocked(!isAgeLocked());
+// setAge(getBabyStartAge()); ageLockParticleTimer = 40" - the timer is the caller's -; the flower is used up, one that is kept
+// young is kept (setPersistenceRequired), and it is heard - at the block it stands in, by everybody.
+void Game::lock_age(u32 pi, u32 row, u32 hand) {
+    entity::Cold& c = ents_.make_cold(row);
+    c.bits ^= entity::cold::kAgeLocked;
+    const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
+    if (UNLIKELY(ents_.type[row] == entity_type::kTadpole)) {  // (no AgeableMob: "setAge(0)", of the age that counts upwards)
+        ents_.dirty[row] |= 1u << ed::tadpole::kAgeLocked;
+        set_figure(row, 0);
+    } else {
+        ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
+        set_age(row, baby_start_age(ents_.type[row]));
+    }
+    wake(ents_.slot[row]);
+    consume(pi, hand);
+    if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+    play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse, cb::Sound::kSourcePlayers,
+               static_cast<double>(floor_int(ents_.x[row])) + 0.5, static_cast<double>(floor_int(ents_.y[row])) + 0.5,
+               static_cast<double>(floor_int(ents_.z[row])) + 0.5, 1.0f, 1.0f);
 }
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.

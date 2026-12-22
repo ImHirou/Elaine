@@ -241,9 +241,8 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
     const mob_bucket::Row* const bucket = bucket_of_item(held.item());
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kNone);  // MobBucketItem.getFluidContext
     if (!bucket || !hit.hit) return Used::kPass;
-    // (What the stack says of the mob is kept with it: a heavy one waits. And where there is no room for anybody, nobody is
-    // lost.)
-    if (!may_use(pi, held) || ents_.full()) return Used::kPass;
+    // (What the stack says of the mob is kept with it: a heavy one waits.)
+    if (!may_use(pi, held)) return Used::kPass;
     const BlockPos pos{hit.x, hit.y, hit.z};
     const BlockPos beside{hit.x + world::kStepX[hit.face], hit.y + world::kStepY[hit.face], hit.z + world::kStepZ[hit.face]};
     const u32 facts = world::state::kFluidFacts[world_.block(pos.x, pos.y, pos.z)];
@@ -253,29 +252,36 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
     } else {
         play_sound(bucket->empty_sound, cb::Sound::kSourceNeutral, into.x + 0.5, into.y + 0.5, into.z + 0.5, 1.0f, 1.0f, pi);
     }
-    let_out_of_bucket(pi, held, into);  // (at `into`, wherever the water went)
+    // (At `into`, wherever the water went. Where there is no room for anybody nobody is lost: the bucket stays as it is, and its
+    // holder's client, which has emptied it, is shown it again.)
+    if (!let_out_of_bucket(pi, held, into)) {
+        owe_menu(pi);
+        return Used::kSuccess;
+    }
     if (!players_[pi].instabuild()) filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
     return Used::kSuccess;
 }
 
-// ...by a dispenser, into the block before it. False: the water went nowhere, and the bucket is as it was.
-bool Game::dispense_mob_bucket(BlockPos front, const ItemStack& stack) {
+// ...by a dispenser, into the block before it. kDroppedTwice: the water went nowhere, and the bucket is as it was. (kFailed: it
+// is too heavy for now, or there is no room for anybody.)
+Game::Dispensed Game::dispense_mob_bucket(BlockPos front, const ItemStack& stack) {
     const mob_bucket::Row* const bucket = bucket_of_item(stack.item());
-    if (!bucket || ents_.full()) return false;
+    if (!bucket || !dispenser_may_use(stack)) return Dispensed::kFailed;
     if (bucket->water) {
-        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) return false;
+        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) return Dispensed::kDroppedTwice;
     } else {
         play_sound(bucket->empty_sound, cb::Sound::kSourceNeutral, front.x + 0.5, front.y + 0.5, front.z + 0.5, 1.0f, 1.0f);
     }
-    let_out_of_bucket(kNone, stack, front);
-    return true;
+    return let_out_of_bucket(kNone, stack, front) ? Dispensed::kDone : Dispensed::kFailed;
 }
 
 // MobBucketItem.checkExtraContent, spawn: made as an egg makes it (EntityType.create with createDefaultStackConfig: its
 // finalizeSpawn, what the stack's components are of, the stack's own entity tag if it is of this type), then loaded with what
-// the bucket kept of it, and heard.
-void Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
+// the bucket kept of it, and heard. False: there is no room for another entity. (Asked here, behind the water: what that broke
+// has dropped by now.)
+bool Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
     const u32 type = bucket_of_item(stack.item())->type;
+    if (ents_.full()) return false;
     if (can_spawn(type)) {  // (else "mob == null": in peace, of what is no peaceful one's)
         const double y = place_to_hatch(type, at, false);
         const float yaw = wrap_degrees(random_float() * 360.0f);
@@ -301,6 +307,7 @@ void Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
         wake(slot);
     }
     game_event(events::kEntityPlace, at, pi);
+    return true;
 }
 
 // Bucketable.loadDefaultDataFromBucketTag, then what the class has of its own: each key where the bucket has it. (Of NoGravity
@@ -347,8 +354,18 @@ Game::Used Game::take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& he
     const bool cube = type == entity_type::kSulfurCube;
     if (held.item() != (cube ? gen::item::kBucket : gen::item::kWaterBucket)) return Used::kPass;
     if (const entity::Cold* c = ents_.cold(row); cube && c && is_small(row, *c)) return Used::kPass;
+    // What it has is copied into the stack, which is its holder's to pay for; and it may be more than a stack may hold. Then it
+    // stays where it is - and its holder's client, which has taken it up already (Bucketable.bucketMobPickup runs there too), is
+    // shown its hand and the mob again.
     ItemStack full(bucket_of_type(type)->item, 1);
-    if (!save_to_bucket(row, full)) return Used::kFail;  // (more than a stack may hold: it stays where it is)
+    const entity::Cold* const told = ents_.cold(row);
+    const u64 bytes = (told ? told->name.size() : 0) + (cube ? item::patch_bytes(equipment(row, item::equip::kBody)) : 0);
+    if (UNLIKELY(!admit_copy(players_[pi], bytes) || !save_to_bucket(row, full))) {
+        owe_menu(pi);
+        prepare_tracker();
+        tracker_.show_again(pi, row, out(pi));
+        return Used::kFail;
+    }
     mob_play_sound(row, pickup_sound(type), 1.0f, 1.0f);
     game_event_of(events::kEntityInteract, row, pi);  // (Mob.interact's, of one that is gone by then: now)
     remove_entity(slot);
