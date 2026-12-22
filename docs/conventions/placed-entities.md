@@ -26,11 +26,18 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   as well: `push_hung`.
 - **It is found by box**, in `still_grid_`, with what else nothing ticks: `pickable_in` (what flies), `entities_in`, a spear, a piston, an
   explosion. The grid is by the middle of each, and as wide as the widest in it (`Game::side_of`: a painting is four blocks wide).
+- **A map in a frame** (`server/items/map_frames.cpp`) is told once for all who see it. All of them are one holder of the map
+  (`MapData::Holder::kFrames`), which gathers what changes as a player's does; each map in frames has a turn every tenth loop, in which that is
+  written once and copied to whoever has been told the rest (`Game::FramedMap::told`, a bit a seat). Who begins to see a frame - the
+  tracker says so, `Tracker::frames_shown` - is told all of the map, eight maps a loop at the most. The frame's mark is the map's
+  (`MapData::put_frame`, `take_frame`: by the block it is in; kept in the map's file, version 4), off it when the map is taken out or the
+  frame down and not when its chunk goes. A map of another dimension is a copy here, as for who carries one; the mark of such a frame
+  is not on it. Whatever changes what a frame holds calls `Game::frame_takes`.
 - **On disk** it is a row like any other whose tag is always written (`write_entity`: `hangs`), in the keys vanilla has. No version was
   spent on it: a record from before had an empty tag, and hangs as that reads.
 - **In worlds that are there already.** A frame that generation left as a tag - the elytra's, in the ship of an end city - is made when its
   chunk next begins to tick. An import's frames, paintings and armor stands are moved from what the chunk keeps to what is to be made
   as the chunk is read, once (`world/chunk_io.cpp`, `part_kept_entities`; the first byte of `Chunk::keep` says that it was). What an import
   brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put.
-- **Compared by** `tools/vanilla/compare.py entity_probe -k frames` and `-k paintings` (the script: `tools/vanilla/placed_steps.py`). What a
+- **Compared by** `tools/vanilla/compare.py entity_probe -k frames`, `-k maps` and `-k paintings` (the script: `tools/vanilla/placed_steps.py`). What a
   step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast.

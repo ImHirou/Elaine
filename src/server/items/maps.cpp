@@ -66,9 +66,31 @@ i8 clamp_coordinate(float from_center) {
     if (from_center >= 63.0f) return 127;
     return static_cast<i8>(java_int(static_cast<double>(from_center * 2.0f) + 0.5));
 }
+u32 frame_mark() {
+    static const u32 id = map_decoration_type("minecraft:frame");
+    return id;
+}
 // isInsideMap
 bool inside(float xd, float yd) { return xd >= -63.0f && yd >= -63.0f && xd <= 63.0f && yd <= 63.0f; }
 }  // namespace
+
+// PLAYER, FRAME, RED_MARKER, BLUE_MARKER, PLAYER_OFF_MAP, PLAYER_OFF_LIMITS and the sixteen banners: "register(..., trackCount)".
+bool map_mark_counts(u32 type) {
+    static const u64 counted = [] {
+        u64 bits = 0;
+        const auto& names = gen::static_registry::kMapDecorationTypeNames;
+        static_assert(std::size(gen::static_registry::kMapDecorationTypeNames) <= 64);
+        for (u32 i = 0; i < std::size(names); ++i) {
+            const std::string_view name = names[i].substr(10);  // (behind "minecraft:")
+            for (const std::string_view one :
+                 {"player", "frame", "red_marker", "blue_marker", "player_off_map", "player_off_limits"})
+                bits |= u64{name == one} << i;
+            bits |= u64{name.starts_with("banner_")} << i;
+        }
+        return bits;
+    }();
+    return type < 64 && (counted >> type & 1) != 0;
+}
 
 i8 map_turn(double yrot) {
     const double adjusted = yrot < 0.0 ? yrot - 8.0 : yrot + 8.0;
@@ -105,14 +127,17 @@ bool MapData::carried_elsewhere() const {
     return std::any_of(absent.begin(), absent.end(), [](const Absent& a) { return a.there != 0; });
 }
 bool MapData::tended() const {
-    return std::any_of(carried_by.begin(), carried_by.end(), [](const Holder& h) { return h.game != Holder::kPlayer; }) ||
+    return std::any_of(carried_by.begin(), carried_by.end(), [](const Holder& h) { return h.watches(); }) ||
            std::any_of(absent.begin(), absent.end(), [](const Absent& a) { return (a.there & Absent::kOnItsWay) != 0; });
 }
 
 static std::vector<MapData::Said> said_of(const std::vector<MapData::Holder>& holders) {
     std::vector<MapData::Said> said;
     for (const MapData::Holder& h : holders)
-        said.push_back({h.key, h.life, h.hides ? MapData::Said::kHides : MapData::Said::kCarries});
+        said.push_back({h.key, h.life,
+                        h.game == MapData::Holder::kFrames ? MapData::Said::kFramed
+                        : h.hides                          ? MapData::Said::kHides
+                                                           : MapData::Said::kCarries});
     return said;
 }
 
@@ -132,7 +157,7 @@ void MapData::hear_word(u8 from, std::span<const Said> said, bool whole, u64 now
     bool carried = false;
     for (const Said& s : said) {
         carried |= s.what != Said::kGoneOn;
-        if (holds(s.key)) continue;  // (it has come here since)
+        if (s.what == Said::kFramed || holds(s.key)) continue;  // (nobody; and: it has come here since)
         auto a = std::find_if(absent.begin(), absent.end(), [&](const Absent& o) { return o.key == s.key && o.life == s.life; });
         if (s.what == Said::kGoneOn) {
             // (Where it went may have been heard of first. And one that was never said to have carried it has no mark.)
@@ -302,6 +327,37 @@ bool MapData::bring_decoration(u32 type, u64 key, double x, double z, i8 rot) {
     return true;
 }
 
+u64 MapData::frame_key(i32 x, i32 y, i32 z) {
+    // ("frame-" + pos.getX() + "," + pos.getY() + "," + pos.getZ(), which is what it is kept by; its mark vanilla has under the
+    // number of the entity, which is another whenever that comes back)
+    return key_of("frame-" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z));
+}
+
+void MapData::put_frame(const Frame& frame, i8 rot) {
+    const auto at = std::find_if(frames.begin(), frames.end(),
+                                 [&](const Frame& f) { return f.x == frame.x && f.y == frame.y && f.z == frame.z; });
+    if (at == frames.end()) {
+        if (frames.size() > kMostTracked) return;
+        frames.push_back(frame);
+        unsaved = true;
+    } else if (*at != frame) {
+        *at = frame;
+        unsaved = true;
+    }
+    add_decoration(frame_mark(), frame_key(frame.x, frame.y, frame.z), frame.x, frame.z, rot);
+}
+
+void MapData::take_frame(i32 x, i32 y, i32 z) {
+    if (std::erase_if(frames, [&](const Frame& f) { return f.x == x && f.y == y && f.z == z; }) == 0) return;
+    remove_decoration(frame_key(x, y, z));
+    unsaved = true;
+}
+
+bool MapData::full_of_marks() const {
+    return std::count_if(decorations.begin(), decorations.end(),
+                         [](const Decoration& d) { return map_mark_counts(d.shown.type); }) > static_cast<i64>(kMostTracked);
+}
+
 void map_preview(const u8* watery, MapData& map) {
     namespace mc = map_color;
     const auto water = [&](i32 x, i32 z) { return watery[z * 128 + x] != 0; };
@@ -444,11 +500,12 @@ void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& wor
 
 namespace {
 
-constexpr u8 kMapFileVersion = 3;
+constexpr u8 kMapFileVersion = 4;
 // The farthest a map's middle is from the world's: somebody was there (30000000 at the most), or a treasure is some thousand
 // blocks beyond, and a map is two thousand wide.
 constexpr i64 kFarthestCenter = 31'000'000;
 constexpr u8 kMapTracks = 1, kMapUnlimited = 2, kMapLocked = 4;
+constexpr u8 kMapHasColors = 8, kMapHasFrames = 16;  // (of a file alone)
 
 u8 flags_of(const MapData& map) {
     return static_cast<u8>((map.tracking ? kMapTracks : 0) | (map.unlimited ? kMapUnlimited : 0) | (map.locked ? kMapLocked : 0));
@@ -460,15 +517,40 @@ void set_flags(MapData& map, u8 flags) {
 }  // namespace
 
 void write_map(const MapData& map, u32 dimension, std::vector<u8>& out) {
-    out.assign(map.colors.none() ? kMapHead : kMapFileSize, 0);
+    const usize head = map.colors.none() ? kMapHead : kMapFileSize;
+    out.assign(head + (map.frames.empty() ? 0 : 4 + map.frames.size() * kFrameBytes), 0);
     out[0] = kMapFileVersion;
     put_be32(&out[1], static_cast<u32>(map.center_x));
     put_be32(&out[5], static_cast<u32>(map.center_z));
     out[9] = map.scale;
-    out[10] = flags_of(map);
+    out[10] = static_cast<u8>(flags_of(map) | (map.colors.none() ? 0 : kMapHasColors) | (map.frames.empty() ? 0 : kMapHasFrames));
     out[11] = static_cast<u8>(dimension);
     if (!map.colors.none()) map.colors.copy(0, MapColors::kCount, &out[kMapHead]);
+    if (map.frames.empty()) return;
+    u8* p = put_be32(&out[head], static_cast<u32>(map.frames.size()));
+    for (const MapData::Frame& f : map.frames)
+        for (const i32 v : {f.x, f.y, f.z, f.turned}) p = put_be32(p, static_cast<u32>(v));
 }
+
+namespace {
+
+// The frames behind a map's colours: each is on it again as it was - MapItemSavedData's constructor of a saved one:
+// "addDecoration(MapDecorationTypes.FRAME, null, getFrameKey(frame.entityId()), frame.pos().getX(), frame.pos().getZ(),
+// frame.rotation(), null)". How many bytes they are; 0: they are no such.
+usize read_frames(std::span<const u8> bytes, MapData& map) {
+    if (bytes.size() < 4) return 0;
+    const u32 n = load_be32(bytes.data());
+    if (n == 0 || n > MapData::kMostTracked + 1 || (bytes.size() - 4) / kFrameBytes < n) return 0;
+    const u8* p = bytes.data() + 4;
+    for (u32 i = 0; i < n; ++i, p += kFrameBytes) {
+        const MapData::Frame f{static_cast<i32>(load_be32(p)), static_cast<i32>(load_be32(p + 4)),
+                               static_cast<i32>(load_be32(p + 8)), static_cast<i32>(load_be32(p + 12))};
+        map.put_frame(f, map_turn(static_cast<double>(f.turned)));
+    }
+    return 4 + n * kFrameBytes;
+}
+
+}  // namespace
 
 u32 map_dimension(std::span<const u8> head) {
     if (head.size() < kMapHead || head[0] == 0 || head[0] > kMapFileVersion || head[9] > 4) return kDimensionCount;
@@ -477,8 +559,14 @@ u32 map_dimension(std::span<const u8> head) {
 
 bool read_map(std::span<const u8> file, MapData& map) {
     if (map_dimension(file) == kDimensionCount) return false;
-    const std::span<const u8> colors = file.subspan(file[0] == 1 ? kMapHead - 1 : kMapHead);
-    if (colors.size() != MapColors::kCount && !(colors.empty() && file[0] >= 3)) return false;
+    std::span<const u8> colors = file.subspan(file[0] == 1 ? kMapHead - 1 : kMapHead), rest;
+    if (file[0] >= 4) {
+        const usize n = file[10] & kMapHasColors ? MapColors::kCount : 0;
+        if (colors.size() < n) return false;
+        rest = colors.subspan(n), colors = colors.first(n);
+    } else if (colors.size() != MapColors::kCount && !(colors.empty() && file[0] == 3)) {
+        return false;
+    }
     map.center_x = static_cast<i32>(load_be32(&file[1]));
     map.center_z = static_cast<i32>(load_be32(&file[5]));
     if (std::abs(i64{map.center_x}) > kFarthestCenter || std::abs(i64{map.center_z}) > kFarthestCenter) return false;
@@ -487,6 +575,12 @@ bool read_map(std::span<const u8> file, MapData& map) {
     // (Up to version 2 a map that nothing was drawn on was written with all its colours, too.)
     if (std::any_of(colors.begin(), colors.end(), [](u8 color) { return color != 0; }))
         std::copy(colors.begin(), colors.end(), map.colors.all());
+    if (file[0] >= 4 && (file[10] & kMapHasFrames)) {
+        const usize n = read_frames(rest, map);
+        if (n == 0) return false;
+        rest = rest.subspan(n);
+    }
+    if (!rest.empty()) return false;
     map.unsaved = false;
     return true;
 }
@@ -515,6 +609,7 @@ static i32 map_number_of(const ItemStack& stack) {
     get_varint_slow(id.value.data(), id.value.data() + id.value.size(), map);
     return map <= 0x7FFFFFFFu ? static_cast<i32>(map) : -1;
 }
+i32 Game::framed_map_of(const ItemStack& stack) { return map_number_of(stack); }  // ItemFrame.getFramedMapId
 
 // MapItem.applyNewSavedData: a map of the square of the world that holds (x, z) at that scale -
 // MapItemSavedData.createFresh - under the next number (MapIndex.getNextMapId: from 0).
@@ -652,7 +747,7 @@ void Game::load_maps() {
     std::error_code ec;
     const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
     std::filesystem::create_directories(dir, ec);
-    std::vector<u8> bytes(kMapFileSize + 1);
+    std::vector<u8> bytes(kLargestMapFile + 1);
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = entry.path().filename().string();
         if (!name.ends_with(".bin") || name.size() > 14) continue;
@@ -1001,7 +1096,7 @@ void Game::tend_watched() {
                 if (h.game != MapData::Holder::kPlayer) h.marks = 0;
         }
         for (MapData::Holder& h : map.carried_by) {
-            if (h.game == MapData::Holder::kPlayer || !(h.dirty_data || map.marks_due(h))) continue;
+            if (!h.watches() || !(h.dirty_data || map.marks_due(h))) continue;
             if (UNLIKELY(game_stands(h.game))) continue;  // (it is told in one piece when it ticks again)
             MapPart part;
             part.center_x = map.center_x, part.center_z = map.center_z;
@@ -1258,6 +1353,7 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
 // only when the map is carried no more).
 void Game::leave_maps(u32 pi, bool crossing) {
     const Uuid who = players_[pi].uuid;
+    if (UNLIKELY(!framed_.empty())) forget_framed(ents_.slot[pi]);
     for (const u32 id : copies_) copies_changed_ |= maps_[id]->leaves(who, crossing, false, tick_);
     const bool hides = crossing && hides_from_maps(pi);
     for (usize i = carried_maps_.size(); i-- > 0;) {

@@ -410,6 +410,7 @@ void Game::run() {
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
         if (UNLIKELY(!copies_.empty())) tend_copies();
         if (UNLIKELY(!watched_.empty())) tend_watched();
+        if (UNLIKELY(!framed_.empty() || !tracker_.frames_shown().empty())) tend_framed();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());                   // looked at once a second

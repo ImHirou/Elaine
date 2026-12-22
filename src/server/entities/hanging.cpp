@@ -185,15 +185,20 @@ void Game::rehang(u32 slot) {
 // BlockAttachedEntity.setPos: it is in the block that holds the place - a teleport, a tag that says where.
 void Game::set_hung_pos(u32 slot, BlockPos pos) {
     const u32 row = ents_.by_slot(slot);
-    hung_[hung_of_slot_[slot]].pos = pos;
+    Hung& h = hung_[hung_of_slot_[slot]];
+    const u32 map = h.map;
+    if (UNLIKELY(map != kNone) && !maps_[map]->foreign) maps_[map]->take_frame(h.pos.x, h.pos.y, h.pos.z);
+    h.pos = pos;
     ents_.set_hung(row, pack_block_pos(pos.x, pos.y, pos.z), ents_.hung_dir(row));
     rehang(slot);
+    if (UNLIKELY(map != kNone)) mark_frame(*maps_[map], h, ents_.hung_dir(row));
     ents_.flags[row] |= entity::flag::kNeedsSync;
 }
 
 // It leaves the world, whatever became of it (Game::remove_entity).
 void Game::unhang(u32 slot) {
     if (slot >= hung_of_slot_.size() || hung_of_slot_[slot] == kNone) return;
+    frame_lets_go(slot, false);
     const u32 at = hung_of_slot_[slot];
     std::vector<u32>& due = hung_due_[hung_[at].due];
     const auto entry = std::find(due.begin(), due.end(), slot);
@@ -303,6 +308,7 @@ void Game::take_down(u32 slot, u32 by) {
     std::vector<u8> name;
     bool silent = false;
     if (const entity::Cold* c = ents_.cold(row)) name = c->name, silent = (c->bits & entity::cold::kSilent) != 0;
+    frame_lets_go(slot, true);  // removeFramedMap
     remove_entity(slot);
     if (!silent)
         play_sound(frame ? frame_sounds(type).breaks : gen::sound::kEntityPaintingBreak, cb::Sound::kSourceNeutral, at[0], at[1],
@@ -327,6 +333,7 @@ void Game::set_framed(u32 row, ItemStack stack) {
     ents_.set_framed(row, some ? stack.with_count(1) : ItemStack());
     tracker_.answers_for(row);
     rehang(slot);
+    frame_takes(slot);
     if (some) hung_sound(row, frame_sounds(ents_.type[row]).add);
     update_neighbour_for_output_signal(hung_[hung_of_slot_[slot]].pos, world::block_of(world::kAir));
 }
@@ -374,14 +381,16 @@ void Game::push_hung(u32 row) {
 
 // ---------------------------------------------------------------------------- a hand on it
 
-// ItemFrame.interact: what the hand holds goes into an empty one; what is in it is turned by an eighth. (A map that is full of
-// marks - "data.isTrackedCountOverLimit(256)" - is not refused yet: a frame puts none on it. A painting: PASS.)
+// ItemFrame.interact: what the hand holds goes into an empty one - but no map that is full of marks
+// ("data.isTrackedCountOverLimit( 256)"; of a map that is another dimension's nobody here knows) -; what is in it is turned by an
+// eighth. (A painting: PASS.)
 Game::Used Game::use_frame(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (hung_of(row)->fixed) return Used::kPass;
     if (ents_.item[row].empty()) {
         const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
         if (held.empty()) return Used::kPass;
+        if (const i32 map = map_id_of(held); map >= 0 && maps_[static_cast<u32>(map)]->full_of_marks()) return Used::kFail;
         if (!may_use(pi, held)) return Used::kFail;
         set_framed(row, held);
         consume(pi, hand);
@@ -560,6 +569,7 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
         ents_.set_painting(row, t.hung.variant - 1u);
     }
     face(slot, t.hung.dir);
+    if (entity::is_frame(ents_.type[row])) frame_takes(slot);
     tracker_.created_as_it_is(row);
 }
 

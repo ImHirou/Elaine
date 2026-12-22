@@ -311,6 +311,7 @@ set(MC_GAME_SOURCES
   src/server/weather.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
+  src/server/items/map_frames.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}

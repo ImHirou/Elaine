@@ -15,6 +15,7 @@ struct Hung {
     world::Aabb box{};         // Entity.getBoundingBox (recalculateBoundingBox): it stands in the middle of it
     float drop_chance = 1.0f;  // ItemFrame.dropChance
     bool fixed = false;        // ItemFrame.fixed: nothing takes it down but a creative player and the void
+    u32 map = ~0u;             // the map it holds, by its number: server/items/map_frames.cpp
     u8 due = 0;                // which of Game::hung_due_'s lists it is in (ticksSinceLastCheck)
 };
 

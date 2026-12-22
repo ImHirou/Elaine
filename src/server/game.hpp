@@ -3506,6 +3506,26 @@ class Game {
     bool drop_stale_holders(u32 id);
     void tend_watched();
     bool hides_from_maps(u32 pi) const;
+    // The maps that hang in frames here (server/items/map_frames.cpp): each once, however many frames it is in.
+    struct FramedMap {
+        u32 map = 0;
+        std::vector<u32> frames;  // by their slots
+        std::vector<u64> told;    // whoever has all of it and is told what changes, a bit for each seat
+        std::vector<u8> whole;    // all of it, as the last who asked were told it; empty: it has changed since
+        bool asked = false;       // ...since its last turn
+    };
+    static i32 framed_map_of(const ItemStack& stack);
+    void mark_frame(MapData& map, const Hung& h, u32 dir);
+    void frame_takes(u32 slot);
+    void frame_lets_go(u32 slot, bool taken);
+    bool sees_framed(u32 pi, const FramedMap& f) const;
+    void forget_framed(u32 seat);
+    void tell_framed(u32 pi, FramedMap& f);
+    void tend_framed();
+    void turn_framed(FramedMap& f);
+    std::vector<FramedMap> framed_;
+    std::vector<std::pair<u32, u32>> framed_asks_;  // who is still to be told all of which map: a seat and a number
+    std::vector<u8> framed_given_;                  // by seat: how many it was told in this loop
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat

@@ -1040,6 +1040,7 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
     }
     out.append(bundles_.data + b.at[bare], b.len[bare]);
     if (UNLIKELY(held)) owe(e, held, s_.slot[w]);
+    if (UNLIKELY(is_frame(s_.type[e])) && !s_.item[e].empty()) frames_shown_.emplace_back(s_.slot[w], s_.slot[e]);
     // Who looks through it is told the rest as well (see set_cameras).
     if (UNLIKELY(cameras_ && cameras_[w] == e))
         write_attributes(e, s_.attrs.touched(s_.slot[e]) & attr::kSyncable & ~kShown, out);
@@ -1174,7 +1175,7 @@ void Tracker::partial_row(u32 w, base::ByteBuf& out) {
 // ServerEntity.sendChanges for one entity, into the arena. Everything it writes goes to all
 // viewers; the ranges recorded in self_ also go to the entity's own client
 // (sendToTrackingPlayersAndSelf). Not ported because nothing can be in those states yet:
-// passengers, minecarts on rails, what a map in a frame is told of (ItemFrame) - and paths of more than one step (what
+// passengers, minecarts on rails - and paths of more than one step (what
 // a living entity that bounces off a slime block is sent as).
 HOT void Tracker::send_changes(u32 e) {
     Sent& t = sent_[e];

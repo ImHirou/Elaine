@@ -501,7 +501,7 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     // Nothing on it: where it lies, and no more.
     std::vector<u8> file;
     server::write_map(map, server::kNetherDimension, file);
-    EXPECT_EQ(file, (std::vector<u8>{3, 0xFF, 0xFF, 0xFF, 0x40, 0, 0, 0, 64, 1, 1, 1}));
+    EXPECT_EQ(file, (std::vector<u8>{4, 0xFF, 0xFF, 0xFF, 0x40, 0, 0, 0, 64, 1, 1, 1}));
     EXPECT_EQ(server::map_dimension(file), server::kNetherDimension);
     MapData back;
     ASSERT_TRUE(server::read_map(file, back));
@@ -516,7 +516,7 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     map.update_color(3, 2, 99);
     server::write_map(map, server::kEndDimension, file);
     ASSERT_EQ(file.size(), 12u + 128 * 128);
-    EXPECT_EQ(file[10], 1 | 4);
+    EXPECT_EQ(file[10], 1 | 4 | 8);  // (it has colours)
     EXPECT_EQ(file[12 + 3 + 2 * 128], 99);
     EXPECT_EQ(std::count(file.begin() + 12, file.end(), 0), 128 * 128 - 1);
     MapData drawn;
@@ -549,7 +549,8 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     };
     EXPECT_TRUE(refused(file, [](auto& f) { f.pop_back(); }));
     EXPECT_TRUE(refused(file, [](auto& f) { f.push_back(0); }));
-    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 4; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 5; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[10] = 1; }));  // (...which it says it has not)
     EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 0; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[9] = 5; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[11] = server::kDimensionCount; }));
@@ -560,6 +561,110 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     EXPECT_TRUE(refused(file, [](auto& f) { f.resize(11); }));
     EXPECT_TRUE(refused({}, [](auto&) {}));
     EXPECT_EQ(server::map_dimension({}), server::kDimensionCount);
+}
+
+// The frames a map hangs in are in its file (MapItemSavedData's "frames"), behind its colours or where there are none, and each
+// is on the map again: at the corner of its block, turned as it faces.
+TEST(Maps, AMapsFileHoldsItsFrames) {
+    const u32 kFrame = server::map_decoration_type("minecraft:frame");
+    MapData map;
+    map.unsaved = false;
+    map.put_frame({10, -60, 20, 180}, server::map_turn(180.0));
+    ASSERT_EQ(map.decorations.size(), 1u);
+    EXPECT_EQ(map.decorations[0].shown, (MapData::Mark{static_cast<u8>(kFrame), 20, 40, 8}));
+    EXPECT_TRUE(map.unsaved);
+    // The same again is nothing new; turned another way it is.
+    const u64 marks = map.marks;
+    map.unsaved = false;
+    map.put_frame({10, -60, 20, 180}, server::map_turn(180.0));
+    EXPECT_EQ(map.marks, marks);
+    EXPECT_FALSE(map.unsaved);
+    map.put_frame({10, -60, 20, 90}, server::map_turn(90.0));
+    EXPECT_EQ(map.decorations[0].shown.rot, 4);
+    EXPECT_TRUE(map.unsaved);
+    map.put_frame({-3, 70, 5, 0}, 0);
+
+    std::vector<u8> file;
+    server::write_map(map, server::kOverworldDimension, file);
+    ASSERT_EQ(file.size(), 12u + 4 + 2 * 16);
+    EXPECT_EQ(file[10], 1 | 2 | 16);
+    EXPECT_EQ(std::vector<u8>(file.begin() + 12, file.begin() + 32),
+              (std::vector<u8>{0, 0, 0, 2, 0, 0, 0, 10, 0xFF, 0xFF, 0xFF, 0xC4, 0, 0, 0, 20, 0, 0, 0, 90}));
+    MapData back;
+    ASSERT_TRUE(server::read_map(file, back));
+    EXPECT_EQ(back.frames, map.frames);
+    ASSERT_EQ(back.decorations.size(), 2u);
+    EXPECT_EQ(back.decorations[1].shown, (MapData::Mark{static_cast<u8>(kFrame), -6, 10, 0}));
+    EXPECT_FALSE(back.unsaved);
+    // ...and behind colours
+    map.update_color(0, 0, 7);
+    server::write_map(map, server::kOverworldDimension, file);
+    ASSERT_EQ(file.size(), 12u + 128 * 128 + 4 + 2 * 16);
+    MapData drawn;
+    ASSERT_TRUE(server::read_map(file, drawn));
+    EXPECT_EQ(drawn.frames, map.frames);
+    EXPECT_EQ(drawn.colors[0], 7);
+
+    for (const usize cut : {1u, 16u, 32u, 36u}) {
+        const std::vector<u8> less(file.begin(), file.end() - static_cast<std::ptrdiff_t>(cut));
+        MapData none;
+        EXPECT_FALSE(server::read_map(less, none)) << cut;
+    }
+    file.push_back(0);
+    MapData none;
+    EXPECT_FALSE(server::read_map(file, none));
+
+    // removedFromFrame: that one is off the map.
+    map.take_frame(10, -60, 20);
+    ASSERT_EQ(map.frames.size(), 1u);
+    ASSERT_EQ(map.decorations.size(), 1u);
+    EXPECT_EQ(map.decorations[0].key, MapData::frame_key(-3, 70, 5));
+}
+
+// isTrackedCountOverLimit(256): of the marks that are counted - who carries it and the frames it hangs in, not a treasure's
+// cross - more than so many. And no more frames than one more leave a mark.
+TEST(Maps, AMapIsFullOfMarks) {
+    MapData map;
+    map.add_decoration(server::map_decoration_type("minecraft:red_x"), 1, 0, 0, 0);
+    for (i32 i = 0; i < 256; ++i) map.put_frame({i % 64, i, i / 64, 0}, 0);
+    EXPECT_FALSE(map.full_of_marks());
+    map.put_frame({0, 1000, 0, 0}, 0);
+    EXPECT_TRUE(map.full_of_marks());
+    map.put_frame({0, 1001, 0, 0}, 0);
+    EXPECT_EQ(map.frames.size(), 257u);
+    EXPECT_EQ(map.decorations.size(), 258u);
+}
+
+// All who see a map in a frame are one holder of it: what changes is gathered for them as for a player, and no game is told of
+// it - but the game of another dimension, where a copy hangs, is told what changes on the map (Said::kFramed), of nobody.
+TEST(Maps, AMapInAFrameIsHeldByNobody) {
+    using Holder = MapData::Holder;
+    MapData copy;
+    copy.foreign = true;
+    Holder& all = copy.carried_by.emplace_back();
+    all.game = Holder::kFrames;
+    EXPECT_FALSE(all.watches());
+    EXPECT_TRUE(copy.has_word(false));
+    const std::vector<MapData::Said> word = copy.take_word();
+    ASSERT_EQ(word.size(), 1u);
+    EXPECT_EQ(word[0], (MapData::Said{0, 0, MapData::Said::kFramed}));
+
+    MapData map;
+    map.carried_by.emplace_back().game = Holder::kFrames;
+    EXPECT_FALSE(map.tended());  // (no other game's to look after)
+    map.hear_word(1, word, false, 10);
+    EXPECT_TRUE(map.watcher(1));
+    EXPECT_TRUE(map.absent.empty());
+    EXPECT_TRUE(map.decorations.empty());
+    EXPECT_TRUE(map.tended());
+    map.hear_word(1, {}, false, 11);
+    EXPECT_FALSE(map.watcher(1));
+    Holder& frames = *map.watcher(Holder::kFrames);
+    frames.dirty_data = false;
+    map.update_color(3, 4, 9);
+    EXPECT_TRUE(frames.dirty_data);
+    EXPECT_EQ(frames.min_x, 3);
+    EXPECT_EQ(frames.max_y, 4);
 }
 
 // What a client that is not modified can bring is made, whatever it does with the key: held down (a use every fourth

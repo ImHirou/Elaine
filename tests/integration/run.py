@@ -19174,6 +19174,139 @@ def everybody_who_carries_a_map_is_on_it(srv: Server):
     told({a: [alice]}, here=(a, c))
 
 
+FRAME_MARK = 1      # map_decoration_type: minecraft:frame
+
+
+@test()
+def a_map_in_a_frame_is_shown_to_who_sees_it(srv: Server):
+    """ServerEntity.sendChanges, of an item frame that holds a map: whoever is by it is told all of the map, though it carries
+    nothing, and what changes on it. The frame is on the map (a mark at its block's corner, turned as it faces), and whoever
+    put it there is not, once it carries it no more; with the map gone from it the frame's mark is off. One that comes later is
+    told all of it too. What the map says of its frame is in its file."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    beat(a, b)
+    make_op(srv, a, "Alice")
+    setblock(a, (12, -60, 12), "stone")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)                                     # (it is beside it, in her second slot: drawn on in a hand alone)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+    beat(a, b, ticks=40)
+    drawn = bytes(a.maps[0]["colors"])
+    alice = on_the_map(8.5, 8.5)
+    assert a.maps[0]["marks"] == [alice] and 0 not in b.maps, a.maps[0]["marks"]
+    frame = lambda x, z, rot: (FRAME_MARK, 2 * x, 2 * z, rot, None)         # noqa: E731
+
+    give(a, 38, I["kItemFrame"])
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (12, -60, 12), NORTH_FACE, seq=2)
+    beat(a, b)
+    assert hung(b).object_data == 2 and 0 not in b.maps
+    a.send(*naming_a_map(39, 0))
+    a.send("set_carried_item", struct.pack(">h", 3))
+    a.send("interact", mc.interact(hung(a).id))
+    # (She is a creative player and carries it still.)
+    map_shows({a: [alice, frame(12, 11, 8)], b: [alice, frame(12, 11, 8)]}, (a, b))
+    assert bytes(b.maps[0]["colors"]) == drawn, "all of it"
+    a.send("set_creative_mode_slot", struct.pack(">h", 39) + varint(0))
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    map_shows({b: [frame(12, 11, 8)]}, (a, b))
+
+    # Who comes now; and what is drawn on it by who carries it.
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    c.ignore.add("block_changed_ack")
+    map_shows({c: [frame(12, 11, 8)]}, (a, b, c))
+    assert bytes(c.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) == drawn
+    reaches(a, "fill 0 -61 0 15 -61 11 minecraft:gold_block", (b, c))
+    b.send(*naming_a_map(36, 0))
+    pass_ticks((a, b, c), lambda got: bytes(c.maps[0]["colors"]) == bytes(a.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) != drawn)
+    bob = on_the_map(8.5, 8.5)
+    map_shows({c: [frame(12, 11, 8), bob]}, (a, b, c))
+    b.send("set_creative_mode_slot", struct.pack(">h", 36) + varint(0))
+    map_shows({c: [frame(12, 11, 8)]}, (a, b, c))
+
+    # A second frame of the same map; and the first is taken down.
+    run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12)]}, (a, b, c))
+    a.send("attack", varint(next(e.id for e in of_type(a, "kItemFrame").values() if e.pos[0] == 12)))
+    map_shows({b: [frame(5, 5, 12)], c: [frame(5, 5, 12)]}, (a, b, c))
+
+
+@test()
+def a_map_in_a_frame_comes_back():
+    """A frame that holds a map, when its world does: whoever comes to it is shown the map, with the frame's mark on it - once,
+    though both its file and the frame say so."""
+    world = tempfile.mkdtemp(prefix="world-framed-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        beat(a)
+        make_op(srv, a, "Alice")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        a.send("set_carried_item", struct.pack(">h", 1))
+        pass_ticks((a,), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+        beat(a, ticks=40)
+        drawn = bytes(a.maps[0]["colors"])
+        run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
+        a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+        beat(a, ticks=20)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        map_shows({b: [(FRAME_MARK, 10, 10, 12, None)]}, (b,))
+        assert bytes(b.maps[0]["colors"]) == drawn
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_map_of_another_dimension_hangs_in_a_frame(srv: Server):
+    """A map of the overworld in a frame in the nether: who sees the frame there is told what the map shows, though nobody
+    carries it, and what is drawn on it at home. (Its game keeps a copy: server/items/map_frames.cpp.)"""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    beat(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+    beat(a, b, ticks=40)
+    drawn = bytes(a.maps[0]["colors"])
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    beat(a, b)
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    beat(a, b)
+    reaches(a, 'summon item_frame 10 71 8 {Facing:4b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}', (b,))
+    pass_ticks((a, b), lambda got: 0 in a.maps and bytes(a.maps[0]["colors"]) == drawn)
+    reaches(a, "execute in minecraft:overworld run fill 0 -61 0 15 -61 15 minecraft:gold_block", (b,))
+    b.send(*naming_a_map(36, 0))
+    pass_ticks((a, b), lambda got: 0 in b.maps and bytes(a.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) != drawn)
+
+
 @test()
 def a_number_nobody_gave_out_names_no_map(srv: Server):
     """A stack may name a map by any number: a creative client writes its own stacks. One that the server never gave out

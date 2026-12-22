@@ -1319,8 +1319,8 @@ Known differences: a point whose chunk is not loaded is not drawn (vanilla's `le
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
 a chest whose chunk is unloaded while its search is out is filled at the next click by a new
-search, which passes over what the first one found; and nothing hangs a map in a frame or marks one
-with a banner. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
+search, which passes over what the first one found; and nothing marks one with a banner. (One that hangs
+in a frame: `docs/conventions/placed-entities.md`.) An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
 a cartography table makes one larger or locks it: its menu only marks the result (`map_post_processing`),
 and the stack that is taken becomes the new map (`Game::map_crafted`, asked through `server::MenuWorld` -
 the one thing a menu asks of the game).

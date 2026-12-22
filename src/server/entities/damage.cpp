@@ -707,8 +707,10 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
 void Game::kill(u32 row) {
     if (living(row) && ents_.type[row] != entity_type::kArmorStand)
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
-    else
+    else {
+        if (UNLIKELY(row >= players_.size() && hangs(row))) frame_lets_go(ents_.slot[row], true);  // ItemFrame.onKilled
         remove_entity(ents_.slot[row]);
+    }
 }
 
 // ---------------------------------------------------------------------------- death
