@@ -236,7 +236,10 @@ struct MapData {
     void add_decoration(u32 type, u64 key, double x, double z, i8 rot, u32* at = nullptr);
     void remove_decoration(u64 key);
     // tickCarriedBy, of a frame it hangs in (there are no more than kMostTracked + 1); removedFromFrame.
-    void put_frame(const Frame& frame, i8 rot);
+    // put_frame: the key its mark is on the map by; 0: it is not, for there are too many or it hangs beyond the map's edge.
+    u64 put_frame(const Frame& frame, i8 rot);
+    // The mark by that key, of a frame in the block at (x, z), is turned so: on a map of the nether it spins. (`at`: as above.)
+    void turn_frame(u64 key, i32 x, i32 z, i8 rot, u32* at);
     void take_frame(i32 x, i32 y, i32 z);
     bool full_of_marks() const;  // isTrackedCountOverLimit(256)
     // tickCarriedBy, of a mark of the stack's: put on where the map has none of that key. True: it is one more that
@@ -276,7 +279,7 @@ struct MapThrottle {
     // bytes that says what is in a slot. An inventory holds 37, which is what comes at once with a player, and what a
     // player moves by hand is a few a second. A map that it does not begin to carry yet, it does a tick later.
     // (It is of inventories. Who comes to a wall of maps in frames begins to see hundreds at once, and rightly: those have a
-    // measure of their own, Game::tend_framed.)
+    // measure of their own, FramedLine.)
     static constexpr u32 kCarry = 1, kCarryLimit = 128;
 
     u32 count = 0;

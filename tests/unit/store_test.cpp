@@ -949,17 +949,33 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
 
 // Of an import's entities those that stand where they were put and are made here - a frame, a painting, an armor stand - go to
 // where they are made from as the chunk is read, behind who waits there already; once: what is left is marked, and is not
-// looked through again. The chunk's other entries stay whatever becomes of the entities.
+// looked through again. The chunk's other entries stay whatever becomes of the entities. And there stays, byte for byte, what
+// would lose something by being made: a stand that somebody rides, a frame whose map has a number that is another's here.
 TEST(ChunkBytes, FramesAndArmorStandsOfAnImportAreToBeMade) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     LoadedChunk made;
     std::string err;
     ASSERT_TRUE(load_chunk({}, 2, 3, kOverworld, gen, made, err)) << err;
-    const auto named = [](std::string_view id) {  // {id: "..."}
+    const auto named = [](std::string_view id, const std::vector<u8>& more = {}) {  // {id: "...", ...}
         std::vector<u8> tag{10, 8, 0, 2, 'i', 'd', 0, static_cast<u8>(id.size())};
         tag.insert(tag.end(), id.begin(), id.end());
+        tag.insert(tag.end(), more.begin(), more.end());
         tag.push_back(0);
         return tag;
+    };
+    const auto entry = [](u8 type, std::string_view name, std::vector<u8> payload) {  // of a compound
+        std::vector<u8> e{type, 0, static_cast<u8>(name.size())};
+        e.insert(e.end(), name.begin(), name.end());
+        e.insert(e.end(), payload.begin(), payload.end());
+        return e;
+    };
+    // Item: {components: {<name>: 3}}
+    const auto holding = [&](std::string_view component) {
+        std::vector<u8> components = entry(3, component, {0, 0, 0, 3});
+        components.push_back(0);
+        std::vector<u8> item = entry(10, "components", components);
+        item.push_back(0);
+        return entry(10, "Item", item);
     };
     const std::vector<u8> frame = named("minecraft:item_frame"), cow = named("minecraft:cow"),
                           stand = named("minecraft:armor_stand"), painting = named("minecraft:painting"),
@@ -986,6 +1002,20 @@ TEST(ChunkBytes, FramesAndArmorStandsOfAnImportAreToBeMade) {
     read(keeps(1, {frame, cow, stand, nobody, painting}), waits, first);
     EXPECT_EQ(bytes_of(first.chunk.made_entities), all);
     EXPECT_EQ(bytes_of(first.chunk.keep), keeps(2, {cow, nobody}));
+    // ...but not a stand that a cow rides (Passengers: [{id: "minecraft:cow"}]), nor a frame with a map in it, however that is
+    // written; a frame that holds what is no map is made, whatever else its stack says.
+    std::vector<u8> riders{10, 0, 0, 0, 1};
+    riders.insert(riders.end(), cow.begin() + 1, cow.end());
+    const std::vector<u8> ridden = named("minecraft:armor_stand", entry(9, "Passengers", riders)),
+                          mapped = named("minecraft:item_frame", holding("minecraft:map_id")),
+                          bright = named("minecraft:glow_item_frame", holding("map_id")),
+                          damaged = named("minecraft:item_frame", holding("minecraft:damage"));
+    std::vector<u8> some;
+    for (const std::vector<u8>* e : {&damaged, &stand}) put_entity(some, *e);
+    LoadedChunk left;
+    read(keeps(1, {ridden, mapped, damaged, bright, stand}), {}, left);
+    EXPECT_EQ(bytes_of(left.chunk.made_entities), some);
+    EXPECT_EQ(bytes_of(left.chunk.keep), keeps(2, {ridden, mapped, bright}));
     // ...of a chunk that was looked through nothing is taken, whoever is there
     LoadedChunk again;
     read(keeps(2, {frame, cow}), waits, again);

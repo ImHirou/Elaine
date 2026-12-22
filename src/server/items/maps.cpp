@@ -333,19 +333,23 @@ u64 MapData::frame_key(i32 x, i32 y, i32 z) {
     return key_of("frame-" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z));
 }
 
-void MapData::put_frame(const Frame& frame, i8 rot) {
+u64 MapData::put_frame(const Frame& frame, i8 rot) {
     const auto at = std::find_if(frames.begin(), frames.end(),
                                  [&](const Frame& f) { return f.x == frame.x && f.y == frame.y && f.z == frame.z; });
     if (at == frames.end()) {
-        if (frames.size() > kMostTracked) return;
+        if (frames.size() > kMostTracked) return 0;
         frames.push_back(frame);
         unsaved = true;
     } else if (*at != frame) {
         *at = frame;
         unsaved = true;
     }
-    add_decoration(frame_mark(), frame_key(frame.x, frame.y, frame.z), frame.x, frame.z, rot);
+    const u64 key = frame_key(frame.x, frame.y, frame.z);
+    add_decoration(frame_mark(), key, frame.x, frame.z, rot);
+    return has(key) ? key : 0;
 }
+
+void MapData::turn_frame(u64 key, i32 x, i32 z, i8 rot, u32* at) { add_decoration(frame_mark(), key, x, z, rot, at); }
 
 void MapData::take_frame(i32 x, i32 y, i32 z) {
     if (std::erase_if(frames, [&](const Frame& f) { return f.x == x && f.y == y && f.z == z; }) == 0) return;

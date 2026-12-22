@@ -198,7 +198,7 @@ void Game::set_hung_pos(u32 slot, BlockPos pos) {
     const u32 row = ents_.by_slot(slot);
     Hung& h = hung_[hung_of_slot_[slot]];
     const u32 map = h.map;
-    if (UNLIKELY(map != kNone) && !maps_[map]->foreign) maps_[map]->take_frame(h.pos.x, h.pos.y, h.pos.z);
+    if (UNLIKELY(map != kNone)) unmark_frame(*maps_[map], slot);
     h.pos = pos;
     ents_.set_hung(row, pack_block_pos(pos.x, pos.y, pos.z), ents_.hung_dir(row));
     rehang(slot);
@@ -523,6 +523,7 @@ Game::Used Game::hang_item(u32 pi, const sb::UseItemOn& u, const ItemStack& held
         std::string why;
         if (doc.parse(data.rest, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound ||
             !load_over(slot, doc.root(), why) || !hung_survives(ents_.by_slot(slot))) {
+            frame_lets_go(slot, true);  // (in vanilla it was in no world yet: the map it was loaded with has no mark of it)
             remove_entity(slot);
             return Used::kConsume;
         }

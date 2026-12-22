@@ -724,6 +724,11 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
 // is touched: what it stands on and how far it fell is asked when that report comes (phys::player_moved). But the way
 // counts towards its next step, which may be due with it.
 void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
+    // BlockAttachedEntity.move: "delta.lengthSqr() > 0.0" takes it down - a lid, a shulker that opens. (Its row is gone then.)
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {
+        if (dx * dx + dy * dy + dz * dz > 0.0) push_hung(row);
+        return;
+    }
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];

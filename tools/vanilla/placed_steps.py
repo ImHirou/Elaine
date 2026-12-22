@@ -149,7 +149,7 @@ class Eyes:
                 event = self.sounds.get(holder - 1, str(holder - 1))
                 if self.near(pos) and event.startswith(("entity.item_frame", "entity.glow_item_frame", "entity.painting", "entity.armor_stand", "entity.cushion", "entity.generic.burn", "item.armor", "block.")) and not event.endswith(".step"):
                     volume, pitch = r.f32(), r.f32()
-                    if event.startswith(("block.piston", "entity.generic.burn")):
+                    if event.startswith(("block.piston", "block.shulker_box", "entity.generic.burn")):
                         pitch = "(drawn)"
                     happened.append(["sound", event, source, self.rel(pos), volume, pitch])
             elif name == "block_update":
@@ -416,6 +416,21 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         hangs_there()
         step("TNT in water: it hangs on", lambda: con(f"setblock {at(0, 1, 1)} minecraft:water"), summon("tnt", 0.5, 1, 1.5, "{fuse:3}"), run=3)
         walls()
+        # What only pushes: a burst of wind, that hurts nobody - out of a wolf, which leaves nothing else behind -, and TNT where the
+        # hurt is refused. (It is dead for twenty ticks and then gone; what falls is not picked up before ten.)
+        hangs_there()
+        step("a wolf dies before it, and wind bursts out of that: it falls", summon("wolf", 0.5, 0, 1.5, '{NoAI:1b,Tags:["wind"]}'),
+             lambda: con("effect give @e[tag=wind] minecraft:wind_charged 60"), lambda: con("kill @e[tag=wind]"), run=22, drawn=True)
+        cleared()
+        step("one that nothing hurts, and TNT before it: it falls", summon("item_frame", 0, 1, 2, "{Facing:2b,Invulnerable:1b}"),
+             summon("tnt", 0.5, 1, 1.5, "{fuse:1}"), run=1, drawn=True)
+        cleared()
+        step("...a fixed one stays", summon("item_frame", 0, 1, 2, "{Facing:2b,Fixed:1b}"), summon("tnt", 0.5, 1, 1.5, "{fuse:1}"), run=1)
+        cleared()
+        hangs_there()
+        con(f"setblock {at(0, 0, 2)} minecraft:shulker_box")
+        step("a shulker box under it is opened: the lid takes it down", click((0, 0, 2), NORTH), run=10, drawn=True)
+        walls()                                         # (and with the box gone B looks into nothing any more)
         hangs_there()
         step("an arrow takes it down", summon("arrow", 0.5, 1.5, 0.5, "{Motion:[0.0d,0.0d,1.0d]}"), run=3)
         cleared()
@@ -496,6 +511,12 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         told_of_maps("the first taken out of", lambda: b.attack(min((e for e, v in eyes["B"].entities.items() if KINDS[v["type"]] == "frame"), default=1 << 30)))
         told_of_maps("...the second is gone", lambda: con("kill @e[type=item_frame]"))
         told_of_maps("who has it in its hand again is on it, and no frame is", lambda: b.give(38, "kFilledMap", 1, named), lambda: b.select(2))
+        # (Two in one block have one mark, and are on it in turn: what is compared is what is there when one is gone.)
+        in_it = f'Item:{{id:"minecraft:filled_map",count:1,components:{{"minecraft:map_id":{number}}}}}'
+        told_of_maps("of two in one block one goes: the other's mark is there", summon("item_frame", 0, 1, 2, "{Facing:2b," + in_it + "}"),
+                     summon("item_frame", 0, 1, 2, '{Facing:1b,Tags:["low"],' + in_it + "}"), lambda: con("kill @e[type=item_frame,tag=low]"))
+        told_of_maps("a stone that names the map leaves no mark", summon("item_frame", 3, 1, 2, '{Facing:2b,Item:{id:"minecraft:stone",count:1,'
+                                                                         f'components:{{"minecraft:map_id":{number}}}}}}}'))
         b.give(38, None)
         walls()
 
@@ -652,6 +673,13 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
              lambda: con(f'give {b.name} white_cushion[custom_name="Bob",cushion/color="green",entity_data={{id:"minecraft:cushion",Silent:1b}}]'),
              lambda: b.select(0), lay, data("cushion"))
         step("...taken away", hit("cushion"))
+        walls()
+        con(f"setblock {at(1, 0, 1)} minecraft:oak_pressure_plate")
+        lock.sync()
+        step("one on a plate does not press it", summon("cushion", 1.5, 0, 1.5), run=3)
+        step("...an item does", summon("item", 1.5, 0.1, 1.5, '{Item:{id:"minecraft:stone",count:1},PickupDelay:32767s}'), run=3, drawn=True)
+        step("...which goes: the cushion holds it down", lambda: con("kill @e[type=item]"), run=45, drawn=True)
+        step("...taken away: it comes up", lambda: con("kill @e[type=cushion]"), run=25)
         walls()
 
     if any(word in "stands" for word in only):

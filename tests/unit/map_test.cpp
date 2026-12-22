@@ -12,6 +12,7 @@
 
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
+#include "server/items/framed_line.hpp"
 #include "server/items/maps.hpp"
 #include "worldgen/locate.hpp"
 
@@ -634,6 +635,146 @@ TEST(Maps, AMapIsFullOfMarks) {
     map.put_frame({0, 1001, 0, 0}, 0);
     EXPECT_EQ(map.frames.size(), 257u);
     EXPECT_EQ(map.decorations.size(), 258u);
+}
+
+// A frame's mark is found again by its key without its name being made anew, and turned: on a map of the nether they all spin.
+// One that hangs beyond the edge of a map that ends there has none, nor has one that is one too many.
+TEST(Maps, AFramesMarkIsTurnedByItsKey) {
+    MapData map;
+    map.unlimited = false;
+    const u64 key = map.put_frame({10, -60, 20, 0}, 0);
+    EXPECT_EQ(key, MapData::frame_key(10, -60, 20));
+    EXPECT_EQ(map.put_frame({1000, -60, 20, 0}, 0), 0u);
+    ASSERT_EQ(map.decorations.size(), 1u);
+    const u64 marks = map.marks;
+    u32 at = 7;  // (wherever it was looked for last)
+    map.unsaved = false;
+    map.turn_frame(key, 10, 20, 5, &at);
+    EXPECT_EQ(at, 0u);
+    EXPECT_EQ(map.decorations[0].shown.rot, 5);
+    EXPECT_EQ(map.marks, marks + 1);
+    map.turn_frame(key, 10, 20, 5, &at);
+    EXPECT_EQ(map.marks, marks + 1);  // (as it is: nobody is told)
+    EXPECT_FALSE(map.unsaved);        // (nor is that in its file: which way a frame faces is)
+    for (i32 i = 0; map.frames.size() <= MapData::kMostTracked; ++i) EXPECT_NE(map.put_frame({i % 60, i, i / 60, 0}, 0), 0u);
+    EXPECT_EQ(map.put_frame({0, 1001, 0, 0}, 0), 0u);
+}
+
+// ---- who is told all of which map next (server/items/framed_line.hpp)
+
+using server::FramedLine;
+
+// A wall of two hundred maps but four, before one player: eight a loop, in the order it came to see them.
+TEST(FramedLine, EightAreToldToOneInALoop) {
+    FramedLine line;
+    EXPECT_TRUE(line.empty());
+    for (u32 map = 0; map < 196; ++map) line.ask(3, map);
+    std::vector<u32> told, loops;
+    while (!line.empty() && loops.size() < 100) {
+        const usize before = told.size();
+        line.serve([&](u32 seat, u32 map, usize& bytes) {
+            EXPECT_EQ(seat, 3u);
+            told.push_back(map);
+            bytes = 100;
+            return FramedLine::Answer::kTold;
+        });
+        loops.push_back(static_cast<u32>(told.size() - before));
+    }
+    std::vector<u32> want(24, 8);
+    want.push_back(4);
+    EXPECT_EQ(loops, want);
+    ASSERT_EQ(told.size(), 196u);
+    for (u32 map = 0; map < 196; ++map) EXPECT_EQ(told[map], map);
+}
+
+// A crowd before a wall of maps that do not compress: no loop has more to tell than there is room for in one, and at no time has
+// anybody been told two maps more than anybody else.
+TEST(FramedLine, ACrowdIsToldInTurn) {
+    constexpr u32 kSeats = 100, kMaps = 5;
+    constexpr usize kWhole = 16u << 10;
+    FramedLine line;
+    for (u32 seat = 0; seat < kSeats; ++seat)
+        for (u32 map = 0; map < kMaps; ++map) line.ask(seat, map);
+    std::vector<u32> had(kSeats, 0);
+    u32 loops = 0;
+    while (!line.empty() && loops < 100) {
+        usize gone = 0;
+        line.serve([&](u32 seat, u32 map, usize& bytes) {
+            EXPECT_EQ(map, had[seat]) << seat;
+            ++had[seat];
+            EXPECT_LE(had[seat], *std::min_element(had.begin(), had.end()) + 1) << seat;
+            gone += bytes = kWhole;
+            return FramedLine::Answer::kTold;
+        });
+        EXPECT_LE(gone, FramedLine::kBytes);
+        ++loops;
+    }
+    EXPECT_EQ(had, std::vector<u32>(kSeats, kMaps));
+    EXPECT_EQ(loops, (kSeats * kMaps * kWhole + FramedLine::kBytes - 1) / FramedLine::kBytes);
+}
+
+// A map that nothing is known of yet - another dimension's - holds up neither the others of who asks for it nor anybody else, and
+// is asked about in every loop until something is. What is not to be told any more is passed over, and costs nobody a turn.
+TEST(FramedLine, WhatIsNotKnownYetHoldsNobodyUp) {
+    using enum FramedLine::Answer;
+    FramedLine line;
+    for (const u32 map : {7u, 5u, 8u}) line.ask(1, map);
+    line.ask(2, 9);
+    bool known = false;
+    std::vector<std::pair<u32, u32>> told;
+    const auto tell = [&](u32 seat, u32 map, usize& bytes) {
+        if (map == 5) return kGone;
+        if (map == 7 && !known) return kWaits;
+        told.emplace_back(seat, map);
+        bytes = 10;
+        return kTold;
+    };
+    line.serve(tell);
+    EXPECT_EQ(told, (std::vector<std::pair<u32, u32>>{{1, 8}, {2, 9}}));
+    line.serve(tell);
+    EXPECT_EQ(told.size(), 2u);
+    EXPECT_FALSE(line.empty());
+    known = true;
+    line.serve(tell);
+    EXPECT_EQ(told.back(), (std::pair<u32, u32>{1, 7}));
+    EXPECT_TRUE(line.empty());
+}
+
+// Who left asked for what whoever sits there next did not.
+TEST(FramedLine, WhoLeftStandsInLineNoMore) {
+    FramedLine line;
+    line.ask(1, 10), line.ask(1, 11), line.ask(2, 12);
+    line.forget(1);
+    line.forget(1), line.forget(99);
+    line.ask(1, 13);
+    std::vector<std::pair<u32, u32>> told;
+    const auto tell = [&](u32 seat, u32 map, usize&) {
+        told.emplace_back(seat, map);
+        return FramedLine::Answer::kTold;
+    };
+    line.serve(tell);
+    EXPECT_EQ(told, (std::vector<std::pair<u32, u32>>{{2, 12}, {1, 13}}));
+    line.ask(2, 14);
+    line.forget(2);
+    EXPECT_TRUE(line.empty());
+}
+
+// Every map in a frame has one turn in ten loops, however many there are; and where there is room for one alone in each loop,
+// another has it each time round.
+TEST(FramedLine, EveryMapHasItsTurn) {
+    for (const usize maps : {0u, 1u, 9u, 10u, 11u, 25u, 100u}) {
+        std::vector<u32> had(maps, 0);
+        for (u64 tick = 1230; tick < 1240; ++tick)
+            for (usize k = 0; k < server::framed_turns(tick, maps); ++k) {
+                const usize which = server::framed_turn(tick, maps, k);
+                ASSERT_LT(which, maps);
+                ++had[which];
+            }
+        EXPECT_EQ(had, std::vector<u32>(maps, 1)) << maps;
+    }
+    std::vector<u32> first(100, 0);
+    for (u64 tick = 0; tick < 100; ++tick) ++first[server::framed_turn(tick, 100, 0)];
+    EXPECT_EQ(first, std::vector<u32>(100, 1));
 }
 
 // All who see a map in a frame are one holder of it: what changes is gathered for them as for a player, and no game is told of

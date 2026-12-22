@@ -43,6 +43,7 @@
 #include "server/entities/hanging.hpp"
 #include "server/everyone.hpp"
 #include "server/items/food.hpp"
+#include "server/items/framed_line.hpp"
 #include "server/items/inventory.hpp"
 #include "server/items/maps.hpp"
 #include "server/login/prelogin.hpp"
@@ -3529,21 +3530,24 @@ class Game {
         u32 map = 0;
         std::vector<u32> frames;  // by their slots
         std::vector<u64> told;    // whoever has all of it and is told what changes, a bit for each seat
+        std::vector<u64> waits;   // ...and who stands in line for all of it (framed_line_)
         std::vector<u8> whole;    // all of it, as the last who asked were told it; empty: it has changed since
         bool asked = false;       // ...since its last turn
     };
     static i32 framed_map_of(const ItemStack& stack);
-    void mark_frame(MapData& map, const Hung& h, u32 dir);
+    void mark_frame(MapData& map, Hung& h, u32 dir);
+    void unmark_frame(MapData& map, u32 slot);
     void frame_takes(u32 slot);
     void frame_lets_go(u32 slot, bool taken);
     bool sees_framed(u32 pi, const FramedMap& f) const;
+    void ask_framed(u32 seat, u32 id);
     void forget_framed(u32 seat);
     void tell_framed(u32 pi, FramedMap& f);
     void tend_framed();
-    void turn_framed(FramedMap& f);
+    usize turn_framed(FramedMap& f);
     std::vector<FramedMap> framed_;
-    std::vector<std::pair<u32, u32>> framed_asks_;  // who is still to be told all of which map: a seat and a number
-    std::vector<u8> framed_given_;                  // by seat: how many it was told in this loop
+    FramedLine framed_line_;  // who is still to be told all of which map
+    i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat

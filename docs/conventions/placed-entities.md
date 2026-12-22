@@ -22,23 +22,30 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   what sets it off instead.
 - **Whatever hurts it takes it down** (`Game::hurt_hung`), however little: no health, no cooldown. A frame that holds something loses that
   first, but to a blast. A player's hit is no attack (`skipAttackInteraction`): it comes before the strength, the sweep and the sounds of one
-  (`hung_struck`), and only where it could not - a fixed frame - the attack goes on. Pushed by anything (`Game::push`, a piston) it goes
-  as well: `push_hung`.
+  (`hung_struck`), and only where it could not - a fixed frame - the attack goes on. Pushed or moved by anything it goes as well (`push_hung`:
+  `Game::push`, `move_entity`, a piston), and that asks neither whether it can be hurt nor who did it: a blast pushes what it does not
+  hurt, wind and what is invulnerable. So whatever pushes or moves an entity may take its row away: go by slots and handles behind it.
 - **It is found by box**, in `still_grid_`, with what else nothing ticks: `pickable_in` (what flies), `entities_in`, a spear, a piston, an
   explosion. The grid is by the middle of each, and as wide as the widest in it (`Game::side_of`: a painting is four blocks wide).
 - **A map in a frame** (`server/items/map_frames.cpp`) is told once for all who see it. All of them are one holder of the map
   (`MapData::Holder::kFrames`), which gathers what changes as a player's does; each map in frames has a turn every tenth loop, in which that is
   written once and copied to whoever has been told the rest (`Game::FramedMap::told`, a bit a seat). Who begins to see a frame - the
-  tracker says so, `Tracker::frames_shown` - is told all of the map, eight maps a loop at the most. The frame's mark is the map's
+  tracker says so, `Tracker::frames_shown` - stands in line for all of the map (`FramedLine`, pure: `FramedLine.*`): eight a loop for one player,
+  half a megabyte a loop for all of them, and nobody has a second before everybody has a first. What changes has as much room again
+  (`framed_room_`). Who is another player from now on has been told nothing (`forget_framed`, out of `leave_maps`). The frame's mark is the map's
   (`MapData::put_frame`, `take_frame`: by the block it is in; kept in the map's file, version 4), off it when the map is taken out or the
-  frame down and not when its chunk goes. A map of another dimension is a copy here, as for who carries one; the mark of such a frame
+  frame down and not when its chunk goes; it is its block's, so another frame in the same block has it then (`unmark_frame`). What the stack
+  brings (a treasure's cross) is put on it with the frame. Only a filled map is a map: anything may name one in its components, which
+  makes the frame's box as large and is all. A map of another dimension is a copy here, as for who carries one; the mark of such a frame
   is not on it. Whatever changes what a frame holds calls `Game::frame_takes`.
 - **On disk** it is a row like any other whose tag is always written (`write_entity`: `hangs`), in the keys vanilla has. No version was
   spent on it: a record from before had an empty tag, and hangs as that reads.
 - **In worlds that are there already.** A frame that generation left as a tag - the elytra's, in the ship of an end city - is made when its
   chunk next begins to tick. An import's frames, paintings, cushions and armor stands are moved from what the chunk keeps to what is to be made
   as the chunk is read, once (`world/chunk_io.cpp`, `part_kept_entities`; the first byte of `Chunk::keep` says that it was). What an import
-  brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put.
+  brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put. So does a stand that
+  somebody rides, for its rider is in its tag, and a frame with a map in it: no map is imported, and its number is, or will be, that
+  of a map made here. Whoever makes riding or maps come with a world takes these out: a next number for that first byte.
 - **A cushion** (`server/entities/cushions.cpp`) lies on what is below it, at whatever height that is: it is one of those in `Game::hung_`
   (`entity::is_attached`), and whatever hurts or pushes them takes it away as well, but it has no face, and stands where it was put, not in
   the middle of a box (`put_cushion`; `hung_goes` asks which it is). Whether it stays asks the outline of the block below and

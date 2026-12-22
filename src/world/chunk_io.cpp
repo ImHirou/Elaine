@@ -120,11 +120,21 @@ void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
     out.commit(p + 4 + bytes.size());
 }
 
-// The entities an import brought that are made here.
-bool made_of_import(u32 type) {
+// The entities an import brought that are made here - but these, which stay kept as they are, with all they say:
+//  * one that somebody rides. The rider is in its tag, and moves, or has no class here: the stand would be made without it, and
+//    the tag with both of them would be gone.
+//  * a frame that holds a map. An import brings no maps, and the number of this one means nothing here: it is, or will be, that
+//    of a map somebody made in this world, which the frame would show, and leave its mark on.
+bool made_of_import(nbt::Tag entity) {
     namespace t = proto::gen::entity_type;
-    return type == t::kItemFrame || type == t::kGlowItemFrame || type == t::kPainting || type == t::kArmorStand ||
-           type == t::kCushion;
+    const nbt::Tag id = entity.get("id");
+    if (id.type != nbt::kString || entity.get("Passengers")) return false;
+    const u32 type = find_entity_type(id.str());
+    if (type == t::kItemFrame || type == t::kGlowItemFrame) {
+        const nbt::Tag components = entity.get("Item").get("components");
+        return !components.get("minecraft:map_id") && !components.get("map_id");  // (an Identifier: either is the same)
+    }
+    return type == t::kPainting || type == t::kArmorStand || type == t::kCushion;
 }
 
 // A chunk of a version before 5 kept the entities its structures came with among an import's, in Chunk::keep (u8 1,
@@ -168,9 +178,10 @@ void part_made_entities(Chunk& c, ChunkArena& arena, ChunkGenerator& gen) {
 
 // What an import kept of a chunk's entities was kept as tags, and nobody made them. Those that are made here by now and go
 // nowhere - what hangs on a wall, an armor stand - go to where they are made from (Chunk::made_entities), once: what is kept is
-// then of version 2, and is not looked through again. Whoever moves, or has a mind, stays kept: a world that comes here is not
-// to fill with animals that its owner has not seen for years. (Its file is not written for this: it is once somebody is made. And
-// a chunk whose blocks are still to be made keeps all it has until it is read with them.)
+// then of version 2, and is not looked through again. (A build that makes more of them - who is ridden, the maps - looks through
+// those of version 2 once more, and leaves a 3.) Whoever moves, or has a mind, stays kept: a world that comes here is not to fill
+// with animals that its owner has not seen for years. (Its file is not written for this: it is once somebody is made. And a chunk
+// whose blocks are still to be made keeps all it has until it is read with them.)
 void part_kept_entities(Chunk& c, ChunkArena& arena) {
     In in{c.keep.bytes, c.keep.bytes + c.keep.len};
     if (in.num<u8>() != kKeptAsImported) return;
@@ -182,9 +193,7 @@ void part_kept_entities(Chunk& c, ChunkArena& arena) {
     for (u32 i = 0; i < count && in.ok; ++i) {
         const std::span<const u8> tag = in.bytes();
         if (!in.ok) return;
-        const nbt::Tag id =
-            doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ? doc.root().get("id") : nbt::Tag{};
-        const bool makes = id.type == nbt::kString && made_of_import(find_entity_type(id.str()));
+        const bool makes = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && made_of_import(doc.root());
         put_record(makes ? made : kept, tag);
         stay += !makes;
     }
