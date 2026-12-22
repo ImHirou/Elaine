@@ -58,6 +58,9 @@ a move pays a test. Rules that go with it:
   anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.
 - the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
+- one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
+  does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
+  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`.
 
 What it does is compared by `mob_probe.py -k placing`.
 
