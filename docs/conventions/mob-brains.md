@@ -206,8 +206,7 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 
 `mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
 `sniffer`, `goat` and `frog`; its head says what each asks. What they ask is the same on both servers; how a player whom
-a goat throws is told to go they do not ask (architecture.md, "A player's own velocity"). (`frog` is to be run again:
-one of its 22 steps differed by a kind that is what a frog is made as, which a client was told and is told no more.) A
+a goat throws is told to go they do not ask (architecture.md, "A player's own velocity"). A
 camel is led over six of the fixtures of `walk`, on stone - on grass it would graze, and stand; `walk_test.cpp` plays
 `FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. How high it holds its head is left out of the
 live comparison: whether it sees who leads it over a wall is asked at the turns of a sensor whose first is drawn (the
