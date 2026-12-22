@@ -199,6 +199,9 @@ struct Chunk {
     // It was lit when it was saved: its light came with it, and lighting it is not to be done again
     // (ChunkStatusTasks.isLighted).
     bool loaded_lit = false;
+    // Its light sections - a bit each - whose light a worker has made, as if there was nothing around the chunk
+    // (world/light_alone.hpp): all those that hold light for the sake of its own blocks. 0: none, all of it is to be made.
+    u32 lit_alone = 0;
     bool unloading = false;       // picked to leave the world in this pass (Dimension::unload)
     bool saved_entities = false;  // its copy on disk holds entities of the game's: one without them has to replace it
     // The herds a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
