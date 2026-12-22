@@ -15,6 +15,7 @@ option(MC_TESTS "Build unit tests" ON)
 option(MC_BENCH "Build micro-benchmarks" ON)
 option(MC_FRAME_POINTERS "Keep frame pointers (cheap, makes perf call graphs reliable)" OFF)
 set(MC_SANITIZE "" CACHE STRING "Sanitizers for dev builds, e.g. address,undefined")
+option(MC_SANITIZE_WORLDGEN "With MC_SANITIZE: the terrain's arithmetic too, which is slow and left out else" OFF)
 set(MC_DEBUG_LEVEL "1" CACHE STRING
     "-g level of sanitizer builds: 1 = functions and lines, all a sanitizer report reads; 2 = locals and types too, for gdb")
 
@@ -444,14 +445,20 @@ if(MC_SANITIZE)
     PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
   # by far (a chunk of features needs the terrain of 96): with the sanitizers a new world's first chunk
-  # took 9 s where it takes 3 s without them on these seven files, and the scenarios of such worlds,
-  # which run on this build too, held the cores for a minute each. These files read no input but the
-  # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
+  # took 9 s where it takes 3 s without them on these files, and the scenarios of such worlds, which run
+  # on this build too, held the cores for a minute each. So the build everybody runs leaves them out -
+  # and what it says of them is nothing: they read no input but the seed, but they are vectors, tables
+  # and buffers indexed by hand like any other. Whoever changes one of them builds once with
+  # -DMC_SANITIZE_WORLDGEN=ON, and runs the unit tests of world generation on that (docs/testing.md).
+  set(mc_terrain_options "-O2")
+  if(NOT MC_SANITIZE_WORLDGEN)
+    list(APPEND mc_terrain_options "-fno-sanitize=all")
+  endif()
   set_source_files_properties(
     src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
     src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
-    PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
+    PROPERTIES COMPILE_OPTIONS "${mc_terrain_options}")
 endif()
 if(MC_PCH)
   target_precompile_headers(core PRIVATE ${CMAKE_SOURCE_DIR}/src/server/game.hpp)

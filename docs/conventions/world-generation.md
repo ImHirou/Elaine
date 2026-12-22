@@ -25,10 +25,13 @@ but by a quicker way for each of its steps - densities by cells (`cells.*`), cli
 bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it in the code or in the test.
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
-"it is always so"; and what several chunks share is a function of the place alone, which is for `same_either_way` to say, not for
-the eye. A change to one of them, or to what it stands in for, runs `WorldgenWays.*` (`tests/unit/worldgen_ways_test.cpp`), the goldens, and the
+"it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);
+and what several chunks share is a function of the place alone, which is for `same_either_way` to say, not for
+the eye. A change to one of them, or to what it stands in for, runs `WorldgenWays.*` (`tests/unit/worldgen_ways_test.cpp`) - once also with the
+sanitizers, which the dev build leaves off these files (`MC_SANITIZE_WORLDGEN`, `docs/testing.md`) -, the goldens, and the
 hashes: `bench "gen hash"` before the change and after it, the same lines - finished chunks of ten places and two seeds a dimension, by
-the whole pipeline. What a new way brings is said by `bench "gen stages"` in *user cycles*, which a busy machine does not blur.
+the whole pipeline. What a new way brings is said by `bench "gen stages"`, the old build and the new one in turn: instructions are the
+same from run to run, user cycles up to 1.8 times as many where somebody else has the core's other thread.
 What reaches from one chunk into another - features - is done in `ChunkGenerator::decorate`, an area of sixteen chunks a
 task, in the order of `world/gen_pipeline.hpp`; a change there is held to `tests/unit/gen_pipeline_test.cpp` (the same
 chunks the long way, by any order of requests, with what is kept thrown away at random).
