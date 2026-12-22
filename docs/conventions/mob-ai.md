@@ -207,7 +207,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   what to change. No mask is saved or sent: it is what this build calls a type's classes, nothing more.
   A tick with nothing to do must not go and read it: what such a tick would ask is a bit of the mind's first
   line (`Mind::bits`: `kInLove` - `BreedGoal.canUse` is one test for an animal that is not in love - and
-  `kOwnStep`). What a class **shows** is not the mind's: a variant, a sheep's wool, whether it is a baby are the
+  `kOwnStep`, which stands for one tick too when a tag gave a love beside an age: `AnimalOwn::love_ends`). What a class
+  **shows** is not the mind's: a variant, a sheep's wool, whether it is a baby are the
   entity's (`entity::Cold`), set through setters that mark them dirty (`set_variant`, `set_wool`, `set_age`).
 - **A mind does not move while entities tick**: a goal may make a mob (a baby, a reinforcement) and with it a mind;
   minds are in blocks, an append moves none of them.
@@ -215,14 +216,20 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   row, the mind - and after anything that may create or remove an entity (`hurt`, `add_*`, `remove_entity`,
   `set_block` of something that drops) asks for its row again by slot, and may find that its mob is gone.
 - **Whom a mind refers to is a handle** (`entity::Handle`), resolved when used: a target, a parent, a partner.
-  `isAlive()` is "resolves, and is not dying".
-- **Who hurt it, and with what**, is not the mind's: `LivingEntity.lastHurtByMob` with the tick of its own it was
-  set at (`Vitals::by_mob`, `by_mob_tick`: what `HurtByTargetGoal` asks - forgotten after a hundred of its ticks
-  or when that one is dead, which `Game::last_hurt_by_mob` answers when asked: nothing counts) and
-  `lastDamageSource` with its stamp (good for 40 ticks: what `PanicGoal` asks, by the tag `#panic_causes`) are
-  `entity::Vitals`' - a player has them too, a wolf asks its owner's - written by `Game::hurt`
-  (`hurt_by_mob`: `resolveMobResponsibleForDamage`), which also sets `no_action_time` to nought (`mind_hurt`).
-  A tag gives them (`last_hurt_by_mob`, `ticks_since_last_hurt_by_mob`), and `/data get` shows them.
+  `isAlive()` is "resolves, and is not dying". What a tag or a chunk names is an `entity::Ref`, or a UUID that
+  `Game::entity_with` finds: never a walk over `ents_.uuid`. While a chunk's entities are read none of them is in the level
+  (`Game::read_from_`): what is looked for at that moment (`angry_at`) is not found among them, as in vanilla.
+- **Who hurt it, and with what**, is not the mind's: `LivingEntity.lastHurtByMob` with the tick of its own it was set
+  at (`Vitals::by_mob`, `by_mob_tick`: what `HurtByTargetGoal` asks - forgotten after a hundred of its ticks or when
+  that one is dead, which `Game::last_hurt_by_mob` answers when asked: nothing counts, and a player that has come back
+  from its death since the hit is dropped too, `Player::back_pass`) and `lastDamageSource` with its stamp (good for 40
+  ticks: what `PanicGoal` asks, by the tag `#panic_causes`) are `entity::Vitals`' - a player has them too, a wolf asks
+  its owner's - written by `Game::hurt` (`hurt_by_mob`: `resolveMobResponsibleForDamage`), which also sets
+  `no_action_time` to nought (`mind_hurt`). A tag gives them (`last_hurt_by_mob`, `ticks_since_last_hurt_by_mob`), and
+  `/data get` shows them. `Vitals::by_mob` is an `entity::Ref` - the UUID, and the handle it was last found by
+  (`Game::referred`) -, so one that comes back, or whose chunk comes later, is the one: written by
+  `Game::hurt_by_mob`, read by `Game::last_hurt_by_mob` alone. Ask `by_mob_tick` first where the answer may be known
+  by it (`hurt_by_can_use`): a lookup is a hash and two cache misses.
 - **Its target** is the mind's (`Mind::target`, a handle), and has one way in and one out: `Game::set_target`
   (`Mob.setTarget`: none that it may not attack - `can_attack`: no ghast, no player in a peaceful game or who cannot be
   hurt, nothing invulnerable or dead, for an illager no villager's child; a creeper is never after a goat) and
@@ -388,20 +395,21 @@ ticks between two shots (`bow`: `getHardAttackInterval`, `getAttackInterval`) an
 
 How a class's own code is built (`mob_animals.cpp` is the model):
 
-- **A hand on a mob** is `Game::on_interact` -> `interact_on` (`Player.interactOn`) -> what `Mob.interact` asks first (a
-  name tag, the egg of its kind) -> `mob_interact`: one function, the classes of the mob from the nearest up, each
+- **A hand on a mob** is `Game::on_interact` -> `interact_on` (`Player.interactOn`) -> what `Mob.interact` asks first
+  (a name tag, the egg of its kind) -> `mob_interact`: one function, the classes of the mob from the nearest up, each
   `return super.mobInteract(...)` the next paragraph - then the item's own `interactLivingEntity`. Its answer is a
   `Used` (`InteractionResult`): `kSuccess` swings the arm for the others, `kSuccessServer` for the player too,
   `kConsume` and `kPass` for nobody. What a hand gives or takes is the inventory's ways (`consume`, `filled_result`,
   `hurt_and_break`): a creative player keeps what it held. The egg of its kind (`egg_on_mob`,
-  `SpawnEggItem.spawnOffspringFromSpawnEgg`) makes a young one of an `AgeableMob` by its offspring (`getBreedOffspring`;
-  nothing of one that is never young) and of any other by its class's `setBaby`, which `egg_on_mob` names class by class
-  (Zombie and what extends it, Zoglin): a class ported later whose `setBaby` makes one young (Piglin's) is entered
-  there, and nothing of `finalizeSpawn` is run for it. What the egg's components give it
-  (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a wolf's
-  variant) is a case of `Game::take_stack_components`, which an egg on the ground asks too - and so, when they are
-  ported, a mob's bucket (`MobBucketItem.spawn`). That function gives the stack's name and custom data as
-  well, and knows nothing of the egg's own tag, which is loaded over it (below).
+  `SpawnEggItem.spawnOffspringFromSpawnEgg`) makes a young one of an `AgeableMob` by its offspring
+  (`getBreedOffspring`; nothing of one that is never young) and of any other by its class's `setBaby`, which
+  `egg_on_mob` names class by class (Zombie and what extends it, Zoglin): a class ported later whose `setBaby` makes
+  one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it. What the egg's components give
+  it (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a
+  wolf's variant) is a case of `Game::take_stack_components` (a villager's and a zombie villager's `villager/variant`
+  is one, without a mind), which an egg on the ground asks too - and so, when they are ported, a mob's bucket
+  (`MobBucketItem.spawn`). That function gives the stack's name and custom data as well, and knows nothing of the
+  egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
   stands costs nothing for being in love or about to lay. What happens when such a count is over is a heap (`growing_`,
@@ -491,16 +499,17 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A goal that removes its own mob** does it behind the tick, not in the goal: the selector goes on with the mob's
   other rows, as vanilla's does with one that is discarded (`SilverfishOwn::merged`, taken in `mob_after`).
 - **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`
-  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick is
-  that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with its
-  class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has too.
-  Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a summon, `/tp`,
-  a piston, a load) or asks it to go (`shulker_teleport`: a lid). Who walks into its open lid is pushed by its own tick
-  alone (`Shulker.push` is nothing), so whoever touches one at rest wakes it (`push_entities`) - but no other shulker
-  does, or two that touch would never rest. (To a vanilla mob it is a wall besides, `canBeCollidedWith`: nobody is one
-  here yet.) Its box is not its type's (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and
-  its look control is its own (`ai::look_control_on_face`: the head turns about the line out of that face; the frames
-  are JOML's arithmetic in floats, and where it looks from each of the six faces is compared with vanilla).
+  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick
+  is that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with
+  its class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has too.
+  Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a summon,
+  `/tp`, a piston, a load) or asks it to go (`shulker_teleport`: a lid). Who walks into its open lid is pushed by its
+  own tick alone (`Shulker.push` is nothing), so whoever touches one at rest wakes it (`push_entities`) - but no other
+  shulker does, or two that touch would never rest. While it lives it is a wall besides (`canBeCollidedWith`:
+  `Game::walls_in`, `physics.md`, "Who is a wall"), so nobody gets into it by walking. Its box is not its type's
+  (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and its look control is its own
+  (`ai::look_control_on_face`: the head turns about the line out of that face; the frames are JOML's arithmetic in
+  floats, and where it looks from each of the six faces is compared with vanilla).
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -572,7 +581,8 @@ test of one has to know are `mob-brains.md`.
   `finalizeSpawn` draws is entered in `DRAWN` (in `DRAWN_OF_SOME` what a draw gives some of them alone):
   `every_spawn_egg_makes_its_mob` holds every other key of an egg's mob to that of a `/summon`ed one.
 - **A number of a tag may be any int**: what is added to it or taken off goes through `java_add` / `java_sub`
-  (`base/types.hpp`), as Java's goes round past the last one; a plain `+` stops a build with sanitizers.
+  (`base/types.hpp`), as Java's goes round past the last one; a plain `+` stops a build with sanitizers. A counter of
+  a class's own that a tag gives has its line in the scenario `an_entitys_counters_are_any_int`.
 - **A plugin's goal** is registered as the server's own: a kind is its functions and the size of its state, a row
   is added to a type; the selector does not know who entered a row (`docs/plugins.md`).
 
@@ -589,21 +599,22 @@ test of one has to know are `mob-brains.md`.
 | `goals`, `idle` | which goals run when; how often each of a herd of forty strolls, looks and is heard in six hundred ticks (counts of what is drawn, the same when within a third) |
 | `breed`, `farm`, `eggs` | love and its young; the farm animals and a hand; what an egg hatches, on the ground and on a mob, and what its tag fixes: in broods on hard, compared as all or none |
 | `fight` | the monsters with goals: how each is made and its goals, its walk to who hurt it tick by tick, its blow or its arrow, whom it lets be, the sun, what its class does of its own; whom a hurt zombie calls, and a zombie on a turtle's eggs. `-k fight -k piglin`, `polar`, `heads` (what a charged creeper's blast leaves) and `worn` (what a monster is made wearing) are those steps alone |
-| `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on (a saddle on a camel, a young one, a camel husk) and a blast leaves of an armor stand |
+| `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on (a saddle on a camel, a young one, a camel husk; a golem's and a wither's head on somebody) and a blast or a player leaves of an armor stand |
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
-| `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner, water a chick floats in |
-| `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes. (Not compared yet) |
+| `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
+| `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
+| `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
+| `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
-- **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a vanilla
-  server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen, and an entity is told by
-  its type beside its id. One that is gone may be another by the same id in the same tick (two husks that become zombies
-  together: the second zombie has the first husk's id), and what an arrow is shown as is read in the tick it is added.
-  What is put out of the world (`tp ... -300`) dies there when ticks run (forty points of health take a hundred of
-  them), and what it drops is shown: items are counted near the plot, and mobs above the floor. There is no `/data
-  merge` here: a state a step needs is summoned with it. What a bot uses on a mob it uses in creative and from within
-  eight blocks: `give` is a creative packet, and from nine blocks off nothing is fed on either server, which is no
-  difference and no comparison.
+- **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, half a
+  minute after that one went and no sooner (`Store::kRestMs`), a vanilla server never: what is new is what was shown
+  since a mark (`Watcher.added`), not an id unseen, and an entity is told by its type beside its id. What an arrow is
+  shown as is read in the tick it is added. What is put out of the world (`tp ... -300`) dies there when ticks run
+  (forty points of health take a hundred of them), and what it drops is shown: items are counted near the plot, and
+  mobs above the floor. There is no `/data merge` here: a state a step needs is summoned with it. What a bot uses on a
+  mob it uses in creative and from within eight blocks: `give` is a creative packet, and from nine blocks off nothing
+  is fed on either server, which is no difference and no comparison.
 - **...of a fight.** A monster is after a player at once, and by no draw, when it is summoned as one that player
   has hurt (`last_hurt_by_mob`, with `ticks_since_last_hurt_by_mob` not nought): `HurtByTargetGoal` draws nothing,
   `NearestAttackableTargetGoal` looks one time in five. Summon it `OnGround:1b`, in a game that is twenty ticks
@@ -708,6 +719,14 @@ so; `gen_mobs.py` stops at whatever is missing):
    it is made as, what it saves (three places: `read_entity_tag`, `write_cold_tag`, `saved_tags.cpp`; and `OWN_KEYS` and
    `DRAWN` of run.py: "What is shown, and kept"), its synchronized values (`gen.ENTITY_DATA_CLASSES`, the tracker,
    `mcproto.py`'s reader).
+   **What it saved before it had a mind**: of a type that a structure comes with, what its class saves was kept as the tag said it
+   (`kUnread` in `server/save/entity_tags.cpp`, `entity::Cold::unread`). Its row goes when the mind reads those keys itself - a
+   `static_assert` stops the build until it does -, and a mob that was saved with them is then read by the mind. Its looks
+   (`villager_data_of`, `variants_of`) stay, and `what_is_a_mobs_own_is_kept` has its keys in `OWN_KEYS` already. Whoever gives a
+   zombie villager or a drowned a mind takes it out of `entity::is_zombie_body`, and `finalize_zombie_body` goes with the last of
+   them: `finalize_monster` does the same of one that thinks. `Game::watch_room`, which puts a body without a mind beside the block
+   that smothers it and is not vanilla's (`spawning.md`, "A new chunk"), asks `mind_of` itself: nothing to do there; it goes
+   when nobody is left without a mind.
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
 7. **Compared**: steps in the probe part of its family, or in a part of its own (a monster's: with what "...of a fight"

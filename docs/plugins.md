@@ -23,7 +23,7 @@ scripts (`docs/conventions/dimensions.md`, "Plugins"). Constraints this puts on 
   documented thing - the FFI declarations a plugin needs are handed to it by the server, not copied out of
   `src/` - and nothing else of the server is reachable from a script.
 
-- "The tick thread" will be three: `docs/conventions/dimensions.md` (designed, steps 1-2 of 9 built) gives every dimension a
+- "The tick thread" is three: `docs/conventions/dimensions.md` (steps 1-8 of 9 built) gives every dimension a
   `Game` and a thread of its own, and a plugin **one LuaJIT state for each**. So nothing written today may assume one
   state, one command registry or one `Game`; a handle is good in its dimension only (and will say which); and what a
   script wants to keep for the whole server goes through the server's mail, never through a value two states share.

@@ -115,9 +115,39 @@ not in its place: the splash of who meets water inside its move, which vanilla h
 everybody's hearing. The list is `Game::players_near`'s - whoever is in the 5 x 5 chunks around it, which is everybody within
 32 blocks of anything in the chunk -, made once a tick for a chunk that asks: `despawn_check` has asked, of a mob that thinks;
 the first step in a chunk where nobody thinks pays for one walk over the players, the others there for none. It
-is made of the players' rows and chunks and is void as soon as one of those changes (`forget_near`), so it holds at any time
-of a loop, in the middle of the entities' tick and while packets are read. A volume above two carries further than it goes
-(`SoundEvent.getRange`: sixteen blocks for each) and is asked of everybody - a warden's step, by its volume and not by its name.
+is made of the players' rows and chunks, and of whether anybody is there at all who is in the level and no spectator; it is
+void as soon as one of those changes (`forget_near`), so it holds at any time of a loop, in the middle of the entities' tick
+and while packets are read. A volume above two carries further than it goes (`SoundEvent.getRange`: sixteen blocks for each)
+and is asked of everybody - a warden's step, by its volume and not by its name.
+
+**A player's steps are the others'** (`Player.playSound`: `level().playSound(this, ...)`, everybody near but that player). A
+client makes its own steps, strokes, splash and thuds and none of anybody else's, so nothing is heard twice and what the server
+does not send is missing. Its body is moved twice a tick, both ways count towards its next step, and either may take it:
+
+- **its packet's move** (`phys::player_moved`: `move(MoverType.PLAYER, ...)`), by the client's word. A way with no height in it
+  keeps the ground and the block it came from, and that block is the one that is heard; one that goes up or down is off the
+  ground, and a step that falls due in it waits. A way longer than vanilla lets a packet be (`phys::kFarthestSquared`) counts for
+  nothing;
+- **its own travel** (`phys::player_tick`, "A player's velocity" below), after which it is put back where its client had it. It
+  takes the step of one that goes up a stair and of one that jumps or falls - a tick before its client is down -, and on a ladder
+  it is a way of its own, so that the others hear more than twice the steps the climber does.
+
+What is heard is `Game::play_player_step`'s: the block's own step at 0.15 of its volume; of a carpet or a layer of snow that one,
+and the block under it muffled (0.05 of its volume, 0.8 of its pitch); of petals, leaves or a lily pad they alone
+(`gen::steps::kInsideStep`, `kCombinationStep`); in water a stroke as loud as the server's velocity of it, and on the bottom the
+block muffled besides. Who sneaks on the ground, flies or watches takes no step. The splash is `Game::splash`, for whatever
+splashes; amethyst rings in `Game::chime`. `moveDist`, `nextStep`, the chime and `wasTouchingWater` cross a dimension with the
+player, and a new life begins without them. Compared by `entity_probe.py -k steps`.
+
+**One player is heard eight times in a tick of the server at the most** (`Game::may_be_heard`: steps, strokes and splashes) -
+which is not vanilla's, where every packet that takes a step is a sound to everybody near. A client says where it is once in a
+tick of its own (`Player::placed_this_tick`: a second place before `client_tick_end` puts it out, as on a vanilla server), but how
+many ticks of its own it brings in one of the server's is up to it. Eight steps are over two seconds of sprinting: an unmodified
+client brings those in one loop only behind a stall. The way counts in full.
+
+A player's step asks who is near in the middle of the packets, long before the entities do. So whatever changes who is a player of
+the level, which chunk it is in or whether it only watches calls `forget_near` - or `despawn_check` holds a "there is somebody"
+for true that a later packet, or a portal, made untrue, and removes every mob there is.
 
 **A new class needs nothing here**: `tools/mcgen/gen_steps.py` holds every entity class of the jar that declares `playStepSound`,
 `getStepSound`, `getMovementEmission`, `nextStep`, `onFlap` or a swim sound to its bytecode, those of types that do not think
@@ -132,16 +162,12 @@ Left out, and why:
   nobody rides;
 - what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is
   heard in vanilla, and flies nowhere here; what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
-- three questions of `vibrationAndSoundEffectsFromBlock` that nothing moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). Whoever gives one of
-  those a mind, or moves a minecart, adds its question to `step_due`;
-- **a player's steps, to the others: not yet - decided on 2026-12-22, the next work on this.** A client makes its own and
-  none of anybody else's; vanilla's server sends each player's to everyone near but that player (`Player.playSound`: the
-  `but` of `play_sound_near`), on the walk it repeats of every move packet. This server does not move a player's
-  body, so which tick a step falls in has to come from the moves the client reports (`phys::player_moved` is where they
-  arrive). What it costs at the worst, by arithmetic and not by measurement: 500 players who walk within hearing of one
-  another take about 65 steps a tick, each sent to 499 in 34 bytes with its frame - 32 000 packets, 1.1 MB, about 3.3 ms of
-  encryption a tick (sprinting 84 steps: 1.4 MB, 4.3 ms).
+- three questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
+  ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
+  and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them, and whoever moves
+  a minecart adds its question to `step_due`;
+- of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
+  sends the others of a player too.
 
 ## A player's velocity
 

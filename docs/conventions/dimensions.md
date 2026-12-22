@@ -267,11 +267,13 @@ of an `EntityTag`): what it says is how long ago, or how long yet. A key of a ta
   to leave). Every connection has one compression threshold, so a frame is the same bytes in either game.
 
 **Built** (step 5, players): `Game::Crossing` (`server/game.hpp`) is the session - the `Player`, and beside it the
-view, the chat count and visibility, the chunk sender's pace, the count of its own menu's states, its shared
-flags, pose, skin parts and main hand, which of its entity data and attributes its client has not been told yet
-(so that nothing is told that vanilla would not tell: a level that changes dirties nothing), its `Vitals`, the
-modifiers on its attributes that no file keeps, its age, and the three counts. `Game::rebase` moves the counts
-of ticks. Its pearls stay in the world they fly in, and one that lands brings it back there (built, step 8: `Pull`).
+view, the chat count and visibility, the chunk sender's pace, the count of its own menu's states, its shared flags,
+pose, skin parts and main hand, which of its entity data and attributes its client has not been told yet (so that
+nothing is told that vanilla would not tell: a level that changes dirties nothing), its `Vitals`, the modifiers on
+its attributes that no file keeps, its age, how it walks - `moveDist`, `nextStep`, the last chime of amethyst and
+how loud it was, whether it was in water -, its velocity, which the arrival gives (`Game::put_down`), and the three
+counts. `Game::rebase` moves the counts of ticks. Its pearls stay in the world they fly in, and one that lands
+brings it back there (built, step 8: `Pull`).
 
 What a traveller may not carry, and what is done about each in `pack_traveller`:
 

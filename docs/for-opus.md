@@ -54,6 +54,11 @@ Read every hit and ask what it does for your block. The ones that were missed:
   (`server/save/persist.cpp`). Whatever your block keeps beside its entry - an open screen, a sound, an entry in a list
   walked every tick - is ended on each of those paths, or on the one they share.
 
+- **A bit of a mask.** Two branches can take the same bit of one mask and git merges them without a word. A new bit goes into the
+  `static_assert` beside the mask (`dirty_` in game.hpp has one: the sum of its bits is their `or`); a mask without one gets one.
+- **A number that is an entity's.** An id is given to another entity half a minute after its own has gone and no sooner
+  (`entity::Store::kRestMs`). A test that waits for a number to come back waits that long, or tells who it is by its UUID or its type.
+
 If a shared path has no room for what vanilla asks of your block (it does not know the player, it has no hook
 where you need one), change the path and say so in the commit message. Do not leave it and do not work around it
 in your own file.
@@ -99,6 +104,8 @@ instead of opening the jar. Three of yours were guesses, and one of them was a b
 - **Quote, do not paraphrase.** `// "state.getBlock() instanceof FireBlock"` cannot be wrong the way
   `// (FireBlock and its kin)` was. When the comment is a quotation, a reader can check it against the code under
   it; when it is your summary, nobody can.
+- **A counter that is compared as it is raised.** `x++ < n` compares what it was, `++x < n` what it is: one tick apart, and a
+  portal took its player a tick early for it. `mcgen.py pseudo` shows which of the two it is; copy it as it stands.
 - **Words that mean you did not look:** "and its kin", "and the like", "presumably", "as vanilla would", "only
   ... alone". If one of them is about to go into a comment, open the class instead.
 - **If you did not read it, say that**: `(not read: what removeBarriers does with a box this large)`. An honest
@@ -140,6 +147,10 @@ For each hit inside a function a tick reaches:
   survival has tested half of it. For every check you port, one case each side of each condition.
 - **Do not assert what was already true.** `LastOutput` was left from the first run; the assertion after the
   second run passed whatever the second run did. Mark, act, read what came after the mark.
+- **What a scenario may not ask for.** `/data merge` of an entity and `/execute as` are not there: summon it with the tag it is to
+  have, and name whom you mean by a selector.
+- **A selector without a place asks every dimension**, and its answer comes loops later (`docs/conventions/dimensions.md`): wait for
+  the answer, or give it a place (`x=..,distance=..`), before the next tick is counted.
 - **A docstring is a list of what is asserted.** "...and draws what it makes next" over a scenario in which
   nothing is drawn. Write the docstring last, from the assertions.
 - **A scenario's name is a sentence about behaviour** (`a_skeleton_shoots`, `a_cave_spider_poisons`), not a list

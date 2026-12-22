@@ -5012,7 +5012,11 @@ confirmation says where the client now is and how it is turned, and that is take
 `facing` turns what was teleported afterwards (`Game::look_at`: `Entity.lookAt`, its angles by
 `Mth.atan2` - a table, `phys::mth_atan2`): a mob at once, a player by `player_look_at`, which its
 client acts on - what the server made of the player's rotation lasts until the confirmation, which
-carries the client's own.
+carries the client's own. Only the command (`TeleportCommand.performTeleport`: `Game::perform_teleport`)
+takes the fall out of whom it moves, puts it on the ground - not who glides - and ends the way a mob was
+on. A chorus fruit, a pearl, a camera and a block that grows under somebody's feet do none of that
+(`Game::teleport`), and what such a block pushes up that is no player is told to nobody at once
+(`Entity.teleportRelative` is a `snapTo`).
 
 ### Compared with vanilla
 
