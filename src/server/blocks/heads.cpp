@@ -73,12 +73,13 @@ void Game::show_decor(BlockPos pos) {
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (!shown_gadget(kind)) return;
-    if (kind == block_kind::kBrushable) return show_brushable(pos);  // server/blocks/brushing.cpp
-    if (game_master_kind(kind)) return show_game_master(pos);        // server/blocks/game_master.cpp
-    if (kind == block_kind::kBeacon) return show_beacon(pos);        // server/blocks/beacons.cpp
-    if (kind == block_kind::kVault) return show_vault(pos);          // server/blocks/vaults.cpp
-    if (kind == block_kind::kSpawner) return show_spawner(pos);      // server/blocks/spawners.cpp
-    if (kind == block_kind::kEndGateway) return show_gateway(pos);   // server/blocks/portal_blocks.cpp
+    if (kind == block_kind::kBrushable) return show_brushable(pos);         // server/blocks/brushing.cpp
+    if (game_master_kind(kind)) return show_game_master(pos);               // server/blocks/game_master.cpp
+    if (kind == block_kind::kBeacon) return show_beacon(pos);               // server/blocks/beacons.cpp
+    if (kind == block_kind::kVault) return show_vault(pos);                 // server/blocks/vaults.cpp
+    if (kind == block_kind::kSpawner) return show_spawner(pos);             // server/blocks/spawners.cpp
+    if (kind == block_kind::kTrialSpawner) return show_trial_spawner(pos);  // server/blocks/trial_spawners.cpp
+    if (kind == block_kind::kEndGateway) return show_gateway(pos);          // server/blocks/portal_blocks.cpp
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);

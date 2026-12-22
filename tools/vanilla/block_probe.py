@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "portal", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -182,7 +182,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         bot.begin(lock)
 
     def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False,
-             shown=False, said=False):
+             shown=False, said=False, events=None):
         """What a frozen game makes of `action` is tick 0; then `ticks` ticks, one by one.
         `until(blocks)`: go on (at most `ticks`) until the block changes B has seen in this
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
@@ -194,7 +194,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         (a loot table with a chance in it) - the items on the ground are not compared. `shown`: a step about what a
         block entity is and what a block hatches - what the bots are shown of block entities is compared, the
         stacks on the ground with all they carry, a sound that is named, and the mobs that appeared. `said`: what the bots
-        are told in their chat, and the answers of a test instance block, are compared too."""
+        are told in their chat, and the answers of a test instance block, are compared too. `events`: where a block entity
+        is that says all it does by level events: when is counted from the first of those. The blocks it changes are told
+        with the next loop's changes - in the tick it did it in, or the next, as the bot's mark falls -, so of them a tick more or
+        less is none. And mobs come by themselves in such a step, on both sides by chance: what is more than twelve
+        blocks from there is not compared (they come twenty-four from a player)."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
@@ -225,7 +229,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
         ended[0], ended[1] = len(a.log), len(b.log)
-        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown, "said": said,
+        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown, "said": said, "events": list(events) if events else None,
                       "A before": between[0], "B before": between[1],
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
@@ -3227,6 +3231,102 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              console("kill @e[type=minecraft:zombified_piglin]")))
         speed(rest_speed)
 
+    # ---- the trial spawner (server/blocks/trial_spawners.cpp). When it looks for players goes by the world's own time - every
+    # twentieth tick -, so a step that waits for that is long enough for any, and ends where nothing happens for twenty ticks
+    # and more: what a step sees is counted from its first event. What it makes is put where its tag says, does nothing, and
+    # drops nothing (a bee); its rewards are of a table of one thing.
+    section("trial")
+    if console and wanted():
+        at = place(93)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
+        speed(0)
+        for line in ("difficulty easy", "gamerule minecraft:spawn_mobs true", f"op {name_b}"):
+            console(line)
+        idle(3)
+        x0, y0, z0 = at(0, 0, 0)
+        trial = at(0, 1, 5)
+        key = 'loot_tables_to_eject:[{weight:1,data:"minecraft:spawners/trial_chamber/key"}],'
+
+        def makes(mob: str, dx: int, dz: int, numbers: str, more: str = "") -> str:
+            where = f"Pos:[{x0 + dx + 0.5}d,{float(y0 + 1)}d,{z0 + dz + 0.5}d]"
+            return ("{" + numbers + key + 'spawn_potentials:[{weight:1,data:{entity:{id:"minecraft:' + mob + '",NoAI:1b,' + where + "}" + more + "}}]}")
+        bees = lambda numbers, dx=2: makes("bee", dx, 5, numbers)     # noqa: E731
+        mode = lambda bot, m: console(f"gamemode {m} {bot}")    # noqa: E731
+        gone = lambda kind: console(f"kill @e[type=minecraft:{kind}]")  # noqa: E731
+        asks = lambda path="": b.c.send("chat_command", mc.mc_str("data get block {} {} {} ".format(*trial) + path))    # noqa: E731
+        step("a trial spawner of bees, A and B in creative: it has something to make, and waits", ticks=25, shown=True, events=trial,
+             action=lambda: setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" +
+                                     bees("total_mobs:2f,simultaneous_mobs:1f,ticks_between_spawn:30,") + "}"))
+        step("B plays in survival: found, and forty ticks later a bee - and no second", ticks=130, shown=True, events=trial,
+             action=lambda: mode(name_b, "survival"))
+        step("the bee is killed: the second, thirty ticks later", ticks=60, shown=True, events=trial, action=lambda: gone("bee"))
+        step("...and that: beaten, open in two seconds, a key in three, shut", ticks=130, shown=True, events=trial, action=lambda: gone("bee"))
+        step("B in creative again: it rests, and waits", ticks=220, shown=True, events=trial, action=lambda: mode(name_b, "creative"))
+        step("one that makes nothing for one player and a bee for two; both play", ticks=100, shown=True, events=trial,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(trial, "minecraft:air"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" +
+                                      bees("total_mobs:0f,total_mobs_added_per_player:1f,") + "}"),
+                             mode(name_a, "survival"), mode(name_b, "survival")))
+        step("its bee is killed: a key for each", ticks=160, shown=True, events=trial, action=lambda: gone("bee"))
+        # Seen, and not seen: a wall with the spawner behind it, of what a look goes through and what it does not.
+        step("A in creative; a wall of stone between B and a trial spawner: it waits", ticks=30, shown=True, events=trial,
+             action=lambda: (console("kill @e[type=minecraft:item]"), mode(name_a, "creative"), setblock(trial, "minecraft:air"), lock.sync(),
+                             fill(at(-1, 1, 3), at(1, 4, 3), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + bees("total_mobs:1f,ticks_between_spawn:1000,") + "}")))
+        for wall, seen in (("minecraft:oak_leaves", False), ("minecraft:soul_sand", False), ("minecraft:oak_slab[type=top]", True),
+                           ("minecraft:glass", True)):
+            step(f"...of {wall}: {'seen' if seen else 'not'}", ticks=90 if seen else 30, shown=True, events=trial,
+                 action=lambda wall=wall: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(),
+                                           fill(at(-1, 1, 3), at(1, 4, 3), wall), lock.sync(),
+                                           setblock(trial, "minecraft:trial_spawner{normal_config:" +
+                                                    bees("total_mobs:1f,ticks_between_spawn:1000,") + "}")))
+        step("the wall is gone; a bee that would come behind a stone the spawner does not see past: none", ticks=90, shown=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(), fill(at(-1, 1, 3), at(1, 4, 3), "minecraft:air"),
+                             fill(at(1, 1, 4), at(1, 3, 6), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + bees("total_mobs:1f,") + "}")))
+        step("the stone is gone: there it is", ticks=30, shown=True, events=trial, action=lambda: fill(at(1, 1, 4), at(1, 3, 6), "minecraft:air"))
+        # What stops one in the middle of it.
+        for off, on in (("gamerule minecraft:spawn_mobs false", "gamerule minecraft:spawn_mobs true"),
+                        ("gamerule minecraft:spawner_blocks_work false", "gamerule minecraft:spawner_blocks_work true"),
+                        ("difficulty peaceful", "difficulty easy")):
+            step(f"{off}: it waits", ticks=30, shown=True, events=trial, action=lambda off=off: console(off))
+            step(f"{on}: found again", ticks=30, shown=True, events=trial, action=lambda on=on: console(on))
+        # Ominous. A stone over B's head, so that what hangs there hangs in one place.
+        ominous = makes("zombie", -2, 5, "total_mobs:1f,ticks_between_spawn:100000,", ',equipment:{loot_table:"minecraft:equipment/trial_chamber_melee",slot_drop_chances:0f}')
+        ominous = ominous.replace("{", '{items_to_drop_when_ominous:"minecraft:spawners/trial_chamber/key",', 1)
+        step("a trial spawner with another config for the ominous, B near it: a bee", ticks=90, shown=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(), setblock(at(0, 4, 0), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" + bees("total_mobs:1f,") +
+                                      ",ominous_config:" + ominous + "}")))
+        step("B has a bad omen: it is ominous, its bee gone, its clients told", ticks=22, shown=True, events=trial,
+             action=lambda: console(f"effect give {name_b} minecraft:bad_omen 1000 1 true"))
+        step("...what hangs over B, a key, falls", ticks=292, shown=True, events=trial)
+        step("...and nobody is there: B in creative", ticks=4, loose=True, action=lambda: (mode(name_b, "creative"), console("kill @e[type=minecraft:item]")))
+        # The wrong numbers of a tag, and what is left of it. (What is no mob is never drawn: it would stay as it is.)
+        wrong = ('{spawn_range:500,total_mobs:-1f,simultaneous_mobs:3f,ticks_between_spawn:-5,spawn_potentials:[{weight:-1,data:{entity:{id:"pig"}}},'
+                 '{weight:2,data:{entity:{id:"pig"},custom_spawn_rules:{block_light_limit:16},equipment:{slot_drop_chances:1f}}},{weight:0,data:{entity:{id:"No"}}},'
+                 '{weight:1,data:{entity:{id:"cow"},equipment:{loot_table:"a",slot_drop_chances:{head:1f,nose:2f}}}}],loot_tables_to_eject:5}')
+        step("a tag with numbers no codec lets through: the rest of it is kept", ticks=3, said=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + wrong + ',ominous_config:"minecraft:trial_chamber/none",'
+                                      "required_player_range:0,target_cooldown_length:-1,total_mobs_spawned:-3,spawn_data:{entity:{},custom_spawn_rules:{sky_light_limit:99}}}"),
+                             lock.sync(), asks("normal_config"), lock.sync(), asks("ominous_config"), lock.sync(), asks("required_player_range"),
+                             lock.sync(), asks("target_cooldown_length"), lock.sync(), asks("total_mobs_spawned"), lock.sync()))
+        for path in ("minecraft:trial_chamber/slow_ranged/stray/ominous", "trial_chamber/breeze/normal"):
+            step(f"...one that names {path}", ticks=3, said=True, shown=True, events=trial,
+                 action=lambda path=path: (setblock(trial, "minecraft:air"), lock.sync(),
+                                           setblock(trial, f'minecraft:trial_spawner{{normal_config:"{path}"}}'), lock.sync(), asks("normal_config")))
+        b.give(36, "kPigSpawnEgg", 1)
+        idle(3)
+        step("B's pig egg on it: both its configs make pigs", ticks=4, said=True, shown=True, events=trial,
+             action=lambda: (b.select(0), b.use(trial, face=NORTH, cursor=(0.5, 0.5, 0.0)), lock.sync(), asks("normal_config"), lock.sync(),
+                             asks("ominous_config")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-3, 1, 0), at(3, 4, 6), "minecraft:air"), console("kill @e[type=!player]"), console(f"effect clear {name_b}"),
+                             mode(name_a, "creative"), mode(name_b, "creative"), console("gamerule minecraft:spawn_mobs false"),
+                             console(f"deop {name_b}")))
+        speed(rest_speed)
+
     # ---- the portals as blocks (server/blocks/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a
     # command sets with no frame; an eye into a frame, the twelfth into a ring of them; a gateway that cools down.
     section("portal")
@@ -3333,6 +3433,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         rows = []
         items = []
         first = None               # when the first of the step's events that a tick sends came
+        first_event = None         # ...and the first of its level events (a step of `events`)
         timed = st.get("about") is None     # (a step about random ticks says what it is about)
         final: dict = {}           # for the steps that are about random ticks: what the blocks ended up as
         mobs: dict = {}            # (kind, cell) -> how many appeared there
@@ -3348,7 +3449,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 return
             if first is None:
                 first = ms
-            rows.append((kind, f"+{round((ms - first) / tick_ms)}t {text}", *chunk))
+            rows.append((kind, f"+{round((ms - (first if first_event is None else first_event)) / tick_ms)}t {text}", *chunk))
+
+        def far(pos) -> bool:
+            """Whether a place is out of what a step of `events` is about."""
+            at = st.get("events")
+            return bool(at) and max(abs(pos[0] - at[0]), abs(pos[2] - at[2])) > 12
 
         about = None if st.get("about") is None else {tuple(p) for p in st["about"]}
         follow = bool(st.get("follow"))
@@ -3419,7 +3525,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 kind = r.i32()
                 where = mc.unpack_block_pos(r.u64())
                 if about is None or tuple(where) in about:
-                    row(name, f"{kind} at {_rel(where, origin)} data {r.i32()} global {r.bool()}")
+                    data = r.i32()
+                    said = f"{kind} at {_rel(where, origin)} data {data} global {r.bool()}"
+                    if st.get("events"):
+                        if far(where):      # (a sheep that came by itself eats grass)
+                            continue
+                        first_event = ms if first_event is None else first_event
+                        said = f"+{ms - first_event}t {said}"
+                    row(name, said)
             elif name == "block_event":
                 if st.get("shown"):     # (the lid of a shulker box: sent as its tick runs it, which is when it happens)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)
@@ -3434,8 +3547,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     # a message, is counted from where the bots stand - as everything else is)
                     if isinstance(text, dict) and text.get("translate") == "chat.type.admin":
                         continue
-                    if isinstance(text, dict) and len(text.get("with", ())) == 3 and all(isinstance(v, int) for v in text["with"]):
-                        text = {**text, "with": list(_rel(text["with"], origin))}
+                    if isinstance(text, dict) and len(text.get("with", ())) >= 3 and all(isinstance(v, int) for v in text["with"][:3]):
+                        text = {**text, "with": [*_rel(text["with"][:3], origin), *text["with"][3:]]}
                     rows.append((name, json.dumps(text, sort_keys=True) +
                                  (f" overlay {r.bool()}" if name == "system_chat" else
                                   f" size {(r.varint(), r.varint(), r.varint()) if r.bool() else None}")))
@@ -3443,7 +3556,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if st.get("shown"):     # (a compound's entries come in the order of a hash map: sorted)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)
                     kind = r.varint()
-                    rows.append((name, f"{where} type {kind}: {json.dumps(_rel_pos(r.nbt(), origin), sort_keys=True)}"))
+                    tag = _rel_pos(r.nbt(), origin)
+                    if isinstance(tag, dict) and "next_mob_spawns_at" in tag:   # (a trial spawner's: a tick of that world's own time)
+                        tag["next_mob_spawns_at"] = "a tick"
+                    rows.append((name, f"{where} type {kind}: {json.dumps(tag, sort_keys=True)}"))
             elif name == "sound":
                 sound = r.varint() - 1
                 if sound < 0:           # a sound that is named (a head on a note block): its name, and no fixed range
@@ -3480,6 +3596,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 r.take(16)
                 etype = r.varint()
                 pos = (r.f64(), r.f64(), r.f64())
+                if far(pos):
+                    kinds.pop(eid, None)
+                    continue
                 velocity = tuple(round(v, 4) for v in mc.read_lp_vec3(r))
                 r.take(3)
                 data = r.varint()
@@ -3616,9 +3735,24 @@ def _streams(rows: list) -> tuple:
     return blocks, appear, each
 
 
+def _slipped(ref: list, ours: list) -> list:
+    """Ours, of a step of `events`: a block change that is what vanilla's is, a tick sooner or later, is vanilla's (see step)."""
+    if len(ref) != len(ours):
+        return ours
+    out = []
+    for x, y in zip(ref, ours):
+        if x[0] == y[0] == "block":
+            (tx, _, what_x), (ty, _, what_y) = x[1].partition(" "), y[1].partition(" ")
+            if what_x == what_y and abs(int(tx[1:-1]) - int(ty[1:-1])) <= 1:
+                y = x
+        out.append(y)
+    return out
+
+
 def diff(path_ref: str, path_ours: str) -> int:
     ref, ours = json.load(open(path_ref)), json.load(open(path_ours))
     different = 0
+    by_events = {st["step"] for st in ref["steps"] if st.get("events")}
     for who in ("A", "B"):
         print(f"################ what {who} is told (left: {path_ref}, right: {path_ours})")
         left, right = _normalise(ref, who), _normalise(ours, who)
@@ -3630,6 +3764,8 @@ def diff(path_ref: str, path_ours: str) -> int:
             notes = [r[1] for r in x + y if r[0] == "  (not compared)"]
             x = [r for r in x if r[0] != "  (not compared)"]
             y = [r for r in y if r[0] != "  (not compared)"]
+            if step in by_events:
+                y = _slipped(x, y)
             same = _streams(x) == _streams(y)
             print(f"== {step}: {'same' if same else 'DIFFERENT'} ({len(x)} / {len(y)} rows)")
             different += not same

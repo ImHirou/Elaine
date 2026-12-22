@@ -9,6 +9,7 @@
 //   finalizeSpawn), Drowned and ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
 //   the end of finalizeSpawn), WitherSkeleton (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments),
 //   Vindicator (populateDefaultEquipmentSlots),
+//   EquipmentUser (equip, resolveSlot) of an EquipmentTable,
 //   EnchantmentHelper.enchantItemFromProvider and updateEnchantments, EnchantmentsByCostWithDifficulty.enchant,
 //   Mth.randomBetweenInclusive, SpecialDates.isHalloween, DropChances (CODEC, filterDefaultValues).
 // Who asks, and in which order with the class's other draws, is Game::finalize_monster (server/mobs/mob_monsters.cpp);
@@ -16,8 +17,6 @@
 // Game::experience_reward.
 //
 // What is NOT here:
-//   * an EquipmentTable (Mob.equip: a spawner's SpawnData.equipment, a trial spawner's, a structure's): what a
-//     spawner's data says is kept and written, not put on (server/blocks/spawners.cpp);
 //   * what a mob picks up and what a dispenser puts on it, with the drop chance of 2 that makes that "preserved"
 //     (setGuaranteedDrop): server/mobs/pickup.cpp.
 #include "server/mobs/equipment.hpp"
@@ -226,6 +225,46 @@ bool Game::enchant_spawn_equipment(u32 slot, u64 classes, float special) {
         set_mob_item(row, t.slot, std::move(stack));
     }
     return ents_.by_slot(slot) != kNone;
+}
+
+// EquipmentUser.equip(EquipmentTable, LootParams), of a mob a spawner makes: what the table makes - by the world's sequence of
+// it - goes where it is worn, or into its hand, over what is there; of two for one place the first. One of it, but in a hand
+// (EquipmentSlot.limit). How likely each is dropped again is the table's to say, or stays (a chance under nought stops a vanilla
+// server: here it is not one).
+void Game::equip_from_table(u32 slot, const EquipmentTable& table) {
+    u32 row = ents_.by_slot(slot);
+    const proto::BlockPos at{proto::floor_int(ents_.x[row]), proto::floor_int(ents_.y[row]), proto::floor_int(ents_.z[row])};
+    std::vector<ItemStack> made;
+    roll_table(table.loot_table, LootDraws::kSequence, &at, made);
+    u32 filled = 0;
+    for (const ItemStack& stack : made) {
+        u32 where = stack.equip_slot();
+        if (where == item::kNoEquipSlot) where = eq::kMainhand;
+        if (filled >> where & 1) continue;
+        filled |= 1u << where;
+        const bool hand = where == eq::kMainhand || where == eq::kOffhand;
+        set_mob_item(row, where, hand ? stack : stack.with_count(1));
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        if ((table.named >> where & 1) && table.chance[where] >= 0.0f)
+            ents_.make_cold(row).drop_chance[where] = table.chance[where];
+    }
+    if (filled) reassess_weapon(row);  // AbstractSkeleton.onEquipItem
+}
+
+// Mob.dropPreservedEquipment(level), of one that is about to be taken away: what it is sure to leave - DropChances.isPreserved:
+// more than a certainty, as of what it picked up - lies where it is.
+void Game::drop_preserved_equipment(u32 row) {
+    const entity::Cold* c = ents_.cold(row);
+    if (!c) return;
+    const u32 slot = ents_.slot[row];
+    for (u32 s = 0; s < eq::kCount; ++s) {
+        c = ents_.cold(ents_.by_slot(slot));
+        if (c->worn[s].empty() || !(c->drop_chance[s] > 1.0f)) continue;
+        const ItemStack stack = c->worn[s];
+        const u32 now = ents_.by_slot(slot);
+        set_mob_item(now, s, {});
+        spawn_item(stack, ents_.x[now], ents_.y[now], ents_.z[now], 10);  // spawnAtLocation
+    }
 }
 
 // The end of Zombie.finalizeSpawn and of AbstractSkeleton's: "if (getItemBySlot(HEAD).isEmpty() &&

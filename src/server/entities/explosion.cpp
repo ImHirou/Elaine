@@ -271,6 +271,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size_of(row).eyes));
         if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
     }
+    // What hangs over a trial spawner's players: likewise (OminousItemSpawner.hurtServer: nothing is taken of one).
+    for (const ItemSpawner& s : item_spawners_) {
+        const u32 row = ents_.by_slot(s.slot);
+        const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
+                          ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
+        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+    }
     // Items: ItemEntity.hurtServer - five points of health, and an explosion this close takes
     // more (what resists explosions stays: the nether star) - and what is left is thrown.
     if (blocklike && !item_slot_.empty()) {

@@ -1092,6 +1092,7 @@ class Game {
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
     u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty,
                       u32 owner = kNone);
+    u32 shoot_stack(const double at[3], const double towards[3], ItemStack stack, u8 pickup);  // (server/redstone/dispensers.cpp)
     void shot_hits_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     // ---- a firework rocket (server/entities/fireworks.cpp), and what who glides pays for it. `towards`: shot that way (`power`,
     // `uncertainty`), where it does not go up by itself.
@@ -1695,6 +1696,8 @@ class Game {
     void fireball_hit_entity(u32 slot, u32 victim);
     void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
+    void equip_from_table(u32 slot, const EquipmentTable& table);
+    void drop_preserved_equipment(u32 row);
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
     bool pick_up_loot(u32 slot);
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
@@ -1950,6 +1953,27 @@ class Game {
     bool cloud_shrinks(u32 slot, float by, float& radius);
     void creeper_cloud(u32 row);
     void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    // ---- what hangs over an ominous trial spawner's players (server/entities/item_spawners.cpp: OminousItemSpawner). Its stack
+    // is in its row of the entity table.
+    struct ItemSpawnerTag {
+        ItemStack stack;
+        i64 after = 0;  // spawnItemAfterTicks
+    };
+    struct ItemSpawner {
+        u32 slot;
+        i64 after;
+    };
+    std::vector<ItemSpawner> item_spawners_;
+    std::vector<u32> item_spawner_of_slot_;  // by entity slot: its place in item_spawners_, kNone for what is none
+    bool is_item_spawner(u32 slot) const { return slot < item_spawner_of_slot_.size() && item_spawner_of_slot_[slot] != kNone; }
+    u32 add_item_spawner(Uuid uuid, double x, double y, double z, float yaw, float pitch);
+    void spawn_item_spawner(double x, double y, double z, const ItemStack& stack, i32 after);
+    void remove_item_spawner(u32 slot);
+    static bool read_item_spawner_tag(nbt::Tag tag, ItemSpawnerTag& out, std::string& why);
+    void load_item_spawner(u32 slot, ItemSpawnerTag&& tag);
+    void write_item_spawner_tag(u32 slot, nbt::Writer& w) const;
+    void tick_item_spawner(u32 slot, u32 row);
+    void item_spawner_lets_go(u32 slot, proto::BlockPos at);
     // BottleItem.use, PotionItem.useOn (server/items/bottles.cpp)
     Used use_bottle(u32 pi, u32 hand);
     Used use_potion_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
@@ -2578,7 +2602,8 @@ class Game {
         u8 bullet_dir = kNoBulletDir;
         i32 bullet_steps = 0;
         double bullet_steer[3] = {0, 0, 0};
-        CloudTag cloud;  // an AreaEffectCloud's
+        CloudTag cloud;               // an AreaEffectCloud's
+        ItemSpawnerTag item_spawner;  // an OminousItemSpawner's
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
@@ -2731,7 +2756,8 @@ class Game {
                kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
                kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
                kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner ||
-               kind == proto::gen::block_kind::kEndPortal || kind == proto::gen::block_kind::kEndGateway;
+               kind == proto::gen::block_kind::kEndPortal || kind == proto::gen::block_kind::kEndGateway ||
+               kind == proto::gen::block_kind::kTrialSpawner;
     }
     // ---- the copper golem's statue and the dried ghast (server/blocks/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -2933,7 +2959,8 @@ class Game {
     static bool shown_gadget(u32 kind) {
         return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable ||
                kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind) ||
-               kind == proto::gen::block_kind::kSpawner || kind == proto::gen::block_kind::kEndGateway;
+               kind == proto::gen::block_kind::kSpawner || kind == proto::gen::block_kind::kEndGateway ||
+               kind == proto::gen::block_kind::kTrialSpawner;
     }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
@@ -3395,8 +3422,8 @@ class Game {
     void tick_spawners();
     void spawner_tick(SpawnerState& s, proto::BlockPos pos);
     void spawner_delay(SpawnerState& s, proto::BlockPos pos);
-    SpawnerState::Data& spawner_next(SpawnerState& s, proto::BlockPos pos);
-    void spawner_set_next(SpawnerState& s, proto::BlockPos pos, i32 next, SpawnerState::Data&& own = {});
+    SpawnData& spawner_next(SpawnerState& s, proto::BlockPos pos);
+    void spawner_set_next(SpawnerState& s, proto::BlockPos pos, i32 next, SpawnData&& own = {});
     u32 spawner_nearby(u32 type, proto::BlockPos pos, i32 range) const;
     // BaseSpawner.load / save: as vanilla's tag. `update`: the tag a client is sent (getUpdateTag: no potentials).
     void read_spawner_tag(nbt::Tag tag, SpawnerState& s, proto::BlockPos pos, bool in_world);
@@ -3410,6 +3437,37 @@ class Game {
     // it every tick a player is near, and a buffer and a document made anew each time are two allocations a tick.
     base::ByteBuf spawner_bytes_;
     nbt::Doc spawner_doc_;
+    // ...and what either kind of spawner does at the end of a try (spawners.cpp).
+    enum class Spawned : u8 { kMade, kBlocked, kCannot };
+    Spawned make_spawned(const SpawnData& d, nbt::Tag tag, const double at[3], SpawnReason why, bool rules, u32& slot);
+    bool light_allows(const SpawnData& d, proto::BlockPos at) const;
+    // ---- the trial spawner (server/blocks/trial_spawners.cpp): a Gadget, and an entry of trial_spawners_
+    struct TrialTick;
+    TrialSpawner* trial_spawner_of(u32 gadget);
+    void new_trial_spawner(u32 gadget);
+    void trial_spawner_freed(u32 gadget);
+    void trial_spawner_record(u32 gadget, base::ByteBuf& out) const;
+    void show_trial_spawner(proto::BlockPos pos);
+    void tick_trial_spawners();
+    void trial_spawner_tick(TrialSpawner& s, proto::BlockPos pos, world::BlockState block);
+    TrialState trial_next_state(TrialTick& t);
+    bool trial_can_spawn() const;
+    bool trial_in_sight(proto::BlockPos pos, const double from[3]) const;
+    const SpawnData& trial_next(TrialTick& t);
+    bool trial_has_mob(TrialTick& t);
+    void trial_reset_statistics(TrialTick& t);
+    bool trial_mob_is_lost(const Uuid& id, proto::BlockPos pos);
+    void trial_detect_players(TrialTick& t);
+    void trial_become_ominous(TrialTick& t);
+    bool trial_spawn_mob(TrialTick& t, Uuid& made);
+    bool trial_dispenses(TrialTick& t);
+    void trial_drop_item(TrialTick& t);
+    void trial_eject(proto::BlockPos pos, std::string_view table);
+    std::vector<TrialSpawner> trial_spawners_;  // every one in the world, walked every tick (gadget ~0: a free entry)
+    std::vector<u32> trial_spawner_free_;
+    // Who is near the one that looks for players, and who of them may have something fall on them: rows, of the moment.
+    std::vector<u32> trial_near_;
+    std::vector<u32> trial_players_;
     // ---- the bee nest and the beehive (server/blocks/hives.cpp): a Gadget, and an entry of hives_
     // BeehiveBlockEntity.BeeReleaseStatus
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
@@ -3525,7 +3583,9 @@ class Game {
     static bool read_vault(nbt::Tag in, Vault& v);
     void store_vault(const Vault& v);
     void show_vault(proto::BlockPos pos);
-    void roll_table(std::string_view name, bool sequence, proto::BlockPos pos, std::vector<ItemStack>& out);
+    enum class LootDraws : u8 { kSequence, kLevel, kSeed };
+    void roll_table(std::string_view name, LootDraws by, const proto::BlockPos* at, std::vector<ItemStack>& out, i64 seed = 0);
+    void eject_upwards(proto::BlockPos pos, ItemStack stack);
     void vault_display(Vault& v, const ItemStack& stack);
     void vault_cycle(Vault& v, u32 state, proto::BlockPos pos);
     void vault_connected(Vault& v, proto::BlockPos pos, double range);
@@ -3733,7 +3793,8 @@ class Game {
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
-    Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/spawners.cpp
+    Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);        // server/blocks/spawners.cpp
+    Used use_egg_on_trial_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/trial_spawners.cpp
     // ---- signs (server/blocks/signs.cpp)
     static bool sign_kind(u32 kind);
     static u32 sign_facing(world::BlockState s);    // of the two that hang on a wall: a Direction

@@ -36,6 +36,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       state's (state_path.bin, state_floor.bin) (gen_mobs.py)
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
+  trials.hpp          the configs a trial spawner may name (gen_trials.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   state_physics.bin   its per-state byte
 
@@ -65,6 +66,7 @@ import gen_combat
 import gen_damage
 import gen_effects
 import gen_experience
+import gen_trials
 import gen_mobs
 import gen_food
 import gen_commands
@@ -1595,6 +1597,19 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     f"{shape_offset(off['type'], off['max_horizontal'], off['max_vertical'], x, z)}")
         if moves:
             offset_rows.append((b["id"], off["type"] == "XYZ", off["max_horizontal"], off["max_vertical"], b["name"]))
+    # ...and for a look that wants to know whether one is seen (ClipContext.Block.VISUAL: BlockState.getVisualShape): a block's
+    # collision shape, but for the classes that have one of their own - glass and its like, bars and powder snow have none,
+    # and of a fence, mud, soul sand and snow it is the outline. Of every state of a block the one or the other.
+    visual_rows = []
+    for b in ext_blocks:
+        states = range(first[b["name"]], first[b["name"]] + len(blocks[b["name"]]["states"]))
+        if all(cols["visual_shape"][i] == cols["collision_shape"][i] for i in states):
+            continue
+        rule = next((k for k, shape in (("kNothing", None), ("kOutline", "outline_shape"))
+                     if all(cols["visual_shape"][i] == (cols[shape][i] if shape else 0) for i in states)), None)
+        if rule is None:
+            die(f"{b['name']}: its visual shape is neither its collision shape nor its outline nor nothing - read its getVisualShape")
+        visual_rows.append((b["id"], rule, b["name"]))
     outline_shapes = [game_shapes[sid] for sid in sorted(outline_ids, key=outline_ids.get)]
     interaction_shapes = [game_shapes[sid] for sid in sorted(interaction_ids, key=interaction_ids.get)]
     if struct.unpack_from("<H", outline_col, 2 * stone)[0] != outline_ids[cols["outline_shape"][stone]] or \
@@ -2823,6 +2838,13 @@ namespace proto::gen {
     for block, xyz, max_h, max_v, name in sorted(offset_rows):
         t.append(f"    {{{block}, {'true' if xyz else 'false'}, {cfloat32(max_h)}, {cfloat32(max_v)}}},  // {name.split(':', 1)[1]}\n")
     t.append("};\n\n")
+    t.append("// BlockState.getVisualShape (ClipContext.Block.VISUAL), of the blocks where it is not the collision shape: nothing, or the\n"
+             "// outline. By block id.\n"
+             "enum class Visual : unsigned char { kNothing, kOutline };\n"
+             "struct VisualShape {\n    unsigned short block;\n    Visual shape;\n};\n"
+             f"inline constexpr VisualShape kVisualShapes[{len(visual_rows)}] = {{\n")
+    t.extend(f"    {{{block}, Visual::{rule}}},  // {name.split(':', 1)[1]}\n" for block, rule, name in sorted(visual_rows))
+    t.append("};\n\n")
     for what, some in (("Outline", outline_shapes), ("Interaction", interaction_shapes)):
         firsts = [0]
         for sh in some:
@@ -3369,6 +3391,8 @@ ENTITY_DATA_CLASSES = [
     ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
     # A cloud of an effect: how wide it is, whether it waits, the particle it is made of.
     ("area_effect_cloud", "net.minecraft.world.entity.AreaEffectCloud", "entity"),
+    # What hangs over a player before an ominous trial spawner: the stack it will let fall.
+    ("ominous_item_spawner", "net.minecraft.world.entity.OminousItemSpawner", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
@@ -3792,6 +3816,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
+    tables["trials.hpp"] = gen_trials.emit(hdr, version, data, static_regs)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),

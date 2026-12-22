@@ -852,7 +852,9 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (LIKELY(s == kAir)) return false;
         ClipHit block, liquid, inner;
         bool dynamic = false;
-        const std::span<const Box> boxes = shape == ClipBlock::kOutline ? outline_boxes(s) : collision_boxes(s, dynamic);
+        const std::span<const Box> boxes = shape == ClipBlock::kOutline  ? outline_boxes(s)
+                                           : shape == ClipBlock::kVisual ? visual_boxes(s, dynamic)
+                                                                         : collision_boxes(s, dynamic);
         // (An outline that vanilla moves by where the block stands - a flower's - is moved. A
         // collision shape that it moves - bamboo's, a dripstone's - is where it is in the
         // middle of its cell, as everywhere here.)

@@ -16,6 +16,9 @@ a mind's, and is there too.
 | `src/server/mobs/spawning.hpp` | `SpawnReason`, `SpawnGroup`, `SpawnArea` |
 | `Game::finalize_spawn` (`attributes.cpp`), `finalize_animal`, `finalize_monster` | `Mob.finalizeSpawn` and its classes', with the group a mob spawns in |
 | `src/server/blocks/spawners.cpp` | the spawner (`BaseSpawner`), which asks the same rules of what it makes (`SpawnReason::kSpawner`) |
+| `src/server/blocks/trial_spawners.cpp` | the trial spawner (`SpawnReason::kTrialSpawner`); its configs, its tag and its times are `trial_config.cpp`, what hangs over its players `src/server/entities/item_spawners.cpp` |
+| `src/server/blocks/spawn_data.*` | `SpawnData` and `EquipmentTable`, read and written: what either spawner makes |
+| `tools/mcgen/gen_trials.py` -> `trials.hpp` | the registry `minecraft:trial_spawner`, each config as its tag - and the digests of the trial spawner's classes |
 
 ## What spawns
 
@@ -149,7 +152,9 @@ change in `spawn_rules.cpp` (`check_spawn_rules`, `spawn_walk_value`, `mob_may_s
 draws what its method draws, in its order - a coin and a draw of four for a bat, fifteen or forty for a drowned, ten and
 the slime chunk's own `java.util.Random` for a slime. What a spawner does not ask is asked of `SpawnReason`: a spawner
 skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray, a drowned's and a
-guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass.
+guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass. A trial spawner is one
+(`EntitySpawnReason.isSpawner`) and asks nothing of the light besides (`ignoresLightRequirements`): of a monster's rule, a drowned's
+and `Animal.checkAnimalSpawnRules` - a rabbit's rule and its like, which look at the light themselves, ask it whoever makes one.
 
 Some things a rule asks are of the game a mob is new in: a strider is in no lava on its first tick (`isInLava`), a
 hoglin remembers no repellent, a turtle is not going home. Natural spawning still makes only what has a mind - a rule
@@ -168,6 +173,34 @@ only because its floor saturates. Its tag is read once for all its tries, into b
 vanilla (`SpawnerState::next`): an egg on it changes both. Its tag is written from its entry as vanilla's would be
 (`write_spawner`), and its clients are sent it, less the potentials, whenever what it makes next is set
 (`setNextSpawnData`: `sendBlockUpdated`) - built as it is set, which in vanilla's order of a tick is as it is sent.
+
+What either kind of spawner does once the place is found is one function (`Game::make_spawned`): the mob is loaded from its tag, turned
+some way, asked whether anything is in its way, finished as a new one if its tag is its id and no more, and dressed
+(`equip_from_table`: `SpawnData.equipment` names a loot table of the type `equipment` - `loot::named_table` - and how likely each slot
+drops what is in it).
+
+## The trial spawner (`server/blocks/trial_spawners.cpp`)
+
+`TrialSpawnerState.tickAndGetNext`, a case a state. **Its state and whether it is ominous are its block's**, read from there every
+tick and kept nowhere else; everything else is a `TrialSpawner` (`trial_config.hpp`), whose tag is written from it when it is asked for.
+What changed in a tick is said in its `TrialTick`: `changed` - what it saves, so its chunk is dirty -, `told` - what its clients are
+shown (`getUpdateTag`: what it makes next and, while it is active, when), so that tag is written anew. A packet of it goes where vanilla
+marks it updated (`world_.block_changed`) or changes its block.
+
+- **A config is a name or a tag.** `TrialConfigRef` is an entry of the registry, by which it is saved again, or a config of its own; both
+  are read by `read_trial_config`, the registry's once, as the server first asks. A number that its codec does not let through is that
+  field's default (`docs/conventions/nbt.md`); a name of no entry is the default config.
+- **Whom it finds** (`trial_detect_players`) is asked with every twentieth tick of the world's time and its place. `ClipBlock::kVisual` is
+  what a look goes by (`BlockState.getVisualShape`): nothing of glass and bars, the outline of a fence, else what stops a body.
+- **Ominous** (`trial_become_ominous`): a trial omen, or a bad one, which becomes a trial omen, of one of those who see it. This is the
+  one place that reads either effect.
+- **What an ominous one drops** is rolled once, from a seed of the world and of the thirty blocks it stands in (`dispensing_seed`), and is
+  hung over somebody as an entity (`OminousItemSpawner`: a row, a tick, no move - as a cloud). When it lets go, `Game::shoot_stack` says
+  what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
+  here too. A fire charge is shot from here by itself; a wind charge and a rocket come down as items until they fly.
+- **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
+  one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
+  beaten.
 
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
@@ -215,7 +248,9 @@ what a client is not told.
   biome of another kind does.
 - **The custom spawners** (`ServerLevel.tickCustomSpawners`: phantoms, patrols, cats, sieges, the trader).
 - **Jockeys** (`gen_mobs.PORTED_MOBS` says so class by class). What a mob holds and wears is put on as it is made
-  (`server/mobs/equipment.cpp`); what a spawner's entry says it wears (`SpawnData.equipment`) is kept, not put on.
+  (`server/mobs/equipment.cpp`), what a spawner's entry says it wears (`SpawnData.equipment`) with it.
+- **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
+  name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
@@ -259,6 +294,12 @@ what a client is not told.
   spawners`): spawners whose mob is put where its tag says - the dark of a box, the light, peace, grass and stone, a
   spawner's own rules, how many are near, a player's range, an egg; no step differs (2026-12-14). The probe's servers
   start in peace on vanilla's side only: the section says `difficulty easy` on both.
+- The trial spawner: `Trials` (unit: every config of the jar against a table by hand, its tag, wrong numbers, its times, what its mobs
+  wear), `a_trial_is_beaten`, `a_trial_waits`, `an_omen_makes_a_trial_ominous`, `what_hangs_over_a_trial_falls`,
+  `an_egg_on_a_trial_spawner`, `a_trial_is_kept_across_a_restart`, `the_trials_of_a_new_chamber_are_real`,
+  `the_trials_of_an_old_world_are_real` (run.py), and `block_probe`, section `trial`: its steps count their ticks from one level event
+  to the next (`events`). When it looks for players goes by each world's own time, so a step that waits for that is long enough for
+  any and ends where nothing happens.
 - `tools/vanilla/structure_probe.py herds <exe>`: the animals of new chunks on both servers, same seed, game frozen -
   type, place and the way each looks, compared at places that have herds. A bot with a view of two chunks is shown
   what is within 32 blocks, and a vanilla server shows a client that stands still nothing new: the bot stands on

@@ -926,6 +926,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         load_cloud(slot, {});
         return slot;
     }
+    if (type == entity_type::kOminousItemSpawner)
+        return add_item_spawner(uuid, x, y, z, yaw, 0);  // (of nothing, and gone at once)
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
@@ -961,6 +963,7 @@ void Game::remove_entity(u32 slot) {
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
     if (is_cloud(slot)) return remove_cloud(slot);
+    if (is_item_spawner(slot)) return remove_item_spawner(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};

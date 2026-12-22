@@ -943,7 +943,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack, u32 placer)
     // BlockEntityTypes.OP_ONLY_CUSTOM_DATA - a sign's click runs a command, a spawner makes what its tag says. (No
     // player: a dispenser.)
     const bool op_only = sign_kind(kind) || kind == block_kind::kLectern || kind == block_kind::kCommandBlock ||
-                         kind == block_kind::kSpawner;  // (TRIAL_SPAWNER: no such block here yet)
+                         kind == block_kind::kSpawner || kind == block_kind::kTrialSpawner;
     const bool may_set = !op_only || (placer != kNone && game_master(placer));
     if (const item::Patches::Found data = item::effective(stack, comp::kBlockEntityData); data.state == State::kSet && may_set) {
         proto::Reader r(data.value);
