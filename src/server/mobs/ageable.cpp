@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What is not grown up: AgeableMob's age, for the kinds that can be a baby here - the animals that think
-// (gen::mobs: a cow, a pig, a sheep, a chicken, a mooshroom), a turtle, a sniffer and a happy ghast, which
-// eggs hatch (server/blocks/eggs.cpp), and a villager, which a village has children of. Ports of (26.3):
+// What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
+// (gen::mobs: a `baby` size), a turtle and a happy ghast, which hatch (server/blocks/eggs.cpp), and a
+// villager, which a village has children of. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
