@@ -212,7 +212,8 @@ TEST(Combat, WhatIsPutOnOthersAndShornOff) {
         b.remove(comp::kEquippable);
         item::PatchId id = 0;
         ASSERT_EQ(b.build(id), item::Verdict::kOk);
-        EXPECT_FALSE(item::put_on_others(ItemStack(c.item, 1, id)) || item::shorn_off(ItemStack(c.item, 1, id))) << c.item;
+        const ItemStack bare(c.item, 1, id);  // (the one reference that `build` gave is this stack's from here on)
+        EXPECT_FALSE(item::put_on_others(bare) || item::shorn_off(bare)) << c.item;
     }
     EXPECT_FALSE(item::put_on_others(ItemStack()) || item::shorn_off(ItemStack()));
 }
