@@ -1682,50 +1682,6 @@ TEST(Physics, ASpiderGoesUpWhatItRanInto) {
     EXPECT_EQ(zm.pos[1], -60.0);
 }
 
-TEST(Physics, ACamelThatLiesHoldsStill) {
-    // Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0, 1, 0)); input =
-    // input.multiply(0, 1, 0); }" - what it wants and what pushed it are nothing on the ground, and are what they are in
-    // the air. It steps up by a block and a half (its STEP_HEIGHT).
-    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
-    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
-    dim.ticking(0, 0);
-    dim.update_light();
-    dim.end_tick();
-    phys::Scratch scratch;
-    phys::World world{dim, scratch};
-    const phys::Kind kind = phys::living_kind(entity_type::kCamel);
-    EXPECT_EQ(kind.max_up_step, 1.5f);
-    phys::Steer steer;
-    steer.zza = steer.speed = 0.2f;  // (walking east: yaw -90)
-    const auto walk = [&](phys::Motion& m, phys::Body& b, u32 ticks) {
-        for (u32 tick = 0; tick < ticks; ++tick) {
-            ASSERT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
-            phys::living_move(world, kind, m, b, steer, -90.0f);
-        }
-    };
-    phys::Motion m{{4.5, -60.0, 8.5}, {0, 0, 0}};
-    phys::Body b;
-    b.holds_still = true;
-    walk(m, b, 2);  // (it comes to stand: a body that was just made is in the air for its first tick)
-    ASSERT_TRUE(b.on_ground);
-    const double at = m.pos[0];
-    m.vel[0] = 0.5, m.vel[2] = -0.5;  // pushed
-    walk(m, b, 10);
-    EXPECT_EQ(m.pos[0], at);
-    EXPECT_EQ(m.pos[2], 8.5);
-    EXPECT_EQ(m.pos[1], -60.0);
-    b.holds_still = false;
-    walk(m, b, 10);
-    EXPECT_GT(m.pos[0], at + 0.5);
-    // In the air it goes where it was thrown.
-    phys::Motion thrown{{4.5, -55.0, 8.5}, {0.3, 0.2, 0}};
-    phys::Body tb;
-    tb.holds_still = true;
-    walk(thrown, tb, 4);
-    EXPECT_FALSE(tb.on_ground);
-    EXPECT_GT(thrown.pos[0], 5.0);
-}
-
 TEST(Physics, ABodyOfAnotherSizeHasItsOwnEyesAndShallows) {
     // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - as the generated rows were read, of every
     // type but the Breeze, whose is "(double) getEyeHeight()".
@@ -1799,6 +1755,50 @@ TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
     EXPECT_NEAR(rises(hen, "minecraft:water[level=5]"), 0.42, 1.0e-6);
     EXPECT_NEAR(rises(chick, "minecraft:water[level=4]"), 0.035, 1.0e-6);
     EXPECT_NEAR(rises(hen, "minecraft:water[level=4]"), 0.035, 1.0e-6);
+}
+
+TEST(Physics, ACamelThatLiesHoldsStill) {
+    // Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0, 1, 0)); input =
+    // input.multiply(0, 1, 0); }" - what it wants and what pushed it are nothing on the ground, and are what they are in
+    // the air. It steps up by a block and a half (its STEP_HEIGHT).
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const phys::Kind kind = phys::living_kind(entity_type::kCamel);
+    EXPECT_EQ(kind.max_up_step, 1.5f);
+    phys::Steer steer;
+    steer.zza = steer.speed = 0.2f;  // (walking east: yaw -90)
+    const auto walk = [&](phys::Motion& m, phys::Body& b, u32 ticks) {
+        for (u32 tick = 0; tick < ticks; ++tick) {
+            ASSERT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+            phys::living_move(world, kind, m, b, steer, -90.0f);
+        }
+    };
+    phys::Motion m{{4.5, -60.0, 8.5}, {0, 0, 0}};
+    phys::Body b;
+    b.holds_still = true;
+    walk(m, b, 2);  // (it comes to stand: a body that was just made is in the air for its first tick)
+    ASSERT_TRUE(b.on_ground);
+    const double at = m.pos[0];
+    m.vel[0] = 0.5, m.vel[2] = -0.5;  // pushed
+    walk(m, b, 10);
+    EXPECT_EQ(m.pos[0], at);
+    EXPECT_EQ(m.pos[2], 8.5);
+    EXPECT_EQ(m.pos[1], -60.0);
+    b.holds_still = false;
+    walk(m, b, 10);
+    EXPECT_GT(m.pos[0], at + 0.5);
+    // In the air it goes where it was thrown.
+    phys::Motion thrown{{4.5, -55.0, 8.5}, {0.3, 0.2, 0}};
+    phys::Body tb;
+    tb.holds_still = true;
+    walk(thrown, tb, 4);
+    EXPECT_FALSE(tb.on_ground);
+    EXPECT_GT(thrown.pos[0], 5.0);
 }
 
 TEST(Physics, TheSineTableIsTheJvms) {

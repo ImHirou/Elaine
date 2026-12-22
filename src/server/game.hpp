@@ -895,9 +895,9 @@ class Game {
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
-    // Entity.getDimensions of anything as it is now - a player in its pose, a young one, a camel that lies, a shulker as far as
-    // it is open, else its type's: how large one is is asked of this and of box_of, never of its type.
-    PoseSize size_of(u32 row) const;
+    PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
+    // (...as it is now: a camel that lies, a shulker as far as it is open. How large an entity is, is asked of this and of
+    // box_of, never of its type.)
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
