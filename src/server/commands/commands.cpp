@@ -699,7 +699,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     }
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
-    if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
+    set_head_yaw(row, ents_.yaw[row]);
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -718,7 +718,7 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
     // (LivingEntity.setYHeadRot takes what setYRot refused; a head turned to no angle at all is left as it was.)
     if (std::isfinite(y)) {
         ents_.yaw[row] = y;
-        if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = y;
+        set_head_yaw(row, y);
     }
     ents_.pitch[row] = std::clamp(std::fmod(x, 360.0f), -90.0f, 90.0f);
     if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
@@ -762,7 +762,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
-    if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
+    set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero).
     ents_.vx[row] = relatives & kRelDeltaX ? ents_.vx[row] + 0.0 : 0.0;
     ents_.vy[row] = relatives & kRelDeltaY ? ents_.vy[row] + 0.0 : 0.0;

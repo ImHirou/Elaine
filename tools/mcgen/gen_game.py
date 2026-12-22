@@ -1399,7 +1399,14 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.hoglin.converted_to_zombified",
           # (a sniffer - server/mobs/mob_sniffer.cpp - and the egg it leaves)
           "entity.sniffer.eat", "entity.sniffer.idle", "entity.sniffer.scenting", "entity.sniffer.sniffing", "entity.sniffer.happy",
-          "entity.sniffer.digging_stop", "entity.sniffer.drop_seed", "block.sniffer_egg.plop"]
+          "entity.sniffer.digging_stop", "entity.sniffer.drop_seed", "block.sniffer_egg.plop",
+          # (a long jump of a goat's - server/mobs/behaviors_jump.cpp)
+          "entity.goat.long_jump", "entity.goat.step",
+          # (a goat - server/mobs/mob_goat.cpp -, and what one that screams sounds like)
+          "entity.goat.ambient", "entity.goat.eat", "entity.goat.milk", "entity.goat.prepare_ram", "entity.goat.ram_impact",
+          "entity.goat.horn_break", "entity.goat.screaming.ambient", "entity.goat.screaming.eat", "entity.goat.screaming.milk",
+          "entity.goat.screaming.prepare_ram", "entity.goat.screaming.ram_impact", "entity.goat.screaming.long_jump",
+          "entity.goat.screaming.hurt", "entity.goat.screaming.death"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item"]

@@ -98,6 +98,7 @@ union MemoryValue {
     proto::BlockPos pos;
     Remembered who;
     PlaceList places;
+    double place[3];  // a Vec3
 };
 // MemorySlot
 struct Memory {

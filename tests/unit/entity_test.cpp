@@ -1674,6 +1674,68 @@ TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::enderman::kCarryState, 9.0}}));
 }
 
+TEST(Tracker, AGoatIsShownByItsVoiceAndItsHorns) {
+    // Goat.DATA_IS_SCREAMING_GOAT, DATA_HAS_LEFT_HORN and DATA_HAS_RIGHT_HORN are booleans of the accessors behind
+    // AgeableMob's two: a goat is made silent and with both horns, so what is told of one is that it screams and which
+    // horn is gone. Told when it changes - each by itself -, and to who comes to see it.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    EXPECT_EQ(ed::goat::kIsScreamingGoat, 18u);
+    EXPECT_EQ(ed::goat::kHasLeftHorn, 19u);
+    EXPECT_EQ(ed::goat::kHasRightHorn, 20u);
+    const u32 plain = w.add(et::kGoat, 2, 64, 2), loud = w.add(et::kGoat, 4, 64, 2);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_TRUE(w.view(a, loud).data.empty());
+    w.store.set_state(loud, entity::goat::kScreaming, ed::goat::kIsScreamingGoat);
+    w.tick();
+    EXPECT_EQ(w.view(a, loud).data, (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}}));
+    w.store.set_state(loud, entity::goat::kScreaming | entity::goat::kNoRightHorn, ed::goat::kHasRightHorn);
+    w.store.set_state(plain, entity::goat::kNoLeftHorn, ed::goat::kHasLeftHorn);
+    w.tick();
+    EXPECT_EQ(w.view(a, loud).data, (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), loud_id = w.store.net_id(loud);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(loud_id)).data,
+              (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+}
+
+TEST(Tracker, WhatWasTurnedAsItWasMadeAppearsTurned) {
+    // Entity.load comes before addEntity, and ServerEntity's constructor takes the three angles as they are by then: they are
+    // in the add_entity - a head that is not turned as its body is, too - and nothing says behind it that it turned.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 loaded = w.add(et::kGoat, 2, 64, 2), other = w.add(et::kGoat, 4, 64, 2);
+    for (const u32 goat : {loaded, other}) {
+        w.store.yaw[goat] = 90.0f;
+        w.store.pitch[goat] = -20.0f;
+        w.store.head_yaw[goat] = 15.0f;
+    }
+    w.tracker.created_turned(loaded);
+    w.ticks(6);
+    const auto turns = [&](u32 goat) {
+        const std::string id = " " + std::to_string(w.store.net_id(goat));
+        u32 n = 0;
+        for (const std::string& line : w.client(a).log) n += line == "rot" + id || line == "posrot" + id || line == "head" + id;
+        return n;
+    };
+    EXPECT_EQ(turns(loaded), 0u);
+    EXPECT_EQ(turns(other), 2u);  // one whose angles nobody noted appears as it was made first, and turns: itself, and its head
+    for (const u32 goat : {loaded, other}) {
+        EXPECT_EQ(pack_degrees(w.view(a, goat).yaw), 0x40);
+        EXPECT_EQ(pack_degrees(w.view(a, goat).pitch), 0xF1);
+        EXPECT_EQ(w.view(a, goat).head, 10);  // (15 * 256 / 360 is 10.67)
+    }
+}
+
 TEST(Tracker, AShulkerIsShownWithItsFaceItsLidAndItsColour) {
     // Shulker.DATA_ATTACH_FACE_ID is a DIRECTION - Direction.STREAM_CODEC: its id, a VarInt - and DATA_PEEK_ID and
     // DATA_COLOR_ID are bytes (the colour a DyeColor's id; sixteen, as it is made, is none). Told when they change,

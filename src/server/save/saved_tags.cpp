@@ -1575,6 +1575,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_raider_tag(row, w, true);      // ---- PatrollingMonster, Raider, Vindicator
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
+    write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     if (is_item) {                       // ---- ItemEntity
         const u32 k = item_of_slot_[slot];

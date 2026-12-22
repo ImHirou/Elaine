@@ -16357,7 +16357,8 @@ def what_is_no_player_crosses():
     keeps of it - a new entity there, made of the old one's saved tag: its UUID, what an item is of,
     what a tag had said of it - and is gone where it was. `execute in ... run tp` sends it; who saw
     it is told that it is gone, who is there sees it appear, a loop or two later. And one that is
-    sent where nobody is waits for its chunk, is that chunk's, and is kept with it."""
+    sent where nobody is waits for its chunk, is that chunk's, and is kept with it. A goat's head comes only as far round as
+    a goat turns it, from the way it was turned where it left."""
     world = tempfile.mkdtemp(prefix="world-cross-")
     srv = None
     try:
@@ -16408,6 +16409,13 @@ def what_is_no_player_crosses():
         e = a.entities[sid]
         assert e.uuid == h and e.spawned[0] == (8.5, -60.0, 12.5) and e.yaw == 90.0, (e.spawned, e.yaw)
         assert not of_type(b, "kArmorStand") and len(of_type(b, "kItem")) == 1
+        # A goat that looked west is made there as it was, and then turned to the east (teleportSetPosition: "setYHeadRot(yRot)"):
+        # its body stays, and its head goes fifteen degrees from that (Goat.setYHeadRot) - to where Bob is shown it.
+        run_command(a, "summon goat 10.5 -60 12.5 {NoAI:1b,Rotation:[90f,0f]}")
+        reaches(a, "execute in minecraft:the_nether run tp @e[type=goat] 42.5 90 38.5 -90 0", (b,))
+        pass_ticks((a, b), lambda _: of_type(b, "kGoat"))
+        (goat,) = of_type(b, "kGoat").values()
+        assert goat.faced == (packed_degrees(-90.0), 0, packed_degrees(75.0)), goat.faced
 
         # Sent where nobody is, into a chunk that is not in the world: it waits for the chunk, and is kept with it.
         run_command(a, f"execute in minecraft:the_end run tp {stand} 1000.5 70 1000.5")
@@ -21787,6 +21795,59 @@ def a_cow_is_milked(srv: Server):
 
 
 @test()
+def a_mob_comes_back_looking_ahead():
+    """Which way a head was turned nothing keeps (Entity.load: "setYHeadRot(getYRot())"): a cow that looked at who held wheat
+    looks the way it is turned when the server starts again, and a goat's head is as far round as a goat turns it from
+    nought (Goat.setYHeadRot), which its body is at until then. So they are shown to whoever sees them first."""
+    world = tempfile.mkdtemp(prefix="world-heads-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        x, y, z = SPAWN
+        give(a, 36, I["kWheat"])
+        hold(a, 0)
+        # The cow is near enough to stand (TemptGoal: two blocks and a half), and looks at her: 109 degrees round.
+        cow = _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 0.7} {{{NO_SPEED},OnGround:1b,Rotation:[0f,0f]}}")
+        goat = _mob(a, "kGoat", f'summon goat {x - 4} {y} {z} {{NoAI:1b,OnGround:1b,Tags:["goat"]}}')
+        # The goat's head goes fifteen degrees from its body, which comes after it within twenty ticks (BodyRotationControl) -
+        # and then fifteen more.
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        step_game(a, 24)
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        settle(a)
+        looks = packed_degrees(math.degrees(math.atan2(-0.7, -2.0)) - 90.0)
+        assert (cow.yaw, cow.head) == (0.0, looks) and (goat.yaw, goat.head) == (90.0, packed_degrees(30.0)), \
+            (cow.yaw, cow.head, looks, goat.yaw, goat.head)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")      # (before anybody comes: a cow that has its turn may look about)
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Carol")
+        c.send("player_loaded")
+        pass_ticks((c,), lambda _: of_type(c, "kCow") and of_type(c, "kGoat"))
+        settle(c)
+        (cow,), (goat,) = of_type(c, "kCow").values(), of_type(c, "kGoat").values()
+        assert (cow.faced[0], cow.faced[2]) == (0, 0) and cow.head == 0, (cow.faced, cow.head)
+        assert (goat.faced[0], goat.faced[2]) == (packed_degrees(90.0), packed_degrees(15.0)), goat.faced
+        assert goat.head == packed_degrees(15.0), goat.head
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
@@ -23578,6 +23639,53 @@ def a_shulker_sits_and_shoots(srv: Server):
     run_command(a, "difficulty peaceful")
     step_game(a, 2)
     assert not of_type(a, "kShulkerBullet")
+
+
+@test()
+def a_piston_moves_a_shulker_on(srv: Server):
+    """A piston that comes out into the block a shulker is in, or pushes a stone there, moves the shulker on by a block, on
+    the face it sat on (PistonMovingBlockEntity.moveCollidedEntities; Shulker.setPos: the middle of a block): a block of its
+    own that a piston is moving is not in its way (Shulker.isPositionBlocked). Any other is: with a stone in its block it is
+    elsewhere, seen and heard to go."""
+    a = monster_start(srv)
+    MOVED, WENT = 2016, mc.SOUND["kEntityShulkerTeleport"]
+    x, y, z = 12, -51, 8
+    # Floors two blocks apart, all about: of the seventeen heights a shulker may draw (eight up and down) it can sit at eleven, and
+    # of the five tries of a tick one finds a place in 994 ticks of a thousand. (One that thinks its block is filled is gone.)
+    for floor in range(y - 7, y + 9, 3):
+        run_command(a, f"fill {x - 9} {floor} {z - 9} {x + 9} {floor} {z + 12} stone")
+    # One is moved by the piston's head, the other by a stone.
+    pushed = {tag: _mob(a, "kShulker", f'summon shulker {x + 0.5} {y} {lane + 0.5} {{Tags:["{tag}"]}}')
+              for tag, lane in (("head", z), ("stone", z + 3))}
+    run_command(a, f"setblock {x - 1} {y} {z} piston[facing=east]")
+    run_command(a, f"setblock {x - 1} {y} {z + 3} stone")
+    run_command(a, f"setblock {x - 2} {y} {z + 3} piston[facing=east]")
+
+    def places() -> list:
+        return [tuple(float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")) for tag in pushed]
+    step_game(a, 3)
+    assert places() == [(x + 0.5, y, z + 0.5), (x + 0.5, y, z + 3.5)], places()
+    events, heard = len(a.level_events), len(a.sounds)
+    run_command(a, f"setblock {x - 2} {y} {z} redstone_block")
+    run_command(a, f"setblock {x - 3} {y} {z + 3} redstone_block")
+    # (The block event moves the blocks, the shulkers have their tick with those in their places, and then they are pushed.)
+    step_game(a, 1)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    step_game(a, 5)
+    settle(a)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    assert [e.pos for e in pushed.values()] == places(), [e.pos for e in pushed.values()]
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "AttachFace") for tag in pushed] == ["0b", "0b"]
+    assert not [e for e in a.level_events[events:] if e[0] == MOVED] and WENT not in [s[0] for s in a.sounds[heard:]], a.level_events[events:]
+    # A stone in its block.
+    run_command(a, f"setblock {x + 1} {y} {z} stone")
+    for _ in range(10):
+        step_game(a, 1)
+        if any(e[0] == MOVED for e in a.level_events[events:]):
+            break
+    trails = [e[1] for e in a.level_events[events:] if e[0] == MOVED]
+    assert trails == [(x + 1, y, z)] and [s[0] for s in a.sounds[heard:]].count(WENT) == 1, trails
+    assert places()[0] != (x + 1.5, y, z + 0.5) and places()[1] == (x + 1.5, y, z + 3.5), places()
 
 
 @test()
@@ -26233,12 +26341,432 @@ def a_hoglin_stays_one_in_the_nether(srv: Server):
     assert len(said) == 1 and shown(said[0]["with"][-1]) == "0", said
 
 
+def _goats_values(goat) -> dict:
+    """What its class shows of a goat, as far as it was told: {accessor: value} (each a boolean)."""
+    BOOL = mc.SERIALIZER["kBoolean"]
+    assert all(kind == BOOL for at, (kind, _) in goat.data.items() if at in mc.GOAT_DATA.values()), goat.data
+    return {at: value for at, (_, value) in goat.data.items() if at in mc.GOAT_DATA.values()}
+
+
+def _ramming(a: Client, goats: dict, told=None) -> dict:
+    """These goats, {a tag of its own: the goat}, each summoned without a speed (NO_SPEED) in the block it will start
+    from, until every one has rammed. What came of it: {tag: {"at": its RAM_TARGET, as it is told, "run": the ticks
+    from the one that is told in to the one its head comes up again in, "heads": its entity events until then - 58,
+    the head goes down, and 59, it comes up (Goat.handleEntityEvent)}}.
+
+    Without a speed, because a Brain begins with its IDLE activity whatever it holds, and in that first tick two goats
+    in three would be off for a stroll (RunOne: RandomStroll 2, SetWalkTargetFromLookTarget 2 - which wants something
+    to look at -, DoNothing 1). Each is turned to the west and given the speed of its kind, behind `told(tag)`, when it
+    is told where it goes: that is a tick before its RamTarget starts and two before its first step."""
+    out = {tag: {"at": None, "run": 0, "heads": []} for tag in goats}
+    mark = len(a.entity_log)
+    for _ in range(60):     # (nineteen until its sensor looks, twenty with its head down, twelve of a run)
+        step_game(a, 1)
+        events, mark = a.entity_log[mark:], len(a.entity_log)
+        for tag, goat in goats.items():
+            ram = out[tag]
+            if 59 in ram["heads"]:
+                continue
+            ram["heads"] += [what for name, eid, what in events if name == "entity_event" and eid == goat.id]
+            if ram["at"] is not None:
+                ram["run"] += 1
+                continue
+            at = _memories(a, goat)["ram_target"]
+            if at != "-":
+                ram["at"] = at
+                if told:
+                    told(tag)
+                run_command(a, f"rotate @e[tag={tag},limit=1] 90 0")
+                run_command(a, f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
+        if all(59 in ram["heads"] for ram in out.values()):
+            return out
+    raise AssertionError((out, [_brain(a, goat) for goat in goats.values()]))
+
+
+@test()
+def a_goat_rams(srv: Server):
+    """A goat thinks with a Brain (GoatAi). Whoever it sees that may be attacked and is no goat it rams
+    (PrepareRamNearestTarget, RamTarget): it goes to where it can run at them from, seven blocks off, its head goes
+    down (the entity event 58, every tick of twenty) and it is heard; it runs, and what it runs into takes its two
+    points - a hit nobody is blamed for: mob_attack_no_aggro - and is thrown the way it ran; its head comes up (59) and
+    it waits (RAM_COOLDOWN_TICKS). An armor stand is only thrown. A shield keeps the hit off and halves the throw. With
+    nobody to ram - who has everything, another goat, an armor stand nobody sees - its head never goes down, and it
+    waits for the least time there is between two rams. One that screams has another voice, and waits less."""
+    a = brain_start(srv)
+    a.send("move_player_status_only", b"\x01")     # (Alice stands on the ground, and says so: a throw lifts who does)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    NEUTRAL = 6
+    alice = a.entity_id
+
+    # ---- Nobody to ram.
+    run_command(a, f"summon goat {x + 3} {y} {z + 3} {{NoAI:1b,OnGround:1b}}")
+    run_command(a, f"summon armor_stand {x + 5} {y} {z - 3} {{Invisible:1b}}")
+    calm = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b}}')
+    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 2} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b}}')
+    mark, waits = len(a.entity_log), {}
+    for _ in range(22):     # (its sensors look for the first time in one of its first nineteen ticks)
+        step_game(a, 1)
+        for goat in (calm, loud):
+            if goat.id not in waits and _memories(a, goat)["ram_cooldown_ticks"] != "-":
+                waits[goat.id] = _memories(a, goat)["ram_cooldown_ticks"]
+    # TIME_BETWEEN_RAMS and TIME_BETWEEN_RAMS_SCREAMER, the least of each: UniformInt.of(600, 6000), of(100, 300)
+    assert waits == {calm.id: "600", loud.id: "100"}, waits
+    for goat in (calm, loud):
+        heads = [what for name, eid, what in a.entity_log[mark:] if name == "entity_event" and eid == goat.id]
+        assert heads == [59], heads
+        assert _memories(a, goat)["ram_target"] == "-", _memories(a, goat)
+    assert _goats_values(calm) == {} and _goats_values(loud) == {mc.GOAT_DATA["kIsScreamingGoat"]: True}, (calm.data, loud.data)
+    # Every memory its Brain was made with.
+    assert [line.partition(": ")[0] for line in _brain(a, calm)["memories"]] == [
+        "breed_target", "cant_reach_walk_target_since", "hurt_by", "hurt_by_entity", "is_panicking", "long_jump_cooling_down",
+        "long_jump_mid_jump", "look_target", "mobs", "nearest_players", "nearest_visible_adult", "nearest_visible_player",
+        "nearest_visible_targetable_player", "nearest_visible_targetable_players", "nearest_visible_wanted_item", "path",
+        "ram_cooldown_ticks", "ram_target", "temptation_cooldown_ticks", "tempting_player", "visible_mobs", "walk_target"]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- A survivor, and in another place an armor stand. Each goat stands seven blocks east of the block of whom it
+    # rams, which is as far as it goes for a run (RAM_MAX_DISTANCE) and the nearest to it of the four such places.
+    change_mode(a, "gamemode survival")
+    stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z + 14}")
+    goats = {"at_her": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["at_her"]}}'),
+             "at_it": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 14} {{{NO_SPEED},OnGround:1b,Tags:["at_it"]}}')}
+    del a.entity_sounds[:]
+    hits, told = len(a.damage_events), []
+    rams = _ramming(a, goats, told=lambda tag: told.append(set(_brain(a, goats[tag])["activities"])))
+    assert told == [{"core", "ram"}] * 2, told
+    for tag, goat in goats.items():
+        ram = rams[tag]
+        # To the far edge of their block (getEdgeOfBlock) - in the middle of it from north to south.
+        assert ram["at"] == ("(8.0, -60.0, 8.5)" if tag == "at_her" else "(8.0, -60.0, 22.5)"), ram
+        assert ram["heads"] == [58] * 21 + [59], ram        # (the tick it stood there in, and RAM_PREPARE_TIME: twenty)
+        # Three times its speed of 0.2: a step is what is left of the last one on grass, 0.6 x 0.91 of it, and 0.36.
+        # So nine steps are 6.187 blocks, and at x = 9.113 it touches both - a player at 8.5 is hit from 9.25 on, half
+        # of 0.9 and 0.6, a stand from 9.2 on - which it does not after eight (5.398). The first is two ticks after it
+        # is told where to, and it looks for whom it hits before it steps.
+        assert ram["run"] == 11, ram
+        heard = [s[0:2] + s[3:] for s in a.entity_sounds if s[2] == goat.id]
+        assert [s[0] for s in heard] == [S["kEntityGoatPrepareRam"], S["kEntityGoatRamImpact"]], heard
+        assert heard[0][1:3] == (NEUTRAL, 1.0) and 0.8 <= heard[0][3] <= 1.2, heard     # (getVoicePitch: (draw - draw) x 0.2 + 1)
+        assert heard[1][1:] == (NEUTRAL, 1.0, 1.0), heard
+        # (TIME_BETWEEN_RAMS, and the ticks since: of the two, one may have begun up to eighteen after the other.)
+        assert _memories(a, goat)["ram_target"] == "-" and 600 - 18 <= int(_memories(a, goat)["ram_cooldown_ticks"]) <= 6000
+    assert a.health == 18.0, a.health
+    assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack_no_aggro"], goats["at_her"].id, goats["at_her"].id, None)]
+    # Thrown away from where it started: along (15 - 8.0, 8 - 8.5), its block's corner from where it ran to. The hit's own
+    # knock, 0.4 the way it touched her, is halved by the second one, which is 0.6 x 1.65 x 2.5 = 2.475 (its speed,
+    # RAM_SPEED_FORCE_FACTOR, ADULT_RAM_KNOCKBACK_FORCE); both throw who stands up, 0.4 at the most.
+    way = math.hypot(7.0, 0.5)
+    thrown = (-0.2 - 2.475 * 7.0 / way, 0.4, 2.475 * 0.5 / way)
+    assert all(abs(v - w) < 0.02 for v, w in zip(a.own_velocity, thrown)), (a.own_velocity, thrown)
+    step_game(a, 2)
+    assert stand.id in a.entities and stand.pos[0] < x - 2.4, stand.pos       # (as hard as she was: 2.469 blocks in its first tick)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- A shield, held up to it as soon as its head is down: nothing is hurt, and she is thrown half as far - which is
+    # told to whoever sees her, and not to her (it is no hit: Entity.needsSync, and not hurtMarked).
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    b.send("move_player_pos", struct.pack(">dddB", x, y, z + 5, 1))
+    settle(a, b)
+    run_command(a, "give @s shield")
+    hold(a, 0)
+    settle(a)
+    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b,Tags:["loud"]}}')
+
+    def shield_up(_: str) -> None:
+        use(a, 1, -90.0, 0.0)       # (to the east)
+        collect(a, ticks=8)         # (BlocksAttacks.blockDelaySeconds: five ticks)
+    del a.entity_sounds[:], a.sounds[:]
+    mark, hits, had = len(a.entity_log), len(a.damage_events), a.health
+    ram = _ramming(a, {"loud": loud}, told=shield_up)["loud"]
+    settle(a, b)
+    assert ram == {"at": "(8.0, -60.0, 8.5)", "run": 11, "heads": [58] * 21 + [59]}, ram
+    assert (a.health, len(a.damage_events)) == (had, hits), (a.health, a.damage_events[hits:])
+    assert S["kItemShieldBlock"] in [s[0] for s in a.sounds], a.sounds
+    assert [s[0] for s in a.entity_sounds if s[2] == loud.id] == \
+        [S["kEntityGoatScreamingPrepareRam"], S["kEntityGoatScreamingRamImpact"]], a.entity_sounds
+    assert not [e for e in a.entity_log[mark:] if e[:2] == ("set_entity_motion", alice)], a.own_velocity
+    thrown = (-1.2375 * 7.0 / way, 0.4, 1.2375 * 0.5 / way)
+    seen = b.entities[alice].velocity
+    assert all(abs(v - w) < 0.02 for v, w in zip(seen, thrown)), (seen, thrown)
+    assert 100 <= int(_memories(a, loud)["ram_cooldown_ticks"]) <= 300, _memories(a, loud)
+
+
+@test()
+def a_goat_breaks_a_horn_off(srv: Server):
+    """A goat that runs into something hard with nobody before it (BlockTags.SNAPS_GOAT_HORN: a log here) breaks one of
+    its horns off (RamTarget, Goat.dropHorn): the impact is heard, and the horn; it has one less, which whoever sees it
+    is told; and a goat horn lies there, an instrument by the goat's UUID and its voice (createHorn). One with a horn
+    loses that one; one with none, and a young one, loses nothing."""
+    a = brain_start(srv)
+    y = SPAWN[1]
+    S, D = mc.SOUND, mc.GOAT_DATA
+    INSTRUMENTS = mc.load_registry("instrument")        # (names, in the order of their ids)
+    LEFT, RIGHT = D["kHasLeftHorn"], D["kHasRightHorn"]
+    lanes = {"grown": (-11.5, ""), "bare": (-1.5, "HasLeftHorn:0b,HasRightHorn:0b,"), "young": (18.5, "Age:-24000,"),
+             "loud": (28.5, "IsScreamingGoat:1b,HasLeftHorn:0b,")}
+    # Each in a lane of its own: a wall of logs, somebody to run at in front of it - who is gone as soon as it runs -, and the
+    # goat seven blocks east of that block. (Of the four baits a goat sees the one in its lane is the nearest.)
+    goats = {}
+    for tag, (z, _) in lanes.items():
+        run_command(a, f"fill 5 {y:.0f} {math.floor(z) - 1} 5 {y + 1:.0f} {math.floor(z) + 1} oak_log")
+        run_command(a, f'summon armor_stand 6.5 {y} {z} {{Tags:["{tag}_bait"]}}')
+    for tag, (z, more) in lanes.items():
+        goats[tag] = _mob(a, "kGoat", f'summon goat 13.7 {y} {z} {{{NO_SPEED},{more}OnGround:1b,Tags:["{tag}"]}}')
+    assert {tag: _goats_values(goat) for tag, goat in goats.items()} == {
+        "grown": {}, "bare": {LEFT: False, RIGHT: False}, "young": {}, "loud": {D["kIsScreamingGoat"]: True, LEFT: False}}
+    del a.entity_sounds[:]
+    rams = _ramming(a, goats, told=lambda tag: run_command(a, f"kill @e[tag={tag}_bait]"))
+    for tag, goat in goats.items():
+        # Ten steps are 6.979 blocks (a_goat_rams), and at x = 6.72 the block a step's way on is the log's, which it is not
+        # after nine (7.51). (Its body, 0.45 to a side, would be stopped by the logs at 6.45: it still moves.)
+        assert rams[tag] == {"at": f"(6.0, -60.0, {lanes[tag][0]})", "run": 12, "heads": [58] * 21 + [59]}, (tag, rams[tag])
+        heard = [s[0] for s in a.entity_sounds if s[2] == goat.id]
+        voice = "kEntityGoatScreaming" if tag == "loud" else "kEntityGoat"
+        assert heard == [S[voice + "PrepareRam"], S[voice + "RamImpact"]] + [S["kEntityGoatHornBreak"]] * (tag in ("grown", "loud")), (tag, heard)
+        (pitch,) = [s[4] for s in a.entity_sounds if s[2] == goat.id and s[0] == S[voice + "PrepareRam"]]
+        higher = 0.5 if tag == "young" else 0.0        # (getVoicePitch, of one that is a baby)
+        assert 0.8 + higher <= pitch <= 1.2 + higher, (tag, pitch)
+
+    # What is told of them, and what their tags say.
+    now = {tag: _goats_values(goat) for tag, goat in goats.items()}
+    assert now["grown"] in ({LEFT: False}, {RIGHT: False}), now
+    assert now["bare"] == {LEFT: False, RIGHT: False} and now["young"] == {}, now
+    assert now["loud"] == {D["kIsScreamingGoat"]: True, LEFT: False, RIGHT: False}, now
+    for tag in goats:
+        tags = tuple(_entity_tag(a, f"@e[tag={tag},limit=1]", key) for key in ("IsScreamingGoat", "HasLeftHorn", "HasRightHorn"))
+        assert tags == ("1b" if tag == "loud" else "0b", "1b" if now[tag].get(LEFT, True) else "0b", "1b" if now[tag].get(RIGHT, True) else "0b"), (tag, tags)
+
+    def horn_of(goat, names: tuple) -> int:
+        """UUID.hashCode; RandomSource.createThreadLocalInstance of it - java.util.Random's numbers - and the first
+        nextInt(4) of that, into the instruments of its voice in the order their tag has them."""
+        words = [int(goat.uuid[i:i + 8], 16) for i in range(0, 32, 8)]
+        code = words[0] ^ words[1] ^ words[2] ^ words[3]
+        code -= (code & 0x80000000) << 1
+        seed = (((code ^ 0x5DEECE66D) & (1 << 48) - 1) * 0x5DEECE66D + 0xB) & (1 << 48) - 1
+        return INSTRUMENTS.index(f"minecraft:{names[4 * (seed >> 17) >> 31]}_goat_horn")
+    horns = {tag: [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if abs(e.pos[2] - z) < 5]
+             for tag, (z, _) in lanes.items()}      # (it flies off at a fifth of a block a tick at the most, for a second or less)
+    assert horns == {"grown": [(I["kGoatHorn"], 1, {"kInstrument": horn_of(goats["grown"], ("ponder", "sing", "seek", "feel"))})],
+                     "bare": [], "young": [],
+                     "loud": [(I["kGoatHorn"], 1, {"kInstrument": horn_of(goats["loud"], ("admire", "call", "yearn", "dream"))})]}, horns
+
+
+def _cooldowns(ram: int, jump: int | None = None) -> str:
+    """The tag of a goat's Brain that has so many ticks to go to its next ram (RAM_COOLDOWN_TICKS) and to its next jump
+    (LONG_JUMP_COOLDOWN_TICKS): with both it does what every animal does, with the first alone it looks for a jump."""
+    memories = {"ram_cooldown_ticks": ram} if jump is None else {"ram_cooldown_ticks": ram, "long_jump_cooling_down": jump}
+    return "Brain:{memories:{" + ",".join(f'"minecraft:{name}":{{value:{ticks}}}' for name, ticks in memories.items()) + "}}"
+
+
+@test()
+def a_goat_jumps_far(srv: Server):
+    """Where it could land and has no way to walk to, a goat jumps (LongJumpToRandomPos). From a pillar four blocks high,
+    which is more than it climbs down, it looks at a block of the ground about it for two seconds and is off, heard;
+    in the air it is in a pose of its own and nothing slows it but its weight (LongJumpMidJump); it comes down there,
+    is heard again, and waits for half a minute at the least. Off honey it does not jump, and on level ground, all of
+    which it could walk to, it has nowhere to: it stays where it is and is asked again in half that time. What a goat
+    falls hurts it by ten points less (calculateFallDamage)."""
+    a = brain_start(srv)
+    S = mc.SOUND
+    NEUTRAL = 6
+    POSE = mc.DATA["kPose"]
+    # Glass for two blocks about the pillar: a goat lands on nothing one can see through (isSolidRender). (Nearer than that
+    # it might come down on the pillar's own edge.)
+    run_command(a, "fill 14 -61 14 18 -61 18 glass")
+    run_command(a, "fill 16 -60 16 16 -57 16 stone")
+    up = _mob(a, "kGoat", f'summon goat 16.5 -56.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["up"]}}')
+    run_command(a, "fill 16 -60 0 16 -58 0 stone")
+    run_command(a, "setblock 16 -57 0 honey_block")
+    stuck = _mob(a, "kGoat", f'summon goat 16.5 -56.0625 0.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["stuck"]}}')
+    # Falls of thirteen blocks and a half and of twenty and a half: ten points and seventeen, behind the three that cost
+    # nobody anything (SAFE_FALL_DISTANCE) - and ten less.
+    run_command(a, f'summon goat 0.5 -46.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["low"]}}')
+    run_command(a, f'summon goat 6.5 -39.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["high"]}}')
+    step_game(a, 1)
+
+    def middle(block: str) -> tuple:
+        """The middle of the floor of a block, as a memory tells of one."""
+        bx, by, bz = (int(v) for v in re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", block).groups())
+        return bx + 0.5, float(by), bz + 0.5
+    # Two goats in three want to stroll first (_ramming). These find no way down, and give it up in their third tick.
+    began, looks_at, waits = None, None, None
+    for tick in range(10):
+        step_game(a, 1)
+        if began is None and _does(a, up, "LongJumpToRandomPos"):
+            began, looks_at = tick, _memories(a, up)["look_target"]
+        assert not _does(a, stuck, "LongJumpToRandomPos"), _brain(a, stuck)
+        if waits is None and (left := _memories(a, stuck)["long_jump_cooling_down"]) != "-":
+            waits = int(left)
+    assert began is not None, _brain(a, up)
+    assert "long_jump" in _brain(a, up)["activities"] and _memories(a, up)["long_jump_mid_jump"] == "-", _brain(a, up)
+    # Refused: half of what TIME_BETWEEN_LONG_JUMPS, 600 to 1200, gives it, less the tick it was drawn in.
+    assert waits is not None and 299 <= waits <= 599, (waits, _brain(a, stuck))
+
+    # Off, PREPARE_JUMP_DURATION, forty ticks, after it chose.
+    del a.entity_sounds[:]
+    assert up.pos == (16.5, -56.0, 16.5), up.pos
+    assert _until(a, lambda: _memories(a, up)["long_jump_mid_jump"] == "true", 45) == began + 40 - 9, _brain(a, up)
+    assert (S["kEntityGoatLongJump"], NEUTRAL, up.id, 1.0, 1.0) in a.entity_sounds, a.entity_sounds
+    assert up.data.get(POSE, (0, 0))[1] == mc.POSE["kStanding"], up.data
+
+    def motion() -> list:
+        return [float(v) for v in re.findall(r"(-?[0-9.E-]+)d", _entity_tag(a, "@e[tag=up,limit=1]", "Motion"))]
+    flight = [motion()]
+    while _memories(a, up)["long_jump_mid_jump"] == "true":
+        # (It is in the air for sixteen to thirty-two ticks: every block from three to five away to a side, four down, by each
+        # of the four angles - 65, 70, 75 and 80 degrees - at nineteen twentieths of the velocity that is worked out.)
+        assert len(flight) <= 33, (flight, up.pos)
+        step_game(a, 1)
+        flight.append(motion())
+        if len(flight) == 2:
+            assert up.data[POSE] == (mc.SERIALIZER["kPose"], mc.POSE["kLongJumping"]), up.data
+    # The last but one is the tick it came down in, the last the one it thought about it in. (What is less than 0.003 to a
+    # side is nothing, LivingEntity.aiStep: so near is as it was. What others lose in the air - nine hundredths of the
+    # first two in a tick, two of the third - is more than that.)
+    air = flight[:-2]
+    assert len(air) >= 15 and all(len(m) == 3 for m in flight), flight
+    assert all(abs(m[0] - air[0][0]) < 0.0031 and abs(m[2] - air[0][2]) < 0.0031 for m in air), air
+    assert all(abs(m[1] - 0.08 - n[1]) < 0.0031 for m, n in zip(air, air[1:])), air
+    assert up.data[POSE] == (mc.SERIALIZER["kPose"], mc.POSE["kStanding"]), up.data
+    assert (S["kEntityGoatStep"], NEUTRAL, up.id, 2.0, 1.0) in a.entity_sounds, a.entity_sounds
+    assert 600 <= int(_memories(a, up)["long_jump_cooling_down"]) <= 1200, _memories(a, up)
+    # (By the same blocks and angles it comes down 0.82 short of the middle of the block at the most, and slides on a little.)
+    wx, wy, wz = middle(looks_at)
+    assert max(abs(wx - 16.5), abs(wz - 16.5)) >= 3, looks_at
+    assert up.pos[1] == wy == -60.0 and up.on_ground and _flat_distance(up, wx, wz) < 0.9, (up.pos, looks_at)
+    # From twelve blocks up at the most: it is nothing to it. Nor is the lower of the falls.
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("up", "low", "high")] == ["10.0f", "10.0f", "3.0f"]
+    assert stuck.pos == (16.5, -56.0625, 0.5), stuck.pos
+
+    # ---- Level ground: a floor of five blocks by five in the air, too high over the grass to jump there. Two goats in three want
+    # to stroll first, and one that is where it was off to wants to again in that very tick: up here one stroll in
+    # twenty-seven finds a place (LandRandomPos: ten tries, at one of fifteen heights), and none off the floor. While it wants
+    # to be elsewhere it looks for no jump: it is put there.
+    run_command(a, "fill -10 -45 14 -6 -45 18 stone")
+    level = _mob(a, "kGoat", f'summon goat -7.5 -44.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["level"]}}')
+    stands, waits = level.pos, None
+    for _ in range(40):
+        step_game(a, 1)
+        memories = _memories(a, level)
+        if memories["long_jump_cooling_down"] != "-":
+            waits = int(memories["long_jump_cooling_down"])
+            break
+        if memories["walk_target"] != "-":
+            stands = middle(memories["walk_target"])
+            run_command(a, "tp @e[tag=level,limit=1] %s %s %s" % stands)
+    # (Drawn behind the search, which was in the tick before.)
+    assert waits is not None and 300 <= waits <= 600, (waits, _brain(a, level))
+    assert level.pos == stands, (level.pos, stands)
+    assert {s[2] for s in a.entity_sounds if s[0] == S["kEntityGoatLongJump"]} == {up.id}, a.entity_sounds
+
+
+@test()
+def a_hand_and_a_goat(srv: Server):
+    """A bucket on a grown goat is a bucket of milk (Goat.mobInteract), which the others hear in its voice; on a young one
+    it is nothing. Wheat is eaten, and that is heard twice - as every animal's, and once more as a goat's -, but once
+    when it was the last in the hand. Two that scream and are fed have a young one that screams (getBreedOffspring),
+    with both horns, its first jump and its first ram as far off as any goat's (GoatAi.initMemories) and half the
+    strength of a grown one, which one has that grows up (ageBoundaryReached). One that is summoned as it is has those
+    two waits as well, and a grown one's strength (finalizeSpawn). A command turns its head no further from its body than
+    fifteen degrees (Goat.setYHeadRot)."""
+    a = brain_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    S = mc.SOUND
+    NEUTRAL = 6
+    still = f"{NO_SPEED},OnGround:1b,{_cooldowns(6000, 1200)}"
+    one = _mob(a, "kGoat", f'summon goat {x} {y} {z} {{{still},Rotation:[0f,0f],Tags:["one"]}}')
+    loud = _mob(a, "kGoat", f'summon goat {x} {y} {z + 3} {{{still},IsScreamingGoat:1b,Tags:["loud"]}}')
+    mate = _mob(a, "kGoat", f'summon goat {x + 2} {y} {z + 3} {{{still},IsScreamingGoat:1b,Tags:["mate"]}}')
+    young = _mob(a, "kGoat", f'summon goat {x} {y} {z - 3} {{{still},Age:-2,Tags:["young"]}}')
+    strength = 'attributes[{id:"minecraft:attack_damage"}].base'
+    assert _entity_tag(a, "@e[tag=young,limit=1]", strength) == "1.0d"
+
+    # Its body looks south, as it was summoned: its head follows a sixth of the way.
+    run_command(a, "rotate @e[tag=one,limit=1] 90 0")
+    settle(a)
+    assert (round(one.yaw * 256 / 360), one.head) == (packed_degrees(90.0), packed_degrees(15.0)), (one.yaw, one.head)
+
+    # ---- milk
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s bucket 3")
+    hold(a, 0)
+    settle(a, b)
+    for goat, sound in ((one, "kEntityGoatMilk"), (loud, "kEntityGoatScreamingMilk")):
+        mark = len(b.sounds)
+        _use_on(a, goat, None)
+        settle(a, b)
+        assert [s[0] for s in b.sounds[mark:]] == [S[sound]], b.sounds[mark:]
+    mark = len(b.sounds)
+    _use_on(a, young, None)
+    settle(a, b)
+    menu = server_menu(a)
+    assert menu[36] == (I["kBucket"], 1, {}) and menu.count((I["kMilkBucket"], 1, {})) == 2 and len(b.sounds) == mark, menu
+
+    # ---- wheat: the last of it, and of a hand that has everything
+    run_command(a, "clear @s")
+    run_command(a, "give @s wheat")
+    del a.entity_sounds[:]
+    _use_on(a, one, None)
+    assert [s[:3] for s in a.entity_sounds] == [(S["kEntityGoatEat"], NEUTRAL, one.id)], a.entity_sounds
+    assert server_menu(a)[36] is None, server_menu(a)[36]
+    run_command(a, "kill @e[tag=one]")       # (it is in love, and nobody's partner)
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    del a.entity_sounds[:]
+    mark = len(a.entity_log)
+    _use_on(a, loud, I["kWheat"])
+    _use_on(a, mate, None)
+    give(a, 36, 0)
+    settle(a)
+    eats = S["kEntityGoatScreamingEat"]
+    assert [s[:4] for s in a.entity_sounds] == [(eats, NEUTRAL, loud.id, 1.0)] * 2 + [(eats, NEUTRAL, mate.id, 1.0)] * 2, a.entity_sounds
+    assert all(0.8 <= s[4] <= 1.2 for s in a.entity_sounds), a.entity_sounds
+    assert [eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18] == [loud.id, mate.id]
+
+    # ---- one that is made by itself: its waits, a tick on (TIME_BETWEEN_RAMS, TIME_BETWEEN_LONG_JUMPS); and its strength, which
+    # is there because it was asked for as it was made. (It is given no speed: it would stroll among the others.)
+    fresh = _mob(a, "kGoat", f"summon goat {x} {y} {z - 6}")
+    named = "-".join((fresh.uuid[:8], fresh.uuid[8:12], fresh.uuid[12:16], fresh.uuid[16:20], fresh.uuid[20:]))
+    assert _entity_tag(a, named, strength) == "2.0d"
+    run_command(a, f"attribute {named} minecraft:movement_speed base set 0")
+    step_game(a, 1)
+    memory = _memories(a, fresh)
+    assert 600 - 1 <= int(memory["ram_cooldown_ticks"]) < 6000 and 600 - 1 <= int(memory["long_jump_cooling_down"]) < 1200, memory
+
+    # ---- a young one, of two that stand side by side: AnimalMakeLove starts when their sensors have seen the other - in one of
+    # their first twenty ticks - and takes sixty ticks, and up to forty-nine more.
+    step_game(a, 55)
+    assert set(of_type(a, "kGoat")) == {loud.id, mate.id, young.id, fresh.id}, of_type(a, "kGoat").keys()
+    assert _until(a, lambda: len(of_type(a, "kGoat")) == 5, 80) is not None, _brain(a, loud)
+    (kid,) = [e for e in of_type(a, "kGoat").values() if e.id not in (loud.id, mate.id, young.id, fresh.id)]
+    assert kid.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), kid.data
+    assert _goats_values(kid) == {mc.GOAT_DATA["kIsScreamingGoat"]: True}, kid.data
+    step_game(a, 1)
+    memory = _memories(a, kid)      # (drawn in the tick it was born in, and one or two ticks counted down since)
+    assert 600 - 2 <= int(memory["ram_cooldown_ticks"]) < 6000 and 600 - 2 <= int(memory["long_jump_cooling_down"]) < 1200, memory
+    named = "-".join((kid.uuid[:8], kid.uuid[8:12], kid.uuid[12:16], kid.uuid[16:20], kid.uuid[20:]))
+    assert _entity_tag(a, named, strength) == "1.0d" and _entity_tag(a, "@e[tag=young,limit=1]", strength) == "2.0d"
+
+
 @test()
 def brains_are_kept():
     """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
     rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
     scute -, a zoglin that is a baby, a camel that lies - since when, and what it is as a horse -, a hoglin and how long it
-    has been outside the nether, the blocks a sniffer digs in no more and the time it does not sniff for."""
+    has been outside the nether, the blocks a sniffer digs in no more and the time it does not sniff for; a goat that screams
+    and has one horn left, and how long it waits to ram and to jump."""
     world = tempfile.mkdtemp(prefix="world-brains-")
     srv = None
     try:
@@ -26271,6 +26799,7 @@ def brains_are_kept():
         run_command(a, f'summon sniffer {x} {y} {z - 20} {{NoAI:1b,Tags:["dug"],Brain:{{memories:{{'
                        '"minecraft:sniff_cooldown":{value:{},ttl:8000L},'
                        '"minecraft:sniffer_explored_positions":{value:[' + ",".join(places) + ']}}}}')
+        run_command(a, f'summon goat {x} {y} {z - 12} {{NoAI:1b,IsScreamingGoat:1b,HasLeftHorn:0b,{_cooldowns(4321, 987)},Tags:["goat"]}}')
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
         assert srv.stop() == 0, srv.read_log()
@@ -26307,6 +26836,11 @@ def brains_are_kept():
         assert -1000000 < count < -900000, count
         (safe,) = [e for e in of_type(c, "kHoglin").values() if mc.HOGLIN_DATA["kImmuneToZombification"] in e.data]
         assert safe.data[mc.HOGLIN_DATA["kImmuneToZombification"]] == (mc.SERIALIZER["kBoolean"], True), safe.data
+        (goat,) = of_type(c, "kGoat").values()
+        assert _goats_values(goat) == {mc.GOAT_DATA["kIsScreamingGoat"]: True, mc.GOAT_DATA["kHasLeftHorn"]: False}, goat.data
+        assert [_entity_tag(c, "@e[tag=goat,limit=1]", key) for key in ("IsScreamingGoat", "HasLeftHorn", "HasRightHorn")] == ["1b", "0b", "1b"]
+        for memory, ticks in (("ram_cooldown_ticks", 4321), ("long_jump_cooling_down", 987)):     # (NoAI: nothing counts them down)
+            assert _entity_tag(c, "@e[tag=goat,limit=1]", f'Brain.memories."minecraft:{memory}".value') == str(ticks), memory
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
     finally:

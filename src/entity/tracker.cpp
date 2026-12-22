@@ -375,6 +375,11 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->state) mask |= bit_of(ed::sniffer::kState);
                 if (c->drop_seed_at) mask |= bit_of(ed::sniffer::kDropSeedAtTick);
             }
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kGoat)) {
+                if (c->state & goat::kScreaming) mask |= bit_of(ed::goat::kIsScreamingGoat);
+                if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
+                if (c->state & goat::kNoRightHorn) mask |= bit_of(ed::goat::kHasRightHorn);
+            }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
@@ -573,6 +578,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::sniffer::kDropSeedAtTick))
                     p = cb::put_entity_varint(p, ed::sniffer::kDropSeedAtTick, ed::serializer::kInt,
                                               static_cast<u32>(c->drop_seed_at));
+            }
+            // A goat's: whether it screams, and which of its horns it has.
+            if (UNLIKELY(s_.type[e] == entity_type::kGoat)) {
+                if (mask & bit_of(ed::goat::kIsScreamingGoat))
+                    p = cb::put_entity_bool(p, ed::goat::kIsScreamingGoat, (c->state & goat::kScreaming) != 0);
+                if (mask & bit_of(ed::goat::kHasLeftHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasLeftHorn, !(c->state & goat::kNoLeftHorn));
+                if (mask & bit_of(ed::goat::kHasRightHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
             }
             return p;
         }

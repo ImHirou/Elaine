@@ -179,6 +179,11 @@ inline constexpr u8 kTame = 2, kBred = 8, kEating = 16, kStanding = 32, kOpenMou
 constexpr bool is_camel(u32 type) {
     return type == proto::gen::entity_type::kCamel || type == proto::gen::entity_type::kCamelHusk;
 }
+// Cold::state of a goat, whose class shows three values of a bit each: DATA_IS_SCREAMING_GOAT, and DATA_HAS_LEFT_HORN
+// and DATA_HAS_RIGHT_HORN - of its horns the ones it has lost, for it is made with both.
+namespace goat {
+inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
+}  // namespace goat
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
@@ -215,7 +220,7 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
-    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state)
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).

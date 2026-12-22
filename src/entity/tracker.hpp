@@ -97,6 +97,12 @@ class Tracker {
         sent_[e].my = s_.vy[e];
         sent_[e].mz = s_.vz[e];
     }
+    // ...and one whose angles were set behind spawn(), before anybody was told of it (Entity.load comes before addEntity).
+    void created_turned(u32 e) {
+        sent_[e].yaw = proto::pack_degrees(s_.yaw[e]);
+        sent_[e].pitch = proto::pack_degrees(s_.pitch[e]);
+        sent_[e].head = proto::pack_degrees(s_.head_yaw[e]);
+    }
 
     // ChunkMap.getPlayerViewDistance: a player is shown nothing further than its view distance.
     void set_view_distance(u32 player, u32 chunks);

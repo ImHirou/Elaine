@@ -3258,6 +3258,7 @@ ENTITY_DATA_CLASSES = [
     ("camel", "net.minecraft.world.entity.animal.camel.Camel", "abstract_horse"),
     ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
+    ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

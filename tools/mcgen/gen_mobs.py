@@ -30,6 +30,7 @@ import struct
 import zipfile
 
 import gen_brains
+import gen_mining
 import gen_physics
 import mcgen
 import pseudo
@@ -1192,7 +1193,7 @@ PORTED_MOBS = {
             "getEquipSound": "left out: saddles",
             # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
             "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
-            "playStepSound": "engine", "isWoodSoundType": "left out: footsteps", "playGallopSound": RIDES,
+            "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": RIDES,
             "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": HORSES,
             "getSoundVolume": "engine", "getAmbientSoundInterval": "engine",
             "openCustomInventoryScreen": "left out: its inventory", "fedFood": "ported", "handleEating": HORSES,
@@ -1273,7 +1274,7 @@ PORTED_MOBS = {
             "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "engine",
             "getTarget": "ported",
         },
     },
@@ -1296,6 +1297,26 @@ PORTED_MOBS = {
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getMaxHeadYRot": "engine", "getBreedOffspring": "ported",
             "canMate": "ported", "isFood": "engine", "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
             "supportQuadLeash": "left out: leashes", "getQuadLeashOffsets": "left out: leashes",
+        },
+    },
+    # server/mobs/mob_goat.cpp: it jumps far, and runs at what stands (GoatAi's activities: gen_brains.BRAINS); a horn
+    # of it breaks off on #snaps_goat_horn. One in fifty screams (`ambient_lines`, and its other sounds).
+    "Goat": {
+        "class": ENTITY + "animal.goat.Goat",
+        "ambient": "entity.goat.ambient",
+        "ambient_lines": ["if (!this.isScreamingGoat()) goto L11;", "return SoundEvents.GOAT_SCREAMING_AMBIENT;"],
+        "food": "#goat_food", "offspring": "goat", "baby": (0.45, 0.65, 0.59375), "max_head_y": 15,
+        "declares": {
+            "createHorn": "ported", "makeBrain": "ported", "createAttributes": "engine", "ageBoundaryReached": "ported",
+            "calculateFallDamage": "ported", "getAmbientSound": "ported", "getHurtSound": "ported", "getDeathSound": "ported",
+            "playStepSound": "engine", "getMilkingSound": "ported", "getBreedOffspring": "ported",
+            "getAgeScale": "client", "getBrain": "engine", "customServerAiStep": "ported", "getMaxHeadYRot": "ported",
+            "setYHeadRot": "ported", "playEatingSound": "ported", "isFood": "engine", "mobInteract": "ported",
+            "finalizeSpawn": "ported", "getDefaultDimensions": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "handleEntityEvent": "client", "aiStep": "client", "defineSynchedData": "ported",
+            "hasLeftHorn": "ported", "hasRightHorn": "ported", "dropHorn": "ported", "isScreamingGoat": "ported",
+            "setScreamingGoat": "ported", "getRammingXHeadRot": "client",
+            "checkGoatSpawnRules": "elsewhere",  # (gen_spawning.RULES)
         },
     },
 }
@@ -1857,6 +1878,14 @@ inline constexpr unsigned char kFloor[] = {
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
     repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
     diggable = sorted(block_tags.get("minecraft:sniffer_diggable_block") or die("the block tag #sniffer_diggable_block is gone"))
+    snaps_horn = sorted(block_tags.get("minecraft:snaps_goat_horn")
+                        or die("the block tag #snaps_goat_horn is gone: RamTarget.hasRammedHornBreakingBlock asked it"))
+    # Goat.createHorn draws one of a tag's instruments (Registry.getRandomElementOf): their order is the tag's.
+    instruments = {name: i for i, name in enumerate(data.entries("instrument"))}
+    horns = [gen_mining.flatten_ordered(data.tags("instrument"), instruments, f"#minecraft:{tag}", "gen_mobs, Goat.createHorn")
+             for tag in ("regular_goat_horns", "screaming_goat_horns")]
+    if not all(horns):
+        die("a tag of goat horns is empty: Goat.createHorn makes a horn of no instrument then - mob_goat.cpp draws of one that is not")
     disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
@@ -2286,6 +2315,12 @@ inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(s
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
 // BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
 inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
+// BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
+// and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
+// minecraft:instrument's id, in the tag's order - it is drawn from.
+inline constexpr unsigned short kSnapsGoatHorn[] = {""" + ", ".join(str(b) for b in snaps_horn) + """};
+inline constexpr unsigned char kRegularGoatHorns[] = {""" + ", ".join(str(i) for i in horns[0]) + """};
+inline constexpr unsigned char kScreamingGoatHorns[] = {""" + ", ".join(str(i) for i in horns[1]) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).

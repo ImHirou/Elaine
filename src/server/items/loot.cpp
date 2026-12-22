@@ -661,6 +661,12 @@ ItemStack stack_of(const Drop& d) {
     return stack;
 }
 
+ItemStack goat_horn(u32 instrument) {
+    ItemStack stack(gen::item::kGoatHorn, 1);
+    set_varint(stack, item::component::kInstrument, instrument + 1);  // InstrumentComponent, a Holder: the entry's id and one
+    return stack;
+}
+
 i32 chest_table(std::string_view name) {
     const auto* const at = std::lower_bound(std::begin(rows::kChests), std::end(rows::kChests), name,
                                             [](const rows::Chest& c, std::string_view n) { return c.name < n; });

@@ -545,6 +545,19 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     /* kBehaviorSnifferSniffing */
     {Behaviors::sniffing_can_start, Behaviors::sniffing_start, Behaviors::sniffing_can_still_use, nullptr,
      Behaviors::sniffing_stop, 0},
+    // (behaviors_jump.cpp)
+    /* kBehaviorLongJumpMidJump */
+    {nullptr, Behaviors::mid_jump_start, Behaviors::mid_jump_can_still_use, nullptr, Behaviors::mid_jump_stop, 0},
+    /* kBehaviorLongJumpToRandomPos */
+    {Behaviors::long_jump_can_start, Behaviors::long_jump_start, Behaviors::long_jump_can_still_use, Behaviors::long_jump_tick,
+     nullptr, sizeof(LongJumpState)},
+    // (mob_goat.cpp)
+    /* kBehaviorRamTarget */
+    {Behaviors::ram_can_still_use, Behaviors::ram_start, Behaviors::ram_can_still_use, Behaviors::ram_tick, nullptr,
+     sizeof(RamState)},
+    /* kBehaviorPrepareRamNearestTarget */
+    {nullptr, Behaviors::prepare_ram_start, Behaviors::prepare_ram_can_still_use, Behaviors::prepare_ram_tick,
+     Behaviors::prepare_ram_stop, sizeof(PrepareRamState)},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -564,6 +577,8 @@ static_assert(mobs::kBehaviorSetEntityLookTarget == 27 && mobs::kBehaviorSniffer
               mobs::kBehaviorSnifferDigging == 31 && mobs::kBehaviorSnifferFinishedDigging == 32 &&
               mobs::kBehaviorSnifferFeelingHappy == 33 && mobs::kBehaviorSnifferScenting == 34 &&
               mobs::kBehaviorSnifferSearching == 35 && mobs::kBehaviorSnifferSniffing == 36);
-static_assert(mobs::kBehaviorKinds == 37);
+static_assert(mobs::kBehaviorLongJumpMidJump == 37 && mobs::kBehaviorLongJumpToRandomPos == 38);
+static_assert(mobs::kBehaviorRamTarget == 39 && mobs::kBehaviorPrepareRamNearestTarget == 40);
+static_assert(mobs::kBehaviorKinds == 41);
 
 }  // namespace server

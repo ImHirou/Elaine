@@ -895,6 +895,7 @@ class Game {
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
+    PoseSize size_by_age(u32 row) const;
     PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
@@ -1086,6 +1087,18 @@ class Game {
     bool sniffer_before(u32 slot, u32& row);
     void sniffer_lays(u32 row);
     void sniffer_eats(u32 row);
+    // The goat (server/mobs/mob_goat.cpp).
+    void goat_made(ai::Mind& mind);
+    void goat_step(MobTick& t);
+    bool screams(u32 row) const { return (ents_.state(row) & entity::goat::kScreaming) != 0; }  // isScreamingGoat, of a goat
+    void set_goat(u32 row, u8 what, bool is);
+    void goat_cooldowns(u32 row, i32 long_jump, i32 ram);
+    void finalize_goat(u32 row);
+    void goat_aged(u32 row, bool baby);
+    bool goat_drop_horn(u32 row);
+    void goat_eats(u32 row);
+    void write_goat_tag(u32 row, nbt::Writer& w, bool all) const;
+    void set_head_yaw(u32 row, float yaw);
     ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
     void make_mind(u32 slot);
     void end_mind(u32 slot);
@@ -1113,9 +1126,12 @@ class Game {
     void reset_love(u32 row);
     bool panicking(u32 row) const;
     struct Offspring {
-        u8 variant = 0, wool = 0;  // entity::Cold's, of the young one
+        u8 variant = 0, wool = 0;    // entity::Cold's, of the young one
+        u8 state = 0;                // ...and a goat's: whether it screams
+        i32 long_jump = 0, ram = 0;  // a goat's: what GoatAi.initMemories drew
     };
     Offspring offspring_of(u32 row, u32 partner);
+    void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
     void mob_ate(u32 row);
@@ -1191,14 +1207,19 @@ class Game {
         return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
                (cold.monster & entity::cold::kBabyZombie);
     }
-    // ...or of another size than its kind's for any reason: that one, a camel that lies (Pose.SITTING), or a sniffer that digs
-    // (Sniffer.getDefaultDimensions)? size_of_ageable says which.
+    // Goat.getDefaultDimensions: in the middle of a long jump (Pose.LONG_JUMPING) it is seven tenths of its size.
+    bool jumps_small(u32 row) const {
+        return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
+    }
+    // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
+    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far? size_of_ageable says which.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
-               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer);
+               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) || jumps_small(row);
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
+    PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now
     void set_baby_zombie(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
     void explode_creeper(u32 slot);
@@ -3070,6 +3091,8 @@ class Game {
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
+    // Mth.randomBetweenInclusive(random, least, most), which is UniformInt.sample: "nextInt(most - least + 1) + least".
+    i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 
     // ---- TNT and explosions (server/entities/explosion.cpp)
     void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound);

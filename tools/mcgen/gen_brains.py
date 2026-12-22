@@ -77,8 +77,9 @@ PORTED = {
 #   pos       a BlockPos
 #   unit      Unit (that it is there is all it says)
 #   places    a List of GlobalPos: places, each with the dimension it is in
+#   place     a Vec3
 VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos", "unit",
-               "places"]
+               "places", "place"]
 MEMORIES = {
     "walk_target": "walk",
     "look_target": "tracker",
@@ -115,14 +116,22 @@ MEMORIES = {
     "sniffer_digging": "flag",
     "sniffer_happy": "flag",
     "sniff_cooldown": "unit",
+    # (a long jump: behaviors_jump.cpp)
+    "long_jump_cooldown_ticks": "number",
+    "long_jump_mid_jump": "flag",
+    # (a goat's ram: mob_goat.cpp)
+    "ram_cooldown_ticks": "number",
+    "ram_target": "place",
+    "nearest_visible_wanted_item": "entity",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
     "flag": "Boolean", "number": "Integer", "time": "Long",
-    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin"),
+    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin", "ItemEntity"),
     "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource",
     "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>"),
     "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos", "unit": "Unit", "places": "List<GlobalPos>",
+    "place": "Vec3",
 }
 CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG", "unit": "Unit.CODEC",
           "places": "Codec.list(GlobalPos.CODEC)"}
@@ -149,6 +158,7 @@ SENSORS = {
     "HOGLIN_SPECIFIC_SENSOR": {"class": "HoglinSpecificSensor", "rate": 20, "digest": "2beee5622b44",    # (server/mobs/mob_hoglins.cpp)
                                "requires": ["nearest_visible_living_entities", "nearest_repellent", "nearest_visible_adult_piglin",
                                             "nearest_visible_adult_hoglins", "visible_adult_piglin_count", "visible_adult_hoglin_count"]},
+    "NEAREST_ITEMS": {"class": "NearestItemSensor", "rate": 20, "digest": "7ded884bc819", "requires": ["nearest_visible_wanted_item"]},
 }
 
 # ---- a kind of behaviour: its class - or, of one that a static method makes (BehaviorBuilder.create), the class
@@ -259,6 +269,19 @@ BEHAVIORS = {
     "SnifferAi$Sniffing": {"id": "SnifferSniffing", "shape": "behavior", "duration": "args",
                            "requires": [("walk_target", A), ("sniffer_sniffing_target", A), ("sniff_cooldown", A)],
                            "digest": {ENTITY + "animal.sniffer.SnifferAi$Sniffing": "0acd1d7b4ff9"}},
+    # ---- a long jump (behaviors_jump.cpp)
+    "LongJumpMidJump": {"shape": "behavior", "requires": [("look_target", R), ("long_jump_mid_jump", P)], "duration": (100, 100),
+                        "digest": {"LongJumpMidJump": "e67b3b8d321e"}},
+    "LongJumpToRandomPos": {"shape": "behavior", "duration": (200, 200),
+                            "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
+                            "digest": {"LongJumpToRandomPos": "2cfcf3108aaf", "LongJumpUtil": "c3e3a2eedaf4"}},
+    # ---- a goat's ram (mob_goat.cpp)
+    "RamTarget": {"shape": "behavior", "requires": [("ram_cooldown_ticks", A), ("ram_target", P)], "duration": (200, 200),
+                  "digest": {"RamTarget": "60533cf9ef42"}},
+    "PrepareRamNearestTarget": {"shape": "behavior", "duration": (160, 160),
+                                "requires": [("look_target", R), ("ram_cooldown_ticks", A), ("nearest_visible_living_entities", P),
+                                             ("ram_target", A)],
+                                "digest": {"PrepareRamNearestTarget": "30dd687080ba", "PrepareRamNearestTarget$RamCandidate": "5e51d00a704c"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
@@ -314,7 +337,7 @@ HOGLIN_IDLE_MOVEMENT = run_one([(b("RandomStroll.stroll(0.4f)", "RandomStroll", 
 #               behaviours - `first`: ActivityData.create(activity, first, list) numbers them from there; `pairs`:
 #               each has its priority. `requires`: what the activity asks of the memories to be the active one,
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
-#               `memory`).
+#               `memory`). `set`: the class that makes the set it asks for (Set.of, where it says nothing).
 #   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"
 BRAINS = {
     "Armadillo": {
@@ -510,6 +533,56 @@ BRAINS = {
         ],
         "update": ["dig", "sniff", "idle"],
     },
+    "Goat": {
+        "class": ENTITY + "animal.goat.Goat",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS", "NEAREST_ITEMS", "NEAREST_ADULT", "HURT_BY", "FOOD_TEMPTATIONS"],
+        "ai": ENTITY + "animal.goat.GoatAi", "ai_digest": "bc0403b3cb5a",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new Swim(0.8f)", "Swim", f=[0.8]),
+                b("new AnimalPanic(2)", "AnimalPanic", f=[2.0]),
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.LONG_JUMP_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="long_jump_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.RAM_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="ram_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "set": "ImmutableSet",
+             "requires": [("ram_cooldown_ticks", P), ("long_jump_cooldown_ticks", P)], "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                # ("AnimalMakeLove(partnerType) { this(partnerType, 1.0f, 2); }")
+                (0, b("new AnimalMakeLove(EntityTypes.GOAT)", "AnimalMakeLove", type="goat", f=[1.0], n=[2])),
+                # (The lambda: "return Float.valueOf(1.25f);" - and "this(speedModifier, mob -> 2.5)": f[1], f[2].)
+                (1, b("new FollowTemptation(&GoatAi.lambda$initIdleActivity$0)", "FollowTemptation", f=[1.25, 2.5, 2.5])),
+                (2, b("BabyFollowAdult.create(ADULT_FOLLOW_RANGE, 1.25f)", "BabyFollowAdult", f=[1.25], n=[5, 16])),
+                (3, run_one([(b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 2),
+                             (b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 2),
+                             (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)])),
+            ]},
+            {"method": "initLongJumpActivity", "activity": "long_jump", "pairs": True, "set": "ImmutableSet",
+             "requires": [("tempting_player", A), ("breed_target", A), ("walk_target", A), ("long_jump_cooldown_ticks", A)], "rows": [
+                (0, b("new LongJumpMidJump(TIME_BETWEEN_LONG_JUMPS, SoundEvents.GOAT_STEP)", "LongJumpMidJump", n=[600, 1200])),
+                (1, b("new LongJumpToRandomPos(TIME_BETWEEN_LONG_JUMPS, 5, 5, 3.5714288f, &GoatAi.lambda$initLongJumpActivity$0)",
+                      "LongJumpToRandomPos", f=[3.5714288, 5.0, 5.0], n=[600, 1200])),
+            ]},
+            # (The lambdas - a screaming goat's times and sounds, a young one's force -: mob_goat.cpp.)
+            {"method": "initRamActivity", "activity": "ram", "pairs": True, "set": "ImmutableSet",
+             "requires": [("tempting_player", A), ("breed_target", A), ("ram_cooldown_ticks", A)], "rows": [
+                (0, b("new RamTarget(&GoatAi.lambda$initRamActivity$0, RAM_TARGET_CONDITIONS, 3.0f, &GoatAi.lambda$initRamActivity$1, "
+                      "&GoatAi.lambda$initRamActivity$2, &GoatAi.lambda$initRamActivity$3)", "RamTarget", f=[3.0, 1.0, 2.5])),
+                (1, b("new PrepareRamNearestTarget(&GoatAi.lambda$initRamActivity$4, 4, 7, 1.25f, RAM_TARGET_CONDITIONS, 20, "
+                      "&GoatAi.lambda$initRamActivity$5)", "PrepareRamNearestTarget", f=[1.25], n=[4, 7, 20])),
+            ]},
+        ],
+        "update": ["ram", "long_jump", "idle"],
+        "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)", "TIME_BETWEEN_LONG_JUMPS": "UniformInt.of(600, 1200)",
+                      "TIME_BETWEEN_RAMS": "UniformInt.of(600, 6000)", "TIME_BETWEEN_RAMS_SCREAMER": "UniformInt.of(100, 300)",
+                      "RAM_TARGET_CONDITIONS": "TargetingConditions.forCombat().selector(&GoatAi.lambda$static$0)"},
+    },
 }
 
 
@@ -542,7 +615,7 @@ def _activity_line(act: dict) -> str:
         rows = ", ".join(f"Pair.of(Integer.valueOf({prio}), {row['text']})" for prio, row in act["rows"])
         tail = ""
         if act.get("requires"):
-            tail = ", Set.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
+            tail = f", {act.get('set', 'Set')}.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
         return f"return ActivityData.create(Activity.{name}, ImmutableList.of({rows}){tail});"
     rows = ", ".join(row["text"] for row in act["rows"])
     tail = f", MemoryModuleType.{act['memory'].upper()}" if act.get("memory") else ""
@@ -846,11 +919,15 @@ inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuse
 //       FollowTemptation: the speed modifier, and how near is near enough to a young one and to a grown one.
 //       SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch, maxPitch. (SnifferPanic,
 //       SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget: how far it looks.)
+//       LongJumpToRandomPos: maxJumpVelocityMultiplier, maxLongJumpHeight and maxLongJumpWidth (whole numbers).
+//       PrepareRamNearestTarget: walkSpeed. RamTarget: the speed modifier, and the force of its knockback - a young one's, a
+//       grown one's.
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
 //       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. RandomSitting: the seconds it keeps a pose
 //       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
-//       and interruptCurrentWalk. EraseMemoryIf: kForget*.
+//       and interruptCurrentWalk. EraseMemoryIf: kForget*. LongJumpMidJump, LongJumpToRandomPos: the two bounds of
+//       timeBetweenLongJumps. PrepareRamNearestTarget: minRamDistance, maxRamDistance, ramPrepareTime.
 //   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
 //           AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.

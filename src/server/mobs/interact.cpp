@@ -116,7 +116,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
-    // Camel, Hoglin and Sniffer: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // Camel, Hoglin, Sniffer and Goat: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     u32 slot;
     if (ageable) {
@@ -205,6 +205,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
             ents_.dirty[row] |= 1u << ed::shulker::kColor;
             return;
         }
+        case entity_type::kGoat:  // (no component is a goat's - what an egg's tag says of it is put back over finalize_goat's)
+            if (over.get("IsScreamingGoat")) set_goat(row, entity::goat::kScreaming, bool_or(over, "IsScreamingGoat", false));
+            if (over.get("HasLeftHorn")) set_goat(row, entity::goat::kNoLeftHorn, !bool_or(over, "HasLeftHorn", true));
+            if (over.get("HasRightHorn")) set_goat(row, entity::goat::kNoRightHorn, !bool_or(over, "HasRightHorn", true));
+            return;
         default: return;
     }
     const entity::Variants vs = entity::variants_of(ents_.type[row]);
