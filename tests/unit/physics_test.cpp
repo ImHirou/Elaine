@@ -311,9 +311,15 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kFallingBlock: return phys::kFallingBlock;
         case Kind::kOrb: return phys::kOrb;
         case Kind::kShot:
-            return s.type == entity_type::kArrow || s.type == entity_type::kSpectralArrow ? phys::kArrow
-                   : s.type == entity_type::kEnderPearl                                   ? phys::kPearl
-                                                                                          : phys::kThrown;
+            switch (s.type) {
+                case entity_type::kArrow:
+                case entity_type::kSpectralArrow: return phys::kArrow;
+                case entity_type::kEnderPearl: return phys::kPearl;
+                case entity_type::kSplashPotion:
+                case entity_type::kLingeringPotion: return phys::kPotion;
+                case entity_type::kExperienceBottle: return phys::kExperienceBottle;
+                default: return phys::kThrown;
+            }
         case Kind::kArmorStand:
         case Kind::kPig:
         case Kind::kLiving: break;
@@ -483,7 +489,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 case Kind::kShot: {
                     // Game::tick_shot with nobody about. What is thrown is gone where it hits (Snowball.onHit; a
                     // pearl nobody threw) - Projectile.hitTargetOrDeflectSelf: a block that is air by now is no hit.
-                    if (l.kind.gravity == phys::kArrow.gravity) {
+                    if (l.kind.width == phys::kArrow.width) {  // (a potion falls as fast as an arrow)
                         fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
                     } else {
                         phys::Flight f;
@@ -1922,6 +1928,31 @@ TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
     EXPECT_NEAR(rises(hen, "minecraft:water[level=5]"), 0.42, 1.0e-6);
     EXPECT_NEAR(rises(chick, "minecraft:water[level=4]"), 0.035, 1.0e-6);
     EXPECT_NEAR(rises(hen, "minecraft:water[level=4]"), 0.035, 1.0e-6);
+}
+
+TEST(Physics, ACloudIsInWaterAndNoCurrentPushesIt) {
+    // AreaEffectCloud's base tick: it is in water, and half its fall is nobody's concern - but the way each cell runs is not
+    // asked (phys::kCloud says why). An item in the same water is carried.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 5; x < 12; ++x)
+        for (i32 z = 5; z < 12; ++z) dim.set_block(x, -60, z, state_of("minecraft:water[level=" + std::to_string(x - 5) + "]"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    phys::Motion cloud{{8.5, -60.0, 8.5}, {0, 0, 0}}, item = cloud;
+    phys::Body b, other;
+    for (u32 i = 0; i < 3; ++i) {
+        EXPECT_EQ(phys::still_tick(world, phys::kCloud, cloud, b), phys::Fate::kStays);
+        phys::still_tick(world, phys::kItem, item, other);
+    }
+    EXPECT_TRUE(b.in_water);
+    EXPECT_GT(b.water_height, 0.0);
+    EXPECT_EQ(cloud.vel[0], 0.0);
+    EXPECT_EQ(cloud.vel[2], 0.0);
+    EXPECT_GT(item.vel[0], 0.0);
 }
 
 TEST(Physics, ACamelThatLiesHoldsStill) {

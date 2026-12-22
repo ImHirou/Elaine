@@ -44,10 +44,9 @@ EventSource Game::event_source(u32 row) {
     return s;
 }
 
-// Does this tick ask so much more of those who listen? A tick asks so much and no more: a field of sensors is as large as
-// somebody builds it, and how much is heard by it as much as there is to hear. One unit is some ten nanoseconds; what a tick has
-// is more than thirty things done in the middle of ten thousand sensors of which every one is ready, each of them asked by each.
-// What is beyond it nobody hears - vanilla's server asks them all, and stands still for it.
+// Does this tick ask so much more of those who listen? A tick asks so much and no more, for a field of sensors is as large as
+// somebody builds it, and what there is to hear in it as much as they do. What is beyond it nobody hears - vanilla's server asks
+// them all, and stands still for it.
 bool Game::may_ask(u32 weight) {
     if (UNLIKELY(asked_tick_ != tick_)) asked_tick_ = tick_, asked_ = 0;
     if (UNLIKELY(asked_ >= kMostAsked)) return false;
@@ -63,10 +62,9 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
     const bool shown = UNLIKELY(debug_enabled_ >> gen::debug_subscription::kGameEvents & 1);
     // Who could hear this at all? (GameEventListenerRegistry asks each that is near; most of what a sensor posts itself is for
     // shriekers alone, and what a shrieker posts for nobody.)
-    const bool vibrates = vibration_audible(how.flags, who, state);
     bool hear[Listeners::kKinds];
-    hear[Kind::kSensors] = vibrates && (how.flags & events::kVibration) && how.frequency != 0;
-    hear[Kind::kShriekers] = vibrates && (how.flags & events::kShriekerHears);
+    hear[Kind::kSensors] = (how.flags & events::kVibration) && how.frequency != 0;
+    hear[Kind::kShriekers] = (how.flags & events::kShriekerHears) != 0;
     hear[Kind::kCatalysts] = event == events::kEntityDie;         // (CatalystListener hears nothing else)
     const BlockPos at{floor_int(x), floor_int(y), floor_int(z)};  // BlockPos.containing
     const i32 r = how.radius;
@@ -76,12 +74,15 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
         hear[k] = hear[k] && listeners_.count(kind) != 0 && listeners_.about_block(kind, at.x, at.z, r);
         any |= hear[k];
     }
+    if (LIKELY(!any && !shown)) return;
+    if ((hear[Kind::kSensors] || hear[Kind::kShriekers]) && !vibration_audible(how.flags, who, state))
+        hear[Kind::kSensors] = hear[Kind::kShriekers] = false;
     // (canReceiveVibration of a shrieker: is a player behind it? The same one, whichever of them asks.)
     if (hear[Kind::kShriekers] && !shriekers_mind(who, source)) hear[Kind::kShriekers] = false;
-    if (LIKELY(!any && !shown)) return;
     // (So much of what a client's packets do is told, as so much is heard and seen of it.)
     if (UNLIKELY(!may_be_loud())) return;
     EventSource made;  // (asked of `who` once somebody is near)
+    i8 wool = -1;
     for (const Kind kind : {Kind::kSensors, Kind::kShriekers}) {
         if (!hear[kind]) continue;
         listeners_.sections(kind, at.x, at.y, at.z, r, [&](Listeners::Section& s, const i32(&from)[3]) {
@@ -91,7 +92,7 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
                     if (!may_ask(kAskEar)) return false;
                     const u32 gadget = s.gadget[i + static_cast<u32>(std::countr_zero(near))];
                     if (!source) made = event_source(who), source = &made;
-                    ear_hears(gadget, event, x, y, z, *source);
+                    ear_hears(gadget, event, x, y, z, *source, wool);
                 }
             }
             return true;
@@ -113,8 +114,10 @@ void Game::catalysts_hear(BlockPos at, double x, double y, double z, i32 r, u32 
     };
     std::vector<Turn> in_turn;  // (allocated where a catalyst hears a death, and nowhere else)
     listeners_.sections(Listeners::kCatalysts, at.x, at.y, at.z, r, [&](Listeners::Section& s, const i32(&from)[3]) {
+        if (!may_ask(1 + s.n / 64)) return false;
         for (u32 i = 0; i < s.n; i += Listeners::kLanes) {
             for (u32 near = Listeners::near(s, i, from); near != 0; near &= near - 1) {
+                if (!may_ask(kAskEar)) return false;
                 const u32 k = i + static_cast<u32>(std::countr_zero(near));
                 const BlockPos pos{(s.cx << 4) + s.x[k], (s.sy << 4) + s.y[k], (s.cz << 4) + s.z[k]};
                 const double dx = x - (pos.x + 0.5), dy = y - (pos.y + 0.5), dz = z - (pos.z + 0.5);

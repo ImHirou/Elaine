@@ -430,7 +430,8 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kPatchySquare: return place_patchy_square(ft::kPatchySquares[f.a], random, at);
         case ft::FeatureType::kColumnCluster: return place_column_cluster(ft::kColumnClusters[f.a], random, at);
         case ft::FeatureType::kEndIsland: return place_end_island(random, at);
-        case ft::FeatureType::kEndGateway: return place_end_gateway(f, at);
+        case ft::FeatureType::kEndGateway:
+            return place_end_gateway(f.a & 1 ? ft::kFixedPositions[f.b] : nullptr, (f.a & 2) != 0, at);
         case ft::FeatureType::kEndSpike: return place_end_spike(f.a != 0, random, at);
         case ft::FeatureType::kChorusPlant: return place_chorus_plant(f.a, static_cast<u16>(f.b), random, at);
         case ft::FeatureType::kEndPlatform: return place_end_platform(at);

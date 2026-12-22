@@ -76,7 +76,8 @@ void Game::candle_takes_water(BlockState state, BlockPos pos) {
         set_block(pos, wet);
 }
 
-// AbstractCandleBlock.onExplosionHit, of an explosion that triggers blocks (a burst of wind): out.
+// AbstractCandleBlock.onExplosionHit, of an explosion that triggers blocks (a burst of wind), and AbstractThrownPotion.douseFire:
+// out.
 void Game::candle_blown(BlockState state, BlockPos pos) {
     if (candle_lit(state, world::block_info_of(state))) extinguish_candle(state, pos);
 }
@@ -145,14 +146,13 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
         game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
         hurt_and_break(pi, u.hand, 1);
     } else {
-        // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - a creative player's too.
+        // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - which ServerPlayerGameMode.useItemOn takes back for who
+        // has no end of them.
         play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
                    (random_float() - random_float()) * 0.2f + 1.0f);
         set_block(at, lit);
         game_event(lights ? events::kBlockChange : events::kBlockPlace, at, pi);
-        ItemStack& in_hand = u.hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];
-        in_hand.shrink(1);
-        touch_inventory(pi);
+        consume(pi, u.hand);
     }
     return Used::kSuccess;
 }

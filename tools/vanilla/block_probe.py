@@ -2680,9 +2680,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             step(f"B opens and shuts {name}", ticks=12, heard=True, chance=True,
                  action=lambda: (setblock(at(1, 1, 2), f"minecraft:{block}"), lock.sync(), b.use(at(1, 1, 2)), beat(2),
                                  b.close()))
-        step("the console takes what is there", lambda: setblock(at(1, 1, 2), "minecraft:air"), ticks=6, heard=True)
+        idle(12)                                        # (the berries of a while ago land where they may: they are heard to)
         console("kill @e[type=minecraft:item]")
-        idle(2)
+        idle(6)
+        step("the console takes what is there", lambda: setblock(at(1, 1, 2), "minecraft:air"), ticks=6, heard=True)
         step("B empties a bucket of water, and the console takes it", ticks=4, heard=True,
              action=lambda: (b.select(2), b.look(0.0, 60.0), b.c.send("use_item", mc.varint(0) + mc.varint(900) + struct.pack(">ff", 0.0, 60.0)),
                              lock.sync(), fill(at(-6, 1, 0), at(6, 2, 10), "minecraft:air replace minecraft:water"), b.look(0.0, 0.0)))
@@ -2738,6 +2739,34 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("B fills a bucket with water", ticks=4, heard=True,
              action=lambda: (setblock(at(0, 0, 1), "minecraft:water"), b.give(36, "kBucket", 1), b.look(0.0, 60.0), lock.sync(), use_item(905, 60.0),
                              lock.sync(), b.look(0.0, 0.0), setblock(at(0, 0, 1), "minecraft:grass_block")))
+        idle(25)                                        # (what the two left lands where it may, and is in the way)
+        console("kill @e[type=minecraft:item]")
+        idle(6)
+        water = {"kPotionContents": b"\x01" + mc.varint(0) + b"\x00" + mc.varint(0) + b"\x00"}     # (minecraft:water: no colour, nothing more)
+        step("B fills a bottle, and empties one onto dirt", ticks=4, heard=True,
+             action=lambda: (setblock(at(0, 0, 1), "minecraft:water"), b.give(36, "kGlassBottle", 1), b.look(0.0, 60.0), lock.sync(), use_item(907, 60.0),
+                             lock.sync(), b.look(0.0, 0.0), setblock(at(0, 0, 1), "minecraft:grass_block"), setblock(at(1, 0, 2), "minecraft:dirt"),
+                             b.give(36, "kPotion", 1, water), lock.sync(), b.use(at(1, 0, 2)), lock.sync(), setblock(at(1, 0, 2), "minecraft:grass_block")))
+        step("a bottle of water breaks on a campfire, and puts it out", ticks=20, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:campfire"), lock.sync(),
+                             summon("splash_potion", 2, 5, 6, ' {Item:{id:"minecraft:splash_potion",count:1,components:'
+                                    '{"minecraft:potion_contents":"minecraft:water"}}}')))
+        step("a dispenser fills a bottle, and empties it", ticks=16, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:air"), lock.sync(), setblock(at(-2, 0, 5), "minecraft:water"), lock.sync(),
+                             setblock(at(-2, 1, 5), 'minecraft:dispenser[facing=down]{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1}]}'), lock.sync(),
+                             setblock(at(-2, 2, 5), "minecraft:redstone_block"), beat(6), setblock(at(-2, 2, 5), "minecraft:air"), lock.sync(),
+                             setblock(at(-2, 0, 5), "minecraft:dirt"), beat(6), setblock(at(-2, 2, 5), "minecraft:redstone_block")))
+        step("the console takes the dispenser", ticks=4,
+             action=lambda: (setblock(at(-2, 2, 5), "minecraft:air"), lock.sync(), setblock(at(-2, 1, 5), "minecraft:air"), lock.sync(),
+                             setblock(at(-2, 0, 5), "minecraft:grass_block")))
+        step("B blows a horn, and takes something else into the hand", ticks=4, heard=True,
+             action=lambda: (b.give(36, "kGoatHorn", 1), lock.sync(), use_item(908), lock.sync(), b.select(8), lock.sync(), b.select(0)))
+        step("B puts a crystal on obsidian", ticks=4, heard=True,
+             action=lambda: (setblock(at(1, 0, 2), "minecraft:obsidian"), b.give(36, "kEndCrystal", 1), lock.sync(), b.use(at(1, 0, 2))))
+        step("...which is killed", ticks=4, heard=True, action=lambda: console("kill @e[type=minecraft:end_crystal]"))
+        step("a dragon that only hangs there is killed", ticks=4, heard=True,
+             action=lambda: (setblock(at(1, 0, 2), "minecraft:grass_block"), summon("ender_dragon", 2, 5, 3, " {NoAI:1b,Silent:1b}"), beat(2),
+                             console("kill @e[type=minecraft:ender_dragon]")))
         step("B has a record played, and takes it out", ticks=6, heard=True, chance=True,
              action=lambda: (setblock(at(1, 1, 2), "minecraft:jukebox"), b.give(36, "kMusicDisc13", 1), lock.sync(), b.use(at(1, 1, 2)), beat(45),
                              b.select(8), b.use(at(1, 1, 2))))

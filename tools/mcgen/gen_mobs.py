@@ -790,7 +790,7 @@ PORTED_MOBS = {
             "killedEntity": "ported", "doHurtTarget": "ported", "isPowered": "ported",
             "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "left out: lightning",
             "mobInteract": "ported", "explodeCreeper": "ported",
-            "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",
+            "spawnLingeringCloud": "ported", "isIgnited": "ported", "ignite": "ported",
         },
     },
     # server/mobs/mob_enderman.cpp - with NeutralMob's anger, which is an interface's and so no class of the chain: its
@@ -824,7 +824,7 @@ PORTED_MOBS = {
             "repeatedlyTryToTeleport": "ported", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "dropCustomDeathLoot": "ported", "setCarriedBlock": "ported",
             "getCarriedBlock": "ported", "hurtServer": "ported",
-            "hurtWithCleanWater": "left out: no potion is thrown yet (a splash of water would hurt it)",
+            "hurtWithCleanWater": "ported",
             "projectileReceivesSideEffectsOnHit": "elsewhere", "isCreepy": "ported", "hasBeenStaredAt": "ported",
             "setBeingStaredAt": "ported", "requiresCustomPersistence": "ported",
         },
@@ -1961,6 +1961,9 @@ inline constexpr unsigned char kFloor[] = {
                    or die("the block tag #speeds_up_zombie_villager_curing is gone (ZombieVillager.getConversionProgress)"))
     snaps_horn = sorted(block_tags.get("minecraft:snaps_goat_horn")
                         or die("the block tag #snaps_goat_horn is gone: RamTarget.hasRammedHornBreakingBlock asked it"))
+    # EnderDragon.checkWalls: what it flies through, and what it cannot take away.
+    dragon_transparent, dragon_immune = (sorted(block_tags.get(f"minecraft:{tag}") or die(f"the block tag #{tag} is gone: EnderDragon.checkWalls asked it"))
+                                         for tag in ("dragon_transparent", "dragon_immune"))
     # Goat.createHorn draws one of a tag's instruments (Registry.getRandomElementOf): their order is the tag's.
     instruments = {name: i for i, name in enumerate(data.entries("instrument"))}
     horns = [gen_mining.flatten_ordered(data.tags("instrument"), instruments, f"#minecraft:{tag}", "gen_mobs, Goat.createHorn")
@@ -2420,6 +2423,9 @@ inline constexpr unsigned long long kBurnsInDaylight[""" + str((len(entity_ids) 
 // and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
 // minecraft:instrument's id, in the tag's order - it is drawn from.
 inline constexpr unsigned short kSnapsGoatHorn[] = {""" + ", ".join(str(b) for b in snaps_horn) + """};
+// EnderDragon.checkWalls: #dragon_transparent, which it flies through as through air, and #dragon_immune, which stops it.
+inline constexpr unsigned short kDragonTransparent[] = {""" + ", ".join(str(b) for b in dragon_transparent) + """};
+inline constexpr unsigned short kDragonImmune[] = {""" + ", ".join(str(b) for b in dragon_immune) + """};
 inline constexpr unsigned char kRegularGoatHorns[] = {""" + ", ".join(str(i) for i in horns[0]) + """};
 inline constexpr unsigned char kScreamingGoatHorns[] = {""" + ", ".join(str(i) for i in horns[1]) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).

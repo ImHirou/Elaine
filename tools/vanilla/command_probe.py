@@ -41,7 +41,8 @@ they face there - on open ground, in a boat's place, on a slab, on water, on and
 for it, and each world's spawn is given back after) - and another
 dimension (section dimension): `execute in ... run tp`, all a player who goes is told in its order, what the one it
 leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
-player told player_rotation), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
+player told player_rotation), the bars of /bossbar (section bossbar: every way of writing it, what each bot has on its screen for it -
+one that joins, dies, or goes to another dimension too), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
 or past it), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
@@ -95,7 +96,8 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
           "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer",
-          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk", "explode"}
+          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk", "explode",
+          "boss_event"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -146,7 +148,7 @@ class Prober(Actor):
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
             "time", "tick", "quick", "glide", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
-            "dimension", "bed_rule", "permissions")
+            "dimension", "bed_rule", "bossbar", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -2832,6 +2834,147 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         type_on_console("difficulty peaceful")
         type_on_console("gamerule minecraft:natural_health_regeneration true")
 
+    # ---- /bossbar (BossBarCommands): every way of writing it, what it refuses, what it answers - and what A and B have on
+    # their screens for it (boss_event), a third who joins, one who dies and one who goes to another dimension.
+    section("bossbar")
+    BARS = ("first", "minecraft:second", "probe:bars/third", "probe:fourth", "a:b", "minecraft:sixth")
+    if wanted():
+        for bar in BARS:                              # (a vanilla world keeps them: what a recording that broke off left)
+            type_on_console(f"bossbar remove {bar}")
+    run("bossbar list")                               # none
+    run("bossbar")
+    run("bossbar add")
+    run("bossbar add first")
+    run("bossbar add First hi")
+    run('bossbar add first "The first"')
+    run('bossbar add minecraft:first "Another"')      # it is there
+    run("bossbar add first {nonsense:1}")
+    run("bossbar list", b)                            # not an operator's
+    run("bossbar list")                               # one
+    run('bossbar add second {text:"The ",color:"red",extra:[{text:"second",bold:true},{translate:"block.minecraft.stone"}]}')
+    run('bossbar add probe:bars/third {translate:"chat.square_brackets",with:[{text:"3",color:"aqua"}],hover_event:{action:"show_text",value:"three"}}')
+    run('bossbar add probe:fourth ""')
+    run('bossbar add a:b ["five ",{text:"bars"}]')
+    run("bossbar add sixth six")
+    run("bossbar list")                               # in the order of a map by their ids
+    for line in ("/bossbar ", "/bossbar set ", "/bossbar get f", "/bossbar remove probe:", "/bossbar remove b", "/bossbar add ",
+                 "/bossbar set first ", "/bossbar set first color ", "/bossbar set first style n", "/bossbar get first ",
+                 "/bossbar set first visible "):
+        step("A asks what could follow: " + line, lambda line=line: a.suggest(line), ticks=3)
+    # ---- one that nobody sees
+    for what in ("value", "max", "visible", "players"):
+        run(f"bossbar get first {what}")
+    run("bossbar get first name")
+    run("bossbar get nowhere value")
+    run("bossbar set nowhere value 1")
+    run("bossbar set nowhere players @a")
+    run("bossbar remove nowhere")
+    run("bossbar set first players")                  # nobody: it has none
+    run("bossbar set first players Nobody")
+    run("bossbar set first players @e")               # not only players
+    run("bossbar set first players @a[gamemode=adventure]")
+    # ---- shown
+    run(f"bossbar set first players {name_a}")
+    run(f"bossbar set first players {name_a} ")
+    run("bossbar set first players @s")               # it has that one
+    run("bossbar set first players @a")
+    run("bossbar get first players")
+    run("bossbar set first value 25")
+    run("bossbar set first value 25")
+    run("bossbar get first value")
+    run("bossbar set first value -1")
+    run("bossbar set first value 2147483647")         # over the most: a full bar
+    run("bossbar set first value 100")                # ...as this is: nobody is told
+    run("bossbar set first value 33")
+    run("bossbar set first max 0")
+    run("bossbar set first max 100")
+    run("bossbar set first max 7")
+    run("bossbar set first value 3")
+    run("bossbar set first max 2147483647")
+    run("bossbar get first max")
+    run("bossbar set first value 0")
+    run("bossbar set first max 200")
+    run("bossbar set first value 100")
+    run('bossbar set first name "The first"')         # it is called that
+    run('bossbar set first name {text:"The first"}')  # ...and so it is here
+    run('bossbar set first name {text:"The first",italic:true}')
+    run('bossbar set first name {text:"One",extra:[" of many"],hover_event:{action:"show_text",value:{text:"h",extra:["i"]}}}')
+    run("bossbar set first name")
+    for colour in ("white", "pink", "blue", "red", "green", "yellow", "purple", "purple", "white", "black"):
+        run(f"bossbar set first color {colour}")
+    for style in ("progress", "notched_6", "notched_10", "notched_12", "notched_20", "notched_20", "notched_7"):
+        run(f"bossbar set first style {style}")
+    # ---- hidden: nobody is told of what changes, and who is added or taken off either, until it is seen again
+    run("bossbar set first visible true")
+    run("bossbar set first visible false")
+    run("bossbar set first visible false")
+    run("bossbar get first visible")
+    run("bossbar set first value 40")
+    run("bossbar set first color green")
+    run('bossbar set first name "Hidden"')
+    run(f"bossbar set first players {name_b}")
+    run("bossbar set first visible true")
+    run("bossbar get first visible")
+    run("bossbar set first players @a")
+    run(f"bossbar set first players {name_a}")
+    run("bossbar set first players")
+    run("bossbar get first players")
+    # ---- several, and who goes and comes back
+    for bar in BARS:
+        run(f"bossbar set {bar} players @a")
+    run("bossbar set second visible false")
+    if wanted():
+        name_d = (name_a + "D")[:16]
+        for turn in ("comes, is shown them and leaves", "comes back to them"):
+            mark_a, mark_b = len(a.log), len(b.log)
+            d = Prober(port, name_d)
+            d.begin(lock)
+            lock.step(3)
+            for bar in ("first", "a:b", "probe:fourth", "minecraft:second", "minecraft:sixth"):
+                a.say(f"bossbar set {bar} players @a")
+                lock.step(3)
+            a.say("bossbar set first value 55" if "back" in turn else "bossbar set first value 60")
+            lock.step(3)
+            lock.leave(d)
+            d.c.close()
+            lock.step(3)
+            a.say("bossbar get first players")        # (it is a player of the bar's, and none that is online)
+            lock.step(3)
+            steps.append({"step": f"D {turn}", "section": current[0], "A": a.log[mark_a:], "B": b.log[mark_b:], "C": d.log})
+        type_on_console("difficulty normal")
+    run("bossbar set first players @a")               # one fewer: that is another list
+    if wanted():
+        step(f"/kill {name_b} (it has bars)", lambda: a.say(f"kill {name_b}"), until=gone)
+        run("bossbar set first value 70")             # ...a dead one's client hears of them
+        back(b)
+        type_on_console("difficulty peaceful")
+    run("bossbar set first value 71")
+    run("gamemode creative @a")
+    run(f"tp {name_b} {home[b]}")
+    # ---- A goes to the nether: what it has on its screen stays, and it changes them for everybody from there
+    cross(f"execute in minecraft:the_nether run tp @s {there(-504)}")
+    run("bossbar set first value 72", ticks=10)
+    run("bossbar get first players", ticks=10)
+    run(f"bossbar set first players {name_b}", ticks=10)
+    run("bossbar set first players @s", ticks=10)
+    run("bossbar set first players @a", ticks=10)
+    run("execute in minecraft:overworld run bossbar set first players @s", ticks=10)
+    run('execute in minecraft:overworld run bossbar add here "In between"', ticks=10)
+    run("bossbar set here players @a", ticks=10)
+    run("bossbar remove here", ticks=10)
+    run("bossbar set second visible true", ticks=10)
+    cross(f"execute in minecraft:overworld run tp @s {home_a(12)}")
+    run("bossbar set second value 1")
+    for bar in BARS:
+        run(f"bossbar remove {bar}")
+    run("bossbar list")
+    if wanted():
+        on_console("bossbar list")
+        on_console('bossbar add first "The console"')
+        on_console("bossbar set first players @a")
+        on_console("bossbar get first players")
+        on_console("bossbar remove first")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -3448,12 +3591,13 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
         return "its own" if eid == own_id else bot_ids.get(eid, "another's")
 
     counted = [0]   # the game time when it was last asked for (the part about /tick)
+    bars = {}       # the boss bars it was shown, by their UUIDs - drawn where they are made - in the order they came
     for st in rec["steps"]:
         rows, appeared = [], []
         blocks = {}
         if who == "C":      # (a third bot is there for one step, and is another one every time: so is its id)
             own_id = None
-        crossing = st.get("section") in ("dimension", "bed_rule")
+        crossing = st.get("section") in ("dimension", "bed_rule", "bossbar")
         for name, hexdata in (_shown_once(st.get(who, [])) if crossing else st.get(who, [])):
             if name == "(shown again)":
                 rows.append(("  (not compared)", "an entity taken away and shown again as the chunk it stands in came"))
@@ -3466,6 +3610,9 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 r = mc.Reader(bytes.fromhex(hexdata))
             if st.get("section") == "bed_rule" and (made := _bed_rule_rows(name, hexdata, st, origin, blocks)) is not None:
                 rows.extend(made[0])
+                continue
+            # (Not this section's: who joins, in the tab list; and the ticks the probe asks for itself - in which step one is said is chance.)
+            if st.get("section") == "bossbar" and name in ("player_info_update", "ticking_step"):
                 continue
             if crossing and (made := _dimension_rows(name, hexdata, st, bots, origin)) is not None:
                 if name == "forget_level_chunk" and rows and rows[-1][0] == name:
@@ -3482,7 +3629,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     whose(mc.Reader(bytes.fromhex(hexdata)).varint()) != "its own":
                 appeared.extend(_damage_rows(name, hexdata, st, whose, origin, bots)[0])
                 continue
-            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience", "dimension", "bed_rule") and \
+            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience", "dimension", "bed_rule", "bossbar") and \
                     (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
@@ -3510,6 +3657,20 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     if (name, f"{whose(eid)} flags 0") in made and told in rows:
                         rows.remove(told)
                     rows.extend(made)
+                continue
+            if name == "boss_event":
+                bar, op = bars.setdefault(r.uuid(), len(bars) + 1), r.varint()
+                said = [mc.BAR_OPERATIONS[op]]
+                if op in (0, 3):
+                    said.append(mc.snbt(_text(r.nbt(), bots)))
+                if op in (0, 2):
+                    said.append(f"at {r.f32()!r}")
+                if op in (0, 4):
+                    said += [mc.BAR_COLORS[r.varint()], mc.BAR_OVERLAYS[r.varint()]]
+                if op in (0, 5):
+                    said.append(f"flags {r.u8()}")
+                r.done()
+                rows.append((name, f"bar {bar}: " + " ".join(said)))
                 continue
             if name == "player_chat":
                 # The count of player_chat packets this client was sent (compared: both servers
@@ -3569,6 +3730,11 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if key.startswith("chat.type.advancement"):
                     rows.append(("  (not compared)", key))
                     continue
+                if key == "commands.bossbar.get.players.some":
+                    # (Who has the bar is a HashSet of players, whose hash is their entity id: each server's own.)
+                    names = value["with"][2].get("extra", []) if isinstance(value["with"][2], dict) else []
+                    if len(names) > 1:
+                        value["with"][2]["extra"] = sorted((n for n in names if _plain(n) != ", "), key=_plain)
                 if st["step"].endswith("/help") or st["step"].endswith("B: /help"):   # one line per command: only those both have
                     if commands is not None and line.split(" ")[0].lstrip("/") not in commands - PARTLY:
                         continue

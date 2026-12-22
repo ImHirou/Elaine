@@ -930,7 +930,7 @@ what it cannot vouch for. Read today:
   `charged_projectiles`, `sulfur_cube_content`, `pot_decorations` - each holds
   `ItemStackTemplate`s: an item, a count and a patch whose values follow their types *without*
   a length, so that a stack inside can only be read by reading every component in it. The same
-  decoders do that, a level down (`t_patch`; eight levels at most, where vanilla goes on for as
+  decoders do that, a level down (`t_patch`; eighteen levels at most, where vanilla goes on for as
   long as the packet lasts). A count is 1..99 at any depth: vanilla writes what a client sent
   with `ItemStack.CODEC` to see whether it can, and puts the sender out for a hundred. `bees`
   holds entities, as typed data;
@@ -967,8 +967,9 @@ a block entity shows, what a client's packets have others told:
 
 | where | the bound | what happens beyond it |
 |---|---|---|
-| reading what a client sends | 4 MiB of stacks with components in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
-| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
+| reading what a client sends | 4 MiB of stacks with components, or of the pages it writes into a book, in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
+| copying it into what it is used for: a block entity, a mob, what is thrown and the cloud it leaves, what a grid, an anvil or a station makes of it, a bundle that is clicked | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`). Every stack that is read of a bundle counts as 128 bytes more (`item::stacks_read`: a stone in one is four, and takes as long as a hundred that are copied) | the use does nothing, and its client is sent its menu |
+| reading a bundle for a click, or for a hand that shakes it | 1 024 stacks, those that lie in them among them (`item::kMostStacksRead`; one that was filled by hand has 115 at the most) | it is shut: nothing goes in - as in vanilla, it is too heavy - and nothing comes out |
 | telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
 | copying to those who look: what is worn, the stack an entity is, its name, what a block entity shows, the long name of a sound | a purse for each player, two for each area of ground (`entity::Purses`, below) | what is heavy (names and tags: from a kilobyte on) is owed, and told when its turn comes; until then a stack is shown without its components, an entity without its name |
@@ -976,6 +977,8 @@ a block entity shows, what a client's packets have others told:
 | a tag a client reads | 2 MiB as `NbtAccounter` weighs it, 512 deep (`Dimension::set_block_entity_tag`) | the block entity is there and shows nothing; vanilla's client closes its connection |
 | a line of chat | a heavy stack is named without its components, a name of more than 4 KiB is not said, nor is what is nested 256 deep (`fits_a_line`) | it is called what it is |
 | what a client's packets have others told: sounds, level events, particles, cracks, the stack in a hand that is raised - and its clicks on signs that run a command, 16 each; not what a command does | 1 024 in hand, 32 more a tick (`Game::may_be_loud`) | the packets do what they do, unheard; the sign does not answer |
+| the effects a stack lists - a potion's own, a stew's | the first 256 of them, for whoever drinks or eats it, is hit or splashed by it or stands in its cloud, and for its colour (`item::kMostGiven`) | the rest is kept, and does nothing |
+| what potions that break and clouds give | 4 096 effects a tick over all they reach, whoever threw them (`Game::may_give`) | a splash reaches nobody more; a cloud comes to the others with its next fifth tick |
 | a player's file | 64 MiB (`Files::kMaxSize`): 46 stacks of a megabyte | - |
 
 None of this is vanilla's but the limits of a frame and of a tag - there the answer to too much is a disconnect, of the sender or of
@@ -1055,7 +1058,8 @@ and what a text component carries of the item it shows.
   vanilla's `HashMap` (`nbt::write_map_order`). The components hold text components of their
   own: the text codec and the tag reader of the component decoders each work a level at a time.
 - **How deep** is counted for both forms in one place, so that what a client may send can be read
-  again from a file: eight patches in one another (`kMaxPatchDepth`), eight values that are kept as a
+  again from a file: eighteen patches in one another (`kMaxPatchDepth`: more than bundles come to that a hand fills, each
+  a sixteenth heavier than what it holds), eight values that are kept as a
   tag (a lock in a lock), four texts. Vanilla goes as deep as the packet lasts.
 
 Compared with a vanilla 26.3 server by `tools/vanilla/component_probe.py`: with the server's
@@ -1191,7 +1195,8 @@ recording). What differs:
 
 `tools/vanilla/swing_probe.py` does the same for a player's hands: punches in one tick and two,
 five and twelve ticks apart, a hit on the other bot, blocks placed with either hand and clicks
-that place nothing, blocks broken, drops around a punch, a spear. Which swings the watcher is
+that place nothing, blocks broken, drops around a punch, a spear - and, a section each, what else is used in a hand (`-k book`,
+`horn`, `spyglass`, `compass`, `stick`, `map`: no step differs). Which swings the watcher is
 shown, with which hand and animation, comes out the same. What differs:
 
 - vanilla sends a swing that is begun again in the tick it began in every time - two punches, a
@@ -1319,8 +1324,12 @@ Known differences: a point whose chunk is not loaded is not drawn (vanilla's `le
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
 a chest whose chunk is unloaded while its search is out is filled at the next click by a new
-search, which passes over what the first one found; and nothing hangs a map in a frame or marks one
-with a banner. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
+search, which passes over what the first one found; and nothing hangs a map in a frame.
+A map that is used on a banner is marked with it (`Game::use_map`, `MapData::toggle_banner`): a mark by the name of the banner's
+place, with its colour and its name, taken off by the second use - and by whoever draws on the map and passes the place where that
+banner is no more (`MapData::banners`, asked once a column of the map and not once a block: `map_draw`). What a banner is called is
+compared by a hash of what its block entity keeps, and all the names of a map together are 48 KiB at the most, for every change of
+its marks tells all of them to everybody who carries it. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
 a cartography table makes one larger or locks it: its menu only marks the result (`map_post_processing`),
 and the stack that is taken becomes the new map (`Game::map_crafted`, asked through `server::MenuWorld` -
 the one thing a menu asks of the game).

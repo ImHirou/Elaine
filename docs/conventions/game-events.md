@@ -104,7 +104,7 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp | no leash is here (LeashFenceKnotEntity.interact, LeadItem.bindPlayerMobs) |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant); nothing hangs on a block here (ItemFrame.hurtServer, ItemFrame.dropItem, ItemFrame.interact); its item does nothing here (ShearsItem.useOn) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant); nothing hangs on a block here (ItemFrame.hurtServer, ItemFrame.dropItem, ItemFrame.interact); its item does nothing here (ShearsItem.useOn) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
@@ -119,18 +119,18 @@ By event; the methods are `gen_events.POSTS`'s.
 | `elytra_glide` | entities/damage.cpp | - |
 | `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar, Creaking.hurtServer, Creaking.aiStep, Creaking.activate, Creaking.deactivate) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
-| `entity_die` | entities/damage.cpp | it has no mind here (EnderDragon.kill, EnderDragon.tickDeath); nothing hangs on a block here (BlockAttachedEntity.kill) |
+| `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp | nothing hangs on a block here (BlockAttachedEntity.kill) |
 | `entity_dismount` | - | nothing rides (Entity.removeVehicle) |
 | `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
 | `entity_mount` | - | nothing rides (Entity.startRiding) |
-| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); no trial spawner works here (OminousItemSpawner.spawnItem, TrialSpawner.spawnMob); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting, CreakingHeartBlockEntity.spawnProtector); its item does nothing here (ArmorStandItem.useOn, CushionItem.useOn, EndCrystalItem.useOn, MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn); nothing hangs on a block here (HangingEntityItem.useOn) |
+| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; end/crystals.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); no trial spawner works here (OminousItemSpawner.spawnItem, TrialSpawner.spawnMob); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting, CreakingHeartBlockEntity.spawnProtector); its item does nothing here (ArmorStandItem.useOn, CushionItem.useOn, MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn); nothing hangs on a block here (HangingEntityItem.useOn) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp | no firework flies (FireworkRocketEntity.explode) |
-| `flap` | entities/steps.cpp: a chicken's | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot, a dragon: none has a mind here |
-| `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; blocks/hives.cpp | a dispenser does nothing with a glass bottle (DispenseItemBehavior$9.takeLiquid); its item does nothing here (BottleItem.use) |
-| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp | a dispenser does nothing with a bottle of water (DispenseItemBehavior$13.execute); its item does nothing here (PotionItem.useOn); a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
+| `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
+| `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
+| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
 | `hit_ground` | entities/steps.cpp | - |
-| `instrument_play` | - | its item does nothing here (InstrumentItem.play) |
+| `instrument_play` | items/held_up.cpp | - |
 | `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp | - |
 | `item_interact_start` | items/eating.cpp | - |
 | `jukebox_play` | blocks/jukeboxes.cpp | - |

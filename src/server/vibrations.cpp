@@ -34,20 +34,60 @@ namespace events = proto::gen::game_event;
 
 namespace {
 
+bool stops_vibrations(BlockState s) { return events::in(events::kOccludes, world::block_of(s)); }
+
+// The blocks a line passes: most of them are in the chunk the last one was in.
+struct Cells {
+    const world::Dimension& w;
+    const world::Chunk* chunk = nullptr;
+    i32 cx = 0, cz = 0;
+
+    bool wool(const i32 cell[3]) {
+        if (!chunk || cell[0] >> 4 != cx || cell[2] >> 4 != cz) {
+            cx = cell[0] >> 4, cz = cell[2] >> 4;
+            chunk = w.find(cx, cz);
+            if (!chunk) return false;
+        }
+        const u32 si = static_cast<u32>((cell[1] - w.min_y()) >> 4);
+        if (UNLIKELY(si >= w.sections())) return false;
+        return stops_vibrations(chunk->sections[si].get(world::Section::index(
+            static_cast<u32>(cell[0] & 15), static_cast<u32>(cell[1] & 15), static_cast<u32>(cell[2] & 15))));
+    }
+};
+
+// Is there anything that stops a vibration in the sections about this block, as far as anybody hears? By their palettes, which
+// may name a block that is gone: "no" is sure, and "yes" is asked of every line. Once an event, for all who hear it: where nobody
+// has laid wool no line is walked, and the walk is what most of an event in a field of sensors would cost.
+bool wool_about(const world::Dimension& w, BlockPos at) {
+    constexpr i32 kFurthest = 16;  // (a calibrated sensor's; and the lines run from the one block to the other)
+    const i32 s0 = std::max((at.y - kFurthest - w.min_y()) >> 4, 0),
+              s1 = std::min((at.y + kFurthest - w.min_y()) >> 4, static_cast<i32>(w.sections()) - 1);
+    for (i32 cx = (at.x - kFurthest) >> 4; cx <= (at.x + kFurthest) >> 4; ++cx) {
+        for (i32 cz = (at.z - kFurthest) >> 4; cz <= (at.z + kFurthest) >> 4; ++cz) {
+            const world::Chunk* c = w.find(cx, cz);
+            for (i32 i = s0; c && i <= s1; ++i) {
+                const world::Section& s = c->sections[i];
+                if (s.bits == world::Section::kDirectBits) return true;
+                if (s.bits == 0 && stops_vibrations(s.single)) return true;
+                for (u32 k = 0; s.bits != 0 && k < s.palette_len; ++k)
+                    if (s.palette[k] != world::Section::kNoState && stops_vibrations(s.palette[k])) return true;
+            }
+        }
+    }
+    return false;
+}
+
 // BlockGetter.isBlockInLine(new ClipBlockStateContext(from, to, state -> state.is(OCCLUDES_VIBRATION_SIGNALS))): does the line
 // pass a cell of such a block? (BlockGetter.traverseBlocks, as world::clip walks it: both ends a hair further out, then cell by
 // cell.)
-bool wool_on_line(const world::Dimension& w, const double from[3], const double to[3]) {
-    const auto wool = [&](const i32 cell[3]) {
-        return events::in(events::kOccludes, world::block_of(w.block(cell[0], cell[1], cell[2])));
-    };
+bool wool_on_line(Cells& cells, const double from[3], const double to[3]) {
     double a[3], b[3];
     for (u32 k = 0; k < 3; ++k) {
         a[k] = from[k] + -1.0e-7 * (to[k] - from[k]);  // Mth.lerp(-1.0E-7, from, to)
         b[k] = to[k] + -1.0e-7 * (from[k] - to[k]);
     }
     i32 cell[3] = {floor_int(a[0]), floor_int(a[1]), floor_int(a[2])};
-    if (wool(cell)) return true;
+    if (cells.wool(cell)) return true;
     i32 sign[3];
     double t_delta[3], t[3];
     for (u32 k = 0; k < 3; ++k) {
@@ -61,7 +101,7 @@ bool wool_on_line(const world::Dimension& w, const double from[3], const double 
         const u32 k = t[0] < t[1] ? (t[0] < t[2] ? 0u : 2u) : (t[1] < t[2] ? 1u : 2u);
         cell[k] += sign[k];
         t[k] += t_delta[k];
-        if (wool(cell)) return true;
+        if (cells.wool(cell)) return true;
     }
     return false;
 }
@@ -71,10 +111,11 @@ bool wool_on_line(const world::Dimension& w, const double from[3], const double 
 bool occluded(const world::Dimension& w, BlockPos origin, BlockPos dest) {
     const double from[3] = {origin.x + 0.5, origin.y + 0.5, origin.z + 0.5}, to[3] = {dest.x + 0.5, dest.y + 0.5, dest.z + 0.5};
     constexpr double kNudge = 9.999999747378752e-6;  // (double) 1.0E-5f
+    Cells cells{.w = w};
     for (u32 dir = 0; dir < 6; ++dir) {
         const double nudged[3] = {from[0] + kNudge * world::kStepX[dir], from[1] + kNudge * world::kStepY[dir],
                                   from[2] + kNudge * world::kStepZ[dir]};
-        if (!wool_on_line(w, nudged, to)) return false;
+        if (!wool_on_line(cells, nudged, to)) return false;
     }
     return true;
 }
@@ -199,14 +240,16 @@ bool Game::would_choose(const Vibrations& v, u32 event, float distance) const {
 // VibrationSystem.Listener.handleGameEvent, of one that listens and is near enough (Listeners::near: so nothing is on its way to
 // it, and its block takes something), of what it could hear: would it be chosen, does the sensor's block take this
 // (canReceiveVibration), does no wool stop it on its way? In that order, for what each of them costs: none of them tells of it.
-void Game::ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source) {
+// `wool`: whether there is any about (wool_about); below nought it is not known yet.
+void Game::ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source, i8& wool) {
     const Gadget& g = gadgets_[gadget];
     const Ear* ear = ear_of(gadget);
-    if (UNLIKELY(!ear) || !would_choose(ear->heard, event, vibration_distance(g, x, y, z)) || !may_ask(kAskWay)) return;
+    if (UNLIKELY(!ear) || !would_choose(ear->heard, event, vibration_distance(g, x, y, z)) || !may_ask(kAskTaken)) return;
     const BlockPos pos{g.x, g.y, g.z}, at{floor_int(x), floor_int(y), floor_int(z)};
     const BlockState own = world_.block(pos.x, pos.y, pos.z);
     if (world::block_info_of(own).kind == block_kind::kSculkSensor && !sensor_receives(own, pos, event, at)) return;
-    if (occluded(world_, at, pos)) return;
+    if (wool < 0) wool = wool_about(world_, at);
+    if (UNLIKELY(wool != 0) && (!may_ask(kAskWay) || occluded(world_, at, pos))) return;
     schedule_vibration(gadget, event, x, y, z, source);
 }
 

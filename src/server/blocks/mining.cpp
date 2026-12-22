@@ -237,6 +237,12 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     const BlockState state = state_for_client(pos);
     {
         const Player& p = players_[pi];
+        // DebugStickItem.canDestroyBlock: "this.handleInteraction(player, state, level, pos, false, itemStack); return false"
+        if (const ItemStack& held = p.menu.inv.selected_item();
+            UNLIKELY(!held.empty() && held.info().kind == gen::item_kind::kDebugStick)) {
+            use_debug_stick(pi, 0, pos, false);
+            return false;
+        }
         if (!item::can_destroy_block(p.menu.inv.selected_item(), p.instabuild())) return false;
         // GameMasterBlock: Player.canUseGameMasterBlocks, or it stays.
         if ((world::block_info_of(state).flags & world::block_flag::kGameMaster) &&

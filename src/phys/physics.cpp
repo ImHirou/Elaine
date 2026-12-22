@@ -1407,6 +1407,11 @@ void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double fr
 
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
 
+Fate still_tick(World& w, const Kind& k, Motion& m, Body& b) {
+    look_around(w, k, Motion{{m.pos[0], m.pos[1], m.pos[2]}, {0, 0, 0}});  // (its velocity takes it nowhere)
+    return base_tick(w, k, m, b);
+}
+
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f) {
     throwable_begin(w, k, m, b, f);
     const double from[3] = {f.from[0], f.from[1], f.from[2]};

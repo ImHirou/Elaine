@@ -5,6 +5,7 @@ blast furnace, a barrel and chests of copper? Record it, on vanilla and on ours,
 
     tools/vanilla/compare.py container_probe [--noise]  # both servers, both recordings, the diff
     tools/vanilla/compare.py container_probe -k anvil   # the anvil alone (-k stations: the menus without a block entity)
+    tools/vanilla/compare.py container_probe -k bundle  # bundles, in every menu and in a hand
     tools/vanilla/compare.py container_probe -k dyeing  # one group of the crafting recipes that work out what they make
     container_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=anvil,stations]
     container_probe.py diff <vanilla.json> <ours.json>
@@ -61,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plat  # noqa: E402
 plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
-from inventory_probe import Actor, PICKUP, QUICK_MOVE  # noqa: E402
+from inventory_probe import Actor, PICKUP, QUICK_CRAFT, QUICK_MOVE, SWAP, THROW  # noqa: E402
 from pace import Lockstep, console_of  # noqa: E402
 from mcproto import ITEM, varint  # noqa: E402
 
@@ -70,7 +71,9 @@ MENU = {"container_set_content", "container_set_slot", "set_cursor_item", "set_p
 # What a chest of any kind and a barrel are heard as: at a pitch that is drawn.
 LID_SOUNDS = {v for k, v in mc.SOUND.items() if k.startswith(("kBlockChest", "kBlockCopperChest", "kBlockBarrel", "kBlockEnderChest"))}
 # ...and an enchanting table that is used: "level.getRandom().nextFloat() * 0.1f + 0.9f".
-RANDOM_PITCH = LID_SOUNDS | {mc.SOUND["kBlockEnchantmentTableUse"]}
+RANDOM_PITCH = {s: (0.9, 1.0) for s in LID_SOUNDS | {mc.SOUND["kBlockEnchantmentTableUse"]}}
+# What goes into a bundle and comes out: "0.8f + random.nextFloat() * 0.4f" (what does not go in: 1).
+RANDOM_PITCH |= {mc.SOUND[k]: (0.8, 1.2) for k in ("kItemBundleInsert", "kItemBundleRemoveOne", "kItemBundleDropContents")}
 ENCHANTMENT_MENU = mc.MENUS["kEnchantment"]
 WORLD = {"block_update", "section_blocks_update", "block_event", "sound", "explode", "block_entity_data", "level_event"}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "move_entity_pos", "move_entity_pos_rot", "entity_position_sync",
@@ -626,7 +629,134 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         into_barrel(w, '{Slot:4b,id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}},' +
                        ",".join('{Slot:%db,id:"minecraft:paper",count:1}' % s for s in (0, 1, 2, 3, 5, 6, 7, 8)))
 
-    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon,
+    # ---- bundles: what is put on one, what one is put on, what the wheel picks, in every menu that treats a slot of its own
+    # way, and in a hand. (B's own menu: 1..4 its grid, 5..8 armour, 9..35 the inventory, 36..44 the hotbar.)
+    def bundle() -> None:
+        w = "bundle"
+        size = lambda item, n: varint(ITEM[item]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kMaxStackSize"]) + varint(n)  # noqa: E731
+        plain = lambda item, n=1: varint(ITEM[item]) + varint(n) + varint(0) + varint(0)     # noqa: E731
+        holds = lambda *stacks: {"kBundleContents": varint(len(stacks)) + b"".join(stacks)}  # noqa: E731
+        pick = lambda slot, index: b.c.send("bundle_item_selected", varint(slot) + varint(index & 0xFFFFFFFF))   # noqa: E731
+        left = lambda *slots: [b.wclick(s, 0, PICKUP) for s in slots]       # noqa: E731
+        right = lambda *slots: [b.wclick(s, 1, PICKUP) for s in slots]      # noqa: E731
+        away = lambda: b.wclick(-999, 0, PICKUP)                            # noqa: E731
+
+        def clear(*stacks) -> None:
+            """An empty inventory, but for these: (slot, item, count, components)."""
+            for slot in range(1, 46):
+                b.give(slot, None)
+            for slot, *stack in stacks:
+                b.give(slot, *stack)
+
+        step(f"{w}: B takes one, and things to put into it", lambda: clear(
+            (9, "kBundle"), (10, "kStone", 40), (11, "kStone", 40), (12, "kEnderPearl", 16), (13, "kShulkerBox"), (14, "kDiamondSword"),
+            (15, "kRedBundle"), (16, "kDirt", 5)))
+        step(f"{w}: taken up, onto 40 stone: they go in", lambda: left(9, 10))
+        step(f"{w}: onto 40 more: 24 of them", lambda: left(11))
+        step(f"{w}: once more: it is full", lambda: left(11))
+        step(f"{w}: the right button on an empty slot: 64 come out", lambda: right(20))
+        step(f"{w}: once more: nothing is in it, and it stays on the cursor", lambda: right(21))
+        step(f"{w}: onto a shulker box: that does not go in", lambda: left(13))
+        step(f"{w}: onto a sword, which is all it holds; then onto pearls", lambda: left(14, 12))
+        step(f"{w}: the right button on the pearls: they change places", lambda: right(12))
+        step(f"{w}: pearls onto the full one that lies there now", lambda: left(12))
+        step(f"{w}: put down, the right button takes the sword out, and puts it down", lambda: (left(23), right(12), left(24)))
+        step(f"{w}: pearls, dirt and 16 stone onto it", lambda: (left(23, 12), left(16, 12), left(11, 12)))
+        step(f"{w}: what the right button takes out: stone on top, dirt, pearls", lambda: (right(12), left(25), right(12), left(26), right(12), left(27)))
+        step(f"{w}: an empty one in an empty one, that one in a third", lambda: (
+            left(15, 12), b.give(28, "kBlueBundle"), left(12, 28)))
+        step(f"{w}: they come out again, one after another", lambda: (right(28), right(29), right(29), left(30)))
+        step(f"{w}: closing what is open changes nothing", b.close)
+
+        three = holds(plain("kStone", 3), plain("kDirt", 2), plain("kEnderPearl"))
+        step(f"{w}: one of three things", lambda: clear((9, "kBundle", 1, three), (10, "kStick", 7)))
+        step(f"{w}: the wheel picks the third: it comes out", lambda: (pick(9, 2), lock.sync(), right(9), left(20)))
+        step(f"{w}: the second, twice - which is none: the first comes out", lambda: (pick(9, 1), pick(9, 1), lock.sync(), right(9), left(21)))
+        step(f"{w}: one there is not, and a slot there is not", lambda: (pick(9, 7), pick(200, 0), pick(-5, 0), lock.sync(), right(9), left(22)))
+        step(f"{w}: picked, and taken up: not picked any more", lambda: (
+            clear((9, "kBundle", 1, three)), pick(9, 1), lock.sync(), left(9), right(20)))
+        step(f"{w}: picked, and moved by a key: it is picked still", lambda: (
+            left(9), pick(9, 1), lock.sync(), b.wclick(9, 3, SWAP), right(39), left(21)))
+        step(f"{w}: picked, and something put onto it with the right button: they change places", lambda: (
+            clear((9, "kBundle", 1, three), (10, "kStick", 7)), pick(9, 1), lock.sync(), left(10), right(9), right(20)))
+        step(f"{w}: picked, and something put in: the second is another now", lambda: (
+            clear((9, "kBundle", 1, three), (10, "kStick", 7)), pick(9, 1), lock.sync(), left(10, 9), right(9), left(20)))
+
+        step(f"{w}: more in one than goes in (a creative client's): nothing more does", lambda: (
+            clear((9, "kBundle", 1, holds(plain("kDiamondSword"), plain("kDiamondSword"), plain("kStone", 5))), (10, "kDirt")), left(10, 9)))
+        step(f"{w}: what comes out of it", lambda: (left(20), right(9), left(21), right(9), left(22)))
+        step(f"{w}: sizes whose sum is no fraction: at the first click it is empty", lambda: (
+            clear((9, "kBundle", 1, holds(*[size("kStone", n) for n in (97, 89, 83, 79, 73)])), (10, "kDirt", 2)), right(9)))
+        step(f"{w}: two of a size in one", lambda: (clear((9, "kBundle", 2, {"kMaxStackSize": varint(16)}), (10, "kDirt", 2)), left(10, 9), right(9)))
+        step(f"{w}: a hive with a bee in it is all it holds, an empty one is a sixty-fourth", lambda: (
+            clear((9, "kBundle"), (10, "kBeehive", 1, {"kBees": varint(1) + varint(mc.ENTITY_TYPE["kBee"]) + b"\x0a\x00" + varint(0) + varint(600)}),
+                  (11, "kBeehive", 3)), left(11, 9), left(10, 9), left(20), right(9), left(21), left(10, 9), left(11, 9)))
+
+        step(f"{w}: in the grid with dye: it is dyed with what it holds", lambda: (
+            clear((9, "kBundle", 1, holds(plain("kStone", 3))), (10, "kGreenDye", 2), (11, "kDirt", 9)), left(9, 1), left(10, 2)))
+        step(f"{w}: dirt onto the one in the grid: the green one holds it too", lambda: left(11, 1))
+        step(f"{w}: dirt onto the result, and the right button on it: neither", lambda: (left(11, 0), left(11), right(0)))
+        step(f"{w}: the result taken", lambda: left(0, 20))
+        step(f"{w}: onto a result: four planks go in, and a log is used up", lambda: (
+            clear((9, "kBundle"), (10, "kOakLog", 3)), left(10, 1), left(9, 0)))
+        step(f"{w}: 61 stone are in it: four planks are too many, and none goes in", lambda: (
+            left(20), b.give(9, "kBundle", 1, holds(plain("kStone", 61))), left(9, 0), left(9)))
+        step(f"{w}: the right button on an empty head slot: stone is no helmet, a pumpkin is one", lambda: (
+            clear((9, "kBundle", 1, holds(plain("kStone", 2), plain("kCarvedPumpkin", 2)))), left(9), right(5), right(20), right(5)))
+        step(f"{w}: onto what is worn: it comes off, and the other goes on", lambda: (left(5), left(9)))
+        step(f"{w}: a drag over one slot with a bundle in it is a click on it", lambda: (
+            clear((9, "kBundle"), (10, "kStone", 9)), left(10), b.wclick(-999, 0, QUICK_CRAFT), b.wclick(9, 1, QUICK_CRAFT),
+            b.wclick(-999, 2, QUICK_CRAFT)))
+        step(f"{w}: shift-click, a double click, the throwing key", lambda: (
+            b.wclick(9, 0, QUICK_MOVE), left(36), b.wclick(20, 0, 6), left(9), b.wclick(9, 0, THROW)), ticks=10)
+        step(f"{w}: it lies there, and comes back", ticks=60)
+
+        # ---- in a chest, which A looks into
+        step(f"{w}: B places a chest", lambda: (
+            clear((36, "kChest"), (37, "kBundle"), (38, "kStone", 40), (39, "kDirt", 9)), b.select(0), b.use(at(0, 0, 2))))
+        step(f"{w}: both open it", lambda: (b.use(at(0, 1, 2)), a.use(at(0, 1, 2))))
+        step(f"{w}: B lays the bundle and stone into it", lambda: (left(55, 0), left(56, 1)))
+        step(f"{w}: stone onto the bundle in it", lambda: left(1, 0))
+        step(f"{w}: A puts something of its own onto it", lambda: (a.give(20, "kStick", 5), a.wclick(27 + 11, 0, PICKUP), a.wclick(0, 0, PICKUP)))
+        step(f"{w}: A takes the sticks out again", lambda: (a.wclick(0, 1, PICKUP), a.wclick(9, 0, PICKUP)))
+        step(f"{w}: B picks the second of two, and closes: it is picked still when it is opened again", lambda: (
+            left(57, 0), pick(0, 1), b.close(), pick(0, -1)))
+        step(f"{w}: B opens it and takes one out", lambda: (b.use(at(0, 1, 2)), lock.sync(), right(0), left(10)), ticks=8)
+        step(f"{w}: B empties it", lambda: [b.wclick(s, 0, QUICK_MOVE) for s in range(27)])
+        step(f"{w}: both close", lambda: (a.close(), b.close()), ticks=12)
+        step(f"{w}: B breaks the chest", lambda: b.dig(at(0, 1, 2)), ticks=10)
+
+        # ---- on an anvil and in a furnace
+        step(f"{w}: B places an anvil", lambda: (
+            clear((36, "kAnvil"), (37, "kBundle"), (38, "kStone", 40)), b.select(0), b.use(at(0, 0, 2)), lock.sync(), b.use(at(0, 1, 2))))
+        step(f"{w}: one on it, with a name", lambda: (b.wclick(31, 0, QUICK_MOVE), b.c.send("rename_item", mc.mc_str("Bag")), lock.sync()))
+        step(f"{w}: stone into the one on the anvil: what it makes holds it too", lambda: left(32, 0))
+        step(f"{w}: the result is taken", lambda: left(2, 5))
+        step(f"{w}: B closes the anvil and breaks it", lambda: (b.close(), b.dig(at(0, 1, 2))))
+
+        # ---- in a hand
+        step(f"{w}: B holds one of three things and uses it: all fall out", lambda: (
+            clear((36, "kBundle", 1, three)), b.select(0), b.c.send("use_item", varint(0) + varint(900) + struct.pack(">ff", *b.rot))), ticks=24)
+        step(f"{w}: B lets go of it", lambda: b.c.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)))
+        step(f"{w}: they come back, or lie where they fell", ticks=8)
+        step(f"{w}: the console takes them away", lambda: lock.console("kill @e[type=item]"))
+        step(f"{w}: an empty one used", lambda: (
+            clear((45, "kBundle")), b.c.send("use_item", varint(1) + varint(901) + struct.pack(">ff", *b.rot))), ticks=6)
+        step(f"{w}: B lets go of that", lambda: b.c.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)))
+
+        # ---- on the ground, destroyed
+        lies = lambda item: "summon minecraft:item %d %d %d {PickupDelay:32767s,Item:{%s}}" % (*at(-3, 3, 4), item)   # noqa: E731
+        end = "damage @e[type=item,limit=1] 20 minecraft:cactus"
+        step(f"{w}: one with stone and dirt in it lies there", lambda: lock.console(lies(
+            'id:"minecraft:bundle",count:1,components:{"minecraft:bundle_contents":[{id:"minecraft:stone",count:3},{id:"minecraft:dirt",count:2}]}')))
+        step(f"{w}: it is destroyed, and they lie there", lambda: lock.console(end))
+        step(f"{w}: the console takes those away", lambda: lock.console("kill @e[type=item]"))
+        step(f"{w}: a shulker box with stone in it lies there", lambda: lock.console(lies(
+            'id:"minecraft:shulker_box",count:1,components:{"minecraft:container":[{slot:4,item:{id:"minecraft:stone",count:3}}]}')))
+        step(f"{w}: it is destroyed", lambda: lock.console(end))
+        step(f"{w}: the console takes that away", lambda: lock.console("kill @e[type=item]"))
+
+    parts = {"anvil": anvil, "bundle": bundle, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon,
              "enchanting": enchanting, "dyeing": dyeing, "banner_copy": banner_copy, "assembled": assembled,
              "book_copy": book_copy, "repair": repair, "fireworks": fireworks, "map_extend": map_extend}
     if only:                    # the parts that are played by themselves, where the bots stand
@@ -867,8 +997,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 sound, source = r.varint() - 1, r.varint()
                 pos = tuple(v / 8 - o for v, o in zip((r.i32(), r.i32(), r.i32()), origin))
                 volume, pitch = r.f32(), r.f32()
-                random_pitch = sound in RANDOM_PITCH
-                text = f"{sound} source {source} at {pos} volume {volume} pitch {'0.9..1' if random_pitch and 0.9 <= pitch < 1 else pitch}"
+                low, high = RANDOM_PITCH.get(sound, (0.0, 0.0))
+                text = f"{sound} source {source} at {pos} volume {volume:g} pitch {f'{low}..{high}' if low <= pitch < high else pitch}"
                 # Only the sounds static_ids.hpp names: a flat world is full of slimes, who walks has footsteps, and
                 # a placed block sounds as its type says (docs/architecture.md lists what this server does not make).
                 # (A beacon's hum is every eightieth tick of the game - whose game is it: each server has a time of its own.)

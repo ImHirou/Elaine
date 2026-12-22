@@ -1376,6 +1376,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (what flies: thrown, shot, where it hits; who a pearl takes with it)
           "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
+          "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
+          "item.bottle.fill_dragonbreath",
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
@@ -1393,6 +1395,11 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close",
           # (a book laid on a lectern)
           "item.book.put",
+          # (what goes into a bundle and comes out of it - server/items/bundles.cpp)
+          "item.bundle.insert", "item.bundle.insert_fail", "item.bundle.remove_one", "item.bundle.drop_contents",
+          # (a compass on a lodestone, a spyglass raised and lowered; what a horn sounds like is its instrument's, gen_food: the
+          # tests name the first)
+          "item.lodestone_compass.lock", "item.spyglass.use", "item.spyglass.stop_using", "item.goat_horn.sound.0",
           # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
           "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
@@ -1402,6 +1409,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.spider.ambient", "entity.bogged.shear",
           # (an enderman - server/mobs/mob_enderman.cpp)
           "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
+          "entity.ender_dragon.ambient", "entity.ender_dragon.hurt",  # (server/end/dragon.cpp, and what the tests hear of it)
           "entity.shulker.ambient", "entity.shulker.open", "entity.shulker.close", "entity.shulker.shoot", "entity.shulker.teleport",
           "entity.shulker.hurt", "entity.shulker.hurt_closed", "entity.shulker_bullet.hit", "entity.shulker_bullet.hurt",
           # (the mobs that think with a Brain - server/mobs/mob_armadillo.cpp, server/mobs/mob_hoglins.cpp)
@@ -1451,7 +1459,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block"]
+             "item", "block", "splash", "dragon_breath"]
 
 
 def load_gamedata(d) -> dict:
@@ -1504,7 +1512,8 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye"]
+              "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
+              "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1528,7 +1537,7 @@ PORTED_ITEMS = {
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
     # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
     # what is around (server/items/maps.cpp). onCraftedPostProcess: a map made larger or locked at a cartography
-    # table (Game::map_crafted). useOn - a banner's mark - is not done.
+    # table (Game::map_crafted). useOn: a banner's mark (Game::use_map).
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
     # use: a map of where its holder stands (Game::use_empty_map).
     "EmptyMapItem": ("kEmptyMap", {"use"}),
@@ -1552,6 +1561,9 @@ PORTED_ITEMS = {
     # thrown, it flies to the nearest stronghold (EyeOfEnder) - is not done: nothing; nor its getUseDuration, which is
     # "return 0".
     "EnderEyeItem": ("kEnderEye", {"getUseDuration", "use", "useOn"}),
+    # useOn: put down on obsidian or bedrock, where nobody is in the way - and the dragon is called back where four stand
+    # about the way home (server/end/crystals.cpp).
+    "EndCrystalItem": ("kEndCrystal", {"useOn"}),
     # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
     # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),
@@ -1569,11 +1581,45 @@ PORTED_ITEMS = {
     "ArrowItem": ("kArrow", set()),
     "SpectralArrowItem": ("kArrow", set()),
     "TippedArrowItem": ("kArrow", {"getDefaultInstance", "getName"}),
+    # use: the breath of a dragon about, or water from a source its holder looks at, into it (server/items/bottles.cpp:
+    # Game::use_bottle). What it takes out of a cauldron and a hive is the block's.
+    "BottleItem": ("kBottle", {"use"}),
+    # useOn: a bottle of water makes mud of what is in #convertible_to_mud (server/items/bottles.cpp: Game::use_potion_on) -
+    # those that are thrown too: the two classes below are PotionItems. (Drunk it is by its components.) getDefaultInstance
+    # and getName are of the stack as it is shown.
+    "PotionItem": ("kPotion", {"getDefaultInstance", "getName", "useOn"}),
+    # use: thrown twenty degrees over where its holder looks (server/entities/projectiles.cpp: Game::throw_item); what it does where it
+    # breaks is server/entities/potions.cpp's.
+    "SplashPotionItem": ("kSplashPotion", {"getDefaultInstance", "getName", "use", "useOn"}),
+    "LingeringPotionItem": ("kLingeringPotion", {"getDefaultInstance", "getName", "use", "useOn"}),
+    "ExperienceBottleItem": ("kExperienceBottle", {"use"}),
+    # overrideStackedOnOther, overrideOtherStackedOnMe: a click with a bundle, or on one, in any menu (server/items/bundles.cpp:
+    # Menu::bundle_click; what goes into one is item/bundle.cpp's). use, getUseDuration, onUseTick: held up, it is emptied
+    # (Game::bundle_tick). onDestroyed: what it held lies where it burnt (Game::spill_destroyed). The other five are its
+    # client's: the bar under it, its picture in a tooltip, how the arm holds it.
+    "BundleItem": ("kBundle", {"getBarColor", "getBarWidth", "getTooltipImage", "getUseAnimation", "getUseDuration", "isBarVisible",
+                               "onDestroyed", "onUseTick", "overrideOtherStackedOnMe", "overrideStackedOnOther", "use"}),
+    # use: openItemGui - a written book opens, resolved; a book and quill its client opens by itself, and says what is
+    # in it when that is closed (edit_book: Game::on_edit_book, server/items/books.cpp).
+    "WritableBookItem": ("kBook", {"use"}),
+    "WrittenBookItem": ("kBook", {"use"}),
+    # use: held up for as long as it sounds (getUseDuration), heard as far as its instrument is, and on its cooldown
+    # (server/items/held_up.cpp). getUseAnimation: how its client holds it.
+    "InstrumentItem": ("kInstrument", {"getUseAnimation", "getUseDuration", "use"}),
+    # useOn: bound to the lodestone it is used on; inventoryTick: a lodestone that is gone is pointed at no more
+    # (server/items/compasses.cpp). getName: item::computed_name_key; isFoil: its client's.
+    "CompassItem": ("kCompass", {"getName", "inventoryTick", "isFoil", "useOn"}),
+    # canDestroyBlock (the left button: the block stays), useOn: handleInteraction (server/items/debug_stick.cpp).
+    "DebugStickItem": ("kDebugStick", {"canDestroyBlock", "useOn"}),
+    # use, releaseUsing, finishUsingItem: heard, and held up for a minute at the most (server/items/held_up.cpp).
+    "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
 }
+assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,
-# bottles) has no projectile here, and stays in it.
-DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg"}
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges, fireworks) has no
+# projectile here, and stays in it.
+DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
+                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle"}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

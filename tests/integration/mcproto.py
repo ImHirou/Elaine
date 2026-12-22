@@ -86,6 +86,7 @@ POSE = _constants("entities.hpp", "proto::gen::pose")
 DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "living_entity"),
         **_constants("entities.hpp", "avatar"), **_constants("entities.hpp", "player")}
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
+CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
 SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnimationType ids: SWING["kWhack"]
@@ -110,6 +111,7 @@ ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: t
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+CLOUD_DATA = _constants("entities.hpp", "area_effect_cloud")  # ...of a cloud: its radius, whether it waits, its particle
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
 FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FIREBALL_DATA["kItemStack"]
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
@@ -123,6 +125,7 @@ ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the
 ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
+DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
@@ -589,6 +592,7 @@ class Client:
         self.cracks: dict[int, tuple] = {}
         self.crack_log: list[tuple] = []       # (entity id, (x, y, z), stage as it came: 255 = none)
         self.block_entity_data: list[tuple] = []   # ((x, y, z), block entity type, its update tag)
+        self.books_opened: list[int] = []      # every open_book: the hand, 0 the main one
         self.sign_editor = None                # ((x, y, z), front): the sign whose editor the server opened last
         self.transient_blocks: list[tuple] = []  # add_transient_block: ((x, y, z), state)
         self.explosions: list[dict] = []
@@ -633,6 +637,10 @@ class Client:
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        # The boss bars on its screen, in the order they came (BossHealthOverlay.events): by UUID {name, progress, color,
+        # overlay, flags}; and every boss_event, as (operation, UUID, what it said). They outlive a respawn.
+        self.bars: dict = {}
+        self.bar_log: list[tuple] = []
         # Its experience as the server has said it (set_experience: handleSetExperience ->
         # LocalPlayer.setExperienceValues): (how far into its level, all of it, its level); every such packet.
         self.xp = None
@@ -812,6 +820,8 @@ class Client:
                 self.apply_tick_packet(name, r)
             elif name in HEALTH_PACKETS:
                 self.apply_health_packet(name, r)
+            elif name == "boss_event":
+                self.apply_boss_packet(r)
             elif name == "debug/entity_value":
                 eid, sub, value = read_debug_entity_value(r)
                 r.done()
@@ -926,6 +936,32 @@ class Client:
             self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
         r.done()
+
+    def apply_boss_packet(self, r: Reader) -> None:
+        """handleBossUpdate (ClientboundBossEventPacket): the bar's UUID, the operation, what that one says -
+        BossHealthOverlay's Handler, whose bars are a LinkedHashMap: one that is told to change a bar it does not have
+        throws, one that is told to remove such a bar does nothing. (A server here tells nobody either.)"""
+        bar, op = r.uuid(), r.varint()
+        said: dict = {}
+        if op in (0, 3):
+            said["name"] = r.nbt()
+        if op in (0, 2):
+            said["progress"] = r.f32()
+        if op in (0, 4):
+            said["color"], said["overlay"] = BAR_COLORS[r.varint()], BAR_OVERLAYS[r.varint()]
+        if op in (0, 5):
+            said["flags"] = r.u8()      # 1 darkens the screen, 2 plays music, 4 makes fog
+        r.done()
+        if op == 0:
+            assert bar not in self.bars, f"boss_event adds a bar that is there: {said}"
+            self.bars[bar] = said
+        else:
+            assert bar in self.bars, f"boss_event {BAR_OPERATIONS[op]} of a bar the client does not have"
+            if op == 1:
+                del self.bars[bar]
+            else:
+                self.bars[bar] = self.bars[bar] | said
+        self.bar_log.append((BAR_OPERATIONS[op], bar, said))
 
     def apply_tick_packet(self, name: str, r: Reader) -> None:
         """handleTickingState / handleTickingStep: what the client's own TickRateManager is told."""
@@ -1352,6 +1388,10 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+# ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
+BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
+BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")
+BAR_OVERLAYS = ("progress", "notched_6", "notched_10", "notched_12", "notched_20")
 # ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
 START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
 UPDATE_LATENCY = 1 << 4     # ClientboundPlayerInfoUpdatePacket.Action's, alone
@@ -1416,7 +1456,7 @@ SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
-                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
+                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
                 "block_destruction", "test_instance_block_status", "debug/event"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
@@ -1715,6 +1755,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "open_sign_editor":    # ClientboundOpenSignEditorPacket: BlockPos, SignTextSlot (0 back, 1 front)
         pos = unpack_block_pos(r.u64())
         self.sign_editor = (pos, r.varint() == 1)
+    elif name == "open_book":           # ClientboundOpenBookPacket: InteractionHand
+        self.books_opened.append(r.varint())
     elif name == "add_transient_block":   # ClientboundAddTransientBlockPacket: BlockPos, the state's id
         pos = unpack_block_pos(r.u64())
         self.transient_blocks.append((pos, r.varint()))
@@ -1875,11 +1917,12 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kParticle"], SERIALIZER["kParticles"]):
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).
-            # (An area effect cloud, which only a vanilla server has, shows one: that swirl as well, unless a tag says another.)
+            # (An area effect cloud shows one: that swirl as well, unless a tag says another - or a dragon's breath, whose option is
+            # a float: PowerParticleOption.)
             value = []
             for _ in range(1 if ser == SERIALIZER["kParticle"] else r.varint()):
                 kind = r.varint()
-                value.append((kind, r.u32()) if kind == EFFECT["kColouredParticle"] else (kind, None))
+                value.append((kind, r.u32() if kind == EFFECT["kColouredParticle"] else r.f32() if kind == PARTICLE["kDragonBreath"] else None))
         else:
             raise AssertionError(f"entity data of serializer {ser} is not known to the test client")
         assert index not in out, f"entity data {index} twice in one packet"

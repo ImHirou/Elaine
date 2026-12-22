@@ -210,7 +210,12 @@ void Game::tick_item(u32 slot, u32 row) {
         }
         item_health_[k] = static_cast<i16>(std::max(health, 0));
         ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
-        if (health <= 0) return remove_item(slot);
+        if (health <= 0) {
+            const ItemStack gone = ents_.item[row];  // hurtServer: "getItem().onDestroyed(this); discard();"
+            const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+            remove_item(slot);
+            return spill_destroyed(gone, x, y, z);
+        }
     }
     // What burns in powder snow melts it, and takes a level of a cauldron's water (PowderSnowBlock /
     // LayeredCauldronBlock.entityInside) - which may move the Movers: its body is not touched after this.

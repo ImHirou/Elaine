@@ -615,6 +615,7 @@ Verdict t_patch(Reader& in, Out& out) {
 // whether it can be (ItemStack.validatedStreamCodec), where the count of a template is
 // intRange(1, 99) however deep it lies: a vanilla server puts the sender out for a hundred.
 Verdict t_template(Reader& in, Out& out) {
+    if (UNLIKELY(!another_stack())) return Verdict::kUnsupported;
     const u32 item = in.varint();
     const i32 count = vint(in);
     if (!in.ok || item >= proto::gen::item::kCount || item == proto::gen::item::kAir || count < 1 || count > 99)
@@ -1058,7 +1059,7 @@ Verdict Patches::assemble(const Slot* slot, std::span<const u8> values, PatchId&
     return Verdict::kOk;
 }
 
-void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out) {
+void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out, u32 most) {
     DCHECK(type == component::kContainer || type == component::kBundleContents || type == component::kChargedProjectiles ||
            type == component::kPotDecorations);
     const bool sides = type == component::kPotDecorations;  // (no list: four of them, each there or not)
@@ -1066,8 +1067,9 @@ void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out)
     Out to{skipped, Known::kAll};
     Reader in(value);
     const u32 n = sides ? 4 : in.varint();
-    for (u32 i = 0; i < n && in.ok; ++i) {
+    for (u32 i = 0; i < n && in.ok && out.size() < most; ++i) {
         if ((type == component::kContainer || sides) && in.u8v() == 0) continue;
+        if (UNLIKELY(!another_stack())) return;
         const u32 item = in.varint(), count = in.varint();
         const u8* const patch = in.p;
         skipped.clear();
@@ -1121,6 +1123,14 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
     if (type >= component::kCount) return Verdict::kMalformed;
     Reader in(value);
     Out to{out, known};
+    const Verdict v = transcode(type, in, to);
+    return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
+}
+
+Verdict skip_value(u32 type, Reader& in) {
+    if (type >= component::kCount) return Verdict::kMalformed;
+    base::ByteBuf skipped;
+    Out to{skipped, Known::kAll};
     const Verdict v = transcode(type, in, to);
     return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
 }
@@ -1188,6 +1198,8 @@ PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) 
     if (UNLIKELY(!p)) std::abort();
     *p = {1, hash, static_cast<u32>(wire.size()), static_cast<u32>(index.size())};
     std::copy(index.begin(), index.end(), p->index());
+    p->tracks = std::any_of(index.begin(), index.end(), [](const Entry& e) { return e.type == component::kLodestoneTracker; });
+    trackers_ += p->tracks;
     copy_bytes(p->wire(), wire.data(), wire.size());
     PatchId id;
     if (!free_.empty()) {
@@ -1220,6 +1232,7 @@ void Patches::drop(PatchId id) {
         }
     }
     table_[hole] = 0;
+    trackers_ -= p->tracks;
     std::free(p);
     slots_[id] = nullptr;
     free_.push_back(id);

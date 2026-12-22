@@ -130,8 +130,9 @@ void Game::send_experience(u32 pi) {
 // ---------------------------------------------------------------------------- orbs
 
 // ExperienceOrb.award(level, pos, amount): the points as orbs of the eleven sizes there are, the
-// largest first - each into an orb that lies there already, if one of its kind does.
-void Game::award_experience(double x, double y, double z, i32 amount) {
+// largest first - each into an orb that lies there already, if one of its kind does. awardWithDirection(level, pos,
+// roughDirection, amount), with a `roughly`.
+void Game::award_experience(double x, double y, double z, i32 amount, const double* roughly) {
     while (amount > 0) {
         const i32 value = orb_value(amount);
         // (Vanilla's go one by one. What a furnace's tag says it owes is any int, though - of each recipe there is -, and
@@ -139,7 +140,7 @@ void Game::award_experience(double x, double y, double z, i32 amount) {
         // nothing earns at once, so many go together that a thousand turns do.)
         const i32 alike = amount / value / 128 + 1;
         amount -= value * alike;
-        if (!merge_into_orb(x, y, z, value, alike)) spawn_orb(x, y, z, value, alike);
+        if (!merge_into_orb(x, y, z, value, alike)) spawn_orb(x, y, z, value, alike, roughly);
     }
 }
 
@@ -166,14 +167,30 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value, i32 alike) {
 
 // new ExperienceOrb(level, pos, Vec3.ZERO, value) + Level.addFreshEntity: turned a way that is
 // drawn, with a hop of up to two fifths of a block a tick upwards and half that sideways - and
-// moved out of a block it would begin in, if there is room within a quarter of a block.
-void Game::spawn_orb(double x, double y, double z, i32 value, i32 alike) {
+// moved out of a block it would begin in, if there is room within a quarter of a block. With a direction
+// (`roughly`): the other way about where the draw is against it, and half its size off along it.
+void Game::spawn_orb(double x, double y, double z, i32 value, i32 alike, const double* roughly) {
     if (ents_.full()) return;
     const u64 hi = random(), lo = random();
     const float yaw = random_float() * 360.0f;
-    const double vx = (random_double() * 0.2 - 0.1) * 2.0;
-    const double vy = random_double() * 0.2 * 2.0;
-    const double vz = (random_double() * 0.2 - 0.1) * 2.0;
+    double vx = (random_double() * 0.2 - 0.1) * 2.0;
+    double vy = random_double() * 0.2 * 2.0;
+    double vz = (random_double() * 0.2 - 0.1) * 2.0;
+    if (roughly) {
+        const double length2 = roughly[0] * roughly[0] + roughly[1] * roughly[1] + roughly[2] * roughly[2];
+        // "if (roughly.lengthSqr() > 0.0 && roughly.dot(randomMovement) < 0.0) randomMovement = randomMovement.scale(-1.0)"
+        if (length2 > 0.0 && roughly[0] * vx + roughly[1] * vy + roughly[2] * vz < 0.0)
+            vx = vx * -1.0, vy = vy * -1.0, vz = vz * -1.0;
+        // "double size = getBoundingBox().getSize(); setPos(pos.add(roughly.normalize().scale(size * 0.5)))"
+        const world::Aabb box =
+            world::entity_box(x, y, z, static_cast<float>(kOrbHalfWidth * 2.0), static_cast<float>(kOrbHeight));
+        const double size = (box.max[0] - box.min[0] + (box.max[1] - box.min[1]) + (box.max[2] - box.min[2])) / 3.0;
+        if (const double length = std::sqrt(length2); !(length < 9.999999747378752E-6)) {
+            x = x + roughly[0] / length * (size * 0.5);
+            y = y + roughly[1] / length * (size * 0.5);
+            z = z + roughly[2] / length * (size * 0.5);
+        }
+    }
     const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, alike, 0, kOrbHealth);
     const u32 row = ents_.by_slot(slot);
     if (!no_collision(orb_box(ents_, row))) unstuck_orb(slot);

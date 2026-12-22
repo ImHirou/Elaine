@@ -168,18 +168,22 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
-# trident, a potion - stay where they are put until somebody ports them.)
-#   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
+# trident - stay where they are put until somebody ports them.)
+#   getDefaultGravity: 0.03 of what is thrown, 0.05 of a potion and of an arrow, 0.07 of a bottle o' enchanting
+#   getAirDrag: 0.99 of all of them
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball"}
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+                "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
+    "AbstractThrownPotion": {"getDefaultGravity"},
+    "ThrownExperienceBottle": {"getDefaultGravity"},
     # (Its tick is its own - it steers, and falls only when it is after nobody: server/mobs/mob_shulker.cpp.)
     "ShulkerBullet": {"getDefaultGravity", "getSoundSource"},
     # (Its fire goes out unheard - "playEntityOnFireExtinguishedSound() {}" - and its tick is its own: AbstractHurtingProjectile's,
@@ -267,15 +271,16 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
             "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the EnderDragon, the WitherBoss or the
-# Creaking: they answer a portal themselves too - gen.CAN_USE_PORTAL.)
+# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss or the Creaking: they answer a
+# portal themselves too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's
+# at all (server/end/dragon.cpp, phys/dragon.hpp).
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
@@ -689,11 +694,15 @@ struct Shape {
             mover = "kMoverFallingBlock"
         elif chain[0] == "ExperienceOrb":
             mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
+        elif chain[0] == "AreaEffectCloud":
+            mover = "kMoverCloud"           # (it stays where it is, and has a tick: server/entities/clouds.cpp)
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"
             elif not set(chain) & OWN_MOVEMENT:
                 mover = "kMoverLiving"
+            elif "EnderDragon" in chain:
+                mover = "kMoverDragon"          # (Game::tick_dragon)
             if mover != "kMoverNone":
                 # What a tick of physics reads of a living entity's attributes (phys::AttributeValues) is
                 # its own, of its type's supplier until something changes it (gen_attributes.py: attributes.hpp)

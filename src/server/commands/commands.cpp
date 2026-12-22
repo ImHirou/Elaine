@@ -920,6 +920,12 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         const double still[3] = {0, 0, 0};
         return add_shot(type, uuid, x, y, z, still, yaw, 0, default_shot_item(kind), kNone);
     }
+    // A cloud as its class makes one - and as a tag without its entries has it (AreaEffectCloud.readAdditionalSaveData).
+    if (type == entity_type::kAreaEffectCloud) {
+        const u32 slot = add_cloud(uuid, x, y, z, yaw, 0);
+        load_cloud(slot, {});
+        return slot;
+    }
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
@@ -929,12 +935,14 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         ents_.fuse[row] = 80;  // PrimedTnt.DEFAULT_FUSE_TIME: the value clients assume
         tnt_.push_back(slot);
         start_ticking(slot, gp::kMoverTnt);
-    } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand) {
+    } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand || mover == gp::kMoverDragon) {
         start_ticking(slot, mover);
         enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
         wake_touching(world::entity_box(x, y, z, entity_type::kInfo[type].width, entity_type::kInfo[type].height), slot);
     } else if (type == entity_type::kItem) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
+    } else if (type == entity_type::kEndCrystal) {
+        crystal_made(slot);  // server/end/crystals.cpp
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
@@ -952,6 +960,7 @@ void Game::remove_entity(u32 slot) {
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
+    if (is_cloud(slot)) return remove_cloud(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -2982,6 +2991,9 @@ struct Game::Commands {
     static i32 op(Invocation& in) { return set_op(in, true); }
     static i32 deop(Invocation& in) { return set_op(in, false); }
 
+    // ---- /bossbar (server/commands/bossbar.cpp)
+    static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3023,6 +3035,15 @@ void Game::init_commands() {
     r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
     r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
           &C::attribute_modifier_value);
+    // BossBarCommands
+    r.add("bossbar add <id:identifier> <name:component>", cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar remove <id:boss_bar>", cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar list", cmd::kGamemasters, &C::bossbar);
+    for (const std::string_view what : {"name <name:component>", "color (pink|blue|red|green|yellow|purple|white)",
+                                        "style (progress|notched_6|notched_10|notched_12|notched_20)", "value <value:int(0)>",
+                                        "max <max:int(1)>", "visible <visible:bool>", "players [<targets:players>]"})
+        r.add("bossbar set <id:boss_bar> " + std::string(what), cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar get <id:boss_bar> (value|max|visible|players)", cmd::kGamemasters, &C::bossbar);
     // ExecuteCommand: of its parts, the two that say where the command behind them runs. `run` goes on at the
     // root, `in <dimension>` at `execute` again - with the source's level changed (Game::run_command). The others
     // (as, at, if, store, ...) are refused in words of our own, there.

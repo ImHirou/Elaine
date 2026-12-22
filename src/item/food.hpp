@@ -55,7 +55,12 @@ Edible edible_of(const ItemStack& stack);
 bool patch_sets(const ItemStack& stack, u32 component);
 // PotionContents.forEachEffect of the stack's potion_contents: the effects of its potion, then its
 // custom ones - as they are, before the scale. And getOrDefault(POTION_DURATION_SCALE, 1.0f).
+// (No more of its own than kMostGiven: a stack may list a hundred thousand of them, and each is given to everybody it reaches -
+// which vanilla does.)
 void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+// How many effects of its own a stack gives, mixes its colour of, and is a stew of: the first so many. There are forty kinds, and
+// a second of a kind does something only where it is stronger or lasts longer.
+inline constexpr u32 kMostGiven = 256;
 float potion_duration_scale(const ItemStack& stack);
 // PotionContents.withEffectAdded(effect), of the stack's potion_contents - PotionContents.EMPTY where it has none:
 // the stack with the effect behind its custom ones (Arrow.addEffect: what a stray's, a bogged's and a parched's
@@ -65,6 +70,22 @@ ItemStack with_effect_added(const ItemStack& stack, const EffectInstance& effect
 // of the potion a stack carries (its own, or its visible effects' mixed by their strength; -13083194 where it
 // has none of either), -1 for a stack that carries none.
 i32 potion_color(const ItemStack& stack);
+// What of a stack's PotionContents - EMPTY where it has none - they ask who throw it, spill it or let it linger.
+struct PotionFacts {
+    bool empty = true;         // it is EMPTY: no potion, no colour, no effects, no name
+    bool some = false;         // potion().isPresent()
+    bool instant = false;      // ...and that potion.hasInstantEffects()
+    bool has_effects = false;  // hasEffects(): the potion's or its own
+    bool plain = false;        // isPotionWithoutCustomEffects(): only then `is(potion)` and `is(tag)` say yes of any
+    u32 potion = 0;            // its id, where there is one
+    u8 tags = 0;               // PotionContents.is(PotionTags.X): proto::gen::effect::kPotionDousesFire ...
+    i32 colour = 0;            // getColor(): what the level event and a cloud are coloured by
+    bool is_water() const;     // PotionContents.is(Potions.WATER)
+};
+PotionFacts potion_facts(const ItemStack& stack);
+// PotionContents.createItemStack(item, potion): one of the item with the potion - no colour, no effects of its own, no name.
+ItemStack potion_stack(u32 item, u32 potion);
+ItemStack water_bottle();  // ...of (Items.POTION, Potions.WATER)
 // SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 // OminousBottleAmplifier.value.
@@ -106,6 +127,14 @@ struct Song {
 };
 bool song_of(const ItemStack& stack, Song& out);
 Song song_by_id(u32 id);  // (of an id song_of gave)
+// ItemStack.get(DataComponents.INSTRUMENT): what a goat's horn sounds like, how far, and how long it is held up for it - and may
+// not be played again. Null: the stack has none. (Its durability_damage is none: gen_food.py holds every instrument to that.)
+struct Instrument {
+    u32 sound = 0;  // a sound_event id
+    u32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
+    float range = 0.0f;
+};
+const Instrument* instrument_of(const ItemStack& stack);
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
 // a shulker box takes through no face.
 bool is_shulker_box(u32 item);

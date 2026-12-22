@@ -14,9 +14,8 @@
 // reaches it: LecternBlockEntity is no Container.
 //
 // What is NOT here: statistics; a click on the menu's one slot, which is no slot of its screen
-// (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it; the selectors, scores and tags a written book's
-// pages may name (WrittenBookContent.resolve) - a text that has them is none this server holds - so that a book that is laid on a
-// lectern is only marked resolved.
+// (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it. A written book that is laid on it is resolved as one
+// that is opened in a hand (LecternBlockEntity.resolveBook: resolve_book, server/items/books.cpp).
 #include <cmath>
 
 #include "item/codec.hpp"
@@ -76,20 +75,6 @@ i32 page_count(const ItemStack& book) {
 bool is_book(const ItemStack& book) {
     return !book.empty() && (item::effective(book, comp::kWritableBookContent).state == item::Patches::State::kSet ||
                              item::effective(book, comp::kWrittenBookContent).state == item::Patches::State::kSet);
-}
-
-// LecternBlockEntity.resolveBook -> WrittenBookContent.resolveForItem: a written book that was not resolved yet
-// is - `resolved`, the last thing its content says.
-void resolve_book(ItemStack& book) {
-    if (book.empty()) return;
-    const item::Patches::Found written = item::effective(book, comp::kWrittenBookContent);
-    if (written.state != item::Patches::State::kSet || written.value.empty() || written.value.back() != 0) return;
-    std::vector<u8> value(written.value.begin(), written.value.end());
-    value.back() = 1;
-    item::PatchBuilder patch(book.patch());
-    patch.set(comp::kWrittenBookContent, value);
-    item::PatchId id = 0;
-    if (patch.build(id) == item::Verdict::kOk) book = ItemStack(book.item(), book.count(), item::sanitized(book.item(), id));
 }
 
 }  // namespace

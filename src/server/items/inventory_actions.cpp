@@ -375,6 +375,7 @@ void Game::apply_effects(u32 pi) {
             case Effect::kTakeSound:
             case Effect::kLevelEvent:
             case Effect::kGrindstoneTaken: station_effect(pi, fx); break;  // server/blocks/stations.cpp
+            case Effect::kBundleSound: bundle_sound(pi, fx.value); break;  // server/items/bundles.cpp
         }
     }
     effects_.clear();

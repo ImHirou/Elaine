@@ -2117,7 +2117,8 @@ namespace block_flag {
                 ", ".join(map(str, special)) + "};\n"
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
-                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg };\n"
+                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
+                "                       kShootExperienceBottle };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
@@ -2869,7 +2870,7 @@ namespace proto::gen {
         it.append(f"\ninline constexpr std::string_view {ident(key)}Names[{len(entries)}] = {{\n")
         it.extend(f'    "{name}",\n' for name in sorted(entries, key=lambda n: entries[n]["protocol_id"]))
         it.append("};\n")
-    for key in ("villager_type", "map_decoration_type", "sound_event"):
+    for key in ("villager_type", "map_decoration_type", "particle_type", "sound_event"):
         entries = static_regs["minecraft:" + key]["entries"]
         if key != "sound_event":
             it.append(f"inline constexpr unsigned {ident(key)}Count = {len(entries)};\n")
@@ -3342,6 +3343,8 @@ ENTITY_DATA_CLASSES = [
     ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
     ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
+    # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
+    ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
     # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
     # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
@@ -3360,6 +3363,10 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A crystal of the end: where its beam goes, and whether it stands on its slab.
+    ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
+    # A cloud of an effect: how wide it is, whether it waits, the particle it is made of.
+    ("area_effect_cloud", "net.minecraft.world.entity.AreaEffectCloud", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
@@ -3392,9 +3399,10 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: an EnderDragon, a WitherBoss and a
-# FishingHook no portal ever takes ("return false"), and a Creaking none while it is heart-bound ("!isHeartBound() &&
-# super.canUsePortal(ignorePassenger)"). can_use_portal has to say so before one of them moves.
+# An EnderDragon no portal ever takes ("return false").
+# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: a WitherBoss and a FishingHook no portal
+# takes either, and a Creaking none while it is heart-bound ("!isHeartBound() && super.canUsePortal(ignorePassenger)").
+# can_use_portal has to say so before one of them moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 

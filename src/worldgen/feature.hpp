@@ -26,6 +26,7 @@
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
+#include "worldgen/end_spikes.hpp"
 #include "worldgen/java_hash.hpp"
 #include "worldgen/noise.hpp"
 #include "worldgen/region.hpp"
@@ -161,6 +162,14 @@ class Decorator {
     // Feature.place: a feature (a row of kFeatures) at an origin, with nothing placed before it.
     bool place_feature(u32 feature, FeatureRandom& random, Pos at);
 
+    // The end's that no biome places, but the dragon's fight and a gateway that finds its exit (end_feature.cpp;
+    // server/end/fight.cpp, server/portals.cpp).
+    bool place_end_podium(bool active, Pos origin);
+    bool place_end_gateway(const i32* exit, bool exact, Pos origin);
+    bool place_end_island_at(i64 seed, Pos origin);
+    void place_spike_pillar(const EndSpike& spike);
+    void place_spike_top(const EndSpike& spike);
+
   private:
     bool place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin);
     bool place_disk(const ft::Disk& disk, FeatureRandom& random, Pos origin);
@@ -205,7 +214,6 @@ class Decorator {
     bool place_column_cluster(const ft::ColumnCluster& cluster, FeatureRandom& random, Pos origin);
     // The end's (end_feature.cpp).
     bool place_end_island(FeatureRandom& random, Pos origin);
-    bool place_end_gateway(const ft::Feature& gateway, Pos origin);
     bool place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin);
     bool place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos origin);
     bool place_end_platform(Pos origin);

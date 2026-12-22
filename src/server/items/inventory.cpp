@@ -839,6 +839,8 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             while (!moved.empty() && same_item(at(slot), moved)) moved = quick_move(slot, cx);
         } else {
             if (slot < 0) return true;
+            // tryItemClickBehaviourOverride: with a bundle, or on one, a click is another thing (server/items/bundles.cpp)
+            if (UNLIKELY(is_bundle(carried) || is_bundle(at(slot))) && bundle_click(slot, primary, cx)) return true;
             ItemStack& clicked = at(slot);
             const u32 put = primary ? carried.count() : 1;  // what a click with something on the cursor puts down
             if (clicked.empty()) {
@@ -1248,13 +1250,20 @@ static u32 bytes_in(const ItemStack* in, u32 n) {
     for (u32 k = 0; k < n; ++k) bytes += item::patch_bytes(in[k]);
     return bytes;
 }
+u32 Menu::at_bundle(i32 slot) const {
+    if (slot < 0 || slot >= slot_count() || !(is_bundle(carried) || is_bundle(at(slot)))) return 0;
+    return item::patch_bytes(carried) + item::patch_bytes(at(slot));
+}
 u32 Menu::own_at_work(i32 slot) const {
     const u32 grid = bytes_in(craft, 4);
     // (A click elsewhere puts nothing into the grid - but one outside of the window may end a drag that went over it.)
     const bool there = slot == menu_slot::kOutside || (slot >= menu_slot::kCraftFirst && slot < menu_slot::kCraftEnd);
     return grid == 0 && !there ? 0 : grid + item::patch_bytes(kind_ == Kind::kInventory ? carried : own_carried_);
 }
-u32 Menu::at_work(i32 slot, const Containers& c) const {
+u32 Menu::at_work(i32 slot, const Containers& c) {
+    c_ = c;
+    // A click with a bundle, or on one, has all of it read and written anew.
+    if (const u32 bundle = at_bundle(slot)) return bundle;
     if (kind_ == Kind::kInventory) return own_at_work(slot);
     if (kind_ == Kind::kAnvil) return bytes_in(anvil_, 2) + item::patch_bytes(carried);
     if (kind_ == Kind::kCrafting || station(kind_)) return bytes_in(table_, 9) + item::patch_bytes(carried);

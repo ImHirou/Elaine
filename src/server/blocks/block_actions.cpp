@@ -92,7 +92,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row < np && players_[row].spectator()) return;
-        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) rows.push_back(row);
+        if (in_search(row, box) && world::intersects(box_of(row), box)) rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
@@ -110,6 +110,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     if (orb_count_ != 0) of_lying(orb_grid_, entity_type::kExperienceOrb);
     for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
         for (const u32 slot : *slots) add(slot);
+    for (const Cloud& c : clouds_) add(c.slot);
 }
 
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
@@ -119,18 +120,19 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
 bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
-    double lo[2], hi[2], top = boxes[0].max[1];
+    double lo[2], hi[2], top = boxes[0].max[1], bottom = boxes[0].min[1];
     for (u32 i = 0; i < 2; ++i) {
         const u32 a = i * 2;  // x, z
         lo[i] = boxes[0].min[a], hi[i] = boxes[0].max[a];
         for (const world::Box& b : boxes) lo[i] = std::min(lo[i], b.min[a]), hi[i] = std::max(hi[i], b.max[a]);
         lo[i] += origin[a], hi[i] += origin[a];
     }
-    for (const world::Box& b : boxes) top = std::max(top, b.max[1]);
-    top += origin[1];
+    for (const world::Box& b : boxes) top = std::max(top, b.max[1]), bottom = std::min(bottom, b.min[1]);
+    top += origin[1], bottom += origin[1];
+    const world::Aabb searched{{lo[0], bottom, lo[1]}, {hi[0], top, hi[1]}};
     // "Shapes.joinIsNotEmpty(shape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)"
     const auto in_the_way = [&](u32 row) {
-        if (out_of_search(ents_.y[row], top)) return false;
+        if (out_of_search(ents_.y[row], top) || out_of_sections(row, searched)) return false;
         const world::Aabb box = box_of(row);
         for (const world::Box& b : boxes) {
             bool overlap = true;
@@ -306,8 +308,19 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_lighter(pi, u, held);  // (what it lit wore it, or used it up)
             } else if (held.info().kind == gen::item_kind::kEnderEye) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
+            } else if (held.info().kind == gen::item_kind::kEndCrystal) {
+                used = use_end_crystal(pi, u);  // server/end/crystals.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
+                       held.info().kind == gen::item_kind::kLingeringPotion) {
+                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
+            } else if (held.info().kind == gen::item_kind::kDebugStick) {
+                used = use_debug_stick(pi, u.hand, pos, true) ? Used::kSuccess : Used::kFail;  // server/items/debug_stick.cpp
+            } else if (held.info().kind == gen::item_kind::kMap) {
+                used = use_map(held, pos);  // server/items/maps.cpp
+            } else if (held.info().kind == gen::item_kind::kCompass) {
+                used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -418,9 +431,32 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
         return;
     }
-    // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.
-    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl) {
+    // BundleItem.use: "player.startUsingItem(hand); return SUCCESS" - held up, for its contents to fall out - and the arm swings.
+    if (kind == gen::item_kind::kBundle) {
         if (p.spectator() || on_cooldown(p, held)) return;
+        start_using(pi, u.hand, kBundleTicks);
+        swing(pi, u.hand, {}, false);
+        return;
+    }
+    // WritableBookItem.use, WrittenBookItem.use: "player.openItemGui(itemStack, hand); return SUCCESS".
+    if (kind == gen::item_kind::kBook) {
+        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        open_book(pi, u.hand);
+        swing(pi, u.hand, {}, false);
+        return;
+    }
+    // InstrumentItem.use, SpyglassItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
+    if (kind == gen::item_kind::kInstrument || kind == gen::item_kind::kSpyglass) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
+        return play_instrument(pi, held, u.hand);
+    }
+    // What is thrown - a snowball, an egg, a pearl, a bottle - by anybody who is no spectator: a throw is no building.
+    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||
+        kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
+        kind == gen::item_kind::kExperienceBottle) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
         const u32 before = held.count();
         throw_item(pi, held, u.hand);
         // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
@@ -430,12 +466,14 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator.
-    if (kind == gen::item_kind::kEmptyMap) {
+    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator. BottleItem.use: breath, or water.
+    if (kind == gen::item_kind::kEmptyMap || kind == gen::item_kind::kBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
         const u32 before = held.count();
         const u32 item_before = held.item();
-        if (use_empty_map(pi, u.hand) == Used::kFail) return;
+        if (const Used used = kind == gen::item_kind::kBottle ? use_bottle(pi, u.hand) : use_empty_map(pi, u.hand);
+            used == Used::kFail || used == Used::kPass)
+            return;
         // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
         const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         if (now.count() != before || now.item() != item_before)
@@ -897,28 +935,29 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item. The other classes that answer - boats, minecarts, item frames, paintings, an end
-// crystal, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
+// its item, an end crystal its own. The other classes that answer - boats, minecarts, item frames,
+// paintings, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
-    const u32 row = named_by(pi, pk.id);  // Level.getEntityOrPart: an ender dragon has no parts here
-    if (row == kNone) return;
+    // Level.getEntityOrPart. (EnderDragonPart.getPickResult: "parentMob.getPickResult()".)
+    u32 part = kNone, row = named_by(pi, pk.id);
+    if (row == kNone && (row = part_named_by(pi, pk.id, part)) == kNone) return;
     const u32 type = ents_.type[row];
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
+                     : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
                                                         : 0;
     if (item == 0) return;
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the
     // entity interaction range (3, and 2 more in creative: ServerPlayer's
     // CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER) and 3 more.
-    if (!within_entity_reach(pi, row, 3.0)) return;
+    if (!within_entity_reach(pi, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     pick_item(pi, ItemStack(item, 1));
 }
 
 // Player.isWithinEntityInteractionRange(entity, buffer): from the eyes to the entity's box.
-bool Game::within_entity_reach(u32 pi, u32 row, double buffer) const {
-    const world::Aabb box = box_of(row);
+bool Game::within_entity_reach(u32 pi, const world::Aabb& box, double buffer) const {
     const double eye[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
     double d2 = 0;
     for (u32 a = 0; a < 3; ++a) {

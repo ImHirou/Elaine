@@ -231,6 +231,10 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
+    // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
+    if (dimension == kEndDimension && world.nether_and_end) begin_fight();
+    load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true);
@@ -319,7 +323,8 @@ void Game::run() {
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
         if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
-        if (UNLIKELY(!locals_.empty())) place_locals();              // ...and what a portal moves within this one
+        if (UNLIKELY(!locals_.empty() || !gateway_searches_.empty()))
+            place_locals();  // ...and what a portal moves within this one
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the
@@ -368,6 +373,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
+            if (UNLIKELY(fight_ != nullptr)) tick_fight();  // ServerLevel.tick: dragonFight.tick(), ahead of the entities
             if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that
@@ -570,6 +576,7 @@ void Game::read_mail() {
                               hear_chat(bytes);
                           if (UNLIKELY(!arrivals_.empty())) owed_.push_back({kind, {bytes.begin(), bytes.end()}});
                           break;
+                      case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
                       case MailKind::kStop: hub_stop_ = true; break;
@@ -1187,6 +1194,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+    bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
@@ -1462,6 +1470,7 @@ void Game::drop_player_row(u32 pi) {
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
+    if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;
@@ -1991,6 +2000,22 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             sb::ContainerClick c;
             sb::ContainerClick::decode(rd, c);
             if (rd.done()) on_container_click(pi, c);  // (may kick)
+            break;
+        }
+        case sbid::kBundleItemSelected: {
+            const auto b = sb::BundleItemSelected::decode(rd);
+            if (rd.done()) on_bundle_item_selected(pi, b);
+            break;
+        }
+        case sbid::kEditBook: {
+            // (Up to three hundred kilobytes, which become components: as heavy as a creative client's stack, and as often.)
+            const u32 bytes = static_cast<u32>(rd.remaining());
+            const auto e = sb::EditBook::decode(rd);
+            if (!rd.done()) break;
+            if (admit_heavy(p, bytes))
+                on_edit_book(pi, e);
+            else
+                owe_menu(pi);
             break;
         }
         // What the screens of a game master's blocks send (server/blocks/game_master.cpp): a name that is no identifier, an

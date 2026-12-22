@@ -86,9 +86,10 @@ TEST(Listeners, HearFromBlockToBlock) {
     EXPECT_EQ(heard(l, kSensors, 0, 16, 20), Found{2});
     EXPECT_EQ(heard(l, kSensors, 0, 17, 20), Found{});
     EXPECT_EQ(heard(l, kSensors, 0, 0, 8), (Found{1, 2}));
-    // Told ten blocks about: in the sections that far, whatever the listener's own radius says.
-    EXPECT_EQ(heard(l, kSensors, 0, -14, 20, 10), Found{2});
-    EXPECT_EQ(heard(l, kSensors, 0, -11, 20, 10), Found{2});
+    // Told ten blocks about, which is by sections: one in a section beyond is not asked, though it could hear that far.
+    EXPECT_EQ(heard(l, kSensors, 0, -10, 20, 10), Found{2});
+    EXPECT_EQ(heard(l, kSensors, 0, -11, 20, 10), Found{});
+    EXPECT_EQ(heard(l, kSensors, 0, 15, 20, 10), Found{2});
     l.add(kSensors, 3, INT32_MAX, 0, 0, 8, 64);  // the edge of every int
     EXPECT_EQ(heard(l, kSensors, INT32_MAX, 0, 0), Found{}) << "a place whose surroundings are no ints is nobody's near";
 }

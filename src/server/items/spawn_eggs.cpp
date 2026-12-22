@@ -183,6 +183,8 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or
     // not it has been shown the mob yet: vanilla's comes behind the add_entity, this one ahead of it.
     if (const ai::Mind* m = mind_of(made); m && ents_.by_slot(made) != kNone) play_ambient_sound(ents_.by_slot(made), *m);
+    if (type == entity_type::kEnderDragon && ents_.by_slot(made) != kNone)  // (...and of a dragon, which has none)
+        make_sound(ents_.by_slot(made), gen::sound::kEntityEnderDragonAmbient);
     game_event(events::kEntityPlace, at, pi);
     // (ItemStack.consume is the caller's: a creative player keeps the egg.)
     return Used::kSuccess;

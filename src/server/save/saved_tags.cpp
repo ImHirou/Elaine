@@ -1554,6 +1554,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
+    write_dragon_tag(row, w);            // ---- EnderDragon: what it is about, how long it has been dying
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
     write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
@@ -1587,12 +1588,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
         if (shot.left_owner) w.put_byte("LeftOwner", 1);
         w.put_byte("HasBeenShot", shot.has_been_shot);
-        if (shot.kind == kShotSmallFireball)
-            w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (fireball_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (!arrow_kind(shot.kind)) {
-            stack("Item", ents_.item[row]);
+            if (has_item(shot.kind)) stack("Item", ents_.item[row]);
         } else {
             w.put_short("life", static_cast<i16>(shot.arrow.life));
             if (shot.arrow.has_last_state) put_block_state(w, "inBlockState", shot.arrow.last_state);
@@ -1607,9 +1607,13 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
         }
+    } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
+        write_cloud_tag(slot, w);
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+    } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
+        write_crystal_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);

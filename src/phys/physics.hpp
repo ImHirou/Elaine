@@ -133,6 +133,8 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
     k.eyes = true;
     return k;
 }();
+// EntityTypes.END_CRYSTAL, EndCrystal: it goes nowhere by itself; a piston or a lid moves it (Game::move_entity).
+inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
 inline constexpr Kind kThrown = [] {
     Kind k{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
@@ -141,11 +143,28 @@ inline constexpr Kind kThrown = [] {
 }();
 // ...ENDER_PEARL, the same but in a column of bubbles: ThrownEnderpearl has Entity's way with one back -
 inline constexpr Kind kPearl{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
+// ...SPLASH_POTION, LINGERING_POTION (AbstractThrownPotion.getDefaultGravity: 0.05), EXPERIENCE_BOTTLE
+// (ThrownExperienceBottle's: 0.07) -
+inline constexpr Kind kPotion = [] {
+    Kind k = kThrown;
+    k.gravity = 0.05;
+    return k;
+}();
+inline constexpr Kind kExperienceBottle = [] {
+    Kind k = kThrown;
+    k.gravity = 0.07;
+    return k;
+}();
 // ...SMALL_FIREBALL (AbstractHurtingProjectile: no gravity - its tick has none - and Projectile's way with a column of
 // bubbles) -
 inline constexpr Kind kHurting = [] {
     Kind k{0.3125f, 0.3125f, 0.0f, 0.0, 0.500001f, false};
     k.bubbles = kBubblesShot;
+    return k;
+}();
+inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
+    Kind k = kHurting;
+    k.width = k.height = 1.0f;
     return k;
 }();
 // ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
@@ -162,6 +181,16 @@ inline constexpr Kind kArrowInGround = [] {
     return k;
 }();
 // A living entity of some size (EntityType) with the default attributes of its type.
+// What has a tick and goes nowhere (AREA_EFFECT_CLOUD: "noPhysics = true", and no move of its own): resize() says how wide it is.
+// A current does not push it here, as it does in vanilla: the push goes into a velocity that takes it nowhere and that no client
+// is told - `/data get` alone shows it -, and which way every cell of a pool runs is most of what a cloud in one costs: of a
+// thousand, six blocks wide in still water, the water was 8 ms a tick with it and is 2 without. Whether it is in water - which
+// puts out its fire - it is asked all the same.
+inline constexpr Kind kCloud = [] {
+    Kind k{6.0f, 0.5f, 0.0f, 0.0, 0.500001f, false};
+    k.pushed_by_fluid = false;
+    return k;
+}();
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
@@ -577,6 +606,9 @@ struct Flight {
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f);
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
+// Entity.baseTick of what does nothing else that is physics' (kCloud): the fluids it is in, its fire, and whether it is under the
+// world.
+Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
 // AbstractHurtingProjectile.tick, of a small fireball:

@@ -195,6 +195,16 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                                            static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 2)))});
         }
     }
+    if (ok) {  // the bars of /bossbar: one that cannot be read is said to be gone, and the others are there
+        usize at, count;
+        yyjson_val *id, *tag;
+        yyjson_obj_foreach(yyjson_obj_get(root, "boss_bars"), at, count, id, tag) {
+            const std::string_view name(yyjson_get_str(id), yyjson_get_len(id));
+            if (!yyjson_is_str(tag) || !out.kept.bars.put_kept(name, {yyjson_get_str(tag), yyjson_get_len(tag)}))
+                LOG_WARN("%s: the boss bar %.*s cannot be read: it is gone", path.c_str(), static_cast<int>(name.size()),
+                         name.data());
+        }
+    }
     if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
         yyjson_val* sequences = yyjson_obj_get(root, "random_sequences");
         usize at, count;
@@ -293,6 +303,14 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.lo));
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
             yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
+        }
+    }
+    if (kept.bars.size() != 0) {  // (each as the tag vanilla keeps of it, in SNBT)
+        yyjson_mut_val* bars = yyjson_mut_obj_add_obj(doc, root, "boss_bars");
+        for (const CustomBar* bar : kept.bars.in_order()) {
+            const std::string tag = CustomBars::to_text(*bar);
+            yyjson_mut_obj_add(bars, yyjson_mut_strncpy(doc, bar->id.data(), bar->id.size()),
+                               yyjson_mut_strncpy(doc, tag.data(), tag.size()));
         }
     }
     if (kept.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", kept.last_map);

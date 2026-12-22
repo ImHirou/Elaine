@@ -141,6 +141,10 @@ struct Client {
                 } while (r.ok && (b & 0x80) && shift < 70);
                 EXPECT_EQ(b & 0x80, 0) << "a VarLong of more than ten bytes";
                 into[accessor] = static_cast<double>(static_cast<i64>(v));
+            } else if (ser == ed::serializer::kParticle) {  // ParticleTypes.STREAM_CODEC: its type, and - of those a cloud has
+                                                            // here - four bytes: a colour, a power
+                const double kind = r.varint();
+                into[accessor] = kind * 4294967296.0 + static_cast<double>(r.be32());
             } else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
                 into[accessor] = ser * 100.0 + r.varint() - 1.0;
             else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
@@ -592,6 +596,67 @@ TEST(EntityStore, SoManyRestAndNoMore) {
     for (u32 i = 0; i <= Store::kMostResting; ++i) ASSERT_EQ(made_and_gone(), i);
     for (u32 i = 0; i < 100; ++i) ASSERT_EQ(made_and_gone(), i);
     EXPECT_EQ(s.slot_count(), Store::kMostResting + 1);
+}
+
+// A client numbers a dragon's parts itself, the dragon's id and one to eight: they are nobody else's, ever, and name the dragon.
+TEST(EntityStore, ADragonTakesNineSlotsInARow) {
+    Store s{3};
+    Store::Moves mv;
+    const auto make = [&](u32 type) { return s.net_id(s.create(type, false, Uuid{5, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    const auto part_of = [&](i32 id) -> std::pair<i32, u32> {
+        u32 part = 99;
+        const u32 row = s.dragon_of_part(id, part);
+        return {row == entity::kNone ? 0 : s.net_id(row), part};
+    };
+    const u32 whole = s.room();
+    ASSERT_EQ(make(et::kPig), 4);
+    const i32 dragon = make(et::kEnderDragon);
+    ASSERT_EQ(dragon, 5);
+    ASSERT_EQ(make(et::kCow), 14);
+    EXPECT_EQ(s.room(), whole - 11);
+    EXPECT_EQ(s.slot_count(), 14u);  // (the seats among them)
+    const entity::Handle h = s.handle(s.by_net_id(dragon));
+    for (u32 k = 0; k < entity::kDragonParts; ++k) {
+        const i32 id = dragon + 1 + static_cast<i32>(k);
+        EXPECT_EQ(s.by_net_id(id), entity::kNone);
+        EXPECT_EQ(part_of(id), (std::pair<i32, u32>{dragon, k}));
+    }
+    // Nobody else's number is a part: not the dragon's own, nor its neighbours', nor what no client was told.
+    for (const i32 id : {dragon, dragon - 1, dragon + 9, dragon + 10, 0, 1, -1, INT32_MIN, INT32_MAX})
+        EXPECT_EQ(part_of(id).first, 0) << id;
+
+    // Gone, the nine rest together: what is made meanwhile, or when they have rested, is given none of them.
+    gone(dragon);
+    EXPECT_EQ(s.resolve(h), entity::kNone);
+    EXPECT_EQ(part_of(dragon + 3).first, 0);
+    EXPECT_EQ(s.room(), whole - 11);  // (eleven that no pig may have)
+    EXPECT_EQ(make(et::kEnderDragon), 15);
+    s.clock_ms += Store::kRestMs;
+    EXPECT_EQ(make(et::kPig), 24);
+    // ...and the next dragon has them again, under a new generation.
+    EXPECT_EQ(make(et::kEnderDragon), dragon);
+    EXPECT_NE(s.handle(s.by_net_id(dragon)), h);
+    EXPECT_EQ(part_of(dragon + 8), (std::pair<i32, u32>{dragon, 7}));
+    // A player takes the first row behind the players: whose it was is moved, and is a dragon with its parts as before.
+    s.create(et::kPlayer, true, Uuid{5, 2}, 0, 0, 0, 0, 0, mv, 1);
+    EXPECT_EQ(part_of(dragon + 1), (std::pair<i32, u32>{dragon, 0}));
+    EXPECT_EQ(part_of(3).first, 0);  // (its seat, and the pig's number below)
+}
+
+// A dragon a tick, made and gone: the table grows by those that rest, and no further.
+TEST(EntityStore, SoManyDragonsRestAndNoMore) {
+    Store s;
+    Store::Moves mv;
+    const auto made_and_gone = [&] {
+        const u32 row = s.create(et::kEnderDragon, false, Uuid{5, 3}, 0, 0, 0, 0, 0, mv), slot = s.slot[row];
+        s.destroy(row, mv);
+        return slot;
+    };
+    const u32 most = Store::kMostResting / entity::kDragonSlots + 1;
+    for (u32 i = 0; i < most; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    for (u32 i = 0; i < 20; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    EXPECT_EQ(s.slot_count(), most * entity::kDragonSlots);
 }
 
 TEST(EntityStore, AHandleNamesItsDimension) {
@@ -1102,6 +1167,41 @@ TEST(Tracker, HowFastSomebodyWhoGlidesGoesIsTold) {
     w.store.vx[b] = 0;
     w.ticks(4);
     EXPECT_EQ(take(w.client(a).log), Log{});
+}
+
+TEST(Tracker, ACloudIsToldByWhatDiffersFromANewOne) {
+    // AreaEffectCloud.defineSynchedData: a radius of three, not waiting, a swirl that is white. What differs is told to who
+    // comes, and what changes to who is there: `kRadius` a FLOAT, `kWaiting` a BOOLEAN, `kParticle` a PARTICLE.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    const auto cloud = [&](double x) {
+        const u32 e = w.add(et::kAreaEffectCloud, x, 64, 0.5);
+        w.store.fuse[e] = std::bit_cast<i32>(Store::kCloudRadius);
+        return e;
+    };
+    const u32 plain = cloud(4.5), own = cloud(8.5);
+    w.store.set_cloud_radius(own, 2.5f);
+    w.store.set_cloud_waits(own, true);
+    w.store.set_cloud_particle(own, {28, 0xFF, 0x38, 0x5D, 0xC6});
+    w.tick();
+    namespace aec = ed::area_effect_cloud;
+    constexpr double kSwirl = 28 * 4294967296.0 + 0xFF385DC6u, kBreath = 15 * 4294967296.0 + 0x3F800000u;
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{}));
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.5}, {aec::kWaiting, 1.0}, {aec::kParticle, kSwirl}}));
+    w.ticks(3);
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());  // nothing changed: nothing is said
+    w.store.set_cloud_radius(own, 2.0f);
+    w.store.set_cloud_waits(own, false);
+    w.store.set_cloud_particle(plain, {15, 0x3F, 0x80, 0, 0});
+    w.tick();
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.0}, {aec::kWaiting, 0.0}, {aec::kParticle, kSwirl}}));
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{aec::kParticle, kBreath}}));
+    w.store.set_cloud_radius(own, 2.0f);  // the same: not dirty
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());
 }
 
 TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
