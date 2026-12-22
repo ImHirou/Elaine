@@ -91,7 +91,8 @@ phys::World Game::phys_world() {
 // What a tick said of fire and of the fluids it was in, taken. Its viewers see it burn as its
 // base tick says (Entity.setSharedFlagOnFire), and hear it: the splash as it went into water
 // (Entity.doWaterSplashEffect: where it was at that moment - `before` the tick's move, or where
-// it is now), the hiss of a fire going out in a block (playEntityOnFireExtinguishedSound).
+// it is now), its step (Entity.applyMovementEmissionAndPlaySound), the hiss of a fire going out in a block
+// (playEntityOnFireExtinguishedSound).
 // What the fire and the lava took of its health is returned: nothing here has health but an
 // item, so that is whose business it is (Game::tick_item).
 //
@@ -99,7 +100,7 @@ phys::World Game::phys_world() {
 // blocks' effects, an item after them.
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
-    if (UNLIKELY(b.splashed || b.extinguished)) {
+    if (UNLIKELY(b.splashed || b.extinguished || b.heard)) {
         static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
                                           gen::sound::kEntityAxolotlSplash};
         static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2);
@@ -114,6 +115,9 @@ Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool
         const double now[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         if (b.splashed == phys::kSplashedBefore) splash(before);
         if (b.splashed == phys::kSplashedAfter && living) splash(now);
+        // (Behind the look at the fluids inside its move, before the blocks' effects - and behind what the base tick's
+        // fire and the fall that ended in the move did to it, which are dealt later here: tick_health has it then.)
+        if (b.heard && !b.landed && !b.burned) play_step(row, b);
         if (b.extinguished)  // (this one asks nobody whether it is silent; a player's own client makes its own: Player.playSound)
             play_sound(gen::sound::kEntityGenericExtinguishFire, how.sound_source, now[0], now[1], now[2], 0.7f,
                        1.6f + (random_float() - random_float()) * 0.4f, row < players_.size() ? row : kNone);

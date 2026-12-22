@@ -12,7 +12,6 @@
 //   its anger is NeutralMob's (server/mobs/mob_enderman.cpp), as an enderman's is.
 //
 // What is NOT here:
-//   * its footsteps (playStepSound: no mob's are heard yet);
 //   * the game rule universal_anger: as it is made, off (ResetUniversalAngerTargetGoal never runs);
 //   * TargetGoal.mustReach of its two goals that are made with it: only TargetGoal.canAttack asks it, which of a
 //     polar bear's goals only a HurtByTargetGoal calls (elsewhere OwnerHurtByTargetGoal and OwnerHurtTargetGoal) - and

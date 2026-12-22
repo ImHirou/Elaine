@@ -936,6 +936,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
+    if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);  // (Game::took_fire left it for here)
     // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/blocks/clicked.cpp), a turtle's
     // egg may break (server/blocks/eggs.cpp).
     if (UNLIKELY(stepped)) {

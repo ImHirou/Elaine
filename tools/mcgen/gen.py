@@ -36,6 +36,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       state's (state_path.bin, state_floor.bin) (gen_mobs.py)
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
+  steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -71,6 +72,7 @@ import gen_game
 import gen_mining
 import gen_physics
 import gen_spawning
+import gen_steps
 import gen_worldgen
 import mcgen
 from mcgen import ROOT, die, javap, jar_for, vdir, version_info
@@ -1985,7 +1987,7 @@ struct BlockInfo {
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
+    unsigned short place_sound, break_sound, fall_sound, step_sound;  // sound_event registry ids (SoundType: placed, broken, landed on, walked on)
     float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
@@ -2474,6 +2476,7 @@ namespace proto::gen {
         snd = b["sound"]
         t.append(f"    {{{first[name]}, {len(blocks[name]['states'])}, {b['default_state']}, {item_ids[b['item']]}, 0x{f:X}, "
                  f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
+                 f"{sound(gb['sound']['step'])}, "
                  f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"block_kind::{own_kind}, "
@@ -3611,6 +3614,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                                  {n: i for i, n in enumerate(data.entries("worldgen/biome"))}, "minecraft:worldgen/biome"),
                                     cfloat32, data))
     stats.update(tables.pop("_stats"))
+    tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
+                                         flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

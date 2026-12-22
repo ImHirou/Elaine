@@ -758,6 +758,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     }
     // (Entity.move sets no hasImpulse: who watches hears of it when the tracker next looks, as of any move.)
     store_motion(row, m, mv.body);
+    if (UNLIKELY(mv.body.heard)) play_step(row, mv.body);  // (what is pushed is heard to go, as what walks is)
     if (mv.kind == gp::kMoverItem)
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)

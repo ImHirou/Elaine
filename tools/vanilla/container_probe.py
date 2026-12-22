@@ -43,8 +43,8 @@ Reading the diff:
     position is sent exactly instead of in steps - on either server.
   * The steps are cut by the clock, not by the tick: a chest's five-tick recount can fall on
     either side of a step's end, and then two neighbouring steps differ by one block event each.
-  * Sounds this server does not make at all (a block being placed, footsteps, the slimes of a
-    flat world) are left out; one arm swing stands for vanilla's two per click.
+  * Of the sounds only those static_ids.hpp names are compared: a block being placed, footsteps and
+    the slimes of a flat world are left out; one arm swing stands for vanilla's two per click.
   * Known differences are listed in docs/architecture.md ("Blocks that do something").
 """
 from __future__ import annotations
@@ -869,8 +869,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 volume, pitch = r.f32(), r.f32()
                 random_pitch = sound in RANDOM_PITCH
                 text = f"{sound} source {source} at {pos} volume {volume} pitch {'0.9..1' if random_pitch and 0.9 <= pitch < 1 else pitch}"
-                # Only the sounds this server makes at all: a flat world is full of slimes, players
-                # have footsteps, and a placed block is heard (docs/architecture.md lists those).
+                # Only the sounds static_ids.hpp names: a flat world is full of slimes, who walks has footsteps, and
+                # a placed block sounds as its type says (docs/architecture.md lists what this server does not make).
                 # (A beacon's hum is every eightieth tick of the game - whose game is it: each server has a time of its own.)
                 ours = sound in mc.SOUND.values() and sound != mc.SOUND["kBlockBeaconAmbient"]
                 rows.append((name if ours else "  (not compared)", text if ours else "sound " + text))

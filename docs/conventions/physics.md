@@ -28,3 +28,39 @@ turned and scaled (`moveRelative`, `getFrictionInfluencedSpeed`), the jump and i
 the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conventions/mob-ai.md`). A `Mob` whose tag
 says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
 took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
+
+## What is heard of it
+
+Every so far an entity goes, a step is heard, and in water a stroke (`Entity.applyMovementEmissionAndPlaySound`, the end of
+`Entity.move`). It is cut in three, because every moving entity pays for the first part in every tick:
+
+- **the sum** is `phys::move`'s, in what the move has in its registers and `Body` in its second line of cache: six tenths of
+  the way, without its height but on what is climbed, added to `move_dist` and compared with `next_step`. One that lies
+  still adds nothing, one that sleeps is not asked, and a type that is never heard (`Kind::steps`) pays one branch;
+- **a step that is due** looks at two blocks (`step_due`): the one it stands on, which only has to be there, and the one a
+  fifth of a block below its feet, which is the one heard - so on a carpet it is what the carpet lies on, and in the air
+  the step waits for the ground. It says `Body::heard` and which block, and plays nothing: `src/phys` stays pure, and the
+  recordings do not change by it;
+- **the sound** is `Game::play_step`'s (`server/entities/steps.cpp`), by the type's row in `gen::steps::kRows`: the block's own
+  step at 0.15 of its volume, a sound of the type's own, or one that asks the block, its age, or lava. Whoever moves
+  a body takes it: `took_fire` between the splash and the hiss, `tick_health` behind the fall and what burned when the tick
+  had those (vanilla's order), `move_entity` for what a piston pushed.
+
+**A new class needs nothing here**: `tools/mcgen/gen_steps.py` holds every class of the jar that declares `playStepSound`,
+`getStepSound`, `getMovementEmission`, `nextStep` or a swim sound to its bytecode, types that do not think included, and stops at
+one it has no word for. In `gen_mobs.PORTED_MOBS` the methods' word is `"engine"`. What a type says is compared by
+`mob_probe.py -k steps`; a scenario finds it in a client's `step_sounds`.
+
+Left out, and why:
+
+- the game events of the same place (`STEP`, `SWIM`, `FLAP`): nothing here listens to vibrations;
+- a horse's gallop and what a rider changes: nobody rides;
+- three questions of `vibrationAndSoundEffectsFromBlock` that nothing moved here answers yes to yet: `isCrouching` (a cat, an
+  ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). Whoever gives one of
+  those a mind, or moves a minecart, adds its question to `step_due`;
+- **a player's steps, to the others.** A client makes its own and none of anybody else's; vanilla's server sends each
+  player's to everyone near but that player (`Player.playSound`), on the walk it repeats of every move packet. This
+  server does not move a player's body, so which tick a step falls in would have to come from the moves the
+  client reports (`phys::player_moved` is where they arrive). It would also cost: by arithmetic, not measurement, 500 players
+  walking within hearing of one another take about 65 steps a tick, each sent to 500 - 32 500 packets, 1.3 MB, near 4 ms of
+  encryption a tick. That is a decision for whoever owns the budget, not a gap to fill in passing.

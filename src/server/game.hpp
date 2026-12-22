@@ -950,6 +950,9 @@ class Game {
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
         u64 born = 0;  // the (entity) tick it was made in: Entity.tickCount is tick - born + 1 as it ticks
+        // Entity.lastCrystalSoundPlayTick and crystalSoundIntensity: what walks on amethyst rings the louder for it.
+        i32 chimed = 0;
+        float chime = 0;
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -979,6 +982,7 @@ class Game {
         float fire_damage(u32 i) const { return (soul >> i & 1) ? 2.0f : 1.0f; }  // BaseFireBlock.fireDamage
     };
     Burnt took_fire(u32 row, phys::Body& b, const double before[3], bool living);
+    void play_step(u32 row, phys::Body& b);  // server/entities/steps.cpp
     i32 fire_of(u32 row) const;
     void stop_ticking(u32 slot);
     void tick_entities();

@@ -71,6 +71,11 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             built it); its cracks and an ingot (health, sounds); what a tag says of who built it and its anger; one of
             blocks (a player's); its air under water; where no village is, that it strolls and never goes back to one.
 
+  steps     what is heard of a mob as it goes, tick by tick - which sound, where, at which volume and pitch: every kind
+            that thinks thrown along the grass, a camel on sand, a creeper on other blocks and on a carpet, one in water
+            (which stroke and when: how loud is drawn), and a cow, a pig and a chicken led by their food over a row of
+            blocks, a cow over amethyst (the chimes; their pitch is drawn).
+
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
 the closed set as a set (it is a HashSet's order there), the targets.
@@ -150,6 +155,7 @@ START, GOAL = (2, 0, 8), (11, 0, 8)
 PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
+PARTS |= {"steps"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -197,6 +203,7 @@ class Watcher(Actor):
         self.values: dict = {}      # (entity id, subscription) -> its last value
         self.started: dict = {}     # (entity id, the goal's name) -> how often it was told to have begun running
         self.sounds: list = []      # the ids of the sounds heard
+        self.heard: list = []       # ...and all of each that has a place: (id, source, (x, y, z), volume, pitch)
         self.events: list = []      # (entity id, event): entity_event
         self.data: dict = {}        # entity id -> {accessor: value}: set_entity_data
         self.particles: list = []   # the ids of the particles shown
@@ -249,6 +256,8 @@ class Watcher(Actor):
                 self.values[(eid, sub)] = value
             elif name in ("sound", "sound_entity"):
                 holder = r.varint()
+                if name == "sound" and holder:
+                    self.heard.append((holder - 1, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
                 self.sounds.append(holder - 1 if holder else r.str())
             elif name == "set_health":
                 self.health = r.f32()
@@ -672,6 +681,92 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
     def running(eid: int) -> list:
         return sorted(name for _, runs, name in a.values.get((eid, GOALS)) or [] if runs)
+
+    def steps_part() -> list:
+        """What is heard of a mob as it goes, tick by tick: (name, {fact: value})."""
+        out = []
+        report = json.loads((ROOT / ".cache" / "mc" / mc.META["version"] / "reports" / "registries.json").read_text())
+        sound_name = {v["protocol_id"]: k.split(":", 1)[1] for k, v in report["minecraft:sound_event"]["entries"].items()}
+        chime = mc.SOUND["kBlockAmethystBlockChime"]
+        origin = w((0, 0, 0))
+        THROWN = ',attributes:[{id:"minecraft:movement_speed",base:0d}],Motion:[2.0d,0.0d,0.0d]'
+
+        def listen(ticks: int, drawn: bool = False) -> list:
+            """[tick, sound, source, place in the plot, volume, pitch] of every step, stroke and chime of so many ticks. A
+            chime's pitch is drawn, and all of a stroke but which it is and when (`drawn`: it is kept up by jumps)."""
+            got = []
+            for tick in range(1, ticks + 1):
+                mark = len(a.heard)
+                lock.run(1)
+                a.absorb()
+                for sound, source, at, volume, pitch in a.heard[mark:]:
+                    if sound not in mc.STEP_SOUNDS and sound != chime:
+                        continue
+                    if sound == chime:
+                        pitch = 0.5 <= pitch <= 1.7
+                    row = [tick, sound_name[sound], source]
+                    got.append(row + ([0 < volume <= 1, 0.6 <= pitch <= 1.4] if drawn else [[v - o for v, o in zip(at, origin)], volume, pitch]))
+            return got
+
+        def thrown(name: str, mob: str, more: str = "", floor: str = "", y: float = 0.0, ticks: int = 8) -> None:
+            clear_plot()
+            for cell, block in (((-1, 0), floor), ((0, 1), "white_carpet" if y == 0.0625 else "")):
+                if block:
+                    lock.console(f"fill {at((0, cell[0], 8))} {at((SIZE, cell[0], 8))} minecraft:{block}")
+            x, _, z = w((2, 0, 8))
+            summon_even(mob, x + 0.5, FLOOR + y, z + 0.5, THROWN + more)
+            out.append((name, {"heard": listen(ticks)}))
+
+        lock.console("difficulty easy")
+        lock.console("time set 18000")
+        b.give(36, None)
+        b.select(0)
+        lock.console("tp %s %r %d %r" % (name_b, *park))
+        lock.sync()
+        # ---- every kind, thrown along the grass: three steps, in the ticks 2, 3 and 5
+        for mob in ("creeper", "snow_golem", "vindicator", "sheep", "polar_bear", "armadillo", "iron_golem", "zombie", "husk",
+                    "zombified_piglin", "skeleton", "stray", "wither_skeleton", "spider", "cave_spider", "piglin", "zoglin", "hoglin", "goat",
+                    "sniffer", "frog", "silverfish", "endermite"):
+            thrown(f"{mob} on grass", mob)
+        for mob, more in (("cow", ',sound_variant:"minecraft:classic"'), ("cow", ',sound_variant:"minecraft:moody"'), ("pig", ""), ("chicken", "")):
+            thrown(f"{mob}{more} on grass", mob, more)
+            thrown(f"a young {mob}{more} on grass", mob, more + ",Age:-24000")
+        thrown("a silent creeper", "creeper", ",Silent:1b")
+        # ---- a camel, by what it is on (#camel_sand_step_sound_blocks)
+        for floor in ("", "sand", "red_sand", "white_concrete_powder", "white_concrete", "sandstone"):
+            thrown(f"camel on {floor or 'grass'}", "camel", "", floor)
+        # ---- the block: its own sound, volume and pitch; what lies on it says nothing
+        for floor in ("stone", "gold_block", "white_wool", "gravel", "amethyst_block", "oak_planks"):
+            thrown(f"creeper on {floor}", "creeper", "", floor)
+        thrown("creeper on a carpet on stone", "creeper", "", "stone", 0.0625)
+        # ---- in the water, off its bottom: a stroke
+        for mob in ("pig", "zombie", "polar_bear"):
+            clear_plot()
+            lock.console(f"fill {at((0, 0, 6))} {at((12, 4, 10))} minecraft:glass")
+            lock.console(f"fill {at((1, 0, 7))} {at((11, 3, 9))} minecraft:water")
+            x, _, z = w((2, 0, 8))
+            summon_even(mob, x + 0.5, FLOOR + 1.5, z + 0.5, THROWN.replace("2.0d", "1.0d"))
+            out.append((f"{mob} in water", {"heard": listen(8, drawn=True)}))
+        # ---- led by its food over a row of blocks: which are heard, in which ticks (the walks are the same to the bit)
+        lock.console("difficulty peaceful")
+        for mob, row in (("cow", ("stone", "oak_planks", "sand", "gold_block", "white_wool", "gravel", "stone")),
+                         ("pig", ("stone", "oak_planks", "sand", "gold_block", "white_wool", "gravel", "stone")),
+                         ("chicken", ("stone",) * 7), ("cow", ("amethyst_block",) * 7)):
+            clear_plot()
+            for i, block in enumerate(row):
+                lock.console(f"fill {at((3 + i, -1, 7))} {at((3 + i, -1, 9))} minecraft:{block}")
+            (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+            b.give(36, MOBS[mob]["lure"])
+            b.select(0)
+            lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r}")
+            lock.sync()
+            summon_even(mob, sx + 0.5, float(sy), sz + 0.5, ',sound_variant:"minecraft:classic"')
+            out.append((f"{mob} led over {', '.join(dict.fromkeys(row))}", {"heard": listen(100)}))
+        b.give(36, None)
+        clear_plot()
+        lock.console("time set 1000")
+        lock.sync()
+        return out
 
     def goals_part() -> list:
         """What runs when, step by step: (name, {fact: value})."""
@@ -4120,6 +4215,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         for name, facts in eggs:
             print(f"{name}: {facts}")
+    stepped = []
+    if not only & PARTS or "steps" in only:
+        stepped = steps_part()
+        for name, facts in stepped:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "farm" in only:
         lock.console("difficulty peaceful")
         farm = farm_part()
@@ -4185,7 +4285,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
+               "steps": stepped},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -4215,6 +4316,8 @@ def _normalise(rec: dict) -> dict[str, list]:
             rows += [("closed", row) for row in sorted(_node(n) for n in path["closed"])]
             rows += [("targets", str(sorted(tuple(n["pos"]) for n in path["targets"])))]
         out[sc["name"]] = rows
+    for name, facts in rec.get("steps", []):
+        out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]

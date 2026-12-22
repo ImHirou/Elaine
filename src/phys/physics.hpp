@@ -42,7 +42,9 @@
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
-//   * sounds and vibrations of movement (footsteps), the honey block's slide sound and particles;
+//   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
+//     (Body::heard), and its keeper plays it (Game::play_step). The vibrations of the same are not told to
+//     anybody, nor are the honey block's slide sound and particles;
 //   * entity colliders (boats, shulkers), the world border, pistons, climbing a ladder or a vine (LivingEntity.onClimbable
 //     by the block it is in - a spider's own, by what it ran into, is here);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
@@ -101,6 +103,9 @@ struct Kind {
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
+    // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
+    bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted
+    float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
 };
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
 // and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
@@ -180,6 +185,7 @@ struct Motion {
 };
 
 inline constexpr u8 kSplashedBefore = 1, kSplashedAfter = 2;  // Body::splashed
+inline constexpr u8 kHeardStep = 1, kHeardSwim = 2;           // Body::heard
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -223,9 +229,14 @@ struct Body {
     // when: kSplashedBefore it moved (where the tick began), kSplashedAfter. With the sound's
     // volume, which is made of the velocity it had at that moment.
     u8 splashed = 0;
+    // Entity.applyMovementEmissionAndPlaySound: a step was due as it moved (Entity.walkingStepSound, on step_on) or a
+    // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
+    u8 heard = 0;
     float splash_volume = 0;
     double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
     double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
+    float move_dist = 0;      // Entity.moveDist: six tenths of the way it went, over the ground or up a ladder...
+    float next_step = 1;      // Entity.nextStep: ...and how far it is when a step is due
     // ---- fire: lit by the lava it is in, put out by water. What burning does to something that
     // has health is its keeper's business (an item's health is the game's): told below.
     i32 fire_ticks = 0;         // Entity.remainingFireTicks
@@ -257,6 +268,10 @@ struct Body {
     i32 melt_at[3] = {0, 0, 0};
     bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
     i32 stepped_at[3] = {0, 0, 0};
+    // Of what is `heard`: Entity.getOnPosLegacy, the block a fifth of one below its feet, and what is there.
+    world::BlockState step_on = 0;
+    i32 step_at[3] = {0, 0, 0};
+    float swim_volume = 0;
     // BlockBehaviour.entityInside of a block that is told (a pressure plate, a tripwire): it was in the blocks at
     // told_at this tick - the first four of them - which its keeper tells (and takes: told is 0 again).
     static constexpr u32 kMaxTold = 4;

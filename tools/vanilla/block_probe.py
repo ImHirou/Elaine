@@ -96,7 +96,7 @@ Reading the diff:
   * An item that is followed (the steps of what is afloat) is told every tick it is in a fluid:
     its moves are compared in their order, each with what it says, and not by the tick they are
     stamped with.
-  * Sounds this server does not make (a block being placed, footsteps) are left out; so is
+  * Of the sounds only those static_ids.hpp names are compared: a block being placed and footsteps are left out; so is
     where an item that dropped flies. What an explosion takes and throws about is chance, and
     container_probe.py's subject: once the fuses burn, the explosions are counted.
   * Vanilla's world has no mobs in it (`spawn_mobs` is off: a sheep eats grass, with a level
