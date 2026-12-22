@@ -1578,10 +1578,12 @@ TEST(Tracker, AHoglinIsShownImmuneToZombification) {
     w.tick();
     EXPECT_TRUE(w.view(a, plain).data.empty());
     EXPECT_EQ(w.view(a, safe).data, (std::map<u32, double>{{ed::hoglin::kImmuneToZombification, 1.0}}));
+    // (A player takes the first row behind the players: whoever was there has another from then on.)
+    const auto plain_one = w.store.handle(plain), safe_one = w.store.handle(safe);
     const u32 b = w.add_player(1.5, 64, 0.5, 10);
     w.ticks(2);
-    EXPECT_TRUE(w.view(b, plain).data.empty());
-    EXPECT_EQ(w.view(b, safe).data, (std::map<u32, double>{{ed::hoglin::kImmuneToZombification, 1.0}}));
+    EXPECT_TRUE(w.view(b, w.store.resolve(plain_one)).data.empty());
+    EXPECT_EQ(w.view(b, w.store.resolve(safe_one)).data, (std::map<u32, double>{{ed::hoglin::kImmuneToZombification, 1.0}}));
 }
 
 TEST(Tracker, AnIronGolemIsShownBuiltByAPlayer) {
