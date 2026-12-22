@@ -125,6 +125,11 @@ constexpr PoseSize pose_size(u32 pose_now) {
 // The chunk a block coordinate is in (SectionPos.blockToSectionCoord).
 inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 
+// EntitySectionStorage.forEachAccessibleNonEmptySection: who is asked for in a box is looked for in the sections up to the one
+// its top is in ("posToSectionCoord(bb.maxY + 0.0)"), and is kept in the one its feet are in. So who reaches down out of its
+// own section - a shulker alone, which opens downwards from a ceiling - is not there for whoever is wholly under the border.
+inline bool out_of_search(double feet, double top) { return chunk_of(feet) > chunk_of(top); }
+
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
 struct LiveFeaturesFree {

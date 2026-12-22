@@ -146,11 +146,14 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
   placing   who is in whose way: a stone that B puts where each kind of body is - or its edge, or where it is dying -, what B is
             told of the two blocks it clicked and what stands there then; a slab that would become a block under a pig, a door
             and a bed with a pig where the half is that nobody asks for, sand as it falls, a dispenser's shulker box; a spawner
-            whose mob a minecart, a boat or an item is in the way of. And in whose way a shulker is, tick by tick: a pig on one
-            that opens, and as that dies; a stick that falls on one that is shut, one on a boat; a cow thrown at its side (at a
-            boat it would get into that, which nothing here does); sand that comes down on one. Whether one that comes to stand in
-            an item has it shot out (how fast is drawn), whether a shulker box opens against one, and how B holds itself under
-            one's lid.
+            whose mob a minecart, a boat or an item is in the way of, and one whose shulker a hen is, that stands in the next
+            block or in its own; what B is told over the top of the world and under its bottom. Who is put on top of an eye that
+            goes into its frame, and that a pig which looks at B looks there still. And in whose way a shulker is, tick by tick: a
+            pig on one that opens, and as that dies; a stick that falls on one that is shut, one on a boat; a cow thrown at its
+            side (at a boat it would get into that, which nothing here does); sand that comes down on one. Whether one that comes
+            to stand in an item has it shot out (how fast is drawn), whether a shulker box opens against one, and how B holds
+            itself under one's lid. And an armor stand without gravity beside one that has it: on a lid, before an arm with a wall
+            behind it, in a fire, with a velocity.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -1469,6 +1472,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         a.absorb()
         facts["...and that is dead"] = POSE_NAME.get(a.data.get(b_id, {}).get(mc.DATA["kPose"], mc.POSE["kStanding"]))
+        # (...and one in the lowest layer of its section of the chunk, twelve blocks up: B is wholly in the section below.)
+        begin()
+        lock.console(f"setblock {at((8, 9, 8))} minecraft:stone")
+        lock.console(f"setblock {at((8, 13, 8))} minecraft:stone")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y + 10)!r} {Z + 8.5!r} 0 0")
+        put("shulker", 8.5, 12.0, 8.5, ",NoAI:1b,AttachFace:1b,Peek:100b")
+        lock.run(25)
+        lock.sync()
+        a.absorb()
+        facts["B under one that is open, in the section below"] = POSE_NAME.get(a.data.get(b_id, {}).get(mc.DATA["kPose"], mc.POSE["kStanding"]))
+        lock.console(f"setblock {at((8, 13, 8))} minecraft:air")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
         out.append(("how a player holds itself under a shulker", facts))
 
         # ---- an armor stand without gravity has no physics; any other has

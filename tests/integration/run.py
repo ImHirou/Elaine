@@ -24854,6 +24854,16 @@ def a_shulker_and_a_boat_are_walls(srv: Server):
     run_command(a, "kill @e[tag=over_her]")
     settle(a)
     assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    # One that sits in the lowest layer of its section of the chunk, -48, is not there for who is wholly in the section below,
+    # though it opens down to a block over her feet (EntitySectionStorage: as far up as the top of the box that asks, "+ 0.0").
+    setblock(a, (8, -51, 8), "stone")
+    setblock(a, (8, -47, 8), "stone")
+    assert len(run_command(a, "tp @s 8.5 -50 8.5")["teleports"]) == 1
+    run_command(a, 'summon shulker 8.5 -48 8.5 {NoAI:1b,AttachFace:1b,Peek:100b,Tags:["over_her"]}')
+    step_game(a, 25)
+    settle(a)
+    assert _entity_tag(a, "@e[tag=over_her,limit=1]", "Peek") == "100b"
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
 
 
 @test()

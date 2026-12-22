@@ -79,7 +79,8 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     const u32 np = static_cast<u32>(players_.size());
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if ((row >= np || !players_[row].spectator()) && world::intersects(box_of(row), box)) rows.push_back(row);
+        if (row < np && players_[row].spectator()) return;
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
@@ -106,15 +107,18 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
 bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
-    double lo[2], hi[2];
+    double lo[2], hi[2], top = boxes[0].max[1];
     for (u32 i = 0; i < 2; ++i) {
         const u32 a = i * 2;  // x, z
         lo[i] = boxes[0].min[a], hi[i] = boxes[0].max[a];
         for (const world::Box& b : boxes) lo[i] = std::min(lo[i], b.min[a]), hi[i] = std::max(hi[i], b.max[a]);
         lo[i] += origin[a], hi[i] += origin[a];
     }
+    for (const world::Box& b : boxes) top = std::max(top, b.max[1]);
+    top += origin[1];
     // "Shapes.joinIsNotEmpty(shape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)"
     const auto in_the_way = [&](u32 row) {
+        if (out_of_search(ents_.y[row], top)) return false;
         const world::Aabb box = box_of(row);
         for (const world::Box& b : boxes) {
             bool overlap = true;

@@ -823,6 +823,7 @@ bool Game::walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* 
                         push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
                             if (slot == but) return;
                             const u32 row = ents_.by_slot(slot);
+                            if (out_of_search(ents_.y[row], wide.max[1])) return;
                             // Shulker.canBeCollidedWith: "isAlive()"; AbstractBoat's: always.
                             if (entity_type::kInfo[ents_.type[row]].living && !alive(row)) return;
                             const world::Aabb box = box_of(row);

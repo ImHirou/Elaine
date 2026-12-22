@@ -12,9 +12,9 @@
 // spawning.md: the same draws, not the same numbers).
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
-// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens);
-// the delay a client that comes later is
-// shown, which is the one of the spawner's last update (vanilla writes the chunk's packet as it is sent).
+// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
+// packet as it is sent).
 #include <algorithm>
 #include <cmath>
 
