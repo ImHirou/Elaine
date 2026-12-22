@@ -898,7 +898,7 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
-    const u32 row = ents_.by_net_id(pk.id);  // Level.getEntityOrPart: an ender dragon has no parts here
+    const u32 row = named_by(pi, pk.id);  // Level.getEntityOrPart: an ender dragon has no parts here
     if (row == kNone) return;
     const u32 type = ents_.type[row];
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)

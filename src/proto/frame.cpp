@@ -58,7 +58,7 @@ void frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body) {
     frame_end(out, threshold, m, p);
 }
 
-bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body) {
+bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body, u32 most) {
     Reader r(frame);
     const u32 usize_ = r.varint();
     if (!r.ok) return false;
@@ -67,7 +67,7 @@ bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>
         return !body.empty();
     }
     // Same validation as vanilla: a deflated packet below the threshold is a protocol violation.
-    if (usize_ < static_cast<u32>(threshold) || usize_ > kMaxInflated) return false;
+    if (usize_ < static_cast<u32>(threshold) || usize_ > most) return false;
     Codec& k = codec();
     k.inflate_tmp.clear();
     u8* dst = k.inflate_tmp.reserve(usize_);

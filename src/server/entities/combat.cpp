@@ -155,12 +155,14 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || p.spectator()) return;
     acted(pi);
-    const u32 row = ents_.by_net_id(a.id);  // Level.getEntityOrPart
+    const u32 row = named_by(pi, a.id);
     if (row == kNone) return;
     const ItemStack held = p.menu.inv.selected_item();
     if (!within_attack_range(pi, held, box_of(row), 3.0)) return;
     // A weapon that stabs has its own packet (player_action STAB): a hit with it is none.
     if (item::piercing_of(held)) return;
+    // (No client comes to this by itself: it cannot aim at itself, an item, an orb or an arrow - Entity.isPickable -, and
+    // the number of what it could aim at is no other thing's before it has seen it go: entity::Store::kRestMs.)
     if (row == pi || (combat::kAttackable[ents_.type[row]] & combat::kKicks)) {
         LOG_WARN("Player %s tried to attack an invalid entity", p.name.c_str());
         kick(pi, Text::translatable("multiplayer.disconnect.invalid_entity_attacked"));

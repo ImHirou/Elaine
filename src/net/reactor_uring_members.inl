@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included inside class Reactor (reactor.hpp): what the io_uring backend keeps and does.
-enum Op : u64 { kAccept = 1, kRecv, kSend, kWake, kProvide };
+enum Op : u64 { kAccept = 1, kRecv, kSend, kWake, kProvide, kCancel };
 static u64 tag(Op op, const Conn& c) {
     return (static_cast<u64>(op) << 56) | (static_cast<u64>(c.gen & 0xFFFFFF) << 32) | c.slot;
 }

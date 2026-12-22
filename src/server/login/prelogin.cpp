@@ -110,22 +110,18 @@ void Prelogin::on_frame(Reactor& r, Conn& c, std::span<const u8> body) {
     }
 }
 
-void Prelogin::login_kick(Reactor& r, Conn& c, std::string_view text) {
-    std::string json = "{\"text\":\"";
-    json_escape(json, text);
-    json += "\"}";
-    r.send(c, cb::LoginDisconnect{json});
-    r.close_after_flush(c);
-}
-
 void Prelogin::config_kick(Reactor& r, Conn& c, std::string_view text) {
     r.send(c, cb::ConfigDisconnect{text});
     r.close_after_flush(c);
 }
 
-// A disconnect by a key of the client's language file, as vanilla's are, with the one argument that some have.
 void Prelogin::refuse(Reactor& r, Conn& c, std::string_view key, const std::string& with) {
     LOG_INFO("%s: refused: %.*s %s", c.remote.c_str(), static_cast<int>(key.size()), key.data(), with.c_str());
+    disconnect(r, c, key, with);
+}
+
+// A disconnect by a key of the client's language file, as vanilla's are, with the one argument that some have.
+void Prelogin::disconnect(Reactor& r, Conn& c, std::string_view key, const std::string& with) {
     if (c.phase == Phase::Login) {
         std::string json = "{\"translate\":\"";
         json += key;
@@ -164,14 +160,15 @@ void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
         return;
     }
     r.set_phase(c, Phase::Login);
-    if (h.protocol != static_cast<u32>(gen::kProtocolVersion)) {
-        std::string msg = h.protocol < static_cast<u32>(gen::kProtocolVersion) ? "Outdated client! Please use "
-                                                                               : "Outdated server! I'm still on ";
-        msg += gen::kVersionName;
-        login_kick(r, c, msg);
-    } else if (h.intent == 3) {
-        login_kick(r, c, "This server does not accept transfers.");
-    }
+    // ServerHandshakePacketListenerImpl.handleIntention: a transfer is not taken, whatever its client's version
+    // (accepts-transfers is no setting here); then beginLogin - 754 is where vanilla's words change.
+    if (h.intent == 3)
+        refuse(r, c, "multiplayer.disconnect.transfers_disabled");
+    else if (h.protocol != static_cast<u32>(gen::kProtocolVersion))
+        refuse(
+            r, c,
+            static_cast<i32>(h.protocol) < 754 ? "multiplayer.disconnect.outdated_client" : "multiplayer.disconnect.incompatible",
+            std::string(gen::kVersionName));
 }
 
 // ---------------------------------------------------------------------------- status
@@ -214,18 +211,25 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
 
 // ---------------------------------------------------------------------------- login
 
+// ServerLoginPacketListenerImpl. What throws there, in a decoder or a handler, is what the client is told
+// (Connection.exceptionCaught).
 void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
+    namespace sbid = ids::login::sb;
     Pre& pre = *static_cast<Pre*>(c.pre);
     using Stage = Pre::Stage;
+    const auto malformed = [&] { refuse(r, c, "disconnect.genericReason", undecodable(sbid::kNames, id)); };
+    const auto illegal = [&](const char* what) {
+        refuse(r, c, "disconnect.genericReason", std::string("Internal Exception: java.lang.IllegalStateException: ") + what);
+    };
 
-    if (id == ids::login::sb::kHello) {
+    if (id == sbid::kHello) {
         const auto hello = sb::LoginStart::decode(rd);
-        bool valid = rd.done() && pre.stage == Stage::Hello && !hello.name.empty() && hello.name.size() <= 16;
+        if (!rd.done()) return malformed();
+        if (pre.stage != Stage::Hello) return illegal("Unexpected hello packet");
+        // StringUtil.isValidPlayerName. (Vanilla passes one that is empty too. No client has one, and here it is none.)
+        bool valid = !hello.name.empty() && hello.name.size() <= 16;
         for (const char ch : hello.name) valid = valid && ch > 32 && ch < 127;
-        if (!valid) {
-            r.close(c);
-            return;
-        }
+        if (!valid) return illegal("Invalid characters in username");
         pre.name = std::string(hello.name);
         if (s_.online_mode) {
             crypto::random_bytes(pre.challenge, sizeof pre.challenge);
@@ -235,24 +239,17 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
             pre.uuid = crypto::offline_uuid(pre.name);
             finish_login(r, c);
         }
-    } else if (id == ids::login::sb::kKey) {
+    } else if (id == sbid::kKey) {
         const auto key = sb::EncryptionResponse::decode(rd);
-        if (!rd.done() || pre.stage != Stage::Key || !s_.online_mode) {
-            r.close(c);
-            return;
-        }
+        if (!rd.done()) return malformed();
+        if (pre.stage != Stage::Key || !s_.online_mode) return illegal("Unexpected key packet");
         u8 buf[256];
         int n = key_->decrypt(key.challenge, buf, sizeof buf);
-        if (n != sizeof pre.challenge || std::memcmp(buf, pre.challenge, sizeof pre.challenge) != 0) {
-            r.close(c);
-            return;
-        }
+        if (n != sizeof pre.challenge || std::memcmp(buf, pre.challenge, sizeof pre.challenge) != 0)
+            return illegal("Protocol error");
         u8 secret[256];
         n = key_->decrypt(key.secret, secret, sizeof secret);
-        if (n != 16) {
-            r.close(c);
-            return;
-        }
+        if (n != 16) return illegal("Protocol error");
         r.enable_encryption(c, secret);
         pre.stage = Stage::Auth;
         const std::string hash = crypto::server_hash("", {secret, 16}, key_->public_der());
@@ -266,7 +263,9 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
                 if (p.stage != Pre::Stage::Auth) return;
                 if (!res.ok) {
                     LOG_INFO("%s: login of '%s' refused: %s", conn->remote.c_str(), p.name.c_str(), res.error.c_str());
-                    login_kick(*rp, *conn, "Failed to verify username!");
+                    disconnect(*rp, *conn,
+                               res.unavailable ? "multiplayer.disconnect.authservers_down"
+                                               : "multiplayer.disconnect.unverified_username");
                     return;
                 }
                 p.uuid = res.uuid;
@@ -275,28 +274,25 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
                 finish_login(*rp, *conn);
             });
         });
-    } else if (id == ids::login::sb::kLoginAcknowledged) {
-        if (pre.stage != Stage::Ack || !rd.done()) {
-            r.close(c);
-            return;
-        }
+    } else if (id == sbid::kLoginAcknowledged) {
+        if (!rd.done()) return malformed();
+        if (pre.stage != Stage::Ack) return illegal("Unexpected login acknowledgement packet");
         r.set_phase(c, Phase::Config);
         r.send(c, cb::ConfigBrand{s_.brand});
         r.send(c, cb::EnabledFeatures{});
         r.send(c, cb::SelectKnownPacks{});
         pre.stage = Stage::KnownPacks;
-    } else if (id == ids::login::sb::kCustomQueryAnswer || id == ids::login::sb::kCookieResponse) {
-        // ServerLoginPacketListenerImpl.handleCustomQueryPacket, handleCookieResponse: nothing asks for either.
-        refuse(r, c, kUnexpectedQuery);
+    } else if (id == sbid::kCustomQueryAnswer || id == sbid::kCookieResponse) {
+        refuse(r, c, kUnexpectedQuery);  // handleCustomQueryPacket, handleCookieResponse: nothing asks for either
     } else {
-        r.close(c);
+        malformed();  // (an id that is none)
     }
 }
 
 void Prelogin::finish_login(Reactor& r, Conn& c) {
     Pre& pre = *static_cast<Pre*>(c.pre);
     if (online_.load(std::memory_order_relaxed) >= s_.max_players) {
-        login_kick(r, c, "The server is full!");
+        refuse(r, c, "multiplayer.disconnect.server_full");
         return;
     }
     if (s_.compression_threshold >= 0) {

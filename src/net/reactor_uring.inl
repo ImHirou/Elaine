@@ -136,6 +136,15 @@ void Reactor::arm_recv(Conn& c) {
     c.recv_armed = true;
 }
 
+// The multishot receive is cancelled, and says so with its last completion (on_recv). One that has just ended by itself is
+// not found, which is told and says nothing.
+void Reactor::stop_recv(Conn& c) {
+    io_uring_sqe* s = sqe();
+    io_uring_prep_cancel64(s, tag(kRecv, c), 0);
+    s->flags |= IOSQE_CQE_SKIP_SUCCESS;
+    s->user_data = static_cast<u64>(kCancel) << 56;
+}
+
 void Reactor::arm_wake() {
     io_uring_sqe* s = sqe();
     io_uring_prep_read(s, wake_fd_, &wake_val_, sizeof wake_val_, 0);
@@ -224,7 +233,7 @@ void Reactor::run() {
                 on_accept(cqe->res, cqe->flags);
                 continue;
             }
-            if (op == kProvide) continue;  // (only a failure is told: the buffer is lost, nothing else is)
+            if (op == kProvide || op == kCancel) continue;  // (only a failure is told: the buffer is lost, nothing else is)
             if (op == kWake) {
                 wake_pending_.store(false, std::memory_order_release);
                 arm_wake();
@@ -250,7 +259,7 @@ void Reactor::run() {
         }
         for (u32 slot : rearm_) {
             Conn& c = conns_[slot];
-            if (c.open && !c.closing && !c.recv_armed && c.fd >= 0) arm_recv(c);
+            if (c.open && !c.closing && !c.recv_armed && !c.paused && c.fd >= 0) arm_recv(c);
         }
         rearm_.clear();
         if (!accept_armed_) arm_accept();
@@ -282,7 +291,9 @@ void Reactor::on_recv(Conn& c, io_uring_cqe* cqe) {
     if (has_buf) return_buf(bid);
 
     if (res <= 0) {
-        if (res == -ENOBUFS && !c.closing) {  // provided buffers ran dry; re-arm once they are returned
+        // The provided buffers ran dry - re-armed once they are returned -, or it was stopped: re-armed unless it is still
+        // to wait (pace).
+        if ((res == -ENOBUFS || res == -ECANCELED) && !c.closing) {
             rearm_.push_back(c.slot);
             return;
         }

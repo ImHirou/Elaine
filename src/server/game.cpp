@@ -33,6 +33,7 @@ constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;
 constexpr u64 kKeepAliveTimeoutNs = 30 * base::kNsPerSec;
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
+constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdown";  // PlayerList.removeAll
 }  // namespace
 
 // MinecraftServer.setInitialSpawn, for a world whose generator says where it begins (a world of
@@ -304,6 +305,7 @@ void Game::run() {
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
+        ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
@@ -476,7 +478,7 @@ void Game::run() {
         }
     }
     stop_with_the_hub();
-    while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, "Server closed");
+    while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
     stop_locating();
@@ -628,7 +630,7 @@ void Game::stop_with_the_hub() {
         if (hub_last_) break;
         bell.sleep(seen, 50 * base::kNsPerMs);
     }
-    for (const auto& t : arrivals_) turn_away(*t, "Server closed");
+    for (const auto& t : arrivals_) turn_away(*t, kServerStops);
     arrivals_.clear();
     // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
     // here (it has left the other world, and nobody writes it but this one).
@@ -723,11 +725,13 @@ u64 Game::flush() {
 
 // Somebody the hub handed over does not become a player: its connection is closed - told why, if
 // there is something to tell - and the hub has its seat back.
-void Game::turn_away(const Traveller& t, std::string_view reason) {
+void Game::turn_away(const Traveller& t, std::string_view key) {
     base::ByteBuf* b = nullptr;
-    if (!reason.empty()) {
+    if (!key.empty()) {
+        text_scratch_.clear();
+        Text::translatable(key).encode(text_scratch_);
         b = pool_.get(256);
-        write_packet(*b, t.transport.threshold, cb::Disconnect{reason});
+        write_packet(*b, t.transport.threshold, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
         if (t.transport.encrypted) {
             crypto::Cfb8 enc = t.transport.enc;
             enc.encrypt(b->data, b->len);
@@ -753,6 +757,7 @@ void Game::admit_arrivals() {
     // the tick that sent it reads them where it stands): it stays a traveller for those loops, and what everyone
     // hears is kept for it with the rest (owed_).
     for (const auto& t : arrivals_) t->waits = t->session && t->arrival.by_portal() && place_traveller(*t) == Found::kWaits;
+    bound_strays(arrivals_);
     for (const auto& t : arrivals_)
         if (!t->waits) admit(*t);
     for (const auto& t : arrivals_)
@@ -814,7 +819,7 @@ void Game::admit(Traveller& t) {
     }
     if (t.strays.full || kept.full) return turn_away(t, {});  // it sent more than is kept for one who is no player yet
     JoinInfo info;
-    if (!decode_join(t.join.data(), static_cast<u32>(t.join.size()), info)) return turn_away(t, "Internal error");
+    if (!decode_join(t.join.data(), static_cast<u32>(t.join.size()), info)) return turn_away(t, "multiplayer.disconnect.generic");
     // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
     // anew, and the file is replaced when it is next saved.
     PlayerData data;
@@ -1391,17 +1396,7 @@ void Game::on_leave(u32 ri, const InHeader& h) {
     post(ri, {h.slot, h.gen, OutKind::Release, 0, nullptr});  // the slot is ours to give back either way
 }
 
-void Game::kick(u32 pi, std::string_view reason) {
-    Player& p = players_[pi];
-    LOG_INFO("%s kicked: %.*s", p.name.c_str(), static_cast<int>(reason.size()), reason.data());
-    send(pi, cb::Disconnect{reason});
-    base::ByteBuf* b = out_[pi];
-    if (p.encrypted) p.enc.encrypt(b->data, b->len);
-    b->tag = net::buf_tag(owner_);
-    post(p.reactor, {p.slot, p.gen, OutKind::SendClose, 0, b});
-    out_[pi] = pool_.get(kOutInitial);
-    remove_player(pi);  // the reactor still owns the socket until its Leave record arrives
-}
+void Game::kick(u32 pi, std::string_view key) { kick(pi, Text::translatable(key)); }
 
 void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
@@ -1930,7 +1925,10 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetCreativeModeSlot: {
             // GameProtocols.HAS_INFINITE_MATERIALS: "Not in creative mode" - skipped before a byte of it is read.
             if (!p.instabuild()) return;
+            // (Of a larger one the reactor hands on so much and a byte: no such stack is kept, and it is refused unread.)
+            const bool cut = rd.remaining() > kMaxInflated;
             const auto c = sb::SetCreativeModeSlot::decode(rd);
+            if (UNLIKELY(cut) && rd.ok) return on_creative_slot(pi, c.slot, {}, true);
             ItemStack stack;
             // A stack's components cost the tick thread their reading, small ones by the byte as much as heavy ones: more
             // of them than a client may send in a while are refused unread - as a stack that is not read is. (A stack
@@ -2107,19 +2105,22 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         default: rd.ok = false;
     }
     // Whatever was not read to its end, and no further, does not decode: vanilla closes the connection over it, and does
-    // nothing of what it says. (Who was put out above had a packet that could be read.)
-    if (UNLIKELY(!rd.done())) kick_malformed(pi, id);
+    // nothing of what it says. (Who was put out above had a packet that could be read. And a creative slot that cannot says
+    // so in its own case, where a stack may be refused that was not read.)
+    if (UNLIKELY(!rd.done()) && id != sbid::kSetCreativeModeSlot) kick_malformed(pi, id);
 }
 
 void Game::kick_malformed(u32 pi, u32 id) {
     kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
 
-// ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out.
+// ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out - unless it is
+// shown the credits (wonGame), which take longer than most.
 void Game::kick_idle() {
     const u64 allowed = static_cast<u64>(idle_timeout_) * 60'000u;  // TimeUnit.MINUTES.toMillis
     for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;)     // backwards: kick() swap-removes
-        if (tick_ms_ - players_[pi].last_action_ms > allowed) kick(pi, Text::translatable("multiplayer.disconnect.idling"));
+        if (tick_ms_ - players_[pi].last_action_ms > allowed && !players_[pi].won_game)
+            kick(pi, Text::translatable("multiplayer.disconnect.idling"));
 }
 
 void Game::keepalives(u64 now) {

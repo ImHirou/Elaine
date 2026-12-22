@@ -604,7 +604,7 @@ class Game {
     void prepare_tracker();
     void wait_to_respawn(u32 pi);
     void run_waiting_respawns();
-    void turn_away(const Traveller& t, std::string_view reason);
+    void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)
     void finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved);
     void run_strays(ConnId conn, const Strays& strays);
     void run_hub_kicks();
@@ -717,8 +717,8 @@ class Game {
     // movement packet is one of these, and a minute is not measured to the millisecond.)
     void acted(u32 pi) { players_[pi].last_action_ms = tick_ms_; }
     void kick_idle();
-    u64 flush();  // returns the bytes handed to the reactors
-    void kick(u32 pi, std::string_view reason);
+    u64 flush();                              // returns the bytes handed to the reactors
+    void kick(u32 pi, std::string_view key);  // ...of the client's language file
     void kick(u32 pi, const text::Text& reason);
     void remove_player(u32 pi);
     void post(u32 ri, const net::OutMsg& m);
@@ -3351,6 +3351,10 @@ class Game {
     // ServerGamePacketListenerImpl.hasClientLoaded: it said so, or a while has passed - and it is
     // not dead, waiting to come back.
     bool client_loaded(const Player& p) const { return !p.dead && tick_ >= p.loaded_at_tick; }
+    // The row of what a packet of player `pi` names (Level.getEntityOrPart). A number is an entity's of one dimension
+    // here, where vanilla's are the server's: until a client has said that its player stands in this one, it names
+    // what it saw in the one before - nothing that is here.
+    u32 named_by(u32 pi, i32 id) const { return UNLIKELY(players_[pi].changing_dimension) ? entity::kNone : ents_.by_net_id(id); }
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);

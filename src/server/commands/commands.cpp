@@ -319,7 +319,7 @@ void Game::kick(u32 pi, const Text& reason) {
     b->tag = net::buf_tag(owner_);
     post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, 0, b});
     out_[pi] = pool_.get(kOutInitial);
-    remove_player(pi);
+    remove_player(pi);  // the reactor still owns the socket until its Leave record arrives
 }
 
 // ---------------------------------------------------------------------------- running a line

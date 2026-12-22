@@ -40,8 +40,9 @@ the jar, not memory, the source of every byte.
 
 3. **Send or handle it.**
    - Pre-play (handshake/status/login/configuration): `src/server/login/prelogin.cpp`, on the reactor thread, via
-     `r.send(c, pkt)`. Check `rd.done()` and the expected stage before acting; on violation `r.close(c)`, or `refuse` where
-     vanilla says a reason.
+     `r.send(c, pkt)`. Check `rd.done()` and the expected stage before acting; on violation `refuse` with what vanilla
+     says there (an exception's words are "disconnect.genericReason": `malformed`, `illegal`) - in the handshake and the
+     status, which cannot say anything, `r.close(c)`.
    - Play: `src/server/game.cpp`, on the tick thread. Inbound: add a `case` in `Game::on_packet` that acts only
      `if (rd.done())` - what is not read to its end closes the connection behind the switch, as vanilla's decoder does -
      and ignores or kicks on bad values (never aborts). **Move the id's line in `src/proto/body_limits.hpp` from

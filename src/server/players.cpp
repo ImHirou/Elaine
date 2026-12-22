@@ -541,7 +541,7 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     if (!client_loaded(p) || !p.spectator()) return;
     acted(pi);
     if (!a.has_entity) return;
-    const u32 row = ents_.by_net_id(a.entity_id);  // Level.getEntityOrPart
+    const u32 row = named_by(pi, a.entity_id);
     if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
     if (ents_.type[row] == entity_type::kItem || (row < players_.size() && players_[row].spectator())) return;
     set_camera(pi, row);

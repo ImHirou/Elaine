@@ -511,6 +511,24 @@ void entity_benchmarks() {
         });
     }
 
+    // ---- a farm: ten thousand items made in a minute, each gone after five hundred others. A slot that has rested is one that
+    // nobody has touched for five thousand entities.
+    {
+        Store store{500};
+        Store::Moves mv;
+        const auto made = [&] { return store.handle(store.create(et::kItem, false, Uuid{1, 1}, 0, 64, 0, 0, 0, mv)); };
+        std::vector<entity::Handle> live(500);
+        for (entity::Handle& h : live) h = made();
+        usize at = 0;
+        bench("store: an item made and one gone", 1, "M/s", [&] {
+            at = at + 1 == live.size() ? 0 : at + 1;
+            store.clock_ms += 6;
+            store.destroy(store.resolve(live[at]), mv);
+            live[at] = made();
+        });
+        g_sink = store.slot_count();
+    }
+
     {
         Sim crowd;
         for (u32 i = 0; i < 500; ++i) crowd.add(et::kPlayer, true, uniform(40), uniform(40));

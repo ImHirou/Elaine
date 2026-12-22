@@ -14,8 +14,9 @@
 // A ring is shared by every connection of its owner, and nobody pays for what another sends. Each has
 // a share of it between two of the owner's drains; a packet that is over it, or finds no room, stays
 // where it is - in its connection's own buffer - and is read when the owner has drained (hold(),
-// begin_pass()). Order is kept, nothing is lost, and it is told from a slow line by nobody. Closed is
-// only who lets megabytes wait (ReactorConfig::most_waiting).
+// begin_pass()). When enough waits there, no more is taken from the system (pace()), and TCP holds the
+// client up. Order is kept, nothing is lost, nobody is closed for it, and it is told from a slow line
+// by nobody.
 //
 // What asks the system is the backend: io_uring on Linux (reactor_uring.inl - what the server is
 // built for and measured on), I/O completion ports on Windows (reactor_iocp.inl). Both report
@@ -109,9 +110,12 @@ struct Conn {
     bool dirty = false;             // has staged pre-play output to flush
     bool crypt_switched = false;    // encryption was enabled while a recv buffer was being parsed
     bool held = false;              // in play: the packet at the front of `in` waits for room in its owner's ring
+    bool awaited = false;           // in play: its owner has no player of it yet, and only keeps what it reads
+    bool paused = false;            // held, and enough of it waits: nothing more is received
     i32 threshold = proto::kNoCompression;
     u32 max_frame = 0;
-    // What it has put into its owner's ring in the epoch `epoch` of that port (Reactor::Port).
+    // What it has put into its owner's ring in the epoch `epoch` of that port - awaited, since it is that owner's
+    // (Reactor::Port).
     u32 epoch = 0;
     u32 had_bytes = 0;
     u32 had_packets = 0;
@@ -125,6 +129,7 @@ struct Conn {
     crypto::Cfb8 enc;
     base::ByteBuf out;    // staged pre-play output (plaintext until flushed)
     u64 deadline_ns = 0;  // must reach play (or finish closing) by then
+    u64 told_ns = 0;      // when it was last told something, or came: since then it is its turn
     void* pre = nullptr;  // PreSink's per-connection state
     std::string remote;   // "ip:port", for logs
 };
@@ -157,28 +162,37 @@ struct ReactorConfig {
     u32 inbound_ring_bytes = 8u << 20;  // of a game's port: four times the largest body, at the least
     u32 hub_ring_bytes = 1u << 20;      // of the hub's: joins, and what little a connection sends before a game has it
     u64 prelogin_timeout_ns = 30ull * 1'000'000'000ull;
+    // How long one that was told to go has to take what waits for it, the last of which says why - as long as vanilla's, whose
+    // ReadTimeoutHandler closes a connection that it reads nothing of any more - and then to hang up.
+    u64 last_words_ns = 30ull * 1'000'000'000ull, linger_ns = 5ull * 1'000'000'000ull;
     // How large the body of a play packet can be, and whether anybody reads it, by its id (proto/body_limits.hpp). Empty:
     // nobody looks.
     std::span<const proto::BodyLimit> play_limits;
 
-    // ---- the last resort: who is closed for what waits. Bounds of this server's own, far from an honest client.
-    // Of what it sent before it plays, as it inflates. A vanilla client's login is half a kilobyte.
+    // ---- what may wait. Bounds of this server's own.
+    // Of what a connection sent in play and there was no room for: with so much of it here no more is received (pace()).
+    // An honest client sends 780 bytes a second when it runs. (Beside it a frame that is still coming: two megabytes at the
+    // most, for each byte of which its sender has sent one.)
+    u32 most_waiting = 256u << 10;
+    // Of what is handed to an owner that has no player of the connection yet, in all: it only keeps it for whoever will.
+    u32 most_awaited = 64u << 10;
+
+    // ---- the last resort: who is closed. Far from an honest client.
+    // For what it sent before it plays, as it inflates. A vanilla client's login is half a kilobyte.
     u32 most_before_play = 1u << 20;
-    // Of what it sent in play and nobody has had room for. An honest client sends a move and the end of its tick 20 times
-    // a second, 780 bytes: 23 KB in the half minute after which a game that did not answer has lost it anyway. The most there
-    // can be is a creative player's saved hotbar, nine stacks of the largest that is kept (item::kMaxPatchBytes, 1 MiB): of
-    // those the ring takes three or four at once, and the others wait.
-    u32 most_waiting = 8u << 20;
     // Of what is to be sent to it, while none of it goes: a piece of kSendPiece not taken in `no_progress_ns`. At that pace
     // the 16 MiB would take 160 seconds, and the keep-alive gives a client 30: this only spares what a tick after the other
-    // would have piled up until then. An honest client on a line that carries little has 4 MiB of chunks and one batch more
-    // waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500 players in
-    // view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries again,
+    // would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and one batch
+    // more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500 players
+    // in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries again,
     // is far from this too.
     u32 most_unsent = 16u << 20;
     u64 no_progress_ns = 10ull * 1'000'000'000ull;
     // ...and whatever goes: what a line of 50 megabits carries in the 45 seconds that an unanswered keep-alive can take.
     u32 never_more_unsent = 256u << 20;
+    // ...and of all connections together: then whoever has the most is closed. When it is the server's own line that stands
+    // still, everybody's waits: of 500 honest clients in one crowd, after half a minute of it, five megabytes each.
+    u64 most_unsent_in_all = 4ull << 30;
 };
 
 // A large buffer is sent in pieces of this size, so that it is seen whether any of it goes.
@@ -252,10 +266,13 @@ class Reactor {
     bool promote_to_play(Conn& c, std::span<const u8> blob);
 
   private:
+    friend struct InboundBench;  // (bench/bench.cpp: a packet's way from a receive buffer to its game, without a socket)
+
     // ---- the backend's (with listen(), run() and wake()) ------------------------------------
     void io_open();                 // in the constructor: what it needs before listen()
     void io_close();                // in the destructor, after the connections' sockets
     void arm_recv(Conn& c);         // one receive in flight: sets c.recv_armed
+    void stop_recv(Conn& c);        // c.paused is set: the receive in flight ends, and none is armed until it is not
     void start_send(Conn& c);       // send what is at c.send_head: sets c.send_busy
     void shut(Conn& c, bool both);  // our FIN (and, with `both`, whatever makes the operations in flight complete)
     static void close_socket(base::Socket fd);
@@ -267,6 +284,7 @@ class Reactor {
     void adopt(base::Socket fd);  // a connection that was accepted: a slot, the sink, the first receive
     void make_room(const Conn& but);
     void begin_pass();           // what a pass of the loop does before the completions are handled
+    void ask_held();             // ...with whoever is held
     void turn(u64& next_house);  // ...and once they are
     u32 wait_ms() const;         // how long the loop sleeps when nothing is reported
     void on_send(Conn& c, int res);
@@ -276,6 +294,8 @@ class Reactor {
     bool admits(Port& port, Conn& c, u32 size);
     void pass_on(Port& port, Conn& c, std::span<const u8> body);
     void hold(Conn& c);
+    void pace(Conn& c);
+    void close_who_has_most();
     void mark_dirty(Conn& c) {
         if (!c.dirty) {
             c.dirty = true;
@@ -285,6 +305,7 @@ class Reactor {
     void flush_staged(Conn& c);
     void queue_send(Conn& c, base::ByteBuf* b);
     void finish_close(Conn& c);
+    void tell_to_go(Conn& c);
     void begin_linger(Conn& c);
     void free_slot(Conn& c);
     void recycle(base::ByteBuf* b);
@@ -293,11 +314,11 @@ class Reactor {
     void housekeeping(u64 now);
     // An owner's three rings, and what the loop keeps for them.
     struct Port {
-        Port(u32 inbound_bytes, bool hub)
+        explicit Port(u32 inbound_bytes)
             : inbound(inbound_bytes),
               recycled(16384),
               outbox(16384),
-              share(inbound_bytes / (hub ? 16 : 2)),
+              share(inbound_bytes / 2),
               light(inbound_bytes / 128),
               spare(inbound_bytes / 4) {}
         base::SpscBytes inbound;                  // net -> owner
@@ -306,34 +327,45 @@ class Reactor {
         base::Bell* bell = nullptr;
         bool unseen = false;  // [loop] committed to `inbound` since it was last published
         // [loop] Records that must not be lost - a Join, a Leave, a Routed - and found the ring full, in the order they
-        // are to be read in. While there are any, nothing else is written: a record never overtakes one.
+        // are to be read in. While there are any, nothing else is written: a record never overtakes one. They go before
+        // everybody else when the owner has drained (begin_pass).
         std::vector<std::vector<u8>> backlog;
 
         // [loop] What one connection may put into `inbound` in an epoch: from one drain of the owner's to the next (its
-        // drains take all there is). `share` bytes, and kSharePackets packets. What it is over that waits.
-        //   A game's: half of the ring - the 4 MiB of heavy stacks that a game takes of a client in one burst
-        // (Game::kHeavyInflowLimit) -, and the first packet of an epoch whatever its size.
-        //   The hub's: a sixteenth (64 KiB) for as long as the hub owns it, and nothing over it. The hub keeps what it
-        // reads of a connection for the game that will have it, and no more than Strays::kMaxBytes: the rest waits here,
-        // for that game.
+        // drains take all there is). `share` bytes - half of the ring: the 4 MiB of heavy stacks that a game takes of a
+        // client in one burst (Game::kHeavyInflowLimit), and twice the largest packet -, and kSharePackets packets. What
+        // is over that waits.
         // The last `spare` bytes are for connections that have put in less than `light` (64 KiB): however many fill their
         // share, one that says where it is and little else goes on finding room. A tick of a client that stands is 32
         // bytes here and one of a client that runs 96: of 500 clients 0.3 and 1 MB a second. The ring holds 26 and 8
         // seconds of a game that does not drain it; what comes after that waits.
+        //   Of a connection that is `awaited` - the hub's, all of them, and one that was given to a game which has not said
+        // anything to it yet, for its player is still on its way there - the owner only keeps what it reads (Strays), for
+        // as long as that takes: ReactorConfig::most_awaited bytes of it and kSharePackets packets in all, and nothing over
+        // it. The rest waits here, for whoever will read it.
         const u32 share, light, spare;
+        // What this loop does for all of them together is bounded beside it. A packet that nobody reads takes no room in the
+        // ring, nor does what is cut off one that is too long - but each was inflated, up to eight megabytes of noughts from
+        // eight kilobytes. So what connections send over their `light` part is `heavy` whatever becomes of it, and there is
+        // `share` of it for all of them in an epoch, 4 MiB (what that takes: bench, "inflate 2 MiB of noughts"). One larger
+        // packet goes when there is none, and is taken from the epochs behind it.
+        u32 heavy = 0;
         u32 epoch = 0;  // no two ports are in one epoch, so a connection that changes hands begins anew
-        u64 read = 0;   // where the owner had come to when it began
+        u64 read = 0;   // where its owner had come to when it began
         u64 began_ns = 0;
     };
-    static constexpr u32 kSharePackets = 1024;  // of an honest client, which sends 40 a second, what comes in 25 seconds
-    // An epoch of a port whose ring stands empty ends by the clock: a packet that nobody reads is counted too - what it
-    // costs is to be inflated - and leaves nothing in the ring for an owner to drain.
+    // Of an honest client, which sends 40 packets a second when it runs and five a tick when it fights: two seconds of them
+    // that come at once are read at once. More are read a tick later.
+    static constexpr u32 kSharePackets = 256;
+    // An epoch of a port whose ring stands empty ends by the clock: a packet that nobody reads is counted too, and leaves
+    // nothing in the ring for an owner to drain.
     static constexpr u64 kEmptyEpochNs = 50'000'000;
 
     // A record that must not be lost into a port: now, or from its backlog as soon as there is room.
     void push_record(Port& port, std::span<const u8> record);
     void push_control(Port& port, const InHeader& h) { push_record(port, {reinterpret_cast<const u8*>(&h), sizeof h}); }
     static bool try_record(Port& port, std::span<const u8> record);
+    static void send_backlog(Port& port);
     void publish_ports();  // what was written becomes visible to the owners, and who sleeps on it is rung
 
     ReactorConfig cfg_;
@@ -358,10 +390,11 @@ class Reactor {
         u32 slot, gen;
     };
     std::vector<Held> held_, held_before_, had_some_;
-    u64 asked_ns_ = 0;                            // when they were last asked whether there is room
+    bool ask_ = false;                            // whether there is room for them may have changed: they are asked again
     u32 epochs_ = 0;                              // the number of the last epoch that began, of any port
     u64 now_ns_ = 0;                              // when this pass of the loop began
     std::unique_ptr<std::atomic<u32>[]> unsent_;  // by slot: Conn::unsent, for the owners to read
+    u64 unsent_in_all_ = 0;                       // the sum of it, of all that are not closing
     base::BufPool pool_;                          // reactor-owned buffers (pre-play output)
     u16 listen_port_ = 0;
 

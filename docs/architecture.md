@@ -43,9 +43,12 @@ document says "the tick thread", it is the thread of the game in question.
 
 There is no shared mutable state on any hot path. Each arrow between threads is a single-producer /
 single-consumer ring with cached indices (`base/spsc.hpp`), so an uncontended push or pop touches no
-cache line owned by the other side. Producers batch: the reactor publishes the inbound ring once per
-completion batch, the tick thread wakes each reactor at most once per tick (an `eventfd`, coalesced by
-`wake_pending_`).
+cache line owned by the other side. (The reactor looks at how far each game has read once in a pass of its
+loop, `SpscBytes::look`: one line, which the game writes when it has drained.) Producers batch: the reactor
+publishes the inbound ring once per completion batch, the tick thread wakes each reactor at most once per
+tick (an `eventfd`, coalesced by `wake_pending_`). One thing is read across threads without a ring, and it is a
+gauge that nothing is synchronized by: how many bytes wait to be sent to a player (`Reactor::unsent`, an atomic
+for each connection), which its game reads before it begins a batch of chunks, for those that wait for one.
 
 Why the reactor does not run game logic, and the tick thread does not touch sockets: both would need
 locks around player state or around the send path. With this split a packet crosses a thread boundary
@@ -71,26 +74,34 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
   already one write per player.
 - **Close**: `shutdown(SHUT_RDWR)` forces the armed recv and any in-flight send to complete; the fd is
   closed only after both completions arrived (so no stale completion can hit a reused slot — and the
-  24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued,
-  `shutdown(SHUT_WR)`, wait for the peer's FIN or 5 s. A full close with unread input would become a
-  RST and could discard the disconnect message before the client reads it.
+  24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued (it has
+  30 s to go, as in vanilla), `shutdown(SHUT_WR)`, wait for the peer's FIN or 5 s. A full close with unread
+  input would become a RST and could discard the disconnect message before the client reads it.
 - **Limits** of what may be sent to us: a frame, and what it inflates to, by phase (1 KiB handshake/status,
-  64 KiB login, 256 KiB configuration, 2 MiB in play); a megabyte in all, and a deadline (`login-timeout`,
-  default 30 s), to reach the play state. In play a body is held against the most its id's codec can read
-  (`proto/body_limits.hpp`) before it is copied: a longer one is cut to a byte more than that, so that whoever
-  reads it finds it malformed and says so; what no handler reads is not copied at all.
+  64 KiB login, 256 KiB configuration; in play a frame of 2 MiB and a body of 8 MiB, as vanilla); a megabyte in
+  all, and a deadline (`login-timeout`, default 30 s), to reach the play state. In play a body is held against
+  the most its id's codec can read (`proto/body_limits.hpp`), and against 2 MiB, before it is copied: a longer
+  one is cut to a byte more than that, so that whoever reads it finds it malformed and says so - or, of a stack
+  that a creative player has, refuses that; what no handler reads is not copied at all.
 - **Nobody pays for what another sends.** A reactor's ring to a game (8 MiB) is shared by all its connections
-  there. Each may put 4 MiB and 1024 packets into it between two of the game's drains, and the last quarter is
-  for those that sent less than 64 KiB; what is over that, or finds the ring full, waits in its own connection's
-  buffer, in its order, and is read when the game has drained. A loop with somebody waiting looks every 5 ms.
-  So a game that stands closes nobody: the ring holds eight seconds of 500 players who run, each buffer the rest.
-- **Slots**: `max-players` + 256 for each reactor. With fewer than sixteen free, a newcomer sends away the
-  connection that has the least time left to log in.
-- **The last resort** (`ReactorConfig`): closed is who lets 8 MiB of its own wait to be read, or 16 MiB wait to be
-  sent to it while it takes nothing for ten seconds - 256 MiB whatever it takes. An honest client comes to
-  neither. What could pile up for one that reads slowly is its chunks: `Game::send_chunks` begins no batch while
-  more than 4 MiB wait (`Reactor::unsent`), which slows no line down. Who reads nothing at all is put out by the
-  keep-alive, as in vanilla.
+  there, and between two of the game's drains (an epoch) each may put 256 packets into it, and 64 KiB wherever
+  there is room. What is heavier than that all of them share: 4 MiB an epoch, counted as inflated, whether it is
+  copied or not - and never the last quarter of the ring. What is over it, or finds the ring full, waits in its
+  own connection's buffer, in its order. When the game has drained, those that wait go first, in the order they
+  began to; a loop with somebody waiting looks every 5 ms. Of one with 256 KiB waiting nothing more is received:
+  the rest waits with the system and then with its sender, as on a slow line. So a game that stands closes
+  nobody: the ring holds eight seconds of 500 players who run, each buffer five minutes of one.
+- **An owner that has no player of a connection yet** - the hub, a game until it has said its first word - only
+  keeps what it reads: 64 KiB and 256 packets of it, and no more until that word (`Conn::awaited`). What is read
+  behind the packet that sends a player across is kept too, by the game it leaves (`server::Strays`).
+- **Slots**: `max-players` + 256 for each reactor. With fewer than sixteen free a newcomer takes the place of one
+  that was told to go, or else of the one, not yet in play, that has let us wait longest for what an honest
+  client does soon (`Reactor::make_room`).
+- **The last resort** (`ReactorConfig`): closed is who lets 16 MiB wait to be sent to it while it takes nothing
+  for ten seconds, or 256 MiB whatever it takes - and who has the most, when all together have four gigabytes. An
+  honest client comes to none of them. What could pile up for one that reads slowly is its chunks:
+  `Game::send_chunks` begins no batch while more than a megabyte waits (`Reactor::unsent`), which slows no line
+  down. Who reads nothing at all is put out by the keep-alive, as in vanilla.
 
 ### Connection lifecycle
 
@@ -184,8 +195,11 @@ A dense index is only valid until the next create/destroy. Everything that outli
 **slot**: a stable index, reused once its entity is gone, with a generation. `Handle` packs both
 into 53 bits (it survives being a Lua number); the **network entity id is slot + 1**, so ids stay
 one or two VarInt bytes for the whole uptime - they are in every movement packet - and "which
-entity is id N" is an array lookup. Reuse is safe because a despawn tells its viewers at once, in
-order, before the slot can be handed out again. The slots below max-players are seats: a player's
+entity is id N" is an array lookup. A despawn tells its viewers at once, in order, before the slot can
+be handed out again; but a client goes on hitting what is gone for as long as its line takes to say so,
+and by then the number must not be an arrow's (vanilla never gives one twice, and puts out who hits an
+arrow). So a freed slot rests: half a minute, the first freed the first given again, while the table
+grows - and no more than 65,536 at a time (`Store::kRestMs`). The slots below max-players are seats: a player's
 slot is the seat it was given (`entity::Seats`, the lowest free), what is not a player takes a slot
 above them, and two bits of a handle's generation name the store's dimension
 (`docs/conventions/dimensions.md`, "Ids and handles").

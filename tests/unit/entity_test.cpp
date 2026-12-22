@@ -459,9 +459,10 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     EXPECT_EQ(s.resolve(0), entity::kNone);
     EXPECT_LT(s.handle(m2), 1ull << 53) << "a handle must survive being a Lua number";
 
-    // A non-player's freed slot is the next non-player's, as ever.
+    // A non-player's freed slot is another non-player's, once it has rested.
     const entity::Handle zombie = s.handle(m2);
     s.destroy(m2, mv);
+    s.clock_ms += Store::kRestMs;
     const u32 m3 = s.create(et::kSheep, false, Uuid{0, 7}, 7, 0, 0, 0, 0, mv);
     EXPECT_EQ(s.net_id(m3), 7);
     EXPECT_NE(s.handle(m3), zombie);
@@ -531,6 +532,48 @@ TEST(EntityStore, RoomIsWhatIsLeftAboveTheSeats) {
     EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
     Store seatless;
     EXPECT_EQ(seatless.room(), entity::kMaxEntities);
+}
+
+// A client goes on naming what is gone for as long as its line takes to say so: what was freed first is the first to be given
+// again, and nothing before it has rested.
+TEST(EntityStore, AFreedSlotRests) {
+    Store s{2};
+    Store::Moves mv;
+    s.clock_ms = ~0u - 1000;  // (and the clock goes round)
+    const auto made = [&] { return s.net_id(s.create(et::kItem, false, Uuid{4, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    for (i32 id = 3; id < 7; ++id) ASSERT_EQ(made(), id);
+    gone(5);
+    s.clock_ms += 500;
+    gone(3);
+    EXPECT_EQ(made(), 7);  // both rest
+    s.clock_ms += Store::kRestMs - 501;
+    EXPECT_EQ(made(), 8);
+    s.clock_ms += 1;
+    EXPECT_EQ(made(), 5);
+    EXPECT_EQ(made(), 9);  // the other has half a second to go
+    s.clock_ms += 500;
+    gone(4);
+    EXPECT_EQ(made(), 3);
+    EXPECT_EQ(made(), 10);
+    s.clock_ms += Store::kRestMs;
+    EXPECT_EQ(made(), 4);
+    EXPECT_EQ(made(), 11);
+    for (i32 id = 3; id < 12; ++id) EXPECT_NE(s.by_net_id(id), entity::kNone) << id;
+}
+
+// What is kept by slot is as long as the highest: only so many rest, and then the one that has rested longest is given.
+TEST(EntityStore, SoManyRestAndNoMore) {
+    Store s;
+    Store::Moves mv;
+    const auto made_and_gone = [&] {
+        const u32 row = s.create(et::kItem, false, Uuid{4, 2}, 0, 0, 0, 0, 0, mv), slot = s.slot[row];
+        s.destroy(row, mv);
+        return slot;
+    };
+    for (u32 i = 0; i <= Store::kMostResting; ++i) ASSERT_EQ(made_and_gone(), i);
+    for (u32 i = 0; i < 100; ++i) ASSERT_EQ(made_and_gone(), i);
+    EXPECT_EQ(s.slot_count(), Store::kMostResting + 1);
 }
 
 TEST(EntityStore, AHandleNamesItsDimension) {

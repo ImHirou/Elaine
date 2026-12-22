@@ -29,7 +29,9 @@ inline constexpr u32 kUtf = utf(32767);                           // readUtf(), 
 inline constexpr u32 kBool = 1, kPos = 8, kLong = 8, kFloat = 4, kDouble = 8, kUuid = 16;
 inline constexpr u32 kSignature = 256;          // MessageSignature
 inline constexpr u32 kLastSeen = kVar + 3 + 1;  // LastSeenMessages.Update: an offset, a set of 20 bits, a checksum
-inline constexpr u32 kAnyFrame = kMaxInflated;  // NBT, components, a list without a bound: whatever a frame holds
+// NBT, components, a list without a bound: whatever a frame holds, which is kMaxBody. Of what is read here the reader is
+// handed no more than kMaxInflated and a byte: more than that it refuses unread (Game::on_packet, a creative slot).
+inline constexpr u32 kAnyFrame = kMaxBody, kAnyRead = kMaxInflated;
 // HashedStack: a flag, the item, its count, up to 256 components with a hash each, up to 256 removed ones.
 inline constexpr u32 kHashedStack = kBool + 2 * kVar + (kVar + 256 * (kVar + 4)) + (kVar + 256 * kVar);
 
@@ -86,14 +88,14 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kSetCarriedItem, 2);
     read(id::kSetCommandBlock, kPos + kUtf + kVar + 1);
     read(id::kSetCommandMinecart, kVar + kUtf + kBool);
-    read(id::kSetCreativeModeSlot, kAnyFrame);
+    read(id::kSetCreativeModeSlot, kAnyRead);
     read(id::kSetJigsawBlock, kPos + 5 * kUtf + 2 * kVar);
     read(id::kSetStructureBlock, kPos + 2 * kVar + kUtf + 6 + 2 * kVar + utf(128) + kFloat + 10 + 1);
     read(id::kSetTestBlock, kPos + kVar + kUtf);
     read(id::kSignUpdate, kPos + 4 * utf(384) + kVar);
     read(id::kSpectatorAction, kVar);
     read(id::kTeleportToEntity, kUuid);
-    read(id::kTestInstanceBlockAction, kAnyFrame);
+    read(id::kTestInstanceBlockAction, kAnyRead);
     read(id::kUseItemOn, kVar + (kPos + kVar + 3 * kFloat + 2 * kBool) + kVar);
     read(id::kUseItem, 2 * kVar + 2 * kFloat);
 

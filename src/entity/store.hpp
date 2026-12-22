@@ -22,10 +22,17 @@
 // The network entity id is slot + 1: ids stay small (one or two VarInt bytes in every movement
 // packet, for the whole uptime) and "which entity is id N" is an array lookup.
 //
+// A client names what it sees by that id alone, and it goes on seeing - and hitting - what is gone
+// for as long as its line takes to say so. Vanilla never gives an id twice
+// (ServerLevel.getNextEntityId: one counter, which only grows). Here a freed slot RESTS before it is
+// another entity's (kRestMs), the one freed first is the first to be given again, and the table
+// grows meanwhile: ten thousand entities made and gone in a minute are five thousand slots that rest.
+//
 // The slots [0, seats()) are players' SEATS (docs/conventions/dimensions.md, "Ids and handles"):
 // a player is created in the seat it was given (entity::Seats), which is its own while it is
 // online, so its id is the same in every dimension's store and no other entity a client is shown
-// has it. Everything else takes a slot from seats() up. The cost: the 127 one-byte ids are
+// has it. (A seat does not rest: whoever is given it has to log in and load the world first.)
+// Everything else takes a slot from seats() up. The cost: the 127 one-byte ids are
 // players' alone, so with max-players above 127 (500 by default) no other entity has one.
 //
 // Tick thread only.
@@ -295,6 +302,14 @@ class Store {
     u32 capacity() const { return cap_; }  // a multiple of 64; rows past size() are zeroed
     u32 seats() const { return seats_; }
     u32 dimension() const { return gen_base_ >> kGenBits; }
+    // How long a freed slot rests: what a keep-alive may take (Game::keepalives), so longer than the line of any
+    // client that is still here. No more than kMostResting rest at a time, for every array that is kept by slot is
+    // as long as the highest slot: where a thousand entities a tick are made and gone, one rests for three seconds.
+    static constexpr u32 kRestMs = 30'000, kMostResting = 1u << 16;
+    // Milliseconds, as the game's loop last read them (Game::run); it goes round after 49 days, which nothing minds.
+    // Not ticks: a sprint's take no time, and a client's line is no shorter for it.
+    u32 clock_ms = 0;
+
     // How many more entities that are not players can be made: their slots are those from
     // seats() up to kMaxEntities, one each. Whatever is not a player asks this before it is made
     // (the game's "create gave none"), not size(), which counts the players - they have their seats.
@@ -642,7 +657,12 @@ class Store {
     u32 gen_base_;                 // the dimension's bits of every generation, and its first
     std::vector<u32> slot_dense_;  // slot -> dense index, kNone while free
     std::vector<u32> slot_gen_;    // slot -> generation with the dimension's bits, bumped when the slot is freed
-    std::vector<u32> free_slots_;  // freed slots from seats_ up: a seat is never on it
+    // The freed slots from seats_ up (a seat is never among them), a list from the one that was freed first.
+    struct Rest {
+        u32 next = kNone, since = 0;  // clock_ms
+    };
+    std::vector<Rest> rests_;  // slot -> where it is on that list, while it is
+    u32 first_free_ = kNone, last_free_ = kNone, free_ = 0;
     std::vector<Cold> cold_;
     std::vector<u32> cold_of_slot_, cold_free_;  // slot -> index into cold_ + 1, 0 for none
     UuidIndex by_uuid_;                          // what find() asks, kept while somebody does

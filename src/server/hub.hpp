@@ -154,7 +154,7 @@ class Hub {
     void on_join(u32 ri, const net::InHeader& h, const u8* payload, u32 n);
     void on_leave(ConnId conn);
     void on_routed(ConnId conn);
-    void refuse(ConnId conn, const net::JoinTransport& t, std::string_view reason);
+    void refuse(ConnId conn, const net::JoinTransport& t, std::string_view key);
     void kick(ConnId conn, u32 game);
     Joining* joining(ConnId conn);
     void begin_read(Joining& j);

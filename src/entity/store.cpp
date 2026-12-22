@@ -45,13 +45,14 @@ void Seats::give(u32 seat) {
     free_[seat / 64] |= 1ull << (seat % 64);
 }
 
-// The seats are slots from the start, free, and never on the free list: nothing but a player is
-// made in one.
+// The seats are slots from the start, free, and never on the list of the free ones: nothing but a
+// player is made in one.
 Store::Store(u32 seats, u32 dimension)
     : seats_(seats),
       gen_base_(dimension << kGenBits | 1),  // a generation is never 0: a zero handle is nobody
       slot_dense_(seats, kNone),
-      slot_gen_(seats, gen_base_) {
+      slot_gen_(seats, gen_base_),
+      rests_(seats) {
     DCHECK(seats < kMaxEntities && dimension < kDimensions);
     grow(1024);
 }
@@ -87,13 +88,16 @@ u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, doubl
     if (player) {
         ei = players_++;
         if (ei != n_) move_row(ei, n_, moved);  // the first non-player gives up its row
-    } else if (!free_slots_.empty()) {
-        s = free_slots_.back();
-        free_slots_.pop_back();
+    } else if (first_free_ != kNone &&
+               (clock_ms - rests_[first_free_].since >= kRestMs || free_ > kMostResting || slot_dense_.size() == kMaxEntities)) {
+        s = first_free_;
+        first_free_ = rests_[s].next;
+        --free_;
     } else {
         s = static_cast<u32>(slot_dense_.size());
         slot_dense_.push_back(kNone);
         slot_gen_.push_back(gen_base_);
+        rests_.emplace_back();
     }
     ++n_;
     clear_row(ei);
@@ -152,7 +156,12 @@ void Store::destroy(u32 ei, Moves& moved) {
     attrs.destroy(s);
     effects.destroy(s);
     slot_gen_[s] = next_generation(slot_gen_[s]);
-    if (s >= seats_) free_slots_.push_back(s);  // a seat is the next player's to be given
+    if (s >= seats_) {  // (a seat is the next player's to be given)
+        rests_[s] = {kNone, clock_ms};
+        (first_free_ == kNone ? first_free_ : rests_[last_free_].next) = s;
+        last_free_ = s;
+        ++free_;
+    }
 
     u32 hole = ei;
     if (ei < players_) {  // keep the player prefix dense: the last player fills the hole first

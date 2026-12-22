@@ -197,7 +197,7 @@ class Server:
 
 class MockSessionServer:
     """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
-    nobody yet."""
+    nobody yet - and has no answer about the user 'Broken'."""
 
     def __init__(self):
         self.requests = []
@@ -212,8 +212,8 @@ class MockSessionServer:
                 outer.requests.append((url.path, q))
                 outer.gate.wait(20)
                 name = q.get("username", [""])[0]
-                if name == "Denied":
-                    self.send_response(204)
+                if name in ("Denied", "Broken"):
+                    self.send_response(204 if name == "Denied" else 503)
                     self.end_headers()
                     return
                 # One fixed id for the test that checks it; everyone else gets an id of their own.
@@ -1228,13 +1228,16 @@ def join_online_encrypted():
         check_join(j, "Notch", view=10, online=True)
         assert j["tab"][0]["props"] == [("textures", "dGV4", "c2ln")]
 
-        d = srv.client()
-        try:
-            d.login("Denied", online=True)
-            raise AssertionError("login of an unverified user succeeded")
-        except ConnectionRefusedError as e:
-            assert "Failed to verify username" in str(e), e
-        d.expect_closed()
+        # Whom the session server does not know is told so, and otherwise that it could not be asked (authlib: an answer from
+        # 500 on is an AuthenticationUnavailableException).
+        for name, told in (("Denied", "unverified_username"), ("Broken", "authservers_down")):
+            d = srv.client()
+            try:
+                d.login(name, online=True)
+                raise AssertionError("login of an unverified user succeeded")
+            except ConnectionRefusedError as e:
+                assert json.loads(str(e)) == tr("multiplayer.disconnect." + told), e
+            d.expect_closed()
     finally:
         code = srv.stop()
         mock.stop()
@@ -1277,6 +1280,40 @@ def nobody_asks_about_who_has_hung_up():
         code = srv.stop()
         mock.stop()
         assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test(network_compression_threshold=-1)
+def who_takes_nothing_is_sent_no_more_chunks(srv: Server):
+    """While more than a megabyte waits to be sent to a player, its next batch of chunks does too (Game::send_chunks,
+    kMostUnsentBeforeBatch) - and comes when what waited has gone."""
+    a, b = srv.client(), srv.client()
+    b.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
+    join(a, "Alice", view=6)
+    j = join(b, "Bob", view=2)
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for _ in range(20):
+        a.send("chat_command", mc.mc_str("summon minecraft:armor_stand ~ ~ ~"))
+    settle(a, b)
+    # Twelve megabytes that are said to Bob, who does not read them: more than the two systems keep between them.
+    line = 'execute as @e[type=minecraft:armor_stand] run tellraw Bob "' + "x" * 30000 + '"'
+    for _ in range(20):
+        a.send("chat_command", mc.mc_str(line))
+    settle(a)
+    # He takes a step into the next chunk. What comes into his view is there - Alice has it -, and has time to go.
+    (cx, cz), (x, y, z) = j["center"], j["teleport"]["pos"]
+    said, mark = len(b.chat), len(b.chunk_log)
+    b.send("move_player_pos", struct.pack(">dddB", x + 8.0, y, z, 1))
+    settle(a, ticks=20)
+    b.send("ping_request", struct.pack(">q", 42))
+    assert b.expect("pong_response").i64() == 42
+    assert len(b.chat) - said == 400, len(b.chat) - said
+    log = [e for e in b.chunk_log[mark:] if e[0] != "forget"]
+    assert log == [("center", cx + 1, cz)], "the step was read, and no batch was sent behind it"
+    b.sync_chunks(2, (cx + 1, cz))
 
 
 @test()
@@ -1329,7 +1366,7 @@ def tab_list_and_duplicate_login(srv: Server):
     ja2 = join(a2, "Alice")
     assert sorted(t["name"] for t in ja2["tab"]) == ["Alice", "Bob"]
     assert ja2["tab_packets"] == 2  # everyone already online arrives in ONE packet, then the newcomer itself
-    assert a.expect("disconnect").nbt_text() == "You logged in from another location"
+    assert a.expect("disconnect").nbt() == tr("multiplayer.disconnect.duplicate_login")
     a.expect_closed()
     # Bob sees old Alice leave, then new Alice arrive.
     r = b.expect("player_info_remove")
@@ -1420,17 +1457,21 @@ def a_player_s_id_is_its_seat(srv: Server):
 
 @test()
 def rejects_wrong_version_and_bad_input(srv: Server):
-    c = srv.client()
-    c.handshake(2, protocol=META["protocol"] - 1)
-    c.send("hello", mc.mc_str("Old") + bytes(16))
-    msg = json.loads(c.expect("login_disconnect").str())["text"]
-    assert msg == f"Outdated client! Please use {META['version']}", msg
-    c.expect_closed()
-
-    c = srv.client()
-    c.handshake(2, protocol=META["protocol"] + 1)
-    msg = json.loads(c.expect("login_disconnect").str())["text"]
-    assert msg.startswith("Outdated server!"), msg
+    # ServerHandshakePacketListenerImpl: the words for a client of before 1.16.4 are other ones, and a transfer is refused
+    # whatever its client.
+    version = META["version"]
+    for protocol, intent, told in ((META["protocol"] - 1, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (META["protocol"] + 1, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (754, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (753, 2, tr("multiplayer.disconnect.outdated_client", version)),
+                                   (META["protocol"], 3, tr("multiplayer.disconnect.transfers_disabled")),
+                                   (753, 3, tr("multiplayer.disconnect.transfers_disabled"))):
+        c = srv.client()
+        c.handshake(intent, protocol=protocol)
+        c.send("hello", mc.mc_str("Old") + bytes(16))
+        said = json.loads(c.expect("login_disconnect").str())
+        assert said == told, (protocol, intent, said)
+        c.expect_closed()
 
     # Zero length, over-long length varint, unknown handshake id, oversized frame, noise.
     for garbage in (b"\x00", b"\xff\xff\xff\xff\xff", b"\x02\x55\x00", b"\xff\x7f" + bytes(64), os.urandom(4096)):
@@ -1438,15 +1479,23 @@ def rejects_wrong_version_and_bad_input(srv: Server):
         c.send_raw(garbage)
         c.expect_closed()
 
-    c = srv.client()  # invalid player name
-    c.handshake(2)
-    c.send("hello", mc.mc_str("has space") + bytes(16))
-    c.expect_closed()
-
-    c = srv.client()  # login packets out of order
-    c.handshake(2)
-    c.send("login_acknowledged")
-    c.expect_closed()
+    # What throws in a handler of the login, or in a decoder, is what its client is told (Connection.exceptionCaught): a name
+    # that is none, packets out of their order, one that is cut short, an id there is not.
+    def threw(what: str) -> dict:
+        return tr("disconnect.genericReason", "Internal Exception: java.lang.IllegalStateException: " + what)
+    unknown = tr("disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id 85")
+    for name, body, told in (("hello", mc.mc_str("has space") + bytes(16), threw("Invalid characters in username")),
+                             ("hello", mc.mc_str("Zoë") + bytes(16), threw("Invalid characters in username")),
+                             ("hello", mc.mc_str("Short"), not_decoded("hello")),
+                             ("key", varint(1) + b"\x00" + varint(1) + b"\x00", threw("Unexpected key packet")),
+                             ("login_acknowledged", b"", threw("Unexpected login acknowledgement packet")),
+                             (None, b"\x01\x55", unknown)):
+        c = srv.client()
+        c.handshake(2)
+        c.send(name, body) if name else c.send_raw(body)
+        said = json.loads(c.expect("login_disconnect").str())
+        assert said == told, (name, body, said)
+        c.expect_closed()
 
     c = srv.client()  # client without the vanilla core pack is told why
     c.login("NoPack")
@@ -2346,6 +2395,8 @@ def what_does_not_decode_disconnects(srv: Server):
         ("chat_command", varint(5) + b"list"),
         ("rename_item", mc.mc_str("x" * 32768)),
         ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129)),
+        ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(0) +
+         b"\x01" + varint(99999) + varint(1) + varint(0) + varint(0)),                      # no item has this number
     ]:
         assert told(lambda c: c.send(name, body)) == not_decoded(name), name
     # (0 behind the length: stored, not deflated.)
@@ -2362,8 +2413,9 @@ def what_does_not_decode_disconnects(srv: Server):
 
 @test(gamemode="survival")
 def what_vanilla_passes_over_closes_nothing(srv: Server):
-    """The other side of that: two packets that vanilla skips however they look, those that this server does not read yet,
-    and the longest a client may send of what it does."""
+    """The other side of that: two packets that vanilla skips however they look, a click that throws in its handler -
+    which it logs, and no more (ServerPacketListener.onPacketError) -, those that this server does not read yet, and the
+    longest a client may send of what it does."""
     c = srv.client()
     join(c, "Alice")
     c.send("player_loaded")
@@ -2376,6 +2428,7 @@ def what_vanilla_passes_over_closes_nothing(srv: Server):
         ("command_suggestion", varint(1) + mc.mc_str("/" + "x" * 256)),
         ("command_suggestion", varint(1) + mc.mc_str(wide * 32500)),
         ("command_suggestion", varint(1) + varint(200) + b"/x"),
+        ("container_click", varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(SWAP) + varint(0) + b"\x00"),
         ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
         ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
         ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),
@@ -2390,6 +2443,41 @@ def what_vanilla_passes_over_closes_nothing(srv: Server):
     ]:
         c.send(name, body)
         settle(c, ticks=1)
+
+
+# At vanilla's rate, at which nine megabytes come within one tick: as they are deflated to a few kilobytes.
+@test(tick_rate=20)
+def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
+    """Nine stacks of a megabyte at once - a saved hotbar - are more than the ring holds that everyone's packets go
+    through. They wait for their turn: neither their sender nor who speaks beside it is dropped, and nothing is lost."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(b, a)
+    value = varint(260000) + struct.pack(">f", 1.0) * 260000 + varint(0) * 3
+    stack = mc.item_stack(I["kStone"], 1, {"kCustomModelData": value})
+    before = len(b.menu_log)
+    b.send_together(*[("set_creative_mode_slot", struct.pack(">h", 36 + i) + stack) for i in range(9)],
+                    ("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kDirt"], 7)))
+    for i in range(20):
+        a.send("ping_request", struct.pack(">q", i))
+    for i in range(20):
+        assert a.expect("pong_response").i64() == i
+    settle(b, a)
+    # Four megabytes is what a client may send of them in a burst: the others are refused, each with its slot as it is here.
+    assert b.menu_log[before:] == [("container_set_slot", 40 + i, None) for i in range(5)], [m[:2] for m in b.menu_log[before:]]
+    # ...and what it sent behind them has come.
+    assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
+    # One of three megabytes is more than is read of any packet here, and a client may send it (CompressionDecoder: eight): it
+    # is refused as they were.
+    before = len(b.menu_log)
+    b.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {
+        "kCustomModelData": varint(700000) + struct.pack(">f", 1.0) * 700000 + varint(0) * 3}))
+    settle(b, a)
+    assert b.menu_log[before:] == [("container_set_slot", 44, None)], [m[:2] for m in b.menu_log[before:]]
 
 
 # At vanilla's rate: what a client sends is forgiven by the tick, and the burst below has to come
@@ -2469,34 +2557,6 @@ def heavy_stacks(srv: Server):
     assert slots[10] is None
 
 
-# At vanilla's rate, at which nine megabytes come within one tick: as they are deflated to a few kilobytes.
-@test(tick_rate=20)
-def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
-    """Nine stacks of a megabyte at once - a saved hotbar - are more than the ring holds that everyone's packets go
-    through. They wait for their turn: neither their sender nor who speaks beside it is dropped, and nothing is lost."""
-    a, b = srv.client(), srv.client()
-    join(a, "Alice")
-    jb = join(b, "Bob")
-    a.expect("player_info_update")
-    for cl in (a, b):
-        cl.send("player_loaded")
-    settle(b, a)
-    value = varint(260000) + struct.pack(">f", 1.0) * 260000 + varint(0) * 3
-    stack = mc.item_stack(I["kStone"], 1, {"kCustomModelData": value})
-    before = len(b.menu_log)
-    b.send_together(*[("set_creative_mode_slot", struct.pack(">h", 36 + i) + stack) for i in range(9)],
-                    ("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kDirt"], 7)))
-    for i in range(20):
-        a.send("ping_request", struct.pack(">q", i))
-    for i in range(20):
-        assert a.expect("pong_response").i64() == i
-    settle(b, a)
-    # Four megabytes is what a client may send of them in a burst: the others are refused, each with its slot as it is here.
-    assert b.menu_log[before:] == [("container_set_slot", 40 + i, None) for i in range(5)], [m[:2] for m in b.menu_log[before:]]
-    # ...and what it sent behind them has come.
-    assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
-
-
 @test(tick_rate=50)      # (what is forgiven is forgiven by the tick)
 def heavy_stacks_are_used_at_a_measure(srv: Server):
     """A barrel whose stack has a tag of nine hundred kilobytes keeps that tag. Sixteen mebibytes may be copied so at once,
@@ -2567,8 +2627,8 @@ def heavy_stacks_are_used_at_a_measure(srv: Server):
 @test(tick_rate=50)
 def a_heavy_stack_is_named(srv: Server):
     """An anvil makes its result anew with every letter that is typed, and copies all the stack holds. Fifty letters at a run, the
-    longest name there is, are taken for a stack of nine hundred kilobytes. Of four hundred names that come at once some hundred
-    are, and the rest are not: the client, whose own anvil has made each of them, is shown its menu as it is here - and the
+    longest name there is, are taken for a stack of nine hundred kilobytes. Of two hundred and forty names that come at once (no
+    more than that is read of a client in one loop) some hundred are, and the rest are not: the client, whose own anvil has made each of them, is shown its menu as it is here - and the
     next name is taken again."""
     c = srv.client()
     join(c, "Alice")
@@ -2603,7 +2663,7 @@ def a_heavy_stack_is_named(srv: Server):
     c.send_together(*[("rename_item", mc.mc_str("b" * (n + 1))) for n in range(50)])
     assert shown_as(lambda: name() == "b" * 50) == "b" * 50
     assert not wholes()                 # (what changed, and nothing else)
-    c.send_together(*[("rename_item", mc.mc_str(f"c{n}")) for n in range(400)])
+    c.send_together(*[("rename_item", mc.mc_str(f"c{n}")) for n in range(240)])
     last = shown_as(lambda: wholes())
     assert wholes() and re.fullmatch(r"c\d+", last) and 50 <= int(last[1:]) < 200, last
     settle(c, ticks=3)                  # (a tick forgives one name and more)
@@ -10303,24 +10363,46 @@ def spectate_command(srv: Server):
 def idle_players_are_thrown_out(srv: Server):
     """player-idle-timeout (ServerGamePacketListenerImpl.tick): who has done nothing for so many minutes is thrown
     out - a keep-alive and a ping are nothing; a step is something (resetLastActionTime), and the minute begins
-    again from there."""
-    c = srv.client(timeout=100)
-    join(c, "Idle")
-    c.send("player_loaded")
-    settle(c)
+    again from there. Not who has won the game: the credits take longer."""
+    c, w = srv.client(timeout=100), srv.client(timeout=100)
+    join(c, "Idle"), join(w, "Winner")
+    c.expect("player_info_update")
+    for cl in (c, w):
+        cl.send("player_loaded")
+    settle(c, w)
+    # Out of the end by its portal, for the first time.
+    w.order = []
+    srv.console("execute in minecraft:the_end run tp Winner 100.5 49 0.5")
+    crossed(w, said=False)
+    srv.console("execute in minecraft:the_end run setblock 100 49 3 minecraft:end_portal")
+    srv.console("execute in minecraft:the_end run tp Winner 100.5 49 3.5")
+    won = []
+
+    def has_won(got: list) -> bool:
+        for cl, name, r in got:
+            if cl is w and name == "game_event":
+                won.append(r.u8())
+            elif cl is w and name == "player_position":
+                accept_teleport(w, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+        got.clear()
+        return 4 in won                    # WIN_GAME
+    pass_ticks((c, w), has_won)
     t0 = time.time()
     while time.time() - t0 < 20:      # (a minute is a minute: the clock is what is waited for here)
-        settle(c)
+        settle(c, w)
     c.send("move_player_pos", struct.pack(">dddB", 8.75, -60.0, 8.5, 1))
     moved = time.time()
     got, r = c.recv()
     while got != "disconnect":
         if got == "keep_alive":
             c.send("keep_alive", r.take(8))
+        settle(w)
         got, r = c.recv()
     assert r.nbt() == {"translate": "multiplayer.disconnect.idling"}
     assert time.time() - moved >= 60, time.time() - moved
     c.expect_closed()
+    settle(w)
 
 
 @test()
@@ -10650,6 +10732,21 @@ def chat(srv: Server):
     settle(a, d)
     assert spoken(a, mark) == [by_player("Alice", f"news {i}") for i in range(12)]
     assert spoken(d)[-1] == by_player("Alice", "news 11")
+
+
+@test(chat_spam_threshold_seconds=0, command_spam_threshold_seconds=0)
+def a_spam_threshold_of_nothing_is_none(srv: Server):
+    """chat-spam-threshold-seconds and command-spam-threshold-seconds of 0 (TickThrottler.isUnderThreshold: "threshold
+    <= 0"): nobody is ever over it, however much is said at once."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    settle(c)
+    mark = len(c.chat)
+    c.send_together(*[("chat", chat_body(f"word {i}")) for i in range(30)], *[("chat_command", mc.mc_str("list"))] * 30)
+    settle(c)
+    assert spoken(c, mark) == [by_player("Alice", f"word {i}") for i in range(30)], spoken(c, mark)
+    assert len(c.chat) == mark + 60, len(c.chat) - mark
 
 
 @test()
@@ -12738,13 +12835,10 @@ def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
     run_command(b, "list")                      # (his client takes the teleport)
     b.sync_chunks(2, (62, 0))
 
-    # ---- an arrow of a skeleton that is not here yet, in the ground, and a ball that keeps a place for another arrow: their
-    # slots are lower than the skeleton's, so their records are the first.
+    # ---- an arrow of a skeleton that is not here yet, in the ground.
     owned = "Owner:[I;1,2,3,4],LeftOwner:1b"
     lies = _mob(a, "kArrow", f"summon arrow {x + 1} {y + 0.05} {z + 5} {{inGround:1b,{owned}}}")
-    keeps = _mob(a, "kSnowball", f"summon snowball {x + 4} {y + 3} {z - 4} {{NoGravity:1b}}")
-    archer = _mob(a, "kSkeleton", f"summon skeleton {x + 5} {y} {z + 5} {{UUID:[I;1,2,3,4],NoAI:1b}}")
-    assert lies.object_data == 0 and lies.id < archer.id
+    assert lies.object_data == 0
 
     # ---- a piglin that is angry at the pig: a command's tag finds it, and the piglin is after it (it cannot go).
     piglin = _mob(a, "kZombifiedPiglin", f"summon zombified_piglin {x - 6} {y} {z + 6} {{OnGround:1b,angry_at:[I;9,9,9,9],"
@@ -12753,11 +12847,12 @@ def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
     step_game(a, 2)
     assert attacks(piglin), a.debug_values.get((piglin.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]))
 
-    # ---- the other arrow, two blocks from a cow: no tick passes until it has been away.
+    # ---- the other arrow, two blocks from a cow: no tick passes until it has been away. And whose they are, whose slot is above
+    # both of theirs, so that their records are the first.
     _mob(a, "kCow", f"summon cow {x + 6} {y} {z - 4} {{NoAI:1b}}")
-    run_command(a, "kill @e[type=snowball]")
     flies = _mob(a, "kSpectralArrow", f"summon spectral_arrow {x + 4} {y + 0.5} {z - 4} {{NoGravity:1b,Motion:[1.5d,0.0d,0.0d],{owned}}}")
-    assert flies.id == keeps.id < archer.id, (flies.id, keeps.id, archer.id)
+    archer = _mob(a, "kSkeleton", f"summon skeleton {x + 5} {y} {z + 5} {{UUID:[I;1,2,3,4],NoAI:1b}}")
+    assert lies.id < flies.id < archer.id, (lies.id, flies.id, archer.id)
 
     # Away until the chunk has left, and back.
     run_command(a, f"tp @s {far} {y} {z}")
@@ -13562,6 +13657,26 @@ def a_player_hits(srv: Server):
     b.send("attack", varint(stone))
     assert b.expect("disconnect").nbt() == tr("multiplayer.disconnect.invalid_entity_attacked")
     b.expect_closed()
+
+
+@test(gamemode="survival")
+def who_hits_what_is_gone_hits_nothing(srv: Server):
+    """A client goes on seeing, and hitting, what is gone for as long as its line takes to say so. The number it names is
+    nobody's by then: it rests (entity::Store::kRestMs; ServerLevel.getNextEntityId gives none twice) - and is not that of
+    a stone which fell where the pig stood, for which whoever hits it is put out (handleAttack)."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword")
+
+    def stones() -> list:      # (beside them lies what the pig left)
+        return [i for i, e in of_type(b, "kItem").items() if e.data.get(D_ITEM, (0, (0,)))[1][0] == I["kStone"]]
+    srv.console("kill @e[type=pig]")
+    pass_ticks((a, b), lambda got: pig not in b.entities)
+    for _ in range(6):
+        srv.console('summon item {} {} {} {{PickupDelay:32767,Item:{{id:"minecraft:stone",count:1}}}}'.format(*PIG_AT))
+    pass_ticks((a, b), lambda got: len(stones()) == 6)
+    assert pig not in b.entities, b.entities[pig]
+    b.send_together(("attack", varint(pig)), ("punch",), ("interact", mc.interact(pig)))
+    settle(a, b)
+    assert len(stones()) == 6 and idb in a.entities
 
 
 @test(gamemode="survival")
@@ -19229,6 +19344,45 @@ def two_cross_at_once(srv: Server):
     settle(a, b, ticks=4)
     assert a.entities[idb].pos == (6.5, 80.0, 5.5) and b.entities[ida].pos == (5.5, 80.0, 5.5)
     assert run_command(b, "list")["said"] == [both]
+
+
+@test()
+def a_click_from_the_other_world_names_nothing(srv: Server):
+    """A number is an entity's of one dimension here (vanilla's are the server's). What a client clicked before it read that
+    it is elsewhere comes behind it, and names what it saw where it was: nothing that is where it is now
+    (Game::named_by) - least of all an item, for which whoever hits it is put out (handleAttack)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    settle(a, b)
+    # Bob stands in the nether, and sees a stone there: its number.
+    b.order = []
+    srv.console("execute in minecraft:the_nether run tp Bob 20.5 80 24.5")
+    crossed(b, said=False)
+    srv.console("execute in minecraft:the_nether run summon item 20.5 80 21.5 "
+                '{NoGravity:1b,PickupDelay:32767,Item:{id:"minecraft:stone",count:1}}')
+    pass_ticks((a, b), lambda got: of_type(b, "kItem"))
+    (stone,) = of_type(b, "kItem")
+    # Where Alice is something has the same number: each dimension counts for itself.
+    for _ in range(20):
+        if stone in a.entities:
+            break
+        run_command(a, "summon minecraft:armor_stand ~ ~ ~1")
+    assert stone in a.entities, (stone, list(a.entities))
+    a.order = []
+    a.send_together(("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 20.5 80 20.5")),
+                    ("attack", varint(stone)), ("interact", mc.interact(stone)))
+    crossed(a)
+    settle(a, b)
+    assert a.entities[stone].type == mc.ENTITY_TYPE["kItem"], "she is there, and so is the stone"
+    # ...and since she has said that she stands there, the number is the stone's.
+    a.send("attack", varint(stone))
+    assert a.expect("disconnect").nbt() == tr("multiplayer.disconnect.invalid_entity_attacked")
+    a.expect_closed()
 
 
 @test()
@@ -29946,18 +30100,11 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     assert fire("iron_chestplate") == 0 and armor_stand.equipment == {CHEST: plain("kIronChestplate")}, armor_stand.equipment
     armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:8")
     assert fire("iron_chestplate") == 1 and armor_stand.equipment == {}
-    # ...and of two in one place, the one that was there first ("entities.getFirst()"): not by their ids - the younger is
-    # given the lower one here, that of a stand which is gone.
+    # ...and of two in one place, the one that was there first ("entities.getFirst()").
     clear()
-    summon = lambda name: _mob(a, "kArmorStand", f'summon armor_stand {front[0]} {y} {front[2]} {{Tags:["{name}"]}}')
-    two = {name: summon(name) for name in ("p", "q")}
-    gone, kept = sorted(two, key=lambda name: two[name].id)
-    run_command(a, f"kill @e[tag={gone}]")
-    step_game(a, 1)
-    younger = summon("r")
-    assert younger.id < two[kept].id, "this says nothing: the younger one's id is the higher"
+    first, younger = [_mob(a, "kArmorStand", f'summon armor_stand {front[0]} {y} {front[2]}') for _ in range(2)]
     assert fire("iron_chestplate") == 0
-    assert two[kept].equipment == {CHEST: plain("kIronChestplate")} and younger.equipment == {}, younger.equipment
+    assert first.equipment == {CHEST: plain("kIronChestplate")} and younger.equipment == {}, younger.equipment
     # ---- a player: Alice, before it, who hears it as anybody does
     clear()
     run_command(a, f"tp @s {front[0]} {y} {front[2]}")

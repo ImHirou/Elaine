@@ -60,11 +60,13 @@ TEST(EntityIdentity, ASlotThatIsAnothersIsNotWhoHadIt) {
     const u32 slot = t.s.slot[t.make(et::kZombie, zombie)];
     ASSERT_EQ(t.s.slot[t.s.find(zombie)], slot);
     t.go(t.s.by_slot(slot));
-    ASSERT_EQ(t.s.slot[t.make(et::kCow, cow)], slot) << "the freed slot is the next one's";
+    t.s.clock_ms += Store::kRestMs;
+    ASSERT_EQ(t.s.slot[t.make(et::kCow, cow)], slot) << "the freed slot is the next one's, when it has rested";
     EXPECT_EQ(t.s.find(zombie), kNone);
     EXPECT_EQ(t.s.find(cow), t.s.by_slot(slot));
     // ...and back again: what left with its chunk comes with it, in the very slot, and the cow's is not the cow's.
     t.go(t.s.by_slot(slot));
+    t.s.clock_ms += Store::kRestMs;
     ASSERT_EQ(t.s.slot[t.make(et::kZombie, zombie)], slot);
     EXPECT_EQ(t.s.find(zombie), t.s.by_slot(slot));
     EXPECT_EQ(t.s.find(cow), kNone);

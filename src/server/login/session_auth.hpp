@@ -22,6 +22,7 @@ struct AuthResult {
     std::string name;
     std::vector<Property> props;
     std::string error;
+    bool unavailable = false;  // it was not refused: nobody could be asked
 };
 
 class SessionAuth {

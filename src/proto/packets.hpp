@@ -428,13 +428,6 @@ struct KeepAlive {
     u8* encode(u8* p) const { return put_be64(p, id); }
 };
 
-struct Disconnect {
-    static constexpr u32 kId = ids::play::cb::kDisconnect;
-    std::string_view text;
-    usize bound() const { return nbt_text_bound(text); }
-    u8* encode(u8* p) const { return put_nbt_text(p, text); }
-};
-
 struct SystemChat {
     static constexpr u32 kId = ids::play::cb::kSystemChat;
     std::string_view text;

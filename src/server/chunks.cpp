@@ -44,9 +44,12 @@ constexpr u64 kAdoptBudgetNs = 10 * base::kNsPerMs;
 constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
 // While more than this waits to be sent to a player, no further batch goes. Vanilla has no such rule: for a client that
-// takes little or nothing ten batches wait in its connection, up to 640 chunks. It costs nobody time - a line that takes
-// less than this in a tick has what waits to carry, and of one that takes more nothing waits.
-constexpr u32 kMostUnsentBeforeBatch = 4u << 20;
+// takes little or nothing ten batches wait in its connection, up to 640 chunks. No line is slower for it: one that takes
+// more than this in a tick (170 megabits a second) has nothing waiting when the next batch comes, and any other has this
+// to carry until then. But what waits is in front of the next keep-alive, and with this and a batch - some two megabytes
+// and a half - a line of 0.7 megabits still answers it in time. What a tick says of the world meanwhile goes to the
+// client at once, ahead of the batch that is held: in vanilla it would come behind.
+constexpr u32 kMostUnsentBeforeBatch = 1u << 20;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 
