@@ -300,7 +300,8 @@ void Game::write_camel_tag(u32 row, nbt::Writer& w, bool all) const {
     if (all || last) w.put_long("LastPoseTick", last);
     if (ents_.type[row] == entity_type::kCamelHusk) {
         const u64 until = c ? c->love_until : 0, next = next_pass();
-        if (all || until > next) w.put_int("InLove", until > next ? static_cast<i32>(until - next) : 0);
+        const i32 love = until > next ? static_cast<i32>(until - next) : c ? c->love_below : 0;
+        if (all || love) w.put_int("InLove", love);
     }
 }
 

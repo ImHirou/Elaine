@@ -121,6 +121,8 @@ struct AnimalOwn {    // Animal
     u64 love_until;   // inLove, as the pass over the entities in which it is over (the mind's kInLove says: look; passed_by)
     Uuid love_cause;  // loveCause: the player whose hand it was
     bool has_cause;
+    bool love_ends;  // a tag gave it an age beside its love: it is in none once it has had a tick (Game::own_step)
+    i32 love_below;  // inLove where a tag said it below nought, which is none and is not counted (the mind's kInLove is off)
 };
 struct ChickenOwn {  // Chicken
     u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)

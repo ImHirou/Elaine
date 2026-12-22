@@ -29,9 +29,10 @@ array or a list of numbers of any kind, and of more than so many the first: `uui
 that are a place or a motion and two that are a turn (`Vec3.CODEC`, `Vec2.CODEC`) are the first so many numbers of a list,
 whatever else is in it: `doubles_of`. Nothing reads any of these by a loop of its own. A list loses the elements that are none and
 what is past its limit, and keeps the rest; a record whose optional number is out of its range has the default there; one
-without a field it must have is none. The exception is a field that is `lenientOptionalFieldOf`: it is its default as soon as its
-codec complains of anything, so that a vault's `rewarded_players` are none if one of them is not four ints exactly (`read_uuid`
-in `vaults.cpp`).
+without a field it must have is none. There are two exceptions. A field that is `lenientOptionalFieldOf` is its default as soon
+as its codec complains of anything, so that a vault's `rewarded_players` are none if one of them is not four ints exactly
+(`read_uuid` in `vaults.cpp`). And what is asked with `.result()`, as `level.dat` is (`PrimaryLevelData.parse`), is whole or
+nothing: a world's spawn of four ints is none (`save/import.cpp`).
 
 A number that was read is any of its type, and what a tick then does with it is Java's arithmetic: `java_add`, `java_sub`,
 `java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Mth.clamp` as "the smaller of the upper end and

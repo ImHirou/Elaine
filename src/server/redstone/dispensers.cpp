@@ -379,12 +379,15 @@ void Game::tick_crafters() {
             gone = true;
             continue;
         }
-        if (LIKELY(chests_[id].crafting == 0)) continue;
+        // "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0) return": what is
+        // nought stays that, and so does what a tag said below it - but for the least int, which is the largest then.
+        const i32 left = java_sub(chests_[id].crafting, 1);
+        if (LIKELY(left < 0)) continue;
         const BlockPos pos{chests_[id].x, chests_[id].y, chests_[id].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;
         world_.mark_dirty(pos.x, pos.z);
-        if (--chests_[id].crafting != 0) continue;
+        if ((chests_[id].crafting = left) != 0) continue;
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         const BlockInfo& info = world::block_info_of(state);
         if (info.kind != block_kind::kCrafter) continue;
