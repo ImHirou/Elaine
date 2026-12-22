@@ -383,7 +383,7 @@ void Behaviors::sense_living(T& t) {
         // "mob != body && mob.isAlive()"
         if (row == kNoRow || row == t.row || !g.living(row) || !(g.health(row) > 0.0f)) return;
         if (row < np && (g.ents_.flags[row] & entity::flag::kGone)) return;
-        if (!world::intersects(box, g.box_of(row))) return;
+        if (!world::intersects(box, g.box_of(row)) || !g.in_search(row, box)) return;
         const double dx = t.self.x - g.ents_.x[row], dy = t.self.y - g.ents_.y[row], dz = t.self.z - g.ents_.z[row];
         found.push_back({dx * dx + dy * dy + dz * dz, row});
     };

@@ -18,11 +18,14 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
 - **A dragon is a row of the entity table and eight network ids behind it.** A client numbers a dragon's parts itself - its id and
   one to eight (`EnderDragon.recreateFromPacket`) -, so a dragon takes nine slots in a row, and the eight behind its own have no row:
   `by_net_id` finds nothing there, and whoever is handed a number by a client asks for a part where it finds no entity
-  (`Level.getEntityOrPart`: an attack, an interaction, a pick). They rest with the dragon's own when it is gone.
+  (`Level.getEntityOrPart`: an attack, a pick - and an interaction, to which a part answers PASS: nothing is asked of it here). They
+  rest with the dragon's own when it is gone.
 - **Who asks for entities by a box, and what it is told of a dragon** goes by which of vanilla's two questions it is.
   `Level.getEntities(except, box, filter)` - what flies looking for what it hits, an explosion, a block that is put down - finds the
   dragon *and* its parts; `getEntitiesOfClass(X.class, box)` finds a part only where a part is an X: for `LivingEntity` it is the
-  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are.
+  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are - so whoever asks for what can
+  be picked, or hit, passes its box by and asks for the parts (`can_be_hit`, `brush_hit`). What was hit is then the part, and is where
+  *that* is (`Shot::met_part`: the cloud of a lingering potion).
 - **A hit on a part** is `hurt_dragon(row, part, source, damage)`, and a hit on the dragon (`hurt`, what sweeps, a cloud) is one on its
   body. Nothing else takes health off a dragon.
 - **A crystal is destroyed one way**, whoever does it: it blows up unless a blast did it, is taken out of the level, and then the fight
@@ -99,8 +102,9 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
   hit by its own number, a blast or a sweep, and by no arrow. That is vanilla's.
 - **It is in the push grid** by its own box, sixteen blocks wide - so while a game has a dragon, all that looks for who is about looks
   eight blocks further -, and its parts are in no grid: whoever asks `Level.getEntities` walks the dragons there are (`parts_in`, none
-  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla finds a part only in the chunk
-  sections about the box that is asked for, and the dragon by the section its middle is in: `out_of_sections` is that rule.
+  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla walks all the parts there are as
+  well, and asks each by its box alone (`Level.getEntities(except, box, filter)`). The dragon itself it finds as it finds everybody, by the
+  section its feet are in, two blocks about the box that is asked for: `in_search` is that rule - of a mob that looks about it as well.
 - **Its health** goes down in `hurt_dragon` alone, and only by a player's hit or a blast (`#always_hurts_ender_dragons`): anything else is
   told that it hurt, and took nothing. A part that is not its head nor its neck takes a quarter, and one more. At nothing it is not
   dead yet if it flies (`dragon_dying`: a point left, and the phase that takes it to the middle), and one that sits is.
@@ -109,8 +113,11 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
 - **Whom it saw once it sees** (`Dragon::sensed`): nothing clears a dragon's `Sensing` (`Mob.serverAiStep` does, which it never comes to), so
   who stood behind a wall when it first looked is not seen by it until they leave and come back.
 - **Left out**: a spectator that clicks one of its parts does not look through it (`setCamera` takes any entity; here the camera is a
-  row's).
-- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
+  row's). A selector with a box - `distance=..n`, `dx` - names a dragon once: vanilla's (`Level.getEntities(type, box, ...)`) names each of
+  its parts that passes beside it, up to nine targets of the command, and here what a command is about has a row. And a dragon that is
+  after somebody who goes to another dimension alive flies on to where they were, as after one who died or left; vanilla's holds the
+  player, and flies to where they are *there*, by the numbers.
+- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `potion`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
   `tag`). The flights nothing draws - dying, landing, hovering - are compared to the last bit, and are the vectors of
   `tests/unit/dragon_test.cpp` (`dragon_probe.py emit`). Where it goes as it circles is drawn: that is held by the unit tests of its nodes, and by `about`,
   which leaves one to itself for forty-five thousand ticks and compares from what to what it goes (five minutes: only after a change of

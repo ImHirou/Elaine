@@ -326,8 +326,9 @@ class Store {
     };
 
     // `seats`: max-players - the slots [0, seats) are players' (see the top). `dimension`: the
-    // index every handle of this store names, below kDimensions.
-    explicit Store(u32 seats = 0, u32 dimension = 0);
+    // index every handle of this store names, below kDimensions. `most`: how many slots there may be - fewer than a handle can
+    // name in a test alone, which would need sixteen million rows to come to the end of them.
+    explicit Store(u32 seats = 0, u32 dimension = 0, u32 most = kMaxEntities);
     ~Store();
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
@@ -346,14 +347,14 @@ class Store {
     u32 clock_ms = 0;
 
     // How many more entities that are not players can be made: their slots are those from
-    // seats() up to kMaxEntities, one each - but for what dragons have, or had. Whatever is not a player asks this before
+    // seats() up to the last (`most`), one each - but for what dragons have, or had. Whatever is not a player asks this before
     // it is made (the game's "create gave none"), not size(), which counts the players - they have their seats.
     u32 room() const {
         const u32 dragons = dragon_runs_ - static_cast<u32>(resting_runs_.size());
-        return kMaxEntities - seats_ - dragon_runs_ * kDragonSlots - (n_ - players_ - dragons);
+        return most_ - seats_ - dragon_runs_ * kDragonSlots - (n_ - players_ - dragons);
     }
     // (Whoever asks may be about to make a dragon: a table that has no nine slots for one is full.)
-    bool full() const { return room() == 0 || (resting_runs_.empty() && slot_dense_.size() + kDragonSlots > kMaxEntities); }
+    bool full() const { return room() == 0 || (resting_runs_.empty() && slot_dense_.size() + kDragonSlots > most_); }
 
     // Adds a row and returns its index: players() - 1 for a player (the row that was there, if
     // any, moves to the end and is reported), size() - 1 for anything else. A player is given its
@@ -751,7 +752,7 @@ class Store {
     void new_slot();
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
-    u32 seats_;
+    u32 seats_, most_;
     u32 gen_base_;                 // the dimension's bits of every generation, and its first
     std::vector<u32> slot_dense_;  // slot -> dense index, kNone while free
     std::vector<u32> slot_gen_;    // slot -> generation with the dimension's bits, bumped when the slot is freed
