@@ -999,14 +999,43 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack, u32 placer)
     // A head, a banner: what it is, is the stack's (server/blocks/heads.cpp).
     // ...and a copper golem's statue keeps what its stack has (a name), with nothing of its own.
     if (decor_kind(kind) || kind == block_kind::kGolemStatue) return decor_from_stack(pos, stack);
-    // (A conduit takes nothing of the stack itself - no applyImplicitComponents - and the components a stack of it
-    // carries besides, which a vanilla one keeps as they are, are not kept here; nor a comparator's or a daylight
-    // detector's.)
     if (kind == block_kind::kBeacon) return beacon_from_stack(pos, stack);                     // server/blocks/beacons.cpp
     if (kind == block_kind::kEnchantingTable) return enchanting_table_from_stack(pos, stack);  // server/blocks/enchanting.cpp
     if (kind == block_kind::kBeehive) return hive_from_stack(pos, stack);                      // server/blocks/hives.cpp
     if (kind == block_kind::kCommandBlock) return command_block_from_stack(pos, stack);        // server/blocks/command_blocks.cpp
-    if (kind == block_kind::kConduit || gadget_kind(kind)) return;
+    // A conduit and every other gadget - a comparator, a vault, a creaking heart - take nothing of the stack for themselves: no
+    // applyImplicitComponents. So all its patch says is theirs to keep ("components = newPatch.split().added()"), and each is
+    // given what it saves with that put into it, as from a tag: whatever else a kind keeps beside its components stays.
+    if (kind == block_kind::kConduit || gadget_kind(kind)) {
+        base::ByteBuf map, saved, all;
+        nbt::Writer mw(map);
+        u32 n = 0;
+        if (stack.patch()) {
+            for (const item::Patches::Entry& e : item::patches().entries(stack.patch())) {
+                if (e.removed || e.type == comp::kBlockEntityData || e.type == comp::kBlockState || item::transient(e.type))
+                    continue;
+                item::value_to_nbt(e.type, item::patches().wire(stack.patch()).subspan(e.off, e.len), mw,
+                                   item::component_name(e.type));
+                ++n;
+            }
+        }
+        if (n == 0) return;
+        mw.end_compound();
+        nbt::Doc now, told;
+        if (save_block_entity(pos.x, pos.y, pos.z, saved) != Saved::kOk ||
+            now.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+            return;
+        nbt::Writer w(all);
+        w.root(nbt::kCompound);
+        for (const nbt::Tag t : now.root().entries())
+            if (t.name() != "components") w.put_raw(t.name(), t.type, t.bytes());
+        w.put_raw("components", nbt::kCompound, {map.data, map.len});
+        w.end_compound();
+        if (told.parse({all.data, all.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+            load_block_entity(pos, told.root(), true, changed, why);
+        world_.mark_dirty(pos.x, pos.z);
+        return;
+    }
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...
     ItemStack* const items = chest ? chests_[ref->data].items : furnaces_[ref->data].items;
