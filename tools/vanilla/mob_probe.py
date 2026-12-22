@@ -229,6 +229,7 @@ class Watcher(Actor):
         self.swings: list = []      # (entity id, action): animate - 0 a swing of the main hand
         self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
         self.thrown: list = []      # (entity id, how fast): set_entity_motion
+        self.voices: list = []      # (the sound's id, the entity it goes with, how loud, at which pitch): sound_entity
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -268,6 +269,9 @@ class Watcher(Actor):
             elif name in ("sound", "sound_entity"):
                 holder = r.varint()
                 self.sounds.append(holder - 1 if holder else r.str())
+                if name == "sound_entity" and holder:
+                    r.varint()          # (its SoundSource)
+                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -4132,7 +4136,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         STRENGTH = 'attributes[{id:"minecraft:attack_damage"}].base'
         # Whom it rams stands seven blocks west of it, as far as it goes for a run - and no player stands behind them.
         WHOM, FROM = (2, 0, 12), (9, 0, 12)
-        # What is heard of it, but for what it says by itself, which is drawn, and its steps (as which it lands, too).
+        # What is heard of it, but for what it says by itself, which is drawn, and its steps (its landing is one, but louder).
         HEARD = {at: name for name, at in SOUND.items() if name == "kItemShieldBlock"
                  or name.startswith("kEntityGoat") and not name.endswith(("Ambient", "Step"))}
 
@@ -4162,7 +4166,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(2)
             a.absorb()
             b.absorb()
-            for told_of in (a.sounds, a.events, a.thrown, b.thrown):
+            for told_of in (a.sounds, a.voices, a.events, a.thrown, b.thrown):
                 del told_of[:]
 
         def made(mob: str, place: tuple, more: str = "") -> tuple:
@@ -4394,7 +4398,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             if told(eid, "long_jump_mid_jump") != "true":
                 break
             step()
-        facts.update({"heard, down": SOUND["kEntityGoatStep"] in a.sounds, "waits as it should": within(eid, "long_jump_cooling_down", 600, 1200),
+        lands = [(loud, pitch) for sound, who, loud, pitch in a.voices if sound == SOUND["kEntityGoatStep"] and who == eid]
+        facts.update({"heard, down": lands, "waits as it should": within(eid, "long_jump_cooling_down", 600, 1200),
                       "health": of_tag(tag, "Health")})
         out.append(("a goat jumps", facts))
         # ---- level ground: wherever it could jump to it can walk to
@@ -4481,7 +4486,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         eid, tag = made("goat", START, STILL + BUSY)
         lock.console(f"setblock {at(START)} minecraft:fire")
         lock.sync()
-        out.append(("a goat in fire", {"panics within 40": wait(lambda: runs(eid, "AnimalPanic"), 40) is not None, "is_panicking": told(eid, "is_panicking")}))
+        out.append(("a goat in fire", {"panics within 40": wait(lambda: runs(eid, "AnimalPanic"), 40) is not None,
+                                       "is_panicking": told(eid, "is_panicking")}))
         lock.console(f"setblock {at(START)} minecraft:air")
         begin(stands=GOAL)
         eid, tag = made("goat", START, STILL + BUSY)
