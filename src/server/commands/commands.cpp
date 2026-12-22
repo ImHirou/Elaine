@@ -959,8 +959,14 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 }
 
 // Entity.discard, whatever the entity is.
-void Game::remove_entity(u32 slot) {
-    unride(ents_.by_slot(slot));  // setRemoved: it gets off, and whoever sits on it does
+void Game::remove_entity(u32 slot, bool leaves) {
+    unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
+    if (UNLIKELY(holds_.find(slot) != nullptr)) {
+        // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
+        // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)
+        if (!leaves && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
+        hold_gone(slot);
+    }
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);

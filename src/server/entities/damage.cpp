@@ -843,6 +843,13 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
     if (UNLIKELY(entity::is_horse(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
+    // Entity.causeFallDamage: who sits on it falls as far, and is hurt first - which of what does not live, a cart, is all.
+    if (UNLIKELY(ents_.mounted(row))) {
+        const entity::Handle self = ents_.handle(row);
+        fall_to_passengers(row, distance, modifier, type);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
+    if (UNLIKELY(!living(row))) return;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -1315,6 +1322,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
 // the level - nobody sees it, it sees nobody - and its menus go with it (Player.remove: what was
 // on a cursor or in a crafting grid falls where it lay, a chest loses an opener).
 void Game::player_gone(u32 pi) {
+    unride(pi);  // Entity.setRemoved
     Player& p = players_[pi];
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
@@ -1455,6 +1463,11 @@ void Game::tick_player_body(u32 pi) {
     const u32 slot = ents_.slot[pi];
     const bool spectator = p.spectator();
     movers_[slot].body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
+    // Player.tick: "if (isSpectator() || isPassenger()) setOnGround(false)"
+    if (UNLIKELY(ents_.mounted(pi)) && is_passenger(pi)) {
+        p.own.on_ground = movers_[slot].body.on_ground = false;
+        ents_.flags[pi] &= static_cast<u16>(~flag::kOnGround);
+    }
     phys::Kind kind = player_kind(pi);
     phys::Motion m = motion_of(pi);
     world::BlockState in = world::kAir;  // the block its feet are in, but for who flies or watches
@@ -1488,7 +1501,7 @@ void Game::tick_player_body(u32 pi) {
         look(true);
     }
     if (UNLIKELY(p.own.glides)) {
-        p.own.wings = has_wings(pi);
+        p.own.wings = !is_passenger(pi) && has_wings(pi);  // LivingEntity.canGlide
         // LivingEntity.updateFallFlying: "int checkFallFlyTicks = fallFlyTicks + 1; if (checkFallFlyTicks % 10 == 0) { ... if
         // (freeFallInterval % 2 == 0) ..." - of one that goes on gliding (canGlide), what it glides with wears.
         if (UNLIKELY((p.own.glided + 1) % 20 == 0) && p.own.wings && !p.own.on_ground && !kind.flies &&

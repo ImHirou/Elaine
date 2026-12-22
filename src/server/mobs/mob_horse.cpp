@@ -129,8 +129,7 @@ const u16 Goals::kRandomStandState = sizeof(RandomStandState);
 void Game::horse_made(u32) {}
 
 void Game::horse_gone(u32 slot) {
-    close_mount_menus(slot);
-    holds_.drop(slot);
+    close_mount_menus(slot);  // (...of one that carries nothing: what it carried is gone by now - hold_gone)
 }
 
 // AbstractHorse.finalizeSpawn, and Horse's before it: a coat - the first one's of its herd, or one of seven -, markings of its
@@ -551,16 +550,17 @@ void Game::open_horse_inventory(u32 pi, u32 row) {
     const u32 columns = mount_columns(row);
     send(pi, cb::MountScreenOpen{p.container_counter, columns, ents_.net_id(row)});
     p.menu.open(Menu::Kind::kMount, p.container_counter, columns);
-    p.open_data[0] = ents_.slot[row], p.open_data[1] = kNone;
+    p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
+    p.open_entity = ents_.handle(row);
     send_menu(pi);
     dirty_[pi] |= kMenuDirty;  // (an open menu is looked at every tick: sync_menus)
 }
 
-// What a HorseInventoryMenu shows, of the one it was opened on.
-void Game::mount_containers(u32 slot, Containers& c) {
-    const u32 row = ents_.by_slot(slot);
-    if (Hold* h = holds_.find(slot)) c.chest[0] = h->items;
+// What a HorseInventoryMenu shows, of the one it was opened on: that is there for as long as the screen is (horse_gone).
+void Game::mount_containers(const Player& p, Containers& c) {
+    const u32 row = ents_.resolve(p.open_entity);
+    if (Hold* h = holds_.find(ents_.slot[row])) c.chest[0] = h->items;
     c.worn = ents_.make_cold(row).worn;
     c.mount_type = ents_.type[row];
     c.mount_slots =
@@ -571,7 +571,7 @@ void Game::mount_containers(u32 slot, Containers& c) {
 // mount.isAlive() && player.isWithinEntityInteractionRange(mount, 4.0)" - its inventory is another once it is given a chest
 // (close_mount_menus), and a SimpleContainer is valid for everybody.
 bool Game::mount_menu_valid(u32 pi) {
-    const u32 row = ents_.by_slot(players_[pi].open_data[0]);
+    const u32 row = ents_.resolve(players_[pi].open_entity);
     return row != kNone && alive(row) && within_entity_reach(pi, row, 4.0);
 }
 
@@ -580,7 +580,7 @@ bool Game::mount_menu_valid(u32 pi) {
 void Game::mount_gear_changed(u32 pi, u32 slot, bool put_on) {
     const Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kMount) return;
-    const u32 row = ents_.by_slot(p.open_data[0]);
+    const u32 row = ents_.resolve(p.open_entity);
     if (row == kNone) return;
     if (put_on) {
         const ItemStack now = equipment(row, slot);
@@ -589,14 +589,14 @@ void Game::mount_gear_changed(u32 pi, u32 slot, bool put_on) {
         keep_equipped(row, slot);
     }
     worn_pending_.push_back(ents_.handle(row));
-    wake(p.open_data[0]);
+    wake(ents_.slot[row]);
 }
 
 // Its inventory is another one, or it is gone: whoever looks into it says what changed one last time, and shuts it.
 void Game::close_mount_menus(u32 slot) {
+    const entity::Handle it = ents_.handle(ents_.by_slot(slot));
     for (u32 pi = 0; pi < players_.size(); ++pi) {
-        const Player& p = players_[pi];
-        if (p.menu.kind() != Menu::Kind::kMount || p.open_data[0] != slot) continue;
+        if (players_[pi].menu.kind() != Menu::Kind::kMount || players_[pi].open_entity != it) continue;
         tell_menu(pi);
         close_menu(pi, true);
     }

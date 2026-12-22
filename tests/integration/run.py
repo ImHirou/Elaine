@@ -4355,9 +4355,11 @@ AIR = 0
 INPUT_SHIFT = 0x20   # player_input: the sneak key
 
 
-def collect(c: Client, ticks: int = 3) -> dict:
+def collect(c: Client, ticks: int = 3, teleports: list | None = None) -> dict:
     """Let `ticks` server ticks pass and return the block changes they brought: {pos: state}.
-    (Menus, entities, sounds, block events and explosions go into the client's model as always.)"""
+    (Menus, entities, sounds, block events and explosions go into the client's model as always.)
+    `teleports`: a list, of who is about to be put somewhere - it gets on something, or off: each player_position is answered
+    (accept_teleport) and put there. Without one none is expected."""
     out = {}
     for i in range(ticks):
         token = 0xB10C00 + i
@@ -4374,6 +4376,12 @@ def collect(c: Client, ticks: int = 3) -> dict:
                 out.update(mc.parse_section_blocks_update(r))
             elif name == "keep_alive":       # a scenario that watches a furnace outlasts the 15 seconds
                 c.send("keep_alive", r.take(8))
+            elif name == "player_position" and teleports is not None:
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                teleports.append(tp)
+                accept_teleport(c, tp)
             else:
                 assert name in ("block_changed_ack", "light_update", "player_info_update"), f"unexpected {name}"
     return out
@@ -38632,6 +38640,14 @@ def _look_into(a: Client, e) -> dict | None:
     return a.window
 
 
+def _sit_on(c: Client, e, teleports: list | None = None) -> None:
+    """The right button on what one may ride, with whatever is in the hand: its client is put where it sits, and says that it is
+    there."""
+    c.send("interact", mc.interact(e.id, 0))
+    collect(c, 3, teleports=[] if teleports is None else teleports)
+    assert c.rides() == e.id and e.passengers == [c.entity_id], (c.rides(), e.passengers, c.entity_log[-20:])
+
+
 @test()
 def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     """Whoever clicks a wild horse with an empty hand sits on it, and it runs (RunAroundLikeCrazyGoal): of its looks one in
@@ -38643,17 +38659,16 @@ def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     one = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:-5,{NO_SPEED},Tags:["one"]}}')
     del a.sounds[:]
     _use_on(a, one, I["kStick"])
-    assert one.id not in a.passengers and _horse_flags(one) == HORSE_STANDS and len(_hears_of(a, "kEntityHorseAngry")) == 1, (
-        a.passengers, one.data, a.sounds)
+    assert not one.passengers and _horse_flags(one) == HORSE_STANDS and len(_hears_of(a, "kEntityHorseAngry")) == 1, (
+        one.passengers, one.data, a.sounds)
     # On its hind legs for twenty ticks ("--standCounter <= 0").
     assert _until(a, lambda: _horse_flags(one) == 0, 30) == 20, one.data
     give(a, 36, 0, 0)
     mark = len(a.entity_log)
-    _use_on(a, one, None)
-    assert a.passengers.get(one.id) == [a.entity_id], (a.passengers, a.entity_log[mark:])
     del a.sounds[:]
+    _sit_on(a, one)
     # ("nextInt(getMaxTemper()) < getTemper()": of less than nothing never.)
-    assert _until_by(a, lambda: one.id not in a.passengers, 1000, 10), "it throws nobody"
+    assert _until_by(a, lambda: not one.passengers, 1000, 10), "it throws nobody"
     assert _events_of(a, one, mark) == [6] and len(_hears_of(a, "kEntityHorseAngry")) == 1, (a.entity_log[mark:], a.sounds)
     assert _horse_flags(one) == HORSE_STANDS, one.data
     assert _entity_tag(a, "@e[tag=one,limit=1]", "Temper") == "0" and _entity_tag(a, "@e[tag=one,limit=1]", "Tame") == "0b"
@@ -38661,10 +38676,9 @@ def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     step_game(a, 80)        # (...and who was thrown gets on nothing for three seconds)
     two = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:100,{NO_SPEED},Tags:["two"]}}')
     mark = len(a.entity_log)
-    _use_on(a, two, None)
-    assert a.passengers.get(two.id) == [a.entity_id], (a.passengers, a.entity_log[mark:])
+    _sit_on(a, two)
     assert _until_by(a, lambda: _horse_flags(two) & HORSE_TAME, 1000, 10), two.data
-    assert _events_of(a, two, mark) == [7] and a.passengers.get(two.id) == [a.entity_id], (a.entity_log[mark:], a.passengers)
+    assert _events_of(a, two, mark) == [7] and a.rides() == two.id, (a.entity_log[mark:], two.passengers)
     owner = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
     assert _entity_tag(a, "@e[tag=two,limit=1]", "Owner") == f"[I; {', '.join(map(str, owner))}]"
 
@@ -38693,7 +38707,7 @@ def a_horse_wears_what_its_screen_is_given(srv: Server):
     window = _look_into(a, tame)
     assert window and (window["mount"], window["columns"], len(window["slots"])) == (tame.id, 0, 38), window
     assert window["slots"][29:32] == [plain("kSaddle"), plain("kIronHorseArmor"), plain("kStone", 3)], window["slots"]
-    assert tame.id not in a.passengers
+    assert not tame.passengers
     del a.sounds[:]
     # The stone is taken up and offered to the saddle's place, which takes none.
     menu_click(a, 31, 0, PICKUP)
@@ -38733,12 +38747,12 @@ def a_horse_is_armoured_by_hand(srv: Server):
     del a.sounds[:]
     _use_on(a, one, None)
     step_game(a, 2)
-    assert one.equipment == {BODY: plain("kIronHorseArmor")} and one.id not in a.passengers, (one.equipment, a.passengers)
+    assert one.equipment == {BODY: plain("kIronHorseArmor")} and not one.passengers, (one.equipment, one.passengers)
     assert _hears_of(a, "kEntityHorseArmor") == [(1.0, 1.0)], a.sounds
     assert server_menu(a)[36:38] == [None, plain("kGoldenHorseArmor")], a.slots[36:38]
     hold(a, 1)
-    _use_on(a, one, None)
-    assert a.passengers.get(one.id) == [a.entity_id] and one.equipment == {BODY: plain("kIronHorseArmor")}, (a.passengers, one.equipment)
+    _sit_on(a, one)
+    assert one.equipment == {BODY: plain("kIronHorseArmor")}, one.equipment
     assert server_menu(a)[37] == plain("kGoldenHorseArmor"), a.slots[36:38]
 
 
@@ -38769,7 +38783,7 @@ def a_horse_is_better_for_its_food(srv: Server):
     assert loud == 1.0 and 0.8 <= high <= 1.2, a.sounds
     assert _until(a, lambda: _horse_flags(wild) == 0, 40) == 30, wild.data
     _use_on(a, tame, None)
-    assert left() == [8, 9, 9, 9] and _horse_flags(tame) == HORSE_TAME and tame.id not in a.passengers, (a.slots[36:40], tame.data)
+    assert left() == [8, 9, 9, 9] and _horse_flags(tame) == HORSE_TAME and not tame.passengers, (a.slots[36:40], tame.data)
     hold(a, 1)
     _use_on(a, hurt, None)
     assert left() == [8, 8, 9, 9] and tag("hurt", "Health") in ("11.0f", "12.0f") and tag("hurt", "Temper") == "3"
@@ -38834,8 +38848,7 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     give(a, 36, 0, 0)
     give(a, 37, I["kSaddle"])
     hold(a, 0)
-    _use_on(a, one, None)
-    assert a.passengers.get(one.id) == [a.entity_id], a.passengers
+    _sit_on(a, one)
     jump = lambda power: (a.send("player_command", varint(a.entity_id) + varint(RIDE_JUMP) + varint(power)), settle(a))     # noqa: E731
     del a.sounds[:]
     jump(90)
@@ -38844,7 +38857,7 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     settle(a)
     assert a.window and a.window["mount"] == one.id, a.window
     # (Its screen is Alice's as long as she sits there: Bob's click opens none, and does not have him sit there too.)
-    assert _look_into(b, b.entities[one.id]) is None and a.passengers.get(one.id) == [a.entity_id], (b.window, a.passengers)
+    assert _look_into(b, b.entities[one.id]) is None and one.passengers == [a.entity_id], (b.window, one.passengers)
     menu_click(a, 2 + 27 + 1, 0, QUICK_MOVE)
     settle(a)
     assert a.window["slots"][0] == plain("kSaddle"), a.window["slots"]
@@ -38863,7 +38876,7 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     # It is dead under her, and its screen would be gone with it.
     run_command(a, "kill @e[tag=one]")
     step_game(a, 25)
-    assert one.id not in a.passengers and one.id not in a.entities, a.passengers
+    assert a.rides() is None and one.id not in a.entities, a.entity_log[-20:]
 
 
 # ---- Nobody to ram.

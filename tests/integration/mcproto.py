@@ -536,7 +536,6 @@ class Client:
         self.entities: dict[int, Entity] = {}
         self.own_data: dict[int, tuple] = {}   # set_entity_data about the player itself
         self.entity_log: list[tuple] = []      # (packet name, entity id, details) in arrival order
-        self.passengers: dict[int, list] = {}  # set_passengers: a vehicle's id -> who sits on it, in order; nobody any more: not there
         # update_attributes: what the client was last told of its own attributes - {attribute id:
         # (base, [(modifier id, amount, operation)])} - and every such packet as it came (the
         # entity's id, what it named, whether it came in a bundle). Others' are with the entity.
@@ -652,6 +651,8 @@ class Client:
         self.effect_log: list[tuple] = []
         self.difficulty = None                 # change_difficulty: (id, locked)
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
+        # Every move_vehicle: (x, y, z, yaw, pitch) - what it steers is there, and not where it said (handleMoveVehicle).
+        self.vehicle_moves: list[tuple] = []
         self.damage_events: list[tuple] = []
         self.fights: list[int] = []            # player_combat_end: how many ticks each fight that is over was long
         self.hurt_from = None
@@ -775,6 +776,10 @@ class Client:
         held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
+    def rides(self) -> int | None:
+        """The entity this client sits on, as it was last told; None: it is on its feet."""
+        return next((eid for eid, e in self.entities.items() if self.entity_id in e.passengers), None)
+
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
@@ -821,6 +826,9 @@ class Client:
                 self.apply_health_packet(name, r)
             elif name == "boss_event":
                 self.apply_boss_packet(r)
+            elif name == "move_vehicle":
+                self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
+                r.done()
             elif name == "debug/entity_value":
                 eid, sub, value = read_debug_entity_value(r)
                 r.done()
@@ -1952,6 +1960,7 @@ class Entity:
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
         self.power = None        # projectile_power: what a client speeds the fireball up by, as last told
+        self.passengers: list[int] = []         # set_passengers: the ids of who sits on it, the first in front, as last told
 
     def delta(self, xa: int, ya: int, za: int) -> None:
         """VecDeltaCodec.decode, then the result becomes the new base."""
@@ -1988,17 +1997,19 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
                 continue
             assert eid in self.entities, f"remove_entities for {eid}, which this client was never shown"
             del self.entities[eid]
-            self.passengers.pop(eid, None)
+            for e in self.entities.values():     # Entity.setRemoved: it gets off, on this side too
+                if eid in e.passengers:
+                    e.passengers.remove(eid)
             log.append((name, eid, None))
         return
-    if name == "set_passengers":    # ClientboundSetPassengersPacket: the vehicle, then who sits on it (a var int array)
-        vehicle, riders = r.varint(), [r.varint() for _ in range(r.varint())]
+    if name == "set_passengers":   # handleSetEntityPassengersPacket: the whole list, in its order; of nobody it knows, nothing
+        eid, on = r.varint(), [r.varint() for _ in range(r.varint())]
         r.done()
-        assert vehicle in self.entities or vehicle == self.entity_id, f"set_passengers of {vehicle}, which this client was never shown"
-        self.passengers.pop(vehicle, None)
-        if riders:
-            self.passengers[vehicle] = riders
-        log.append((name, vehicle, riders))
+        if eid in self.entities:
+            for e in self.entities.values():     # (who gets on here has got off whatever it sat on)
+                e.passengers = [who for who in e.passengers if who not in on]
+            self.entities[eid].passengers = on
+        log.append((name, eid, tuple(on)))
         return
     if name == "entity_event":   # the one entity packet whose id is a plain int
         eid, event = r.i32(), r.u8()
@@ -2357,6 +2368,17 @@ def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:
     """ServerboundInteractPacket: the right button on an entity - its id, the hand (InteractionHand), where on the
     entity (Vec3.LP_STREAM_CODEC: one zero byte for no offset from it), and whether the player crouches."""
     return varint(entity_id) + varint(hand) + b"\x00" + (b"\x01" if secondary else b"\x00")
+
+
+def move_vehicle(x: float, y: float, z: float, yaw: float = 0.0, pitch: float = 0.0, on_ground: bool = True) -> bytes:
+    """ServerboundMoveVehiclePacket: where the client has taken what it steers - the place, its two angles, and whether it
+    stands there. (The other way, ClientboundMoveVehiclePacket, is the same without the last: Client.vehicle_moves.)"""
+    return struct.pack(">dddff?", x, y, z, yaw, pitch, on_ground)
+
+
+def paddle_boat(left: bool, right: bool) -> bytes:
+    """ServerboundPaddleBoatPacket: which of the two paddles of the boat it steers are moving."""
+    return struct.pack(">??", left, right)
 
 
 def debug_subscription_request(*names: str) -> bytes:

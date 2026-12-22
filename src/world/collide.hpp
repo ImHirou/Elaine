@@ -146,6 +146,10 @@ void collide(const Dimension& w, const Aabb& box, const double move[3], float ma
 // for walls that live as well, is Game::no_collision.)
 bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
+// ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew, of the blocks: does the shape of one overlap `box`, and `old`
+// nowhere?
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
+
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
 // full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a
 // free place is looked for (CollisionGetter.findFreePosition).
