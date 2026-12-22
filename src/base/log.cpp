@@ -31,7 +31,11 @@ void log_write(LogLevel level, const char* fmt, ...) {
     va_end(ap);
     if (m < 0) m = 0;
     n += m;
-    if (n > static_cast<int>(sizeof line) - 2) n = static_cast<int>(sizeof line) - 2;
+    if (n > static_cast<int>(sizeof line) - 2) {  // cut short: between two characters, or it is no UTF-8 any more
+        n = static_cast<int>(sizeof line) - 2;
+        while (n > 0 && (static_cast<unsigned char>(line[n - 1]) & 0xC0) == 0x80) --n;
+        if (n > 0 && static_cast<unsigned char>(line[n - 1]) >= 0xC0) --n;
+    }
     line[n++] = '\n';
     // One write per line keeps lines from different threads intact without a lock.
     std::fwrite(line, 1, static_cast<unsigned>(n), stderr);
