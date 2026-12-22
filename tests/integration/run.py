@@ -37568,9 +37568,12 @@ def mobs_spawn_by_themselves(srv: Server):
     step_game(a, 60)
     assert count(MONSTERS_THAT_SPAWN) == 0
     assert run_command(a, monsters_rule + " true")["said"] == [tr("commands.gamerule.set", "spawn_monsters", "true")]
+    # (Monsters are looked for in peace as well - ServerLevel.isSpawningMonsters asks the two rules alone -, and made where their type is
+    # allowed in it: of the plain's a zombie horse, which comes with nobody then, for a zombie is not.)
     run_command(a, "difficulty peaceful")
     step_game(a, 60)
-    assert count(MONSTERS_THAT_SPAWN) == 0
+    assert count(tuple(kind for kind in MONSTERS_THAT_SPAWN if kind != "kZombieHorse")) == 0
+    assert all(not horse.passengers for horse in of_type(a, "kZombieHorse").values())
     run_command(a, "difficulty normal")
     step_game(a, 20)
     assert count(MONSTERS_THAT_SPAWN) > 0
@@ -39838,7 +39841,14 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
-         "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"}}
+         "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
+         # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
+         # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
+         "horse": {"max_health", "Health", "movement_speed", "jump_strength", "Variant"},
+         "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
+         "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
+         "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
@@ -42613,7 +42623,9 @@ def a_young_zombie_steers_its_chicken(srv: Server):
     assert hit > 30, hit
     run_command(a, f"kill {RIDER}")
     assert _until(a, lambda: chicken.passengers == [], 30) is not None
-    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 40) is not None, _running(a, chicken)
+    # (It was tempted for the few ticks before its goals were put off, and is not again for a hundred that it is asked in: TemptGoal.stop,
+    # "calmDown = reducedTickDelay(100)", which canUse counts down - and a goal that is off is not asked.)
+    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 120) is not None, _running(a, chicken)
 
 
 @test()
@@ -42775,13 +42787,17 @@ def what_is_put_on_a_mob_by_hand_is_shorn_off(srv: Server):
     heard = lambda sound: [s for s in a.sounds if s[0] == mc.SOUND_IDS[sound]]        # noqa: E731
     in_hand = lambda: server_menu(a)[36]        # noqa: E731
 
-    def holds(item: str, count: int = 1) -> None:
+    survives = False
+
+    def holds(item: str) -> None:
         """Of a survivor. (What a client puts into its own slots is taken of a creative player alone, which she comes as.)"""
-        if a.slots[36]:
+        nonlocal survives
+        if survives:
             change_mode(a, "gamemode creative")
-        give(a, 36, I[item], count)
+        give(a, 36, I[item])
         hold(a, 0)
         change_mode(a, "gamemode survival")
+        survives = True
 
     def stand(kind: str, name: str, more: str = "", dx: int = 2):
         run_command(a, "kill @e[type=!player]")
@@ -42797,11 +42813,11 @@ def what_is_put_on_a_mob_by_hand_is_shorn_off(srv: Server):
         settle(a)
 
     pig = stand("kPig", "pig")
-    holds("kSaddle", 2)
+    holds("kSaddle")
     used(pig)
     assert [s[1:] for s in heard("entity.pig.saddle")] == [(6, (x + 2, y, z), 1.0, 1.0)], a.sounds
     step_game(a, 1)
-    assert pig.equipment == {SADDLE: plain("kSaddle")} and in_hand() == plain("kSaddle"), (pig.equipment, in_hand())
+    assert pig.equipment == {SADDLE: plain("kSaddle")} and in_hand() is None, (pig.equipment, in_hand())
     assert _entity_tag(a, "@e[tag=t,limit=1]", "drop_chances.saddle") == "2.0f"
     assert _entity_tag(a, "@e[tag=t,limit=1]", "PersistenceRequired") == "0b"
 
