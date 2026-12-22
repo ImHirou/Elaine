@@ -657,8 +657,8 @@ void Game::bring_marks(MapData& map, const ItemStack& stack) {
     }
 }
 
-// HoldingPlayer.nextUpdatePacket: the colours that changed since the last one, and - every fifth
-// time they are due - the marks.
+// HoldingPlayer.nextUpdatePacket: the colours that changed since the last one, and the marks - the first time they are
+// due, and every fifth from there on ("this.dirtyDecorations && this.tick++ % 5 == 0": what the count was before).
 void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
     cb::MapItemData packet{id, map.scale, map.locked, false, {}, 0, 0, 0, 0, {}};
     u8 patch[MapData::kSide * MapData::kSide];
@@ -673,7 +673,7 @@ void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
         packet.start_x = static_cast<u8>(holder.min_x), packet.start_y = static_cast<u8>(holder.min_y);
         packet.colors = {patch, static_cast<usize>(width * height)};
     }
-    if (holder.dirty_decorations && ++holder.tick % 5 == 0) {
+    if (holder.dirty_decorations && holder.tick++ % 5 == 0) {
         holder.dirty_decorations = false;
         map_marks_.clear();  // (all of them: whoever carries it, and what stacks brought - at most kMostBrought)
         for (const MapData::Decoration& d : map.decorations)

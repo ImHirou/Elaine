@@ -16829,7 +16829,8 @@ def a_map_is_shown_after_a_thousand_others():
 @test()
 def a_map_shows_the_marks_its_stacks_bring(srv: Server):
     """MapItemSavedData.tickCarriedBy: the marks of a stack (MAP_DECORATIONS) are put on the map it names - where the map
-    has none of that name - and stay when the stack is gone. All three hundred of one stack are told; a second stack adds
+    has none of that name - and stay when the stack is gone. What a new map is told first has its marks already. All three
+    hundred of one stack are told; a second stack adds
     its own and moves none; and of stacks that bring thousands a map takes 1024 in all (MapData::kMostBrought), beside
     which whoever carries it is on it as ever."""
     c = srv.client()
@@ -16840,7 +16841,8 @@ def a_map_shows_the_marks_its_stacks_bring(srv: Server):
     use_empty_map(c, 1)
     pass_ticks((c,), lambda got: 0 in c.maps and c.maps[0]["marks"])
     alice = (0, 17, 17, 0, None)                            # at (8.5, 8.5) of a map whose middle is (0, 0): twice that
-    assert c.maps[0]["marks"] == [alice], c.maps[0]["marks"]
+    # (HoldingPlayer.nextUpdatePacket: the first packet brings both, the colours and the marks - "this.tick++ % 5 == 0".)
+    assert c.maps[0]["marks"] == [alice] and c.maps[0]["packets"] == 1, (c.maps[0]["marks"], c.maps[0]["packets"])
 
     def told(x: int, z: int, kind: int = 26) -> tuple:      # clampMapCoordinate: "(byte)(int)(2 * x + 0.5)"; half a turn
         return kind, int(2 * x + 0.5), int(2 * z + 0.5), 8, None
