@@ -5,7 +5,7 @@ on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
     tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, crossbow, rocket, dispense,
-                                                        # blocks, splash, clouds, breath
+                                                        # blocks, splash, clouds, breath, eye
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -34,6 +34,8 @@ on ours, and diff.
             doing it is; smaller and sooner gone by it; two over one; at the end of their time; a creeper's.
   breath    the dragon's fireball: how it speeds up, the cloud it leaves, about whom; glass bottles filled of a cloud that is a
             dragon's, and with water; mud.
+  eye       eyes of ender, summoned: on as they go, through a wall, at the end of their time; and used by B, in a world without a
+            stronghold - nothing comes of it (what does in a world that has them: structure_probe.py eyes).
 
 What is compared, step by step, of what each bot was told: the projectiles that appeared (whose they are, the
 data they came with), what happened in order - sounds, entity events, hits, the arm, cooldowns, health, a
@@ -85,7 +87,7 @@ KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
     ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
     ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"),
-    ("kFireworkRocket", "rocket"))}
+    ("kFireworkRocket", "rocket"), ("kEyeOfEnder", "eye"))}
 # Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
 LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
@@ -678,6 +680,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("all of it is taken away", lambda: (clear(), put(1, 0, 2, "air"), lock.console("kill @e[type=ender_dragon]"), lock.console("kill @e[type=item]"),
                                             lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
 
+    # ---- an eye of ender: it goes on as it was sent, and nothing is in its way.
+    section[0] = "eye"
+    step("an eye that hangs in the air, and one that goes south, at a wall", lambda: (
+        clear(), [put(dx, dy, 5, "stone") for dx in (-1, 0, 1) for dy in (0, 1, 2)],
+        summon("eye_of_ender", 2, 1, 2), summon("eye_of_ender", 0, 1, 2, "Motion:[0.0d,0.0078125d,0.125d]")), run=20)
+    step("...through it", run=20)
+    step("...at the end of their eighty ticks", run=40)
+    step("...broken with the next", run=1)
+    step("one that shows a diamond, and burns", lambda: summon(
+        "eye_of_ender", 0, 1, 2, 'Motion:[0.0625d,0.0d,0.0d],Fire:30s,Item:{id:"minecraft:diamond",count:3}'), run=12)
+    step("...no more", run=30)
+    step("...and it breaks", run=39)
+    step("one in water that flows: it is carried along", lambda: (
+        put(0, 0, 3, "water"), summon("eye_of_ender", 0.8, 0.1, 3)), run=30)
+    step("...and is taken away", lambda: (clear(), put(0, 0, 3, "air"), [put(dx, dy, 5, "air") for dx in (-1, 0, 1) for dy in (0, 1, 2)]), run=30)
+    step("B is creative, with eyes", lambda: (
+        lock.console(f"gamemode creative {name_b}"), b.give(36, "kEnderEye", 3), b.select(0), b.look(EAST, -90.0)), ticks=10)
+    step("...and a survivor who throws one where there is no stronghold", {
+        0: lambda: lock.console(f"gamemode survival {name_b}"), 4: b.use, 9: lambda: b.action(RELEASE_USE)}, ticks=14, run=2)
+    step("...nor at a frame", {0: lambda: put(0, 2, 0, "end_portal_frame"), 4: b.use, 9: lambda: b.action(RELEASE_USE)}, ticks=14, run=2)
+    step("B is creative again, and the frame is gone", lambda: (
+        put(0, 2, 0, "air"), b.give(36, None), lock.console(f"gamemode creative {name_b}")), ticks=10)
+
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
     lock.close()
@@ -820,7 +845,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                                                            "block.wooden_pressure_plate", "entity.item.pickup", "entity.tnt", "entity.firework_rocket", "entity.player.big_fall", "entity.player.small_fall",
                                                            "block.grass.step", "block.stone.step",
                                                            "block.amethyst", "block.candle", "block.chorus", "block.stone_button",
-                                                           "entity.splash_potion", "entity.lingering_potion",
+                                                           "entity.splash_potion", "entity.lingering_potion", "entity.ender_eye",
                                                            "entity.experience_bottle")):
                     continue
                 volume, pitch = r.f32(), r.f32()

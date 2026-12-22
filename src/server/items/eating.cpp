@@ -131,8 +131,12 @@ void Game::tick_use(u32 pi) {
         const Inventory& inv = p.menu.inv;
         const ItemStack& stack = p.use.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         // "ItemStack.isSameItem(getItemInHand(getUsedItemHand()), useItem)": the item, whatever became of the stack.
-        if (stack.empty() || stack.item() != p.use.item) {
+        // (Of nothing - an eye of ender that was thrown and was the last - nothing is the same item.)
+        if (stack.item() != p.use.item) {
             stop_using(pi);
+        } else if (stack.empty() || stack.info().kind == gen::item_kind::kEnderEye) {
+            // EnderEyeItem.getUseDuration: "return 0" - "--useItemRemaining == 0" is never so, and the hand stays up until the
+            // button is let go of.
         } else {
             const item::Edible e = item::edible_of(stack);
             if (!e.consumed()) {

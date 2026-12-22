@@ -1348,6 +1348,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
           "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
           "item.crossbow.hit", "entity.firework_rocket.launch",
+          "entity.ender_eye.launch", "entity.ender_eye.death",   # (server/entities/ender_eyes.cpp)
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
@@ -1524,9 +1525,9 @@ PORTED_ITEMS = {
     # campfire - wait for fire: FireBlock goes out in the rain, and there is no weather.
     "FlintAndSteelItem": ("kFlintAndSteel", {"useOn"}),
     "FireChargeItem": ("kFireCharge", {"useOn"}),
-    # useOn: an eye into an end portal frame, and the portal where twelve make a ring (server/blocks/portal_blocks.cpp). use -
-    # thrown, it flies to the nearest stronghold (EyeOfEnder) - is not done: nothing; nor its getUseDuration, which is
-    # "return 0".
+    # useOn: an eye into an end portal frame, and the portal where twelve make a ring (server/blocks/portal_blocks.cpp). use:
+    # thrown, it flies towards the nearest stronghold (EyeOfEnder: server/entities/ender_eyes.cpp); its getUseDuration is
+    # "return 0", and who threw one holds its hand up until the button is let go of.
     "EnderEyeItem": ("kEnderEye", {"getUseDuration", "use", "useOn"}),
     # useOn: put down on obsidian or bedrock, where nobody is in the way - and the dragon is called back where four stand
     # about the way home (server/end/crystals.cpp).

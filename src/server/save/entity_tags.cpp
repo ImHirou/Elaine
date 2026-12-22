@@ -495,7 +495,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
         // is clear of them, whether it has had a tick.
-        out.shot_has_owner = uuid_of(tag.get("Owner"), out.shot_owner);
+        // (An EyeOfEnder is no Projectile, and is nobody's whatever its tag says.)
+        out.shot_has_owner = kind != kShotEye && uuid_of(tag.get("Owner"), out.shot_owner);
         out.shot_left_owner = flag(tag, "LeftOwner");
         out.shot_has_been_shot = flag(tag, "HasBeenShot");
         if (kind == kShotBullet) {

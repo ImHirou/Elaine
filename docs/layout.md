@@ -41,7 +41,8 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               to pick up, what multishot, piercing and quick charge make of a shot - tables of gen_combat.py)
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
-              Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), mth.hpp (Mth.sin's table)
+              Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), ender_eye.hpp (how a thrown eye of
+              ender flies), mth.hpp (Mth.sin's table)
 src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
               search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
@@ -81,7 +82,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               the next double; a logarithm and a power of our own), survive.hpp (BlockState.canSurvive of what features place: sets of states the jar made, and
               the few rules that ask about more than one block),
               structure.* (where structures start: the structure sets and their placements, the strongholds' rings, what a
-              chunk tries and in which order, the biomes a start asks about), locate.hpp (a search for the nearest start:
+              chunk tries and in which order, the biomes a start asks about), locate.hpp (the strongholds, found once for who asks often; a search for the nearest start:
               the record OverworldGenerator::locate takes a step at a time), starts.* (what starts in a square of chunks, as
               bytes that are made once and read by many; the starts a chunk refers to), spawn_boxes.* (where a structure says
               itself what spawns in it: the boxes a chunk keeps), beard.* (the ground giving way to a
@@ -218,6 +219,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what it does to what it hits, block or entity, and through how many it goes; thrown, picked up),
               fireworks.cpp (a firework rocket: set off, up, with whom it pulls along, and off with its stars; what who glides
               pays - its wings' wear, a wall),
+              ender_eyes.cpp (the eye of ender that is thrown: where the strongholds are, its flight, its end),
               ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
               chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;

@@ -4495,7 +4495,9 @@ one instead with one chance in as many as were found. Vanilla finds all 128 when
 loaded. Here the rings are made with the world (`StructurePlacements`, which nothing changes
 afterwards and every worker reads), and where a stronghold moved to is found when a chunk
 within its reach is first asked - by the thread that asks, for itself (`RingSearch`): two
-threads find the same place, and nothing is shared that changes.
+threads find the same place, and nothing is shared that changes. For whoever throws an eye of
+ender all 128 are found once more as the overworld's game begins, a few milliseconds of a
+worker at a time (`Game::find_strongholds`), and kept by that game.
 
 **What a chunk tries** (`create_structures`: `ChunkGenerator.createStructures`). The sets of
 the world, in the order of the registry; of a set that has the chunk, its one structure - or,

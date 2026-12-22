@@ -523,7 +523,8 @@ void Game::tick_shot(u32 slot, u32 row) {
 void Game::shot_took_fire(u32 slot, const double began[3]) {
     const u32 row = ents_.by_slot(slot);
     phys::Body& body = movers_[slot].body;
-    const bool fireball = fireball_kind(shots_[slot].kind);
+    // (...nor are an eye of ender's: EyeOfEnder.hurtServer, "return false".)
+    const bool fireball = fireball_kind(shots_[slot].kind) || shots_[slot].kind == kShotEye;
     if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) body.extinguished = false;
     if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !fireball)
         ents_.flags[row] |= flag::kSyncVelocity;
