@@ -322,8 +322,8 @@ bool Game::shulker_teleport(u32 row) {
 // The tail of Shulker.tick, behind LivingEntity's: where it cannot stay it finds another face to sit on, or is
 // elsewhere - but for one that rides, which is where that is; then it is a twentieth further open or shut, towards what it shows
 // (updatePeekAmount), and what its lid went through is pushed out of the way (onPeekAmountChange: Entity.move(MoverType.SHULKER,
-// ...) of everything but a shulker and what goes through walls). True: it is not as far open as it shows - the next tick has more
-// to do.
+// ...) of everything but a shulker, what goes through walls and whom it rides with). True: it is not as far open as it shows -
+// the next tick has more to do.
 bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
     const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (LIKELY(!is_passenger(row)) && !shulker_can_stay(row, at, ents_.attach(row))) {
@@ -357,6 +357,8 @@ bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
             for (const entity::Handle h : touched) {
                 const u32 other = ents_.resolve(h);
                 if (other == kNone || ents_.slot[other] == slot || ents_.type[other] == entity_type::kShulker) continue;
+                // "NO_SPECTATORS.and(e -> !e.isPassengerOfSameVehicle(this))": nor whoever sits where it does, or on it.
+                if (const u32 self = ents_.by_slot(slot); self != kNone && same_vehicle(self, other)) continue;
                 // "if (!entity.noPhysics)": an item that is in a block, or in this shulker, already finds its own way out.
                 if (movers_[ents_.slot[other]].body.no_physics) continue;
                 move_entity(other, d[0], d[1], d[2], false);

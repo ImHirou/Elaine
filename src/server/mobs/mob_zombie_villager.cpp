@@ -398,7 +398,7 @@ void Game::finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason)
     if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
     if (group.kind == SpawnGroup::kZombie && group.baby) {
         set_baby_zombie(row(), true);
-        if (group.can_spawn_jockey) come_on_chicken(slot);
+        come_on_chicken(slot, group.can_spawn_jockey);
     }
     if (random_float() < special * 0.1f) set_can_break_doors(row(), true);
     if (!becomes &&

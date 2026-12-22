@@ -3,8 +3,8 @@
 // nearly every mob has, GroundPathNavigation, with a spider's WallClimberNavigation, which is that one and three
 // lines, and what walks and swims, AmphibiousPathNavigation, with a frog's class of it - as arithmetic over a
 // mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
-// along it, giving it up. (WallClimberNavigation.moveTo(entity, speed), which goes for an entity it has no path
-// to, is not here: no goal of a spider asks it - an attack's is moveTo(entity, reach, speed).)
+// along it, giving it up. (A goal of a spider's own asks for an entity by moveTo(entity, reach, speed); a skeleton that
+// steers one, by the other, which a spider has a word on: nav_move_to_entity without a reach.)
 // docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
 //
 // Which path a mob keeps is vanilla's rule and is seen: asked again for where it is already going it is
@@ -71,6 +71,9 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach, double speed_modifier);
 // moveTo(entity, reachRange, speedModifier), of an entity in the block `at`: no path to it leaves the one it has.
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier);
+// moveTo(entity, speed): the same with a reach of one - but for WallClimberNavigation, whose own has none, and which goes for the
+// entity though it finds no path, as fast.
+bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
 // recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.
 void nav_recompute(Mind& m, const Self& self, NavEnv& env);
 // shouldRecomputePath(pos): a block changed there - is that near the way it has left?

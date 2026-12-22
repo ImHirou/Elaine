@@ -465,6 +465,31 @@ TEST(Mind, AWallClimberGoesOnAndAPathEndsWhereTheSunBegins) {
         self.x = 0.5;
     }
     {
+        // WallClimberNavigation.moveTo(entity, speed), which a skeleton that steers a spider asks: a reach of nought, where
+        // another's is one...
+        for (const bool climbs : {false, true}) {
+            ai::Mind mind;
+            ai::nav_init(mind.nav, 16.0);
+            if (climbs) mind.nav.kind = proto::gen::mobs::kNavWallClimber;
+            ASSERT_TRUE(ai::nav_move_to_entity(mind, self, env, {6, -60, 0}, 1.25));
+            EXPECT_EQ(mind.nav.path->count, climbs ? 7u : 6u);
+            EXPECT_EQ(mind.nav.speed_modifier, 1.25);
+            // ...and where there is no way, as no chunk is there: another's leaves what it has as it was; a spider's goes for it
+            // all the same, as fast as it was told, once it is done with what it has.
+            EXPECT_EQ(ai::nav_move_to_entity(mind, self, env, {160, -60, 0}, 2.0), climbs);
+            EXPECT_EQ(mind.nav.speed_modifier, climbs ? 2.0 : 1.25);
+            ASSERT_TRUE(mind.nav.path);
+            ai::nav_stop(mind.nav, pool);
+            mind.move_op = ai::kMoveWait;
+            ai::nav_tick(mind, self, env);
+            EXPECT_EQ(mind.move_op, climbs ? ai::kMoveTo : ai::kMoveWait);
+            if (climbs) {
+                EXPECT_EQ(mind.wanted[0], 160.0);
+                EXPECT_EQ(mind.speed_modifier, 2.0);
+            }
+        }
+    }
+    {
         // The sky is over everything east of x = 3: a path of seven nodes ends with the third.
         ai::Mind mind;
         ai::nav_init(mind.nav, 16.0);

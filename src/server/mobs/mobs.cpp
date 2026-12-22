@@ -34,6 +34,7 @@
 
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/mobs/jockeys.hpp"
 
 #include "ai/control.hpp"
 #include "base/aligned.hpp"
@@ -385,7 +386,9 @@ void Game::think(MobTick& t) {
     }
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
-    else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
+    else if (LIKELY(!(t.type.classes & mobs::kClassCamel) || !ents_.mounted(t.row) || controlling_passenger(t.row) == kNone))
+        // (Camel.CamelLookControl.tick: "if (!hasControllingPassenger()) super.tick()": a mob steers it - a player's has no
+        // thought.) (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
         ai::look_control(m, t.self,
                          UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
                              ents_.by_net_id(ents_.tongue_target(t.row)) != kNone,
@@ -415,18 +418,22 @@ void Game::list_walker(ai::Mind& m) {
 
 // ---------------------------------------------------------------------------- a mob that steers, and one that carries
 
-// Mob.getNavigation, getMoveControl: "if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()" - of what
-// has a mind here.
+// Mob.getNavigation, getMoveControl: "if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()", which
+// asks the same of what that steers: who walks for a mob is the lowest of those that steer each other - and have a mind here.
+u32 Game::walks_for(u32 row) const {
+    for (u32 on; (on = controlled_vehicle(row)) != kNone && mind_of(ents_.slot[on]);) row = on;
+    return row;
+}
+
 ai::Mind& Game::way_of(const MobTick& t) {
-    const u32 on = controlled_vehicle(t.row);
-    ai::Mind* its = on == kNone ? nullptr : mind_of(ents_.slot[on]);
-    return its ? *its : t.mind;
+    const u32 on = walks_for(t.row);
+    return on == t.row ? t.mind : *mind_of(ents_.slot[on]);
 }
 
 // ...and whose navigation that is ("PathNavigation.mob"): who stands where, and how it walks.
 const ai::Self& Game::goer_of(const MobTick& t) {
-    const u32 on = controlled_vehicle(t.row);
-    if (on == kNone || !mind_of(ents_.slot[on])) return t.self;
+    const u32 on = walks_for(t.row);
+    if (on == t.row) return t.self;
     const u32 slot = ents_.slot[on];
     return goer_ = self_of(slot, on, kind_of(slot, on));
 }
@@ -444,7 +451,7 @@ void Game::update_control_flags(u32 row, ai::Mind& m) {
     const u32 by = controlling_passenger(row), on = vehicle_of(row);
     const bool steered = by != kNone && entity_type::kInfo[ents_.type[by]].mob;
     const bool in_boat = on != kNone && entity::is_boat(ents_.type[on]);
-    m.disabled = static_cast<u8>((steered ? ai::kFlagMove | ai::kFlagLook | ai::kFlagJump : 0) | (in_boat ? ai::kFlagJump : 0));
+    m.disabled = jockeys::flags_denied(steered, in_boat);
 }
 
 // A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
@@ -853,6 +860,10 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
 // changed since it was last told goes to whoever sees it and has asked. One test a loop while nobody asks.
 void Game::tell_minds() {
     namespace sub = gen::debug_subscription;
+    // "getNavigation().getPath()": of a mob that steers what it sits on, that one's.
+    const auto whose_way = [&](const ai::Mind& m, u32 row) -> const ai::Mind& {
+        return LIKELY(!ents_.mounted(row)) ? m : *mind_of(ents_.slot[walks_for(row)]);
+    };
     constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths | 1u << sub::kBrains;
     const u32 np = static_cast<u32>(players_.size());
     const bool awake = debug_enabled_ != 0;
@@ -887,8 +898,9 @@ void Game::tell_minds() {
                 const MindDebug& d = mind_debug_[m->slot];
                 if (!d.registered || !tracker_.sees(pi, row)) continue;
                 if ((fresh >> sub::kGoalSelectors & 1) && d.goals_told) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
-                if ((fresh >> sub::kEntityPaths & 1) && d.path != 0 && m->nav.path && m->nav.path->debug)
-                    tell_mind(pi, row, *m, sub::kEntityPaths, true);
+                if (const ai::Mind& way = whose_way(*m, row);
+                    (fresh >> sub::kEntityPaths & 1) && d.path != 0 && way.nav.path && way.nav.path->debug)
+                    tell_mind(pi, row, way, sub::kEntityPaths, true);
                 if ((fresh >> sub::kBrains & 1) && d.brain_told) tell_mind(pi, row, *m, sub::kBrains, true);
             }
         }
@@ -911,14 +923,15 @@ void Game::tell_minds() {
                 changed |= 1u << sub::kGoalSelectors;
             }
             bool has_path = false;
+            const ai::Mind& way = whose_way(*m, row);
             if (subscribed >> sub::kEntityPaths & 1) {
                 // Mob.registerDebugValues: "path != null && path.debugData() != null ? new DebugPathInfo(path.copy(),
                 // getMaxDistanceToWaypoint()) : null" - and Path.equals: the same search, as far along.
-                const ai::Path* p = m->nav.path;
+                const ai::Path* p = way.nav.path;
                 has_path = p && p->debug;
                 const u64 id = has_path ? p->debug->id : 0;
                 const u32 next = has_path ? p->next : 0;
-                const float distance = has_path ? m->nav.max_distance_to_waypoint : 0.0f;
+                const float distance = has_path ? way.nav.max_distance_to_waypoint : 0.0f;
                 if (id != d.path || next != d.path_next || distance != d.path_distance) {
                     d.path = id, d.path_next = next, d.path_distance = distance;
                     changed |= 1u << sub::kEntityPaths;
@@ -942,7 +955,7 @@ void Game::tell_minds() {
                 const u32 told = players_[pi].debug_told & changed;
                 if (!told || !tracker_.sees(pi, row)) continue;
                 if (told >> sub::kGoalSelectors & 1) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
-                if (told >> sub::kEntityPaths & 1) tell_mind(pi, row, *m, sub::kEntityPaths, has_path);
+                if (told >> sub::kEntityPaths & 1) tell_mind(pi, row, way, sub::kEntityPaths, has_path);
                 if (told >> sub::kBrains & 1) tell_mind(pi, row, *m, sub::kBrains, true);
             }
         }

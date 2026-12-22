@@ -45,20 +45,22 @@ i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 }  // namespace
 
 // "X.create(level(), JOCKEY)", "snapTo(getX(), getY(), getZ(), getYRot(), 0.0f)" and "finalizeSpawn(level, difficulty, reason,
-// null)": one more where the mob in `slot` is, turned as it is or, not `turned`, not at all. Its slot; kNone: in peace nobody
-// makes a monster, and a full table nobody at all.
+// null)": one more where the mob in `slot` is, turned as it is or, not `turned`, as it was made (LivingEntity's constructor:
+// "setYRot(random.nextFloat() * (float) (Math.PI * 2))", of its own source: some six degrees at the most). Its slot; kNone: in
+// peace nobody makes a monster, and a full table nobody at all.
 u32 Game::make_beside(u32 slot, u32 type, SpawnReason reason, bool turned) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !can_spawn(type) || ents_.full()) return kNone;
-    const u32 made = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : 0.0f);
+    const u32 made =
+        summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : random_float() * 6.2831855f);
     finalize_spawn(made, nullptr, reason);
     return ents_.by_slot(made) == kNone ? kNone : made;
 }
 
-// "who.startRiding(vehicle, force, ...)", by slot: either may be gone.
-void Game::seat_beside(u32 slot, u32 vehicle, bool force) {
+// "who.startRiding(vehicle, force, event)", by slot: either may be gone.
+void Game::seat_beside(u32 slot, u32 vehicle, bool force, bool event) {
     const u32 row = ents_.by_slot(slot), on = ents_.by_slot(vehicle);
-    if (row != kNone && on != kNone) start_riding(row, on, force, false);
+    if (row != kNone && on != kNone) start_riding(row, on, force, event);
 }
 
 // "level.getEntitiesOfClass(Chicken.class, getBoundingBox().inflate(5.0, 3.0, 5.0), ENTITY_NOT_BEING_RIDDEN)", its first: of one
@@ -87,10 +89,12 @@ u32 Game::chicken_near(u32 row) const {
     return found;
 }
 
-// Zombie.finalizeSpawn, of one that is a baby and may ride ("zombieData.canSpawnJockey"): one time in twenty it gets on a chicken
-// that is near, or on none if there is none; of the others one time in twenty on a chicken that comes with it.
-void Game::come_on_chicken(u32 slot) {
-    if (static_cast<double>(random_float()) < 0.05) {
+// Zombie.finalizeSpawn, of one that is a baby - and `may` ride ("zombieData.canSpawnJockey"): one time in twenty it gets on a
+// chicken that is near, or on none if there is none; of the others one time in twenty on a chicken that comes with it.
+void Game::come_on_chicken(u32 slot, bool may) {
+    const jockeys::Chicken which = jockeys::chicken_of(may, [&] { return random_float(); });
+    if (LIKELY(which == jockeys::Chicken::kNone)) return;
+    if (which == jockeys::Chicken::kNear) {
         const u32 near = chicken_near(ents_.by_slot(slot));
         if (near == kNone) return;
         const u32 chicken = ents_.slot[near];
@@ -98,7 +102,6 @@ void Game::come_on_chicken(u32 slot) {
         seat_beside(slot, chicken);
         return;
     }
-    if (!(static_cast<double>(random_float()) < 0.05)) return;
     const u32 chicken = make_beside(slot, entity_type::kChicken, SpawnReason::kOther);
     if (chicken == kNone) return;
     set_chicken_jockey(ents_.by_slot(chicken), true);
@@ -119,7 +122,7 @@ void Game::come_on_camel_husk(u32 slot, SpawnReason reason) {
     set_mob_item(ents_.by_slot(slot), item::equip::kMainhand, ItemStack(it::kIronSpear, 1));
     const u32 camel = make_beside(slot, entity_type::kCamelHusk, reason, false);
     if (camel == kNone) return;
-    seat_beside(slot, camel, true);
+    seat_beside(slot, camel, true, true);  // (the one of them all that is heard of: ENTITY_MOUNT)
     if (const u32 parched = make_beside(slot, entity_type::kParched, reason); parched != kNone) seat_beside(parched, camel);
 }
 
@@ -137,10 +140,10 @@ void Game::carry_zombie(u32 slot) {
 void Game::come_on_nautilus(u32 slot, SpawnReason reason) {
     const u32 row = ents_.by_slot(slot);
     if (reason != SpawnReason::kNatural || equipment(row, item::equip::kMainhand).item() != it::kTrident) return;
-    if (!(random_float() < 0.5f) || baby_zombie(row)) return;
     const u32 biome = biome_at(floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row]));
-    if (biome / 64 < std::size(gen::spawning::kMoreDrowned) && (gen::spawning::kMoreDrowned[biome / 64] >> (biome % 64) & 1))
-        return;
+    const bool many =
+        biome / 64 < std::size(gen::spawning::kMoreDrowned) && (gen::spawning::kMoreDrowned[biome / 64] >> (biome % 64) & 1) != 0;
+    if (!jockeys::on_nautilus(true, baby_zombie(row), many, [&] { return random_float(); })) return;
     if (const u32 nautilus = make_beside(slot, entity_type::kZombieNautilus, reason); nautilus != kNone)
         seat_beside(slot, nautilus);
 }

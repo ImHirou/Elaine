@@ -389,7 +389,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
         if (group.kind == SpawnGroup::kZombie && group.baby) {
             set_baby_zombie(row, true);
-            if (group.can_spawn_jockey) come_on_chicken(slot);
+            come_on_chicken(slot, group.can_spawn_jockey);
             if ((row = ents_.by_slot(slot)) == kNone) return;
         }
         if (random_float() < special * 0.1f) set_can_break_doors(row, true);

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which chicken a young zombie gets on, of several (server/mobs/jockeys.hpp); and where what is shorn off a mob falls.
+// Who comes on whom, as far as it is arithmetic (server/mobs/jockeys.hpp): what is drawn for it, and which chicken a young zombie
+// gets on, of several; what a mob that is steered may not do; and where what is shorn off a mob falls.
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "phys/riding.hpp"
@@ -10,8 +12,9 @@
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
-using server::jockeys::before;
-using server::jockeys::Section;
+using namespace server::jockeys;
+using server::SpawnReason;
+namespace et = proto::gen::entity_type;
 
 namespace {
 
@@ -22,7 +25,61 @@ long long packed(const Section& s) {
                                   (static_cast<unsigned long long>(s.y) & 0xFFFFF));
 }
 
+// A source that gives these, one after another, and counts them.
+struct Draws {
+    std::vector<float> given;
+    std::size_t made = 0;
+    float operator()() { return made < given.size() ? given[made++] : (ADD_FAILURE() << "a draw too many", 1.0f); }
+};
+
 }  // namespace
+
+// Zombie.finalizeSpawn, of a baby: "if (zombieData.canSpawnJockey) { if (random.nextFloat() < 0.05) ... else if
+// (random.nextFloat() < 0.05) ... }", as doubles: what a float says of a twentieth is a little over it. Who may ride none - the
+// one that sits on a strider already (Strider.finalizeSpawn: "new Zombie.ZombieGroupData(getSpawnAsBabyOdds(random), false)") -
+// draws nothing.
+TEST(Jockeys, AYoungZombieDrawsForItsChicken) {
+    const auto asked = [](bool may, std::vector<float> given) {
+        Draws draws{std::move(given)};
+        const Chicken which = chicken_of(may, draws);
+        return std::pair{which, draws.made};
+    };
+    EXPECT_EQ(asked(false, {}), (std::pair<Chicken, std::size_t>{Chicken::kNone, 0}));
+    EXPECT_EQ(asked(true, {0.0f}), (std::pair<Chicken, std::size_t>{Chicken::kNear, 1}));
+    EXPECT_EQ(asked(true, {0.05f, 0.0f}), (std::pair<Chicken, std::size_t>{Chicken::kNew, 2}));
+    EXPECT_EQ(asked(true, {0.5f, 0.05f}), (std::pair<Chicken, std::size_t>{Chicken::kNone, 2}));
+}
+
+// Drowned.finalizeSpawn: one draw of whoever holds a trident, and it is made of a young one, and where drowned are many, too.
+TEST(Jockeys, ADrownedWithATridentDrawsForItsNautilus) {
+    for (const bool trident : {false, true})
+        for (const bool baby : {false, true})
+            for (const bool many : {false, true})
+                for (const float drawn : {0.0f, 0.49f, 0.5f}) {
+                    Draws draws{{drawn}};
+                    EXPECT_EQ(on_nautilus(trident, baby, many, draws), trident && drawn < 0.5f && !baby && !many);
+                    EXPECT_EQ(draws.made, trident ? 1u : 0u);
+                }
+}
+
+// ZombieHorse.finalizeSpawn: "if (spawnReason == EntitySpawnReason.NATURAL)", and nothing of the kind of any other horse.
+TEST(Jockeys, AZombieHorseThatComesByItselfCarriesAZombie) {
+    for (const SpawnReason reason :
+         {SpawnReason::kNatural, SpawnReason::kChunkGeneration, SpawnReason::kSpawner, SpawnReason::kConversion,
+          SpawnReason::kOther, SpawnReason::kReinforcement, SpawnReason::kStructure}) {
+        EXPECT_EQ(carries_zombie(et::kZombieHorse, reason), reason == SpawnReason::kNatural);
+        for (const u32 type : {et::kHorse, et::kSkeletonHorse, et::kDonkey, et::kCamelHusk, et::kZombie})
+            EXPECT_FALSE(carries_zombie(type, reason)) << type;
+    }
+}
+
+// Mob.updateControlFlags: "MOVE: noController; JUMP: noController && notInBoat; LOOK: noController" - and never whom it is after.
+TEST(Jockeys, WhoIsSteeredDoesNothingAndWhoSitsInABoatDoesNotJump) {
+    EXPECT_EQ(flags_denied(false, false), 0);
+    EXPECT_EQ(flags_denied(false, true), ai::kFlagJump);
+    EXPECT_EQ(flags_denied(true, false), ai::kFlagMove | ai::kFlagJump | ai::kFlagLook);
+    EXPECT_EQ(flags_denied(true, true), ai::kFlagMove | ai::kFlagJump | ai::kFlagLook);
+}
 
 // EntitySectionStorage.forEachAccessibleNonEmptySection: "for (int x = minX; x <= maxX; ++x)", and of one x its sections in the
 // order of a LongAVLTreeSet of their packed positions: signed longs, of which z and y are the lower bits - so what is below
@@ -48,7 +105,6 @@ TEST(Jockeys, SectionsAreLookedThroughByTheirPackedPosition) {
 // EntityAttachments.getAverage(PASSENGER), from which Mob.shearItem drops what it took off: on a pig its one seat, on a happy
 // ghast the middle of its four, which lie on its four sides.
 TEST(Jockeys, WhatIsShornOffFallsFromTheMiddleOfTheSeats) {
-    namespace et = proto::gen::entity_type;
     namespace gr = proto::gen::riding;
     double at[3];
     phys::mean_point(gr::kRows[et::kPig].grown, at);

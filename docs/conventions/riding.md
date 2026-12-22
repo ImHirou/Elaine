@@ -70,7 +70,8 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
   saddle (its equipment), the horse's flags.
 - **A mob steers a mob** (`Mob.getControllingPassenger`: whoever sits in front and is no slime, on a mob whose tag does not say NoAI):
   - *Whom it is asked of.* A goal, a behaviour that goes somewhere asks `getNavigation()` and `getMoveControl()`, which are its
-    vehicle's: `MobTick::way()` is the mind to send there, `goer()` who it is that walks (`mob-ai.md`, "Mind and body"). Its own
+    vehicle's - and where that steers another, that one's, all the way down (`Game::walks_for`; what an operator is told of its path, too):
+    `MobTick::way()` is the mind to send there, `goer()` who it is that walks (`mob-ai.md`, "Mind and body"). Its own
     navigation, controls and head are ticked all the same - its own path, if it had one as it got on, moves what it sits on
     (`ai::nav_tick`'s `moves`) -, and its head is held to its body while its *vehicle* is on its way. The way is found with the vehicle's
     maluses, a place to go drawn with the rider's own (`getPathfindingMalus`) - but on a strider, which hands on its own.
@@ -101,7 +102,8 @@ slot: whoever calls one of these asks for the row again.
 - **A chicken that somebody came on** (`ChickenOwn::jockey`, `IsChickenJockey`; `set_chicken_jockey`) lays nothing, is gone where nobody is near, is worth
   ten points, and stays one when its rider is gone.
 - **One that becomes another** (`convert_mob`) hands over its seat and who sits in front on it: `hand_over_seats`.
-- **What a structure comes with** is made with `Passengers` (`make_generated_entity`). A loot table may ask what somebody dies on (`loot::Who::vehicle`): a zombie
+- **What a structure comes with** is made with `Passengers` (`make_generated_entity`). A chunk in the making saves a young zombie's chicken in the
+  middle of its `finalizeSpawn`, and the zombie with it as it is then: with no weapon, no shell, none of its attributes (`worldgen/mobs.cpp`; drawn all the same). A loot table may ask what somebody dies on (`loot::Who::vehicle`): a zombie
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider (their own files); `Zombie`, `Spider`, `Husk`,

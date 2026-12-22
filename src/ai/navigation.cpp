@@ -307,6 +307,17 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
     return path && nav_move_to(m, self, env, path, speed_modifier);
 }
 
+// PathNavigation.moveTo(Entity, double): "return moveTo(target, 1, speedModifier)". WallClimberNavigation's: "Path newPath =
+// createPath(target, 0); if (newPath != null) return moveTo(newPath, speedModifier); pathToPosition = target.blockPosition();
+// this.speedModifier = speedModifier; return true" - the path it had, if it had one, stays, and what is behind the end of that
+// is where the entity is (nav_create_path has said so already).
+bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier) {
+    if (LIKELY(m.nav.kind != mobs::kNavWallClimber)) return nav_move_to_entity(m, self, env, at, 1, speed_modifier);
+    if (Path* path = nav_create_path(m, self, env, at, 0)) return nav_move_to(m, self, env, path, speed_modifier);
+    m.nav.speed_modifier = speed_modifier;
+    return true;
+}
+
 void nav_recompute(Mind& m, const Self& self, NavEnv& env) {
     Nav& nav = m.nav;
     if (env.game_time - nav.time_last_recompute > 20 && can_update_path(nav, self)) {

@@ -244,7 +244,7 @@ void Goals::tempt_tick(T& t, const Row& row, void* state) {
     if (distance_sqr(t.self, px, py, pz) < kStopDistance * kStopDistance)
         ai::nav_stop(t.way().nav, t.env.pool);
     else  // navigateTowards: "getNavigation().moveTo(player, speedModifier)"
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, row.speed);
 }
 
 // ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal

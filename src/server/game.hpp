@@ -1543,6 +1543,7 @@ class Game {
     MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
     // ---- a mob that steers what it sits on (Mob.getNavigation, getMoveControl: MobTick::way, goer), and one that carries a
     // mob (docs/conventions/riding.md, "Who steers"; server/mobs/mobs.cpp)
+    u32 walks_for(u32 row) const;
     ai::Mind& way_of(const MobTick& t);
     const ai::Self& goer_of(const MobTick& t);
     ai::Self goer_;  // (goer_of's answer)
@@ -1552,9 +1553,9 @@ class Game {
     // ---- who comes on whom (server/mobs/jockeys.cpp; docs/conventions/riding.md): what a finalizeSpawn makes beside its mob,
     // all by slot, for each of them makes entities; a chicken that is ridden; and who sits where when one mob becomes another
     u32 make_beside(u32 slot, u32 type, SpawnReason reason, bool turned = true);
-    void seat_beside(u32 slot, u32 vehicle, bool force = false);
+    void seat_beside(u32 slot, u32 vehicle, bool force = false, bool event = false);
     u32 chicken_near(u32 row) const;
-    void come_on_chicken(u32 slot);
+    void come_on_chicken(u32 slot, bool may);
     void carry_skeleton(u32 slot, SpawnReason reason);
     void come_on_camel_husk(u32 slot, SpawnReason reason);
     void carry_zombie(u32 slot);
@@ -1907,8 +1908,8 @@ class Game {
     std::vector<u32> ride_roots_;                                        // tick_steered_frozen's, by slot
     // Mob.isSaddled: hasValidEquippableItemForSlot(SADDLE).
     bool saddled(u32 row) const;
-    // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a harness, a nautilus' armor), and
-    // Mob.attemptToShearEquipment: what shears take off again (server/mobs/put_on_others.cpp). Both are asked by
+    // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a harness, a nautilus' armor),
+    // and Mob.attemptToShearEquipment: what shears take off again (server/mobs/put_on_others.cpp). Both are asked by
     // interact_on, for every mob: a class that lets the click pass has nothing to do for either.
     Used equip_on_target(u32 pi, u32 row, u32 hand);
     Used shear_equipment(u32 pi, u32 row, u32 hand);

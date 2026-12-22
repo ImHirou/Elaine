@@ -29,6 +29,7 @@
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/mobs/jockeys.hpp"
 
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -172,7 +173,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) camel_finalized(row);  // Camel.finalizeSpawn (a camel husk's too)
-    if (UNLIKELY(ents_.type[row] == entity_type::kZombieHorse) && reason == SpawnReason::kNatural) {
+    if (UNLIKELY(jockeys::carries_zombie(ents_.type[row], reason))) {
         carry_zombie(slot);  // ZombieHorse.finalizeSpawn, ahead of AbstractHorse's (server/mobs/jockeys.cpp)
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }

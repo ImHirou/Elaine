@@ -377,8 +377,8 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
     const float radius_sqr = row.f[0] * row.f[0];  // attackRadiusSqr
     i32 strafing = s.strafing_time1 - 1;
     if (far > static_cast<double>(radius_sqr) || s.see_time < 20) {
-        // "mob.getNavigation().moveTo(target, speedModifier)": a reach of one.
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 1, row.speed);
+        // "mob.getNavigation().moveTo(target, speedModifier)"
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), row.speed);
         strafing = -1;
     } else {
         ai::nav_stop(t.way().nav, t.env.pool);
@@ -476,8 +476,8 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
     s.see_time = sees ? s.see_time + 1 : 0;
     const float radius = row.f[0];
     if (far > static_cast<double>(radius * radius) || s.see_time < 5)  // attackRadiusSqr
-        // "mob.getNavigation().moveTo(target, speedModifier)": a reach of one.
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 1, row.speed);
+        // "mob.getNavigation().moveTo(target, speedModifier)"
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), row.speed);
     else
         ai::nav_stop(t.way().nav, t.env.pool);
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
