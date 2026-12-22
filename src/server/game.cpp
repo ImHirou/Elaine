@@ -360,7 +360,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
-            if (UNLIKELY(!in_portal_.empty())) handle_portals(false);  // Entity.baseTick begins with handlePortal
+            if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that
             // picks an item up, in this loop or in one of a game that stands - counts the ticks
@@ -390,7 +390,7 @@ void Game::run() {
         }
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
-        if (UNLIKELY(!in_portal_.empty())) handle_portals(true);  // (a player's own tick, in a game that stands too)
+        if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
@@ -952,6 +952,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
         ents_.flags[pi] |= entity::flag::kGone;  // out of the level: shown to nobody, and nothing to it
     }
     movers_[seat].born = entity_tick_;
+    movers_[seat].order = static_cast<u32>(tick_order_.size());  // (entityTickList.add: behind whoever is in the level)
     pcx_.push_back(chunk_of(x));
     pcz_.push_back(chunk_of(z));
     forget_near();  // (players_near's lists are of the rows there were)
@@ -1284,6 +1285,7 @@ void Game::respawn(u32 pi) {
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
+    mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
@@ -1306,6 +1308,17 @@ void Game::respawn(u32 pi) {
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
+    // What counts by those begins again with them, whatever it keeps of the old one: its arm has not rested
+    // (attackStrengthTicker) and does not swing (swingState), nobody has heard it level up (lastLevelUpTime: no part of
+    // the experience restoreFrom hands on), and no blow carries it (currentImpulseImpactPos and its time of grace).
+    p.attack_reset = 0;
+    p.swing_tick = kNever;
+    p.xp.last_level_up = 0;
+    reset_impulse(pi);
+    // Nor do the portals let it be (portalCooldown), and it is in none (portalProcess, which restoreFrom hands on to one
+    // that comes back whole).
+    ents_.make_cold(pi).portal_cooldown = 0;
+    if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.cooldowns.clear();
@@ -1313,12 +1326,14 @@ void Game::respawn(u32 pi) {
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
+    ents_.make_cold(pi).arrows = 0;         // (...which is what whoever sees it is shown of its vitals)
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
     set_health(pi, whole ? health_was : max_health(pi));
     // (A new entity's data: its health is told once more whatever it is - "setHealth(getMaxHealth())" of its
     // making, over the 1.0 the data begins with. Compared with a vanilla server: command_probe, section dimension.)
     if (whole) ents_.dirty[pi] |= 1u << proto::gen::entity_data::living_entity::kHealth;
+    if (whole) effects_come_along(pi);
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!whole && !p.spectator()) p.menu.inv.selected = 0;
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
@@ -1639,6 +1654,7 @@ void Game::report_roster(u32 pi, RosterWord::What what) {
     w.latency_ms = p.latency_ms;
     w.uuid_hi = p.uuid.hi, w.uuid_lo = p.uuid.lo;
     w.listed_ns = p.listed_ns;
+    w.seen_credits = p.seen_credits;
     if (what != RosterWord::kArrived) return box_.send_as(kHub, MailKind::kRoster, w);
     w.name_len = static_cast<u32>(p.name.size());
     box_.send(kHub, MailKind::kRoster, word_with(w, {reinterpret_cast<const u8*>(p.name.data()), p.name.size()}, p.profile_wire));

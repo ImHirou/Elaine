@@ -147,10 +147,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.place((a,), "swing " + name_a + name_b)
     b = Hands(port, name_b)
 
-    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False, chance: bool = False):
+    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False, chance: bool = False,
+             told: bool = False):
         """`actions`: what B does at the start of which client tick - one callable for
         tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it.
-        `chance`: how much health it takes is a draw of the server's."""
+        `chance`: how much health it takes is a draw of the server's. `told`: each time B is told its health while it is on
+        a cooldown is a row."""
         if only and section[0] not in only and section[0] != "setup":
             return
         if callable(actions):
@@ -166,7 +168,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "told": told,
+                      "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def mining_ticks(since: int) -> int:
@@ -831,6 +834,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # not again for a second (cooldown, which runs out by itself). The console takes B back.
     step("chorus fruit takes its eater elsewhere", {0: lambda: b.select(5), 3: b.use, 40: b.use}, ticks=75)
     step("the console takes B back", lambda: lock.console("tp {} {} {} {}".format(name_b, *stood)), ticks=10)
+    # ...and when that second is over, by the eater's own ticks (ItemCooldowns.tick: the end of Player.tick, so the tick of
+    # the last bite is the first of the twenty). The fruit fills who was hungry, and one who could be healthier heals in
+    # every tenth tick from there (FoodData.tick, the end of the same ticks): in the tenth, and in the twentieth, whose
+    # `cooldown` comes ahead of it - so it is told its health twice between the two, the fruit's own among them. (Hungry:
+    # eighty ticks of 0.005 * 235 are 94, a point for each four of them, and what tired B before adds no more than four:
+    # the twenty it has in store and three or four of its food. Sixteen or seventeen and the fruit's four are twenty.)
+    step("B is hungry", lambda: (lock.console("difficulty easy"), lock.console(f"effect give {name_b} hunger 4 234")), ticks=90)
+    step("...and could be healthier", lambda: lock.console(f"attribute {name_b} minecraft:max_health base set 40"))
+    step("a chorus fruit's second, by the ticks B heals in", {0: lambda: b.select(5), 3: b.use}, ticks=75, told=True)
+    step("the console takes B back again, and the world is peaceful", lambda: (
+        lock.console("tp {} {} {} {}".format(name_b, *stood)), lock.console(f"attribute {name_b} minecraft:max_health base set 20"),
+        lock.console("difficulty peaceful")), ticks=10)
     step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
@@ -1001,6 +1016,13 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                                 told.append(f"{attribute}: {base:g}" + "".join(f" {m[0].split(':', 1)[1]} {m[1]:g}/{m[2]}" for m in modifiers))
                         # (A row an attribute: which of them share a packet is the order two things changed in a tick.)
                         rows.extend((name, f"{ids[eid]} {one}") for one in told)
+                continue
+            if name == "set_health" and st.get("told"):
+                # (Between a cooldown and its end alone: how many come after hangs on how long the step was. And how much
+                # it is hangs on how tired B was.)
+                waits = [text for of, text in rows if of == "cooldown"]
+                if waits and not waits[-1].endswith(" for 0"):
+                    rows.append((name, "while it waits"))
                 continue
             if name in OF_HITS:
                 continue

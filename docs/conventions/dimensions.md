@@ -376,10 +376,20 @@ is put.
 - **`Entity.setAsInsidePortal` and `handlePortal` are `Game::set_inside_portal` and `handle_portals`.** A portal's
   block tells whoever is in it (`portal_entity_inside`); the process - which portal, where, for how long - is a row
   of `in_portal_`, and the cooldown the entity's own (`portal_cooldown`: in its saved bytes, in a player's file,
-  in `login` and `respawn`). Players are run before `tick_players` in every loop - a frozen game too, as a
-  player's tick is its connection's - and everything else before `tick_entities`. The three game rules a portal
-  asks are constants (a survival player waits 80 ticks in the nether's, a creative one none, everything may
-  enter), and so is the border (29999984).
+  in `login` and `respawn`), set to what its type has (`entity_type::Info::portal_delay`: ten ticks of a player, two of
+  what flies, three hundred of most). Players are run before `tick_players` in every loop - a frozen game too, as a
+  player's tick is its connection's - and everything else before `tick_entities`, but for what flies and what falls, which
+  a portal takes in the middle of its tick (`by_portal`: ahead of what it hit, ahead of its landing), and for what never
+  comes to `handlePortal` (`handles_portal`: a marker, a display, a picture) and so is not in the list. (A falling block
+  that goes into the end or out of it in the tick it lands in is a block on this side all the same, and falls on the other
+  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) The three game rules a portal
+  asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
+  enter), and so is the border (29999984). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  80 the eighty-first tick in the portal takes a player, of none the first.
+- **Who may go** is asked twice: `can_use_portal` before anything counts (it lives and does not sleep; the types that answer
+  for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and `pearl_may_go` once it is known where to:
+  out of the end and into the overworld a pearl goes only if who threw it has seen the credits - which the end's roster
+  knows of a player that is elsewhere (`Roster::Row::seen_credits`).
 - **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an
   `Arrival` of the portal's kind. An entity goes through the hub as a player does (`MailKind::kCross`,
   `kCrossed`: `Crossers`, each the bytes a chunk keeps of it and its `Arrival`).
@@ -406,7 +416,11 @@ is put.
   taken out of the level, game event 4, `seen_credits` in its file; its client's `client_command` then is
   `PlayerList.respawn(player, true, ...)` - `Player::respawn_whole`: everything kept, `respawn` with data kept 1).
 - **A gateway** takes what is in it to its exit, in its own dimension or - never in a vanilla world - another
-  (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are).
+  (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are). Until its exit is
+  there what waits has no tick on this side (`InPortal::waits`, `waits_for_exit`; a player's own goes on), or a pearl would
+  fly on and land here. The tick it was taken in it has to the end, but for what it hit: that is left out, where vanilla
+  tells it at the exit - a snowball that comes to a gateway and to the wall behind it in one tick breaks there, and here
+  flies on from there.
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
 - **Left out**: a gateway that has no exit yet and stands in the end (vanilla finds an island of the end's
@@ -849,7 +863,8 @@ its generator and whatever is its own - not a search through the code.
 **What of a dimension is its type's** is read from the generated type (`type_of(kDimensions[dimension_])`,
 `dimension::Type`): `min_y`, `height`, lava's speed, water that evaporates, a bed's rule, whether its time is fixed,
 whether a snow golem melts there and a hoglin becomes a zoglin, how much light its sky gives and how bright a place
-without any is (`sky_light_level`, `ambient_light`) - and which timelines run in it. **The day and the moon run in the
+without any is (`sky_light_level`, `ambient_light`), what a fire does not go out on (`infiniburn`: bedrock too, in the
+end) - and which timelines run in it. **The day and the moon run in the
 overworld alone** (`has_day`, `has_moon`): in the nether and the end whatever they say something of is its attribute's
 default, whatever the overworld's clock is at - eleven levels are missing of the sky's light in the nether and none in
 the end, the sun stands at noon, no undead burns, a turtle's egg hatches rarely, an eyeblossom stays as it is, the moon
@@ -857,9 +872,8 @@ is full. So who reads the overworld's clock for something that vanilla reads as 
 type first, as `server/clock.cpp` does; `gen.TIMELINE_ATTRIBUTES` lists the attributes, and the generator stops when a
 biome or another timeline sets one. (How dark a monster wants it is by the type too: `spawning::kMonsterLight`.)
 
-**What a game still takes for the overworld's**, each a place where step 5 puts a player who can tell: what burns for
-ever (`infiniburn`). A respawn anchor's rule (`respawn_anchor_works`) is read by nobody yet. Read each from the
-generated type when it is needed.
+**What a game still takes for the overworld's**: nothing that is known of. A respawn anchor's rule
+(`respawn_anchor_works`) is read by nobody yet: read it from the generated type when it is needed.
 
 What the count is bound by:
 
@@ -915,9 +929,9 @@ Each step leaves the server whole and the gate green. Steps 1 to 8 are built (20
 6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
    (Built: "By a portal". A target of `execute in ... run tp` that is no player crosses too -
    `what_is_no_player_crosses`. Compared with a vanilla server by the portal steps of `command_probe`'s section
-   `dimension` - a new portal on ground nobody is near, back by the one that is there, a golem that has no room
-   in the middle of a portal, the end's platform, the credits and back - and the blocks by `block_probe -k
-   portal`.)
+   `dimension` - a new portal on ground nobody is near, back by the one that is there, what flies into one and
+   the wall behind it, a golem that has no room in the middle of a portal, the end's platform, the credits and
+   back - and the blocks by `block_probe -k portal`.)
 7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`,
    and the probe's steps.)
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn. (Built: `server/note.hpp`,

@@ -159,6 +159,7 @@ void Game::tick_entities() {
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
+    const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
@@ -173,20 +174,23 @@ void Game::tick_entities() {
         }
         const u32 slot = entry & kSlotMask;
         const u32 row = ents_.by_slot(slot);
+        // What a portal moves within this dimension is where that leads by now, in vanilla: here it waits for its exit
+        // (arrive_here), is passed by like what stands where nothing ticks, and nobody asks whether it is too far from all.
+        const bool waits = UNLIKELY(exits) && waits_for_exit(row);
         // Mob.checkDespawn: before the chunk is asked whether it ticks (ServerLevel.tick).
         ai::Mind* const mind = slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr;
-        if (UNLIKELY(mind != nullptr) && !despawn_check(slot, row, *mind)) continue;
+        if (UNLIKELY(mind != nullptr) && !waits && !despawn_check(slot, row, *mind)) continue;
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
         // which is so within a view and for a while after the last player has gone.)
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
-        if (UNLIKELY(!chunk || !chunk->ticking)) {
+        if (UNLIKELY(!chunk || !chunk->ticking || waits)) {
             // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
             // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
-            // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (What rests without a mind has gone
-            // by above, wherever it is: while it rests nothing counts by its ticks but an age - ages_apart_wait.)
+            // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (Nobody has gone by above that is in
+            // such a chunk: whoever rested there was woken as it stopped - tend_chunks -, and nothing comes to rest there.)
             if (kind == gp::kMoverItem)
                 freeze_item(slot);
             else
@@ -227,12 +231,18 @@ void Game::tick_entities() {
     ticked_ = kNone;  // (all of them have had it, whatever their places are from here on)
     // Pack the list when a quarter of it is holes: the order stays.
     if (UNLIKELY(tick_holes_ > 64 && tick_holes_ * 4 > tick_order_.size())) {
+        // (The players' places are between the entries: each stays behind those it was behind.)
+        std::vector<u32> seats(ents_.slot, ents_.slot + players_.size());
+        std::sort(seats.begin(), seats.end(), [&](u32 a, u32 b) { return movers_[a].order > movers_[b].order; });
         u32 kept = 0;
-        for (const u32 entry : tick_order_) {
+        for (u32 i = 0; i < tick_order_.size(); ++i) {
+            for (; !seats.empty() && movers_[seats.back()].order <= i; seats.pop_back()) movers_[seats.back()].order = kept;
+            const u32 entry = tick_order_[i];
             if (entry == kNone) continue;
             movers_[entry & kSlotMask].order = kept;
             tick_order_[kept++] = entry;
         }
+        for (const u32 seat : seats) movers_[seat].order = kept;
         tick_order_.resize(kept);
         tick_holes_ = 0;
     }
@@ -693,6 +703,22 @@ bool Game::push_entities(u32 row, float width, float height) {
     // (Nobody but itself - or not even that: a player is in the cell its client is in, and a throw may have taken it to
     // the next.)
     if (LIKELY(push_scratch_.empty() || (push_scratch_.size() == 1 && push_scratch_[0] == self))) return false;
+    // LivingEntity.isPushable: "if (!isAlwaysTicking() && !level.isPositionEntityTicking(blockPosition())) return false" -
+    // whoever stands where nothing ticks is pushed by nobody: it would gather what it is given, and be off with all of it
+    // the day its chunk ticks. (A player always ticks.) Asked once a chunk: a crowd is as a rule in one.
+    i32 asked_x = 0, asked_z = 0;
+    bool asked = false, ticks = false;
+    const auto ticks_there = [&](u32 who) {
+        const i32 cx = chunk_of(ents_.x[who]), cz = chunk_of(ents_.z[who]);
+        if (UNLIKELY(!asked || cx != asked_x || cz != asked_z)) {
+            const world::Chunk* chunk = world_.find(cx, cz);
+            asked = true, asked_x = cx, asked_z = cz;
+            ticks = chunk != nullptr && chunk->ticking;
+        }
+        return ticks;
+    };
+    // (AbstractHorse.isPushable is "!isVehicle()": it asks neither that, nor whether the horse lives.)
+    const auto anyhow = [&](u32 who) { return gp::kEntity[ents_.type[who]].pushed_anyhow; };
     // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy).
     usize touching = 0;
     for (const u32 slot : push_scratch_) {
@@ -707,7 +733,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
-        if (UNLIKELY(dead_or_dying(other))) continue;  // isPushable: "isAlive() && ..."
+        if (UNLIKELY(dead_or_dying(other)) && !anyhow(other)) continue;  // isPushable: "isAlive() && ..."
+        if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         push_scratch_[touching++] = slot;
     }
     if (touching == 0) return false;
@@ -721,7 +748,9 @@ bool Game::push_entities(u32 row, float width, float height) {
         push_scratch_.assign(cram_scratch_.begin(), cram_scratch_.end());
     }
     bool pushed = false;
-    const bool pushable = !dead_or_dying(row) && !movers_[self].body.climbs;
+    // (Its own tick may have taken it over the border.)
+    const bool pushable =
+        (!dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)))) || anyhow(row);
     for (usize i = 0; i < touching; ++i) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);

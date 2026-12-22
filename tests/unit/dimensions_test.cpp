@@ -158,6 +158,7 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     const std::string tail = "alicePROFILE";
     RosterWord arrived = word(RosterWord::kArrived, 2, alice, 1, 40);
     arrived.dimension = 1;
+    arrived.seen_credits = 1;
     arrived.name_len = 5;
     const Roster::Row* row = roster.hear(arrived, {reinterpret_cast<const u8*>(tail.data()), tail.size()});
     ASSERT_TRUE(row);
@@ -166,6 +167,7 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     EXPECT_EQ(row->dimension, 1);
     EXPECT_EQ(row->mode, 1);
     EXPECT_EQ(row->latency_ms, 40u);
+    EXPECT_TRUE(row->seen_credits);
     EXPECT_EQ(roster.count(), 1u);
     // A word of a seat there is none of, of a seat nobody has, or of another's profile: nobody's.
     EXPECT_FALSE(roster.hear(word(RosterWord::kMode, 9, alice, 3), {}));
@@ -194,6 +196,7 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
         EXPECT_EQ(r.name, "alice");
         EXPECT_EQ(r.dimension, 2);
         EXPECT_EQ(r.listed_ns, 77u);
+        EXPECT_TRUE(r.seen_credits);  // (no word but the first says it)
     });
     EXPECT_EQ(seen, 1u);
     const Roster::Row* gone = roster.hear(word(RosterWord::kGone, 2, alice), {});

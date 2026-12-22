@@ -513,6 +513,7 @@ void Game::tick_thrown(u32 slot, u32 row) {
         entities_told(slot);
         if (!is_shot(slot)) return;
     }
+    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
     // "if (result.getType() != MISS && isAlive()) hitTargetOrDeflectSelf(result)"
     if (target != 0)
         shot_hit_entity(slot, target, at);
@@ -558,11 +559,13 @@ void Game::tick_arrow(u32 slot, u32 row) {
         row = ents_.by_slot(slot);
         if (row == kNone || !is_shot(slot)) return;
     }
-    if (target != 0)
-        shot_hit_entity(slot, target, at);
-    else if (f.block.hit)
-        shot_hit_block(slot, f.block);
-    if (target != 0 || f.block.hit) {
+    const bool taken = UNLIKELY(!in_portal_.empty()) && by_portal(slot, true);
+    if (UNLIKELY(taken) && !is_shot(slot)) return;
+    if (!taken && (target != 0 || f.block.hit)) {
+        if (target != 0)
+            shot_hit_entity(slot, target, at);
+        else
+            shot_hit_block(slot, f.block);
         // (What it hit may have made and removed entities - itself too: nothing from before is good now.)
         row = ents_.by_slot(slot);
         if (row == kNone || !is_shot(slot)) return;
@@ -574,6 +577,7 @@ void Game::tick_arrow(u32 slot, u32 row) {
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);
     shot_took_fire(slot, began);
     sync_arrow_grid(slot);
+    if (UNLIKELY(!in_portal_.empty())) by_portal(slot, false);  // (its base tick's: one in the ground has none)
 }
 
 // An arrow that is in the ground is in arrow_grid_, by where it is; one that is not, is not.

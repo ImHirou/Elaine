@@ -653,8 +653,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
-    if (c.portal_cooldown > 0) watch_portal(row);  // (it counts down from its next tick on: handle_portals)
-    if (healthy) c.health = health;                // (as it is made: whoever comes to see it is shown it with the entity)
+    // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
+    if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);
+    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.

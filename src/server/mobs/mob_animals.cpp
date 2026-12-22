@@ -437,10 +437,11 @@ void Game::lay_eggs_due() {
 // ---------------------------------------------------------------------------- where a chunk does not tick
 
 // "chunkSource.chunkMap.getDistanceManager().inEntityTickingRange(entity.chunkPosition().pack())", as the pass over the
-// entities asks it (tick_entities) - for what is counted apart from its turn in that pass.
+// entities asks it (tick_entities) - for what is counted apart from its turn in that pass. (Nor has anything a tick here that
+// a portal is about to put elsewhere in this dimension.)
 bool Game::ticks_where_it_is(u32 row) const {
     const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-    return chunk != nullptr && chunk->ticking;
+    return chunk != nullptr && chunk->ticking && !waits_for_exit(row);
 }
 
 // What is passed by where its chunk does not tick: ServerLevel.tick leaves it before commonTick, and nothing of it counts -

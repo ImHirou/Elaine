@@ -81,12 +81,16 @@ bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !(
 
 // Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
 // and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
-// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (A
-// player's is counted where it ticks, in a game that stands too: Player::ticks. What nothing moves here has no place among
-// those that tick: its turn is as a pass begins - tick_untickable_vitals, tick_untickable_effects.)
+// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (What
+// nothing moves here has no place among those that tick: its turn is as a pass begins - tick_untickable_vitals,
+// tick_untickable_effects.)
+// A player's is Player::ticks, which goes up as its own tick begins, in a game that stands too - behind the pass, where
+// vanilla has the rest of its tick (doTick) as well. But there it is counted in the pass, at its turn among the others: so
+// a mob that came into the level after the player finds it a tick older already, one that was there before does not.
 i32 Game::tick_count(u32 row) const {
-    if (row < players_.size()) return static_cast<i32>(players_[row].ticks);
     const u32 slot = ents_.slot[row];
+    if (row < players_.size())
+        return static_cast<i32>(players_[row].ticks + (entities_ticked_ && movers_[slot].order < ticked_ ? 1u : 0u));
     if (slot >= movers_.size()) return 0;
     if (entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_))
         return static_cast<i32>(tick_count_in_turn(slot));
@@ -167,10 +171,14 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         on_effect_updated(row, have->now, true);
         changed = true;
     }
-    // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became.
-    if (fx::kInfo[e.effect].kind == fx::kKindAbsorption)  // AbsorptionMobEffect.onEffectStarted
-        set_absorption(row, std::max(ents_.absorption(row), static_cast<float>(4 * (1 + static_cast<i32>(e.amplifier)))));
+    effect_started(row, e);  // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became
     return changed;
+}
+
+// MobEffect.onEffectStarted: AbsorptionMobEffect's, which alone does something.
+void Game::effect_started(u32 row, const entity::Effect& e) {
+    if (fx::kInfo[e.effect].kind == fx::kKindAbsorption)
+        set_absorption(row, std::max(ents_.absorption(row), static_cast<float>(4 * (1 + static_cast<i32>(e.amplifier)))));
 }
 
 // LivingEntity.removeEffect.
@@ -203,6 +211,25 @@ void Game::effects_of_the_dead(u32 row, bool killed) {
     ents_.effects.destroy(slot);  // (what its data showed of them is nobody's to be told any more)
     if (killed)
         for (const Active& a : gone) on_mob_removed(row, a.now);
+}
+
+// ServerPlayer.restoreFrom(oldPlayer, true), of who comes back from the credits: "for (MobEffectInstance effect :
+// oldPlayer.getActiveEffects()) this.addEffect(new MobEffectInstance(effect))" - a copy, which holds nothing of what lay
+// under it, given to a new player: one of absorption fills that again (AbsorptionMobEffect.onEffectStarted), and what they
+// show is told anew. (What they do to its attributes came along: assignPermanentModifiers. The packet addEffect sends has a
+// number no client knows - "player.setId(serverPlayer.getId())" comes behind this - and says nothing to anybody; what an
+// omen is heard with is heard at 0 0 0, where the new player is until snapTo: neither is here.)
+void Game::effects_come_along(u32 pi) {
+    const u32 slot = ents_.slot[pi];
+    if (!ents_.effects.any(slot)) return;
+    std::vector<Active> had;
+    ents_.effects.take_all(slot, had);
+    ents_.effects.destroy(slot);  // (...what the old one's data showed of them)
+    for (const Active& a : had) {
+        ents_.effects.put(slot, a.now);
+        effect_started(pi, a.now);
+    }
+    effects_dirty(pi);
 }
 
 // LivingEntity.setAbsorptionAmount: "internalSetAbsorptionAmount(Mth.clamp(absorption, 0.0f, getMaxAbsorption()))".

@@ -61,9 +61,9 @@ struct RosterWord {
         kListed,
     };
     u8 what;
-    u8 mode = 0;       // GameType's id
-    u8 dimension = 0;  // which game has it: written by the hub as it passes the word on
-    u8 pad = 0;
+    u8 mode = 0;          // GameType's id
+    u8 dimension = 0;     // which game has it: written by the hub as it passes the word on
+    u8 seen_credits = 0;  // kArrived: ServerPlayer.seenCredits, as its file has it
     u32 seat = 0;
     u32 latency_ms = 0;
     // kArrived: the name's length - the name follows, and behind it the profile as a tab-list entry
@@ -84,6 +84,9 @@ class Roster {
         u8 mode = 0;
         u32 latency_ms = 0;
         u64 listed_ns = 0;  // RosterWord::listed_ns
+        // ServerPlayer.seenCredits, as it was when it came onto the server or left this dimension: the end alone shows
+        // them, and the end alone asks for them (Game::pearl_may_go) - so what the end has here is what is.
+        bool seen_credits = false;
         Uuid uuid{};
         std::string name;
         std::vector<u8> profile;  // put_profile_wire's bytes
@@ -105,6 +108,7 @@ class Roster {
                 row.mode = w.mode;
                 row.latency_ms = w.latency_ms;
                 row.listed_ns = w.listed_ns;
+                row.seen_credits = w.seen_credits != 0;
                 row.uuid = {w.uuid_hi, w.uuid_lo};
                 row.name.assign(reinterpret_cast<const char*>(tail.data()), w.name_len);
                 row.profile.assign(tail.begin() + w.name_len, tail.end());

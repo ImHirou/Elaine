@@ -607,6 +607,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
+    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
     // "EntityReference.getEntity(finalTarget, level)": one that it does not find once is nobody's from then on - of a bullet
     // out of a chunk too, whose target's chunk may yet come.
     const u32 target = referred(s.target);
@@ -642,8 +643,12 @@ void Game::tick_bullet(u32 slot, u32 row) {
         entities_told(slot);
         if (!is_shot(slot)) return;
     }
+    const bool taken = UNLIKELY(!in_portal_.empty()) && by_portal(slot, true);
+    if (UNLIKELY(taken) && !is_shot(slot)) return;
     // "if (hitResult != null && isAlive() && hitResult.getType() != MISS) hitTargetOrDeflectSelf(hitResult)"
-    if (victim != 0) {
+    if (UNLIKELY(taken)) {
+        // (It waits for a portal of this dimension, has hit nothing on this side, and steers on.)
+    } else if (victim != 0) {
         const u32 hit = ents_.resolve(victim);
         if (hit != kNone && !shot_deflected(slot, hit)) {
             // onHitEntity: "target.hurtOrSimulate(damageSources().mobProjectile(this, livingOwner), 4.0f)", and whom

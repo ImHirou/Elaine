@@ -615,6 +615,7 @@ class Client:
         self.difficulty = None                 # change_difficulty: (id, locked)
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
         self.damage_events: list[tuple] = []
+        self.fights: list[int] = []            # player_combat_end: how many ticks each fight that is over was long
         self.hurt_from = None
         self.death_message = None
         self.respawns: list[dict] = []
@@ -823,7 +824,7 @@ class Client:
             assert r.varint() == self.entity_id, "player_combat_kill is the player's own"
             self.death_message = r.nbt()
         elif name == "player_combat_end":
-            r.varint()
+            self.fights.append(r.varint())
         elif name == "respawn":
             # CommonPlayerSpawnInfo, then what is kept. The client makes a new level and a new
             # player: it holds no chunk and no entity any more, and none of its own data unless

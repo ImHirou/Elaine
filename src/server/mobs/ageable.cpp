@@ -145,7 +145,7 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
     if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
-        c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
+        c.grows_at = c.grows_entered = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
     } else if (age > 0) {
@@ -195,13 +195,12 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
-// The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast), and of what rests and
-// has no mind (a horse a tag gave one; a camel husk's love, the same). Few, nearly always none: who thinks is not among
-// them - it is come by in every pass, at rest too, and waits as the pass finds it (passed_by) -, nor is anybody whose age
-// is nought.
+// The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast). Few, nearly always none:
+// whatever moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it
+// (passed_by) -, nor is anybody whose age is nought.
 void Game::count_apart(u32 row) {
     const u32 slot = ents_.slot[row];
-    if (mind_of(slot) || slot >= movers_.size() || std::exchange(movers_[slot].ages_apart, true)) return;
+    if (slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone || std::exchange(movers_[slot].ages_apart, true)) return;
     ages_apart_.push_back(ents_.handle(row));
 }
 
@@ -218,7 +217,7 @@ void Game::ages_apart_wait() {
             movers_[slot].ages_apart = false;  // (it is over)
             continue;
         }
-        if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
+        if (UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
         ages_apart_[kept++] = who;
     }
     ages_apart_.resize(kept);
@@ -236,12 +235,14 @@ void Game::grow_up_due() {
         const u32 row = ents_.resolve(due.who);
         if (row == kNone) continue;
         const entity::Cold* had = ents_.cold(row);
-        // (Grown since, or held back; "if (isAlive())".)
-        if (!had || had->age >= 0 || had->grows_at == entity::kNotGrowing || dead_or_dying(row)) continue;
-        // Later than it was entered with - it has waited, or its age was set again - or waiting now: not yet. (Set again
-        // it was entered again: then there are two of it, until it is grown.)
+        // (Grown since, or held back, or entered anew with another age - one that was fed; "if (isAlive())".)
+        if (!had || had->age >= 0 || had->grows_at == entity::kNotGrowing || had->grows_entered != due.at || dead_or_dying(row))
+            continue;
+        // It has waited where its chunk did not tick, or waits there now (passed_by): not yet.
         if (had->grows_at > entity_tick_ || !ticks_where_it_is(row)) {
-            growing_.push_back({std::max(had->grows_at, entity_tick_ + 1), due.who});
+            entity::Cold& c = ents_.make_cold(row);
+            c.grows_entered = std::max(c.grows_at, entity_tick_ + 1);
+            growing_.push_back({c.grows_entered, due.who});
             std::push_heap(growing_.begin(), growing_.end(), later);
             continue;
         }

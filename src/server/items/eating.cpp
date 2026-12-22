@@ -148,16 +148,16 @@ void Game::tick_use(u32 pi) {
     }
 }
 
-// ...and of what it may not use yet (ItemCooldowns.tick, at the end of Player.tick - so of what has just been eaten a tick is
-// over by then).
+// ...and of what it may not use yet (ItemCooldowns.tick, at the end of Player.tick: "tickCount++", and whatever has its
+// endTime there is over). A cooldown of twenty that a packet began is over in the twentieth tick after it, one of a meal
+// that ended in this very tick - behind which this comes - in the nineteenth.
 void Game::tick_cooldowns(u32 pi) {
     Player& p = players_[pi];
     usize kept = 0;
     for (usize i = 0; i < p.cooldowns.size(); ++i) {
-        Player::Cooldown c = p.cooldowns[i];
+        const Player::Cooldown c = p.cooldowns[i];
         if (c.left > 1) {
-            --c.left;
-            p.cooldowns[kept++] = c;
+            p.cooldowns[kept++] = {c.item, c.left - 1};
         } else {  // ServerItemCooldowns.onCooldownEnded
             send(pi, cb::Cooldown{world::item_name(c.item), 0});
         }

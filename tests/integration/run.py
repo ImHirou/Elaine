@@ -4524,6 +4524,74 @@ def sand_falls(srv: Server):
 
 
 @test()
+def sand_that_lands_beside_an_end_portal_falls_on_the_other_side_too(srv: Server):
+    """FallingBlockEntity.tick: its way; then what the blocks it went through do, and a portal among them
+    ("applyEffectsFromBlocks(); handlePortal()"); then its landing, of what is still there - or went into the end or out of
+    it (forceTickAfterTeleportToDuplicate). Asserted: sand that meets an end portal in the air is gone from this side and lands
+    in the end; sand that touches one in the tick it comes to the ground beside it is a block here and lands there as well,
+    which is what a sand duplicator does; beside a nether portal it is gone, in whichever tick; and the plate that sand comes
+    down on has clicked, though of the sand nothing is left."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    sand, SAND = mc.BLOCK["kSand"], 'BlockState:{Name:"minecraft:sand"}'
+    # Bob sees the platform in the end: what comes there is put at 100.5 50 0.5, a block over it, and made room for anew.
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 60 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    landed = []             # what has been where it lands there, one after another
+
+    def look(got) -> None:
+        for _, name, r in got:
+            changes = dict([mc.parse_block_update(r)]) if name == "block_update" else \
+                mc.parse_section_blocks_update(r) if name == "section_blocks_update" else {}
+            if (100, 49, 0) in changes and changes[(100, 49, 0)] != (landed or [AIR])[-1]:
+                landed.append(changes[(100, 49, 0)])
+        got.clear()
+
+    def comes_down(line: str, ticks: int) -> dict:
+        """Sand that falls as `line` says: the blocks that have changed on this side when all of it is over."""
+        got = run_command(a, f"summon falling_block {line}", ticks=ticks)
+        assert got["said"][0]["translate"] == "commands.summon.success", got["said"]
+        assert not of_type(a, "kFallingBlock") and not of_type(a, "kItem"), "it is neither gone nor a block"
+        return got["blocks"]
+
+    # ---- an end portal on the ground - its slab is from -59.625 to -59.25 - and sand whose middle is over the block west of
+    # it, and a fifth of whose width is over the portal. From -57.5 it is in the slab with its tenth tick, at -59.57. (The
+    # ground is stone: grass under sand would turn to earth some day.)
+    run_command(a, "fill 20 -61 18 34 -61 28 stone")
+    run_command(a, "setblock 24 -60 24 minecraft:end_portal")
+    assert comes_down(f"23.7 -57.5 24.5 {{{SAND}}}", 16) == {}
+    pass_ticks((b,), lambda got: look(got) or landed == [sand])
+    # ...and from -59 to the ground in one tick: it is over the slab as that begins.
+    assert comes_down(f"23.7 -59.0 24.5 {{Motion:[0.0d,-1.0d,0.0d],{SAND}}}", 8) == {(23, -60, 24): sand}
+    pass_ticks((b,), lambda got: look(got) or landed == [sand, AIR, sand])
+
+    # ---- a nether portal, whose block it is in from the start: nothing of it lands here.
+    run_command(a, "fill 30 -61 24 33 -57 24 obsidian")
+    run_command(a, "fill 31 -60 24 32 -58 24 air")
+    got = run_command(a, "setblock 31 -60 24 fire")["blocks"]
+    assert got.get((31, -60, 24)) == mc.BLOCK["kNetherPortal"], got
+    assert comes_down(f"31.5 -59.0 25.3 {{Motion:[0.0d,-1.0d,0.0d],{SAND}}}", 8) == {}
+
+    # ---- a plate, which gives way to nothing: sand that leaves no item (DropItem) has pressed it all the same. (In a game that
+    # stands: the plate is up again in twenty ticks.)
+    run_command(a, "setblock 27 -60 20 oak_pressure_plate")
+    run_command(a, "tick freeze")
+    run_command(a, f"summon falling_block 27.5 -59.0 20.5 {{Motion:[0.0d,-1.0d,0.0d],DropItem:0b,{SAND}}}")
+    assert len(of_type(a, "kFallingBlock")) == 1
+    assert step_game(a, 2) == {(27, -60, 20): plate("kOakPressurePlate", True)}
+    assert not of_type(a, "kFallingBlock") and not of_type(a, "kItem"), "it is neither gone nor without an item"
+
+
+@test()
 def redstone_lamp(srv: Server):
     """A redstone lamp is lit the moment a signal arrives, and goes out four ticks after it left -
     a neighbour update, and a scheduled tick."""
@@ -8834,6 +8902,101 @@ def an_age_waits_for_its_chunk(srv: Server):
     step_game(a, 1)
     now = told()
     assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed")] == [0, 20, 15, 0], now
+
+
+@test()
+def an_age_that_is_set_again_counts_from_there(srv: Server):
+    """AgeableMob.setAge of one that was growing already, by a tag: what counts from then on is the new age alone, whether
+    that has it grown sooner or later - and what was to be before is nothing: each is grown with the tick its last age
+    says (aiStep: a tick a tick), and not a tick before."""
+    a = wet_start(srv)
+    BABY = mc.AGEABLE_DATA["kBaby"]
+    ages = {"sooner": (-60, -12), "later": (-12, -30), "twice": (-40, -20)}
+    calves = {}
+    for i, (tag, (first, _)) in enumerate(ages.items()):
+        calves[tag] = _mob(a, "kCow", f'summon cow {4.5 + 4 * i} -60 13.5 {{{NO_SPEED},Age:{first},Tags:["{tag}"]}}')
+    step_game(a, 2)
+    for tag, (_, second) in ages.items():
+        run_command(a, f"data merge entity @e[tag={tag},limit=1] {{Age:{second}}}")
+    run_command(a, "data merge entity @e[tag=twice,limit=1] {Age:-22}")
+    grown = {}
+    for tick in range(1, 65):
+        step_game(a, 1)
+        for tag, calf in calves.items():
+            if not calf.data[BABY][1]:
+                grown.setdefault(tag, tick)
+    assert grown == {"sooner": 12, "later": 30, "twice": 22}, grown
+
+
+@test(chunk_unload_seconds=1)
+def an_age_waits_once_a_pass(srv: Server):
+    """What has no mind and rests - a horse - is come by by no pass over the entities; one that rested in a chunk that ticks
+    no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
+    very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    a = wet_start(srv)
+    horse = "@e[type=horse,limit=1]"
+
+    def age() -> int:
+        return int(_entity_tag(a, horse, "Age"))
+
+    # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
+    run_command(a, "tp @s 72.5 -60 8.5")
+    run_command(a, "summon horse 88.5 -60 8.5 {Age:1000,Tame:1b}")
+    until(a, lambda _: of_type(a, "kHorse"), ticks=1000)
+    step_game(a, 30)        # (it stands, and comes to rest)
+    assert age() == 970, age()
+    # She goes back, and a second later what is farther has left: the horse's chunk ticks no more.
+    run_command(a, "tp @s 8.5 -60 8.5")
+    for _ in range(200):
+        was = age()
+        step_game(a, 1)
+        if age() == was:
+            break
+        settle(a, ticks=10)
+    else:
+        raise AssertionError("its chunk ticks yet")
+    step_game(a, 10)
+    assert age() == was, "...and what no pass comes by goes on ageing"
+    # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
+    a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
+    said = run_command(a, f"data get entity {horse} Age", ticks=6)["said"]
+    assert shown(said[-1]["with"][-1]) == str(was), (was, said)
+
+
+@test()
+def nobody_is_pushed_where_nothing_ticks(srv: Server):
+    """LivingEntity.isPushable asks first whether the chunk one stands in ticks (Level.isPositionEntityTicking): of two calves
+    that stand in each other, one on either side of the border of what ticks, the one that ticks pushes nobody and is
+    pushed by nobody - and the other has no velocity, which it would keep until its chunk ticks. Where both sides tick
+    the two are apart in twenty ticks, where neither does they stand as they were. AbstractHorse.isPushable does not ask that
+    ("!isVehicle()"): a calf that ticks is off a horse that does not, and that one is left with all it was given."""
+    a = wet_start(srv)
+    # Two calves, 0.45 wide, a fifth of a block apart at each border of chunks to the east of her, up to the last chunk that
+    # is loaded for her view of two (a_mob_waits_for_its_chunk). Which of them tick their ages say.
+    for k in range(1, 6):
+        for side, x in (("west", 16 * k - 0.1), ("east", 16 * k + 0.1)):
+            run_command(a, f'summon cow {x} -60 4.5 {{{NO_SPEED},Age:-1000,Tags:["{side}{k}"]}}')
+        run_command(a, f'summon cow {16 * k - 0.1} -60 12.5 {{{NO_SPEED},Age:-1000,Tags:["calf{k}"]}}')
+        run_command(a, f'summon horse {16 * k + 0.1} -60 12.5 {{{NO_SPEED},Tags:["horse{k}"]}}')
+    step_game(a, 20)
+
+    def told(who: str, path: str) -> float:
+        return float(_entity_tag(a, f"@e[tag={who},limit=1]", path).rstrip("d"))
+
+    borders = 0
+    for k in range(1, 6):
+        west, east = f"west{k}", f"east{k}"
+        ticks = [told(who, "Age") != -1000 for who in (west, east)]
+        at, moves = [told(who, "Pos[0]") for who in (west, east)], [told(who, "Motion[0]") for who in (west, east)]
+        if ticks == [True, True]:
+            assert at[1] - at[0] >= 0.45, (k, at)
+        else:
+            assert at == [16 * k - 0.1, 16 * k + 0.1] and moves == [0.0, 0.0], (k, ticks, at, moves)
+        if ticks == [True, False]:
+            borders += 1
+            calf, horse, given = told(f"calf{k}", "Pos[0]"), told(f"horse{k}", "Pos[0]"), told(f"horse{k}", "Motion[0]")
+            assert calf < 16 * k - 0.1 and horse == 16 * k + 0.1 and given > 0.0, (k, calf, horse, given)
+    assert borders == 1, "no border of what ticks among them: nothing was asked"
 
 
 # ----------------------------------------------------------------------------- commands
@@ -13206,6 +13369,54 @@ def again(srv: Server, a: Client, b: Client, slot: int | None = None) -> None:
 
 
 @test(gamemode="survival")
+def who_comes_with_a_sword_in_hand_has_an_arm_a_tick_behind(srv: Server):
+    """Player.tick counts how long the arm has rested, and begins anew where the main hand holds another item than it did
+    (resetAttackStrengthTicker): a player that is new held none (lastItemInMainHand), so one that comes with a sword in hand has
+    rested for a tick less than it has ticked, and one with nothing there for as many. Asserted of both by the points a pig
+    loses to a blow that is among the first things its client says - by hit_damage(), with the ticks since it came: the game's
+    time as that was told with the join, and as `/time query gametime` has it in the write that strikes."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    settle(a, b, ticks=2)
+
+    def health() -> float:
+        return f32(float(_entity_tag(a, "@e[type=pig,limit=1]", "Health").rstrip("f")))
+
+    def comes_and_hits(holding: int) -> tuple:
+        """Bob, who holds what is in that slot of his hotbar, leaves, comes back and hits: his ticks by then, and what it took."""
+        nonlocal b
+        hold(b, holding)
+        again(srv, a, b)
+        b.close()
+        a.expect("player_info_remove")
+        before = health()
+        b = srv.client()
+        b.login("Bob")
+        b.configure(view_distance=2)
+        login = mc.parse_login(b.expect("login"))
+        b.entity_id, b.dimension = login["entity_id"], login["dimension"]
+        b.expect("player_abilities")
+        r = b.expect("player_position")
+        tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+              "rot": (r.f32(), r.f32()), "relative": r.i32()}
+        r.done()
+        b.send_together(("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *tp["pos"], *tp["rot"])),
+                        ("player_loaded",), ("attack", varint(pig)), ("chat_command", mc.mc_str("time query gametime")))
+        pass_ticks((b,), lambda _: len(b.said()) == 1)
+        a.expect("player_info_update")
+        settle(a, b, ticks=2)
+        ticks = int(b.said()[0]["with"][0]) - b.time_log[0][0]
+        assert ticks >= 1, (b.said(), b.time_log)
+        return ticks, f32(before - health())
+
+    n, took = comes_and_hits(0)
+    assert abs(took - hit_damage(6.0, n - 1, SWORD_SPEED)) < 1e-4, (n, took, hit_damage(6.0, n - 1, SWORD_SPEED))
+    n, took = comes_and_hits(8)
+    assert abs(took - hit_damage(1.0, n, 4.0)) < 1e-4, (n, took, hit_damage(1.0, n, 4.0))
+
+
+@test(gamemode="survival")
 def a_player_hits(srv: Server):
     """Player.attack: the left button on an entity (`attack`, new in 26.x). A hit is as hard as the
     arm has rested and as what is in the hand says (the item's ATTRIBUTE_MODIFIERS: a sword's six
@@ -14110,6 +14321,129 @@ def a_player_dies_and_comes_back(srv: Server):
     assert b.health == 20.0
 
 
+@test(gamemode="survival")
+def who_comes_back_counts_from_nought(srv: Server):
+    """PlayerList.respawn makes a new ServerPlayer, whose ticks are counted anew (tickCount) - and with them what is counted
+    by them, whatever restoreFrom hands on: a spectator keeps its levels, and its next fifth one is heard once the new
+    life has had a hundred ticks (lastLevelUpTime), not a hundred after the last that was heard in the old one; and an arm
+    that swung in the old one has not rested when it is back (attackStrengthTicker): a hit is a fifth of a whole one."""
+    a, b, ida, idb = hurt_start(srv)
+    LEVEL_UP = mc.SOUND["kEntityPlayerLevelup"]
+
+    def heard() -> int:
+        return sum(1 for x in a.sounds if x[0] == LEVEL_UP)
+
+    def mode(which: str) -> None:
+        run_command(a, f"gamemode {which} Bob")
+        b.ignore = {"player_abilities", "game_event", "player_info_update"}
+        settle(b)
+        b.ignore = set()
+
+    def dies_and_is_back() -> None:
+        run_command(a, "kill Bob")
+        settle(a, b, ticks=24)
+        come_back(b)
+        b.send("player_loaded")
+        settle(a, b)
+
+    # ---- levels. (A loop a millisecond: what is waited for here is ticks, and a round trip is one or more. The first of the
+    # two lives is the longer one at its level, so that what was heard in it would silence the second.)
+    run_command(a, "tick rate 1000")
+    settle(a, b, ticks=180)
+    run_command(a, "xp add Bob 5 levels")
+    assert heard() == 1
+    mode("spectator")
+    dies_and_is_back()
+    assert b.xp[2] == 5, "a spectator keeps its levels"
+    settle(a, b, ticks=100)
+    run_command(a, "xp add Bob 5 levels")
+    assert b.xp[2] == 10 and heard() == 2
+
+    # ---- the arm, one that takes twenty thousand ticks to rest (getCurrentItemAttackStrengthDelay: 20 / 0.001): so soon
+    # after it is back a fist's one point is 0.2 + 0.8 * the square of next to nothing (baseDamageScaleFactor).
+    run_command(a, f"tick rate {TICK_RATE}")
+    mode("survival")
+    run_command(a, "attribute Bob minecraft:attack_speed base set 0.001")
+    run_command(a, "summon pig 8.5 -60 10.5 {NoAI:1b}")
+    b.send("punch")
+    dies_and_is_back()
+    (pig,) = of_type(b, "kPig")
+    b.send("attack", varint(pig))
+    settle(a, b)
+    health = float(said_one(a, "data get entity @e[type=pig,limit=1] Health")["with"][-1]["extra"][0]["text"])
+    assert 9.75 < health < 9.81, health
+
+
+@test(gamemode="survival")
+def a_fight_is_over_with_a_twentieth_tick(srv: Server):
+    """CombatTracker.recheckStatus: a fight is over when nothing has hurt its player for three hundred of its ticks - as it is
+    looked at, which is in every twentieth (LivingEntity.tick: "if (tickCount % 20 == 0)"). Asserted: how many ticks lie between
+    player_combat_enter and _end, that the packet says as many (getCombatDuration), and which they are: an effect that lasts
+    for ever goes by the same count, and regeneration heals with every fiftieth - so from a heal to the end it is tens."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore = {"block_changed_ack", "block_update", "light_update"}
+    run_command(a, "attribute Bob minecraft:max_health base set 1000")      # (so that there is always something to heal)
+    run_command(a, "effect give Bob regeneration infinite")
+    told_every_tick(a, b, (12, -60, 8))
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    b.order = []
+    settle(b, ticks=60)                     # (a heal before it, whenever the last was)
+    run_command(a, "damage Bob 1 minecraft:player_attack by @s")
+    for _ in range(340):                    # (a round trip is a tick or more)
+        if b.fights:
+            break
+        settle(b, ticks=1)
+    order, b.order = b.order, None
+    begun, ended = order.index("player_combat_enter"), order.index("player_combat_end")
+    fight = ticks_in(order[begun:ended])
+    assert 300 < fight <= 320 and b.fights == [fight], (fight, b.fights)
+    healed = max(i for i, name in enumerate(order[:ended]) if name == "set_health")
+    assert ticks_in(order[healed:ended]) % 10 == 0, ticks_in(order[healed:ended])
+
+
+@test(gamemode="survival")
+def a_player_is_a_tick_older_to_who_came_after_it(srv: Server):
+    """A player's ticks are counted at its turn among the level's entities (ServerLevel.tick: Entity.commonTick), though the
+    rest of its tick comes behind all of theirs (ServerPlayer.doTick). So a mob that came into the level after it, and hits
+    it, finds that tick counted already, and one that was there before it does not: LivingEntity.setLastHurtByMob keeps the
+    one number or the other. Its tag says both how many of its ticks that is ago (ticks_since_last_hurt_by_mob) and how
+    long it reels yet (HurtTime: ten, and one less with the rest of the very tick of the hit): nine together, or ten."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    for line in ("tick freeze", "gamemode creative", "difficulty normal", "time set 18000"):
+        a.ignore = {"player_abilities", "game_event", "player_info_update"}
+        run_command(a, line)
+    # (Its blow takes next to nothing, so that Bob stands many.)
+    zombie = 'summon zombie 14.5 -60 8.5 {attributes:[{id:"minecraft:attack_damage",base:0.01d}]}'
+    run_command(a, zombie)
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+
+    def both() -> int:
+        """What the two come to together after a hit of the zombie's."""
+        for _ in range(20):
+            hits = len(b.damage_events)
+            for _ in range(1000):
+                if len(b.damage_events) > hits:
+                    break
+                settle(b, a, ticks=1)
+            tag = shown(said_one(a, "data get entity Bob", ticks=1)["with"][-1])
+            reels = int(re.search(r"\bHurtTime: (\d+)s", tag).group(1))
+            if reels > 0:       # (asked too late, it says nothing: the next hit)
+                return reels + int(re.search(r"\bticks_since_last_hurt_by_mob: (\d+)", tag).group(1))
+        raise AssertionError("twenty hits, and none was asked about in time")
+
+    run_command(a, "tick unfreeze")
+    assert both() == 10
+    run_command(a, "kill @e[type=zombie]")
+    run_command(a, zombie)
+    assert both() == 9
+
+
 @test()
 def a_mob_dies(srv: Server):
     """What lives and is no player dies as LivingEntity.die has it: seen to fall over (entity
@@ -14728,6 +15062,66 @@ def a_player_eats(srv: Server):
     until(lambda: finished() == 5, ticks=60)
     settle(a, b)
     assert server_menu(b)[HOTBAR] == plain("kApple", 2)
+
+
+def told_every_tick(op: Client, c: Client, pos: tuple) -> None:
+    """Has `c` look into a furnace at `pos`, which burns for twenty thousand ticks yet: it is told how long with every tick of
+    its own (ServerPlayer.tick: broadcastChanges, ahead of all else of the tick) - so a `container_set_data` in what came
+    to it (Client.order) is a tick. `op`: an operator, who sets it there."""
+    run_command(op, "setblock {} {} {} furnace{{lit_time_remaining:20000s,lit_total_time:20000s}}".format(*pos))
+    collect(c)
+    click(c, pos, 2, seq=1)
+    collect(c)
+    assert c.window and c.window["type"] == "kFurnace" and 0 < c.window["data"][0] < 20000, c.window
+
+
+def ticks_in(order: list) -> int:
+    """The ticks among packets that came to who is told_every_tick."""
+    return order.count("container_set_data")
+
+
+@test()
+def a_cooldown_is_over_to_the_tick(srv: Server):
+    """ItemCooldowns.tick stands at the end of Player.tick, behind what the tick did (LivingEntity.tick: updatingUsingItem).
+    So of a cooldown of twenty ticks that a packet began - read between two ticks: an ender pearl that was thrown - the
+    twentieth tick after it is the last, and of one that began within a tick - a chorus fruit, eaten in the thirty-second
+    it is held to the mouth - the nineteenth after that one, which was its first. Asserted, of each: `cooldown` comes twice,
+    with its twenty ticks and with none, and how many ticks lie between."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    # She stands in a hole in a block of stone. The fruit tries places eight blocks from her at the most, and each down to the
+    # first ground below it: all of them are in the stone but for the hole, and so she stays at the furnace. (Eight blocks,
+    # half a body and a body's height more: from 21.2 to 37.8, and up to -41.2.)
+    run_command(a, "fill 20 -60 -1 38 -41 17 stone")
+    run_command(a, "fill 29 -51 8 29 -48 8 air")
+    run_command(a, "tp @s 29.5 -51 8.5", ticks=6)
+    give(a, 36, I["kChorusFruit"], 2)
+    give(a, 37, I["kEnderPearl"], 2)
+    told_every_tick(a, a, (29, -51, 9))
+    # (Where the pearl puts her, and one of the fruit's tries might, is in the hole as well: not what is asked here.)
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_position"}
+
+    def ticks_between(slot: int, group: str, seq: int) -> int:
+        """Uses what lies in the hotbar there: the ticks between the cooldown that begins of it and the end of that."""
+        a.send("set_carried_item", struct.pack(">h", slot))
+        settle(a)
+        mark = len(a.cooldowns)
+        a.order = []
+        use(a, seq, 0.0, 90.0)
+        for _ in range(32 + 20 + 8):        # (a round trip is a tick or more: time enough, however long one takes)
+            if len(a.cooldowns) == mark + 2:
+                break
+            settle(a, ticks=1)
+        order, a.order = a.order, None
+        assert a.cooldowns[mark:] == [(group, 20), (group, 0)], a.cooldowns[mark:]
+        begun, ended = (i for i, name in enumerate(order) if name == "cooldown")
+        return ticks_in(order[begun:ended])
+
+    assert ticks_between(1, "minecraft:ender_pearl", 2) == 20
+    assert ticks_between(0, "minecraft:chorus_fruit", 3) == 19
 
 
 @test(gamemode="survival")
@@ -17718,6 +18112,90 @@ def a_pearl_brings_its_owner_from_another_dimension(srv: Server):
     pass_ticks((a, b), lambda got: not of_type(a, "kEnderPearl"))
 
 
+@test(gamemode="survival")
+def a_pearl_lets_its_owner_sleep(srv: Server):
+    """ThrownEnderpearl.isAllowedToTeleportOwner, of an owner in another level: "owner.canUsePortal(true)", to which LivingEntity
+    adds "!isSleeping()". Whoever lies in a bed in the overworld as a pearl of theirs lands in the nether lies there still;
+    once they are up, the same throw brings them."""
+    a, b, ida, idb = hurt_start(srv)
+    c = srv.client()                        # (somebody who is up: else the night would be over in a hundred ticks)
+    join(c, "Carol")
+    for cl in (a, b):
+        cl.expect("player_info_update")
+    c.send("player_loaded")
+    a.ignore = b.ignore = c.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    D_BED, BED_T = mc.DATA["kSleepingPos"], mc.SERIALIZER["kOptionalBlockPos"]
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])       # Bob's block
+    foot, head = (x, y, z + 2), (x, y, z + 3)
+    run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} red_bed[facing=south]")
+    run_command(a, f"setblock {head[0]} {head[1]} {head[2]} red_bed[facing=south,part=head]")
+    run_command(a, "time set midnight")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 4.5 70 4.5")
+    a.send("player_loaded")
+    settle(a)
+    run_command(a, "fill 6 69 6 10 69 10 stone")
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))))
+
+    def lands() -> None:
+        """A pearl of Bob's, half a block over the floor and half a block a tick: it is down with its second tick."""
+        got = run_command(a, f"summon ender_pearl 8.5 70.5 8.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-0.4d,0.0d]}}", ticks=6)
+        assert got["said"][0]["translate"] == "commands.summon.success" and not of_type(a, "kEnderPearl"), got["said"]
+
+    def told(done) -> None:
+        """Ticks pass for Bob until done(): where he is put, he says he is."""
+        def look(got) -> bool:
+            for _, name, r in got:
+                if name == "player_position":
+                    accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                        "rot": (r.f32(), r.f32()), "relative": r.i32()})
+            got.clear()
+            return done()
+        pass_ticks((b, c), look)
+
+    click(b, foot, 1, seq=1, cursor=(0.5, 0.5, 0.5))
+    told(lambda: b.own_data.get(D_BED) == (BED_T, head))
+    lands()
+    settle(a, b, c, ticks=8)                # (asked for a loop later, and gone with the end of that one)
+    assert not b.respawns and b.own_data[D_BED] == (BED_T, head), (b.respawns, b.own_data)
+    b.send("player_command", varint(idb) + varint(0) + varint(0))           # STOP_SLEEPING
+    told(lambda: b.own_data[D_BED] == (BED_T, None))
+    settle(b)
+    b.order = []
+    lands()
+    got = crossed(b, said=False)
+    assert b.respawns[-1]["dimension"] == "minecraft:the_nether" and got["teleport"]["pos"][::2] == (8.5, 8.5), got
+
+
+@test(gamemode="survival")
+def an_arrow_in_somebody_goes_where_they_go_and_not_beyond_their_death(srv: Server):
+    """LivingEntity.DATA_ARROW_COUNT_ID, which whoever sees somebody is shown. A player that changes dimension is the same
+    ServerPlayer: who sees it come sees the arrow that sticks in it. One that died and comes back is a new one, with none."""
+    a, b, ida, idb = hurt_start(srv)
+    ARROWS, INT = mc.DATA["kArrowCount"], mc.SERIALIZER["kInt"]
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    settle(a, b)
+    # It comes down on his head at a block a tick: two or three points, of twenty.
+    srv.console("summon arrow {} {} {} {{Motion:[0.0d,-1.0d,0.0d]}}".format(SPAWN[0] + 2, SPAWN[1] + 3, SPAWN[2]))
+    pass_ticks((a, b), lambda _: b.own_data.get(ARROWS) == (INT, 1))
+    # (It falls out in 580 ticks: 20 * (30 - 1).)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 10.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda _: idb in a.entities)
+    assert a.entities[idb].data.get(ARROWS) == (INT, 1), a.entities[idb].data
+
+    a.send("chat_command", mc.mc_str("kill Bob"))
+    pass_ticks((a, b), lambda _: b.death_message is not None and idb not in a.entities)
+    cross_over(a, "execute in minecraft:overworld run tp @s {} {} {}".format(*SPAWN))
+    a.send("player_loaded")
+    come_back(b)
+    pass_ticks((a, b), lambda _: idb in a.entities)
+    settle(a, b)
+    assert a.entities[idb].data.get(ARROWS, (INT, 0)) == (INT, 0), a.entities[idb].data
+
+
 @test()
 def a_spectator_follows_into_another_dimension(srv: Server):
     """Entity.teleportSpectators: who looks through what leaves for another level goes the same way, to the same
@@ -19430,6 +19908,112 @@ def a_nether_portal_leads_to_the_nether_and_back():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(gamemode="survival")
+def a_nether_portal_takes_a_player_in_the_tick_behind_its_time(srv: Server):
+    """PortalProcessor.processPortalTeleportation: "portalTime++ >= getPortalTransitionTime(level, entity)" - it is the count as
+    it was that is asked. A tick finds a player in the portal (setAsInsidePortal, by what the blocks do at its end), and those
+    behind it count, each at its beginning (Entity.baseTick: handlePortal). Of the eighty of a survival player
+    (players_nether_portal_default_delay) that is the eighty-first which takes it, and of the none of a creative one
+    (..._creative_delay) the first. Asserted: how many ticks it has had from the one that put it there to the one it goes
+    in, both of them counted, by a furnace it looks into (told_every_tick)."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "fill 10 -61 12 13 -57 12 obsidian")
+    run_command(a, "fill 11 -60 12 12 -58 12 air")
+    got = run_command(a, "setblock 11 -60 12 fire")["blocks"]
+    assert got.get((11, -60, 12)) == mc.BLOCK["kNetherPortal"], got
+
+    def ticks_in_it(furnace: tuple) -> int:
+        run_command(a, "tp @s 11.5 -60 9.5")
+        told_every_tick(a, a, furnace)
+        a.send("chat_command", mc.mc_str("tp @s 12.0 -60 12.5"))
+        went = by_portal(a, ticks=200)
+        assert went["respawn"]["dimension"] == "minecraft:the_nether", went["respawn"]
+        a.send("player_loaded")
+        # (The line is read ahead of its tick, and what the furnace says comes ahead of the portal in every tick, the last one too.)
+        return ticks_in(went["order"][went["order"].index("player_position"):went["order"].index("respawn")])
+
+    assert ticks_in_it((9, -60, 10)) == 1 + 80 + 1
+    settle(a)
+    cross_over(a, "execute in minecraft:overworld run tp @s 11.5 -60 9.5")
+    change_mode(a, "gamemode creative")
+    settle(a, ticks=14)         # (out of a portal for longer than the ten ticks they let her be)
+    assert ticks_in_it((14, -60, 10)) == 1 + 1
+
+
+@test()
+def what_flies_goes_through_a_portal_ahead_of_the_wall_behind_it(srv: Server):
+    """A step of what flies tells the blocks it went through, and then a portal among them takes it - before what it hit at
+    the end of that step is asked, which is only of what is still there (ThrowableProjectile.tick: applyEffectsFromBlocks,
+    super.tick - Entity.handlePortal -, isAlive(); AbstractArrow.stepMoveAndHit the same). So a pearl that comes to a nether
+    portal and to the wall right behind it in one tick lands in the nether, and brings its owner there. And what flies is
+    let be by the portals for two ticks (Projectile.getDimensionChangingDelay, where most have three hundred): landing in
+    the first tick after its portal it hands its owner a cooldown - a player's, ten -, in the sixth none. An arrow goes
+    the same way; one that is in the ground as a portal is lit about it stays, for its tick comes to no handlePortal."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    # ---- the nether's side: a portal at (4..5, 70..72, 5), a wall two blocks behind it, another nine behind that. (What
+    # flies comes out as far behind the middle of this portal as it was behind the other's: half a block, at the wall there.)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 5.5 90 8.5"))
+    crossed(b, said=False)
+    for line in ("fill 3 89 7 7 89 10 stone", "fill 3 69 5 6 73 5 obsidian", "fill 4 70 5 5 72 5 air",
+                 "fill 2 66 14 8 75 14 stone", "fill 2 66 7 8 75 7 stone"):
+        run_command(b, line)
+    got = run_command(b, "setblock 4 70 5 fire")["blocks"]
+    assert got.get((5, 72, 5)) == mc.BLOCK["kNetherPortal"], got
+    # ---- this side: the frame, and the wall that touches it. An arrow lies in the frame before that is lit.
+    run_command(a, "tp @s 44.5 -60 36.5", ticks=6)
+    run_command(a, "fill 40 -61 40 43 -57 40 obsidian")
+    run_command(a, "fill 41 -60 40 42 -58 40 air")
+    run_command(a, "fill 39 -61 41 44 -56 41 stone")
+    run_command(a, "summon arrow 41.5 -59.5 40.5 {Motion:[0.0d,-1.0d,0.0d]}")
+    settle(a, ticks=6)
+    (lies,) = of_type(a, "kArrow")
+    got = run_command(a, "setblock 42 -60 40 fire")["blocks"]
+    assert got.get((41, -60, 40)) == mc.BLOCK["kNetherPortal"], got
+
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+
+    def thrown() -> int:
+        """The cooldown Alice comes to the nether with, brought by a pearl that meets portal and wall in its first tick:
+        from 39.9, a block and a half a tick, to 41 - the portal is a quarter of a block about 40.5."""
+        a.order = []
+        srv.console(f"summon ender_pearl 42.0 -58.9 39.9 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,0.0d,1.5d]}}")
+        got = crossed(a, said=False)            # (nothing moves her here before that: `crossed` looks)
+        assert a.respawns[-1]["dimension"] == "minecraft:the_nether" and abs(got["teleport"]["pos"][0] - 5.0) < 0.1, got
+        return a.respawns[-1]["portal_cooldown"]
+
+    # From 6.0 to the wall at 7 in one tick, the first of the two.
+    assert thrown() == 10
+    settle(a, b)
+    cross_over(a, "execute in minecraft:overworld run tp @s 44.5 -60 36.5")
+    # ...and to the one at 14, with the near one gone, in six (1.47 + 1.46 + 1.44 + 1.43 + 1.41 + 1.40 are 8.6).
+    run_command(b, "fill 2 66 7 8 75 7 air")
+    assert thrown() == 0
+
+    # ---- an arrow, the same way; and the one that lies in the portal lies there.
+    settle(a, b)
+    cross_over(a, "execute in minecraft:overworld run tp @s 44.5 -60 36.5")
+    settle(a, b, ticks=4)
+    assert list(of_type(a, "kArrow")) == [lies] and not of_type(b, "kArrow")
+    srv.console("summon arrow 42.0 -58.9 39.9 {Motion:[0.0d,0.0d,1.5d]}")
+    pass_ticks((a, b), lambda got: len(of_type(b, "kArrow")) == 1)
+    assert list(of_type(a, "kArrow")) == [lies], of_type(a, "kArrow")
+
+
 @test()
 def the_end_portal_leads_to_the_end_and_home(srv: Server):
     """EndPortalBlock.getPortalDestination: into the end, on a platform of obsidian that is made anew for
@@ -19489,6 +20073,10 @@ def the_end_portal_leads_to_the_end_and_home(srv: Server):
     # ---- out of the end for the first time: the credits. Out of the level - Bob sees her go - and told
     # that the game is won; nothing more until her client asks.
     run_command(a, "give @s minecraft:diamond 5")
+    # (Eight points of absorption; and a speed that lies under a stronger one that is over sooner.)
+    for line in ("absorption 1000 1", "speed 1000 0", "speed 900 1"):
+        run_command(a, f"effect give @s minecraft:{line}")
+    assert _entity_tag(a, "@s", "AbsorptionAmount") == "8.0f" and "hidden_effect" in _entity_tag(a, "@s", "active_effects")
     run_command(a, "setblock 100 49 2 minecraft:end_portal")
     aid = a.entity_id
     assert aid in b.entities
@@ -19519,6 +20107,11 @@ def the_end_portal_leads_to_the_end_and_home(srv: Server):
     assert a.health == 20.0
     got = run_command(a, "clear @s minecraft:diamond 0")["said"]
     assert len(got) == 1 and got[0]["translate"] == "commands.clear.test.single" and got[0]["with"][0] == 5, got
+    # Her effects are given to a new player ("this.addEffect(new MobEffectInstance(effect))"): the one of absorption fills that
+    # again - AbsorptionMobEffect.onEffectStarted; without, it is over with her first tick - and a copy has nothing under it.
+    kept = _entity_tag(a, "@s", "active_effects")
+    assert "minecraft:absorption" in kept and "minecraft:speed" in kept and "hidden_effect" not in kept, kept
+    assert _entity_tag(a, "@s", "AbsorptionAmount") == "8.0f"
 
     # ---- and the second time: no credits - the end's portal home, to where she would come back to.
     a.order = []
@@ -19531,6 +20124,58 @@ def the_end_portal_leads_to_the_end_and_home(srv: Server):
     assert home["respawn"]["dimension"] == "minecraft:overworld" and home["respawn"]["kept"] == 3, home["respawn"]
     assert home["teleport"]["pos"] == SPAWN and home["teleport"]["relative"] == 0, home["teleport"]
     assert not home["sound"] and (4, 0.0) not in home["events"], home
+
+
+@test()
+def a_pearl_takes_nobody_home_who_has_not_seen_the_credits(srv: Server):
+    """ThrownEnderpearl.canTeleport: out of the end and into the overworld a pearl goes only if the player who threw it has seen
+    the credits. Thrown into the exit portal by one who has not, it stays, lands on this side - in the portal - and brings
+    its owner there, who is shown them like anybody that comes into it for the first time. The same throw by one who has
+    seen them goes through, lands at the world's spawn, and has its owner after it."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+
+    def throws() -> None:
+        """Alice goes to the end, and a pearl of hers comes down on a portal beside her. Its slab is from 70.375 to 70.75: the
+        pearl is in it from its third tick (70.735) and on the floor under it with its sixth (from 70.09)."""
+        cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+        a.send("player_loaded")
+        settle(a)
+        run_command(a, "fill 6 69 6 14 69 10 stone")
+        run_command(a, "setblock 12 70 8 end_portal")
+        a.order = []
+        a.send("chat_command", mc.mc_str(f"summon ender_pearl 12.5 71.5 8.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-0.2d,0.0d]}}"))
+
+    throws()
+    events, brought = [], []
+
+    def won(got) -> bool:
+        for _, name, r in got:
+            if name == "game_event":
+                events.append((r.u8(), r.f32()))
+            elif name == "player_position":
+                brought.append({"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                "rot": (r.f32(), r.f32()), "relative": r.i32()})
+                accept_teleport(a, brought[-1])
+        got.clear()
+        return (4, 0.0) in events                                   # WIN_GAME
+    pass_ticks((a,), won)
+    assert len(brought) == 1 and brought[0]["pos"][::2] == (12.5, 8.5) and 70.0 < brought[0]["pos"][1] < 70.375, brought
+    assert len(a.respawns) == 1, "the pearl has taken her home"     # (the one is her way here)
+    a.send("client_command", varint(0))                             # PERFORM_RESPAWN: the credits are through
+    home = by_portal(a)
+    assert home["respawn"]["dimension"] == "minecraft:overworld" and home["respawn"]["kept"] == 1, home["respawn"]
+    a.send("player_loaded")
+    settle(a)
+
+    throws()
+    got = crossed(a, said=False)
+    assert a.respawns[-1]["dimension"] == "minecraft:overworld" and a.respawns[-1]["kept"] == 3, a.respawns[-1]
+    assert got["teleport"]["pos"][::2] == (SPAWN[0], SPAWN[2]), got["teleport"]
 
 
 @test()
@@ -19563,6 +20208,47 @@ def an_end_gateway_takes_what_is_in_it_to_its_exit(srv: Server):
     # (the command's own, then the gateway's: onto the stone at (33, -56, 31), the highest block about the exit)
     assert len(got) == 2 and got[1]["pos"] == (33.5, -55.0, 31.5) and got[1]["relative"] == 8 + 16 + 32 + 64 + 128 + 256, got
     assert ((20, -60, 16), 1, 0) in [(ev[0], ev[1], ev[2]) for ev in a.block_events[events:]], a.block_events[events:]
+
+
+@test()
+def what_waits_for_a_gateways_exit_has_no_tick(srv: Server):
+    """A gateway leads elsewhere in its own dimension (EndGatewayBlock.getPortalDestination, Entity.teleportSameDimension), and
+    whatever has to be read or made for that, in vanilla what it takes is there within the same tick. Here it waits for the
+    exit's chunks (Game::arrive_here), without a tick on this side: a pearl that falls through a gateway with the ground right
+    under it lands beneath the exit, six hundred blocks away, and that is where its owner is brought - not here, where its next
+    tick would have ended. And an arrow has had the rest of the tick it was taken in: AbstractArrow.tick has its drag and its
+    gravity behind the way it went, and the portal in the middle of that."""
+    a = wet_start(srv)
+    run_command(a, "tp 20.5 -60 24.5")
+    # ---- an arrow, in a game that stands: from 15.6 a block and a half to 17.1, through the gateway between 16 and 17.
+    run_command(a, "setblock 20 -60 16 minecraft:end_gateway{Age:300L,exit_portal:[I;30,-50,16],ExactTeleport:1b}")
+    run_command(a, "summon arrow 20.5 -59.5 15.6 {Motion:[0.0d,0.0d,1.5d]}")
+    step_game(a, 1)
+    arrow = "@e[type=arrow,limit=1]"
+    assert [_entity_tag(a, arrow, f"Pos[{i}]") for i in range(3)] == ["30.5d", "-50.0d", "16.5d"]
+    # (0.99 as a float, of a block and a half; and a twentieth of a block down.)
+    assert [_entity_tag(a, arrow, f"Motion[{i}]") for i in range(3)] == ["0.0d", "-0.05d", "1.4850000143051147d"]
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- a pearl, that comes into the gateway on the ground with its first tick and would be on the ground with its second.
+    run_command(a, "tick unfreeze")
+    run_command(a, "setblock 20 -60 20 minecraft:end_gateway{Age:300L,exit_portal:[I;600,-50,600],ExactTeleport:1b}")
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+    srv.console(f"summon ender_pearl 20.5 -58.9 20.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-1.0d,0.0d]}}")
+    brought = []
+
+    def told(got) -> bool:
+        for _, name, r in got:
+            if name == "player_position":
+                brought.append({"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                "rot": (r.f32(), r.f32()), "relative": r.i32()})
+                accept_teleport(a, brought[-1])
+        got.clear()
+        return bool(brought)
+    pass_ticks((a,), told)
+    # (It is still where it comes out, and falls the ten blocks to the ground: its owner is where it was a tick before that.)
+    x, y, z = brought[0]["pos"]
+    assert (x, z) == (600.5, 600.5) and -60.0 < y < -59.0 and brought[0]["relative"] == 8 + 16, brought
 
 
 @test()
@@ -20509,6 +21195,39 @@ def fire_burns_what_burns_and_dies(srv: Server):
     a.sounds.clear()
     until(a, lambda c: bool(of_type(a, "kTnt")), ticks=6000)
     assert mc.SOUND["kEntityTntPrimed"] in [s[0] for s in a.sounds], a.sounds
+
+
+@test()
+def a_fire_on_bedrock_burns_for_ever_in_the_end(srv: Server):
+    """DimensionType.infiniburn: on what a fire does not go out is its dimension's to say - on netherrack everywhere, and in
+    the end on bedrock as well (#infiniburn_end). Asked of fires of the last age with nothing beside them that burns: on
+    any other ground such a one is gone with its first tick (FireBlock.tick: "age > 3"), thirty to thirty-nine ticks
+    after it was set. Asserted: which of three are, in the overworld and in the end, and that no other goes out later."""
+    a = wet_start(srv)
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    grounds = ("netherrack", "bedrock", "end_stone")
+
+    def burns_on(y: int) -> set:
+        fires = {ground: (4 + 3 * i, y + 1, 12) for i, ground in enumerate(grounds)}
+        for ground, (x, _, z) in fires.items():
+            run_command(a, f"setblock {x} {y} {z} {ground}")
+            placed = run_command(a, f"setblock {x} {y + 1} {z} fire[age=15]")["blocks"]
+            assert is_fire(placed.get(fires[ground])), (ground, placed)
+        changed = {}
+        for _ in range(20):         # (in a world she has just come to the chunk may have to wait for those about it)
+            changed.update(step_game(a, 39))
+            if fires["end_stone"] in changed:
+                break
+        changed.update(step_game(a, 39))
+        assert all(changed.get(at, AIR) == AIR for at in fires.values()), changed
+        gone = {ground for ground, at in fires.items() if at in changed}
+        later = step_game(a, 200)
+        assert not any(at in later for at in fires.values()), later
+        return set(grounds) - gone
+
+    assert burns_on(-60) == {"netherrack"}
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    assert burns_on(69) == {"netherrack", "bedrock"}
 
 
 @test()

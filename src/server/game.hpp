@@ -343,7 +343,9 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
-        // ItemCooldowns: the items it may not use for so many more of its ticks (a group is its item here).
+        // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
+        // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
+        // it finishes within one is counted a first time in the same.
         struct Cooldown {
             u16 item;
             u32 left;
@@ -381,7 +383,7 @@ class Game {
         bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
-        u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
+        i32 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;  // ...in its own ticks (tick_count)
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's
         // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
         // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
@@ -983,11 +985,11 @@ class Game {
     void count_apart(u32 row);
     void ages_apart_wait();
     struct GrowingUp {
-        u64 at;  // entity::Cold::grows_at, as it was when this was entered (it may have waited since: grow_up_due)
+        u64 at;  // entity::Cold::grows_entered: when it is grown, as it was as this was entered (it may have waited since)
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age or a love that counts and no mind: a turtle, a happy ghast, a camel husk (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1013,7 +1015,7 @@ class Game {
     // An entity's place among those that tick, and what Entity keeps about how it moves
     // (phys::Body). By entity slot; players have one too, for the grid of what can be pushed.
     struct Mover {
-        u32 order = kNone;  // its place in tick_order_
+        u32 order = kNone;  // its place in tick_order_ - a player's, who is not in it: how many were as it came (tick_count)
         u8 kind = 0;        // gen::physics::kMover*: whose tick moves it, 0 = nobody's
         bool in_grid = false;
         bool in_still_grid = false;  // ...of what nothing moves: in still_grid_ instead
@@ -1831,9 +1833,11 @@ class Game {
     // what the entity's data shows.
     bool can_be_affected(u32 row, u32 effect) const;
     bool add_effect(u32 row, entity::Effect e, u32 source_slot = kNone);
+    void effect_started(u32 row, const entity::Effect& e);
     bool remove_effect(u32 row, u32 effect);
     bool remove_all_effects(u32 row);
     void effects_of_the_dead(u32 row, bool killed);
+    void effects_come_along(u32 pi);
     void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
     bool tick_effects(u32 row);
     void queue_effects(u32 row);
@@ -2462,13 +2466,25 @@ class Game {
         i32 time = 0;
         PortalKind kind = PortalKind::kNether;
         bool process = false, inside = false;
+        bool waits = false;  // it is in locals_: the portal moves it within this dimension, and its place is not there yet
     };
     i32 portal_cooldown(u32 row) const;
     void set_portal_cooldown(u32 row);
-    InPortal* in_portal(u32 row);
+    const InPortal* in_portal(u32 row) const;
+    InPortal* in_portal(u32 row) { return const_cast<InPortal*>(static_cast<const Game*>(this)->in_portal(row)); }
+    // ...and such a one has no tick here: in vanilla it is there within the tick that takes it.
+    bool waits_for_exit(u32 row) const {
+        if (LIKELY(locals_.empty())) return false;
+        const InPortal* st = in_portal(row);
+        return st && st->waits;
+    }
     InPortal& watch_portal(u32 row);
+    void drop_portal(u32 i);
     i32 portal_transition_time(u32 row, PortalKind kind) const;
+    bool handle_portal(u32 i);
     void handle_portals(bool players);
+    bool by_portal(u32 slot, bool inside);
+    bool pearl_may_go(u32 row, u32 to);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);
@@ -3474,8 +3490,12 @@ class Game {
     std::vector<CameAcross> came_across_;
     base::ByteBuf cross_scratch_;
     // What stands in a portal or waits for one's cooldown (handle_portals), and what a portal moves within this
-    // dimension, until its place is there (place_locals).
+    // dimension, until its place is there (place_locals). Where in that list an entity is, by its slot (kNone: nowhere) -
+    // which is in_portal()'s to ask: one that is gone leaves its place there until the list is next walked - and how many
+    // of the list are players (whose slots are their seats).
     std::vector<InPortal> in_portal_;
+    std::vector<u32> portal_at_;
+    u32 portal_players_ = 0;
     struct Local {
         entity::Handle who = 0;
         Arrival arrival;

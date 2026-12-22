@@ -2441,7 +2441,7 @@ comparison of before and after.
 Whatever a tick at rest would have read wakes the entity when it changes: a block set within
 reach (`Game::set_block` -> `wake_near`; `phys::block_in_reach` is the cells such a tick reads,
 and their neighbours), a push, a teleport, a living thing put where it stands, a player in its
-box. Then it is ticked in full again from the state it has - which is the state the full ticks
+box, its chunk that ticks no more. Then it is ticked in full again from the state it has - which is the state the full ticks
 would have left, so nothing can be seen of the difference. Two tests hold that: the vanilla
 recording replayed with rest, and 260 things thrown into a patch of world that changes every
 third tick, each ticked both ways in lockstep for 900 ticks and compared to the bit.
@@ -3028,8 +3028,9 @@ are read (`/data get`), and every `set_health` is compared with its saturation. 
 
 `swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
 not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
-fruit with its teleport and cooldown - and what gives effects (below). No step differs. (Vanilla swings the arm
-twice for a slice of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
+fruit with its teleport, its cooldown and the tick in which that is over - and what gives effects (below). No step
+differs. (Vanilla swings the arm twice for a slice of cake - the same branch stands twice in `handleUseItemOn` - which
+the diff counts as once.)
 
 ## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)
 

@@ -1112,27 +1112,28 @@ void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
                         p.climbed       ? p.climbed
                         : body.in_water ? kFallWater
                                         : u8{0}});
-    p.last_damage_tick = tick_;
+    p.last_damage_tick = tick_count(pi);
     p.taking_damage = true;
     // shouldEnterCombat: something alive did it.
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     if (!p.in_combat && alive(pi) && by != kNone && living(by)) {
         p.in_combat = true;
-        p.combat_start_tick = p.combat_end_tick = tick_;
+        p.combat_start_tick = p.combat_end_tick = p.last_damage_tick;
         send(pi, cb::PlayerCombatEnter{});
     }
 }
 
-// CombatTracker.recheckStatus: a fight is over a while after the last hit - or with a death.
+// CombatTracker.recheckStatus: a fight is over a while after the last hit - or with a death. In its own ticks (tickCount),
+// and asked with every twentieth of them (tick_player_health), before another hit and as it dies.
 void Game::recheck_combat(u32 pi) {
     Player& p = players_[pi];
     if (!p.taking_damage) return;
-    const u64 reset = p.in_combat ? 300 : 100;
-    if (alive(pi) && tick_ - p.last_damage_tick <= reset) return;
+    const i32 reset = p.in_combat ? 300 : 100, now = tick_count(pi);
+    if (alive(pi) && java_sub(now, p.last_damage_tick) <= reset) return;
     const bool was = p.in_combat;
     p.taking_damage = p.in_combat = false;
-    p.combat_end_tick = tick_;
-    if (was) send(pi, cb::PlayerCombatEnd{static_cast<u32>(p.combat_end_tick - p.combat_start_tick)});
+    p.combat_end_tick = now;
+    if (was) send(pi, cb::PlayerCombatEnd{static_cast<u32>(java_sub(p.combat_end_tick, p.combat_start_tick))});
     p.combat.clear();
 }
 
@@ -1317,7 +1318,7 @@ void Game::tick_player_health(u32 pi) {
             try_reset_impulse(pi);
         if (p.impulse_grace > 0) --p.impulse_grace;
     }
-    if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
+    if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
     // doTick: its health, its food, and whether it has any saturation left - not how much.
