@@ -690,7 +690,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ("armadillo", 'Brain:{memories:{"minecraft:danger_detected_recently":{value:0.5d},"minecraft:gaze_cooldown_ticks":{value:-2.9d}}}',
              ('Brain.memories."minecraft:danger_detected_recently".value', 'Brain.memories."minecraft:gaze_cooldown_ticks".value')),
             ("item", 'PickupDelay:32767,Item:{id:"firework_star",components:{firework_explosion:{shape:"star",has_trail:256,has_twinkle:0.5d}}}',
-             ("Item.components",))):
+             ("Item.components",)),
+            # ...what counts, from an int's or a short's ends: Java's sums wrap (five ticks lie between one line and the next);
+            ("item", 'PickupDelay:40000,Age:-32768,Health:300,Item:{id:"stone",count:1}', ("PickupDelay", "Age", "Health")),
+            ("item", 'PickupDelay:32767,Age:-20,Item:{id:"stone",count:1}', ("PickupDelay", "Age")),
+            ("experience_orb", "Count:2147483647,Age:-20000,Value:40000", ("Count", "Age", "Value")),
+            ("cow", "Age:-2147483648,ForcedAge:-2147483648", ("Age", "ForcedAge")),
+            ("cow", "TicksFrozen:-2147483648", ("TicksFrozen",)),
+            ("cow", "TicksFrozen:-5", ("TicksFrozen",)),
+            ("falling_block", 'BlockState:{Name:"sand"},NoGravity:1b,Time:2147483647', ("Time",)),
+            ("pig", 'active_effects:[{id:"minecraft:speed",amplifier:2,duration:1000,hidden_effect:{amplifier:1,duration:2000,'
+             'hidden_effect:{duration:-2147483648}}}]', ("active_effects",)),
+            # ...and so many ints, of a list or of more than so many.
+            ("arrow", "NoGravity:1b,Owner:[1,2,3,4,5]", ("Owner",)),
+            ("arrow", "NoGravity:1b,Owner:[1,2,3]", ("Owner",)),
+            ("vindicator", "patrol_target:[7,-60.9d,9L]", ("patrol_target",))):
         run(f'summon {mob} ~ ~ ~3 {{Tags:["probe"],{"" if mob == "item" else "NoAI:1b,"}{tag}}}')
         for path in paths:
             run(f"data get entity @e[tag=probe,limit=1] {path}")
@@ -699,6 +713,38 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         run(f"setblock ~ ~ ~3 oak_sign{{is_waxed:{tag}}}")
         run("data get block ~ ~ ~3 is_waxed")
         run("setblock ~ ~ ~3 air")
+    # The same of a block's: counters, times worked out of a speed that is next to nothing, a clamp whose upper end is the lesser.
+    # (None of a spawner whose delays lie further apart than an int: a vanilla server stops at its nextInt.)
+    lit, stones = "lit_time_remaining:1000,lit_total_time:1000", 'Items:[{Slot:0b,id:"cobblestone",count:2}]'
+    beef = 'Items:[{Slot:0b,id:"beef",count:1}]'
+    for block, paths in (
+            ("hopper{TransferCooldown:-2147483648}", ("TransferCooldown",)),
+            (f"furnace{{{lit},cooking_time_spent:2147483647,cooking_total_time:200,{stones}}}", ("cooking_time_spent",)),
+            (f"furnace{{{lit},speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,{stones}}}",
+             ("cooking_time_spent", "cooking_total_time", "Items")),
+            ("furnace{cooking_time_spent:10,cooking_total_time:-5}", ("cooking_time_spent",)),
+            ('brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[{Slot:0b,id:"potion",components:{potion_contents:{potion:"water"}}},'
+             '{Slot:3b,id:"nether_wart",count:1}]}', ("BrewTime", "total_brew_time")),
+            (f"campfire{{{beef},CookingTimes:[I;2147483647,0,0,0],CookingTotalTimes:[I;600,0,0,0]}}", ("CookingTimes",)),
+            (f"campfire[lit=false]{{{beef},CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}}", ("CookingTimes",)),
+            ("beehive{flower_pos:[1,2,3,4]}", ("flower_pos",)),
+            ("beehive{flower_pos:[1,2]}", ("flower_pos",))):
+        run(f"setblock ~ ~ ~3 {block}")
+        for path in paths:
+            run(f"data get block ~ ~ ~3 {path}")
+        run("setblock ~ ~ ~3 air")
+    # What a comparator holds is a signal above nought alone; and it takes in a command block's successes as many as they are.
+    for signal in (-5, 5, 20, -2147483648):
+        run("setblock ~ ~ ~3 redstone_lamp")
+        run(f"setblock ~-1 ~ ~3 comparator[facing=west,powered=true]{{OutputSignal:{signal}}}", ticks=10)
+        run("setblock ~-1 ~ ~3 air")
+        run("setblock ~ ~ ~3 air")
+    run("setblock ~ ~ ~3 comparator[facing=west]")
+    for successes in (20, -3, 2147483647):
+        run(f"setblock ~-1 ~ ~3 command_block{{SuccessCount:{successes}}}")
+        run("data get block ~ ~ ~3 OutputSignal")
+    run("setblock ~-1 ~ ~3 air")
+    run("setblock ~ ~ ~3 air")
     run("summon pig ~ ~ ~3 {")
     run("summon pig ~ ~ ~3 {a:}")
 

@@ -3,6 +3,8 @@
 
 #include <cmath>
 
+#include "proto/entity_codec.hpp"
+
 #include PROTO_GEN_ITEMS_HPP
 
 namespace server {
@@ -14,9 +16,10 @@ constexpr i32 kCoolSpeed = 2;           // BURN_COOL_SPEED
 constexpr u32 kContainerLimit = 99;     // Container.getMaxStackSize()
 
 // getTotalCookTime(recipe, entity): the recipe's cooking time, divided by the speed of the fuel
-// that was lit last - in float, rounded up, as vanilla has it.
+// that was lit last - in float, rounded up, as vanilla has it. (A tag's `speed_multiplier` is any float: of one near
+// nought it takes as long as an int can say.)
 i32 total_cook_time(i32 ticks, float speed) {
-    return speed > 0.0f ? static_cast<i32>(std::ceil(static_cast<double>(static_cast<float>(ticks) / speed))) : ticks;
+    return speed > 0.0f ? proto::java_int(std::ceil(static_cast<double>(static_cast<float>(ticks) / speed))) : ticks;
 }
 
 }  // namespace
@@ -64,7 +67,7 @@ Furnace::Ticked Furnace::tick() {
                     if (cook_total > 0 && cook < cook_total) {
                         const float done = static_cast<float>(cook) / static_cast<float>(cook_total);
                         cook_total = total_cook_time(recipe.ticks, speed);
-                        cook = static_cast<i32>(std::ceil(static_cast<double>(done * static_cast<float>(cook_total))));
+                        cook = proto::java_int(std::ceil(static_cast<double>(done * static_cast<float>(cook_total))));
                     }
                     if (burns > 0) {
                         // consumeFuel: one off the stack; what it leaves (a lava bucket's bucket)
@@ -84,7 +87,7 @@ Furnace::Ticked Furnace::tick() {
                     }
                 }
                 if (lit) {
-                    if (++cook >= cook_total) {
+                    if ((cook = java_add(cook, 1)) >= cook_total) {  // (any int a tag gave it, as cook_total)
                         cook = 0;
                         cook_total = total_cook_time(recipe.ticks, speed);
                         // burn: one input becomes the result. A wet sponge dries into a bucket
@@ -106,7 +109,7 @@ Furnace::Ticked Furnace::tick() {
             }
         }
     } else if (cook > 0) {
-        cook = std::clamp(cook - kCoolSpeed, 0, cook_total);
+        cook = std::min(std::max(cook - kCoolSpeed, 0), cook_total);  // Mth.clamp, of a total that may be below nought
     }
     out.lit = lit;
     out.lit_changed = was_lit != lit;

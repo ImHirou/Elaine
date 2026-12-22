@@ -37,13 +37,6 @@ using world::BlockState;
 namespace fluid = world::fluid;
 namespace st = world::state;
 
-namespace {
-
-// Avatar.POSES: the eyes of each pose (EntityDimensions.eyeHeight)
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
-
-}  // namespace
-
 // Item.getPlayerPOVHitResult: what its holder looks at - from the eyes of the pose it has, along
 // Entity.calculateViewVector(xRot, yRot), as far as its hand reaches; outlines, and the fluid asked for.
 world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {

@@ -19,6 +19,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/items/loot.hpp"
 
 namespace server {
 
@@ -31,9 +32,8 @@ namespace {
 constexpr u32 kDropSpamStep = 20, kDropSpamLimit = 1480;
 // LivingEntity.createItemStackToDrop: the item appears this far below the eyes.
 constexpr double kDropBelowEyes = 0.30000001192092896;  // (double) 0.3f
-// Avatar.POSES: eye heights. Entity.eyeHeight follows the pose.
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 
+// Entity.getEyeHeight of a player: its pose's.
 float eye_height(u32 pose) { return pose_size(pose).eyes; }
 
 }  // namespace
@@ -291,7 +291,8 @@ void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     (void)thrown;  // ItemEntity.thrower: only advancement triggers ask who threw it
 }
 
-// Inventory.dropAll (Player.dropEquipment, of one that died): everything it carried and wore
+// Player.dropEquipment, of one that died: what has the curse of vanishing is gone (destroyVanishingCursedItems, before
+// anything falls: nothing is drawn for it), and everything else it carried and wore (Inventory.dropAll)
 // lies around where it fell - each stack thrown any way (createItemStackToDrop, "randomly":
 // up to half a block a tick sideways, a fifth up), to be picked up in two seconds.
 void Game::drop_all(u32 pi) {
@@ -302,6 +303,10 @@ void Game::drop_all(u32 pi) {
     for (u32 i = 0; i < inv::kSize; ++i) {
         ItemStack& stack = p.menu.inv.items[i < inv::kItems ? i : kWorn[i - inv::kItems]];
         if (stack.empty()) continue;
+        if (loot::never_drops(stack)) {
+            stack = {};
+            continue;
+        }
         const float pow = random_float() * 0.5f;
         const float dir = random_float() * 6.2831855f;
         spawn_item(stack.take(), ents_.x[pi], y, ents_.z[pi], static_cast<double>(-phys::mth_sin(static_cast<double>(dir)) * pow),
@@ -390,9 +395,9 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
         namespace fx = gen::effect;
         const i32 dig = std::max(ents_.effects.amplifier(slot, fx::kHaste), ents_.effects.amplifier(slot, fx::kConduitPower));
         if (dig >= 0)
-            len = static_cast<i32>(static_cast<u32>(len) - static_cast<u32>(1 + dig));
+            len = java_sub(len, 1 + dig);
         else if (const i32 fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue); fatigue >= 0)
-            len = static_cast<i32>(static_cast<u32>(len) + static_cast<u32>((1 + fatigue) * 2));
+            len = java_add(len, (1 + fatigue) * 2);
     }
     const bool player = row < players_.size();
     bool to_others = true;

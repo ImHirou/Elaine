@@ -29,6 +29,7 @@
 #include <cmath>
 
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/shapes.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -354,9 +355,9 @@ struct Game::Sculk {
         At seen[SculkSpread::kMaxCursors];
         u32 places = 0;
         for (SculkCursor cursor : cursors) {
-            // isPosUnreasonable
-            if (std::max({std::abs(cursor.x - origin.x), std::abs(cursor.y - origin.y), std::abs(cursor.z - origin.z)}) > 1024)
-                continue;
+            // isPosUnreasonable: "pos.distChessboard(originPos) > 1024" (a tag's place is any three ints: counted in more)
+            const auto far = [](i32 a, i32 b) { return std::abs(i64{a} - i64{b}) > 1024; };
+            if (far(cursor.x, origin.x) || far(cursor.y, origin.y) || far(cursor.z, origin.z)) continue;
             update(cursor);
             const BlockPos pos{cursor.x, cursor.y, cursor.z};
             if (cursor.charge <= 0) {
@@ -547,36 +548,26 @@ void Game::save_sculk_cursors(const Gadget& g, nbt::Writer& w) const {
     }
 }
 
-// SculkSpreader.load: the cursors a tag names - thirty-two at most, each one ChargeCursor.CODEC takes; a list
-// that is longer, or holds one it does not take, is no list. What the catalyst had before is gone.
+// SculkSpreader.load: "input.read("cursors", ChargeCursor.CODEC.sizeLimitedListOf(32))" - and of a list the codec complains
+// about what it made of it (TagValueInput.read: "error.partialValue()"): the first thirty-two whose place is one, and a number
+// out of its range is as none. What the catalyst had before is gone.
 void Game::load_sculk_cursors(u32 gadget, nbt::Tag list) {
     if (const i32 entry = gadgets_[gadget].value; entry > 0) spreads_[static_cast<u32>(entry) - 1].cursors.clear();
-    if (!list.collection() || list.size() == 0 || list.size() > SculkSpread::kMaxCursors) return;
+    if (!list.collection()) return;
     std::vector<SculkCursor> read;
     for (const nbt::Tag e : list.elements()) {
-        if (e.type != nbt::kCompound) return;
+        if (read.size() >= SculkSpread::kMaxCursors) break;
+        i32 at[3];
+        if (e.type != nbt::kCompound || !three_ints(e.get("pos"), at)) continue;
         SculkCursor c;
-        const nbt::Tag pos = e.get("pos");  // BlockPos.CODEC: three ints
-        if (!pos.collection() || pos.size() != 3) return;
-        i32 xyz[3], n = 0;
-        for (const nbt::Tag v : pos.elements()) {
-            if (!v.numeric()) return;
-            xyz[n++] = v.as_int();
-        }
-        c.x = xyz[0], c.y = xyz[1], c.z = xyz[2];
-        const auto number = [&](std::string_view name, i32 otherwise, i64 most, i32& out) {
+        c.x = at[0], c.y = at[1], c.z = at[2];
+        const auto number = [&](std::string_view name, i32 otherwise, i32 most) {  // Codec.intRange(0, most)
             const nbt::Tag v = e.get(name);
-            out = otherwise;
-            if (!v) return true;
-            if (!v.numeric() || v.as_int() < 0 || v.as_int() > most) return false;
-            out = v.as_int();
-            return true;
+            return v.numeric() && v.as_int() >= 0 && v.as_int() <= most ? v.as_int() : otherwise;
         };
-        i32 decay = 1;
-        if (!number("charge", 0, kMaxCharge, c.charge) || !number("decay_delay", 1, 1, decay) ||
-            !number("update_delay", 0, 0x7FFFFFFF, c.update_delay))
-            return;
-        c.decay_delay = static_cast<u8>(decay);
+        c.charge = number("charge", 0, kMaxCharge);
+        c.decay_delay = static_cast<u8>(number("decay_delay", 1, 1));
+        c.update_delay = number("update_delay", 0, INT32_MAX);
         c.facings = -1;
         if (const nbt::Tag faces = e.get("facings"); faces.collection()) {  // (lenient: one that is no list is none)
             i32 mask = 0;
@@ -593,6 +584,7 @@ void Game::load_sculk_cursors(u32 gadget, nbt::Tag list) {
         }
         read.push_back(c);
     }
+    if (read.empty()) return;
     Gadget& g = gadgets_[gadget];
     if (g.value == 0) {
         spreads_.push_back({gadget, {}});

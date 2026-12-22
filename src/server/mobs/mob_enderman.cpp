@@ -18,8 +18,7 @@
 // What is NOT here:
 //   * a splash of water (Enderman.hurtWithCleanWater): no potion is thrown yet;
 //   * the game rules mob_griefing, universal_anger and forgive_dead_players: as they are made - on, off, on;
-//   * a world border to hold a teleport within, and what stands in the way of one that is no block (a shulker, a boat:
-//     CollisionGetter.noCollision asks the entities that can be collided with; nothing is one yet);
+//   * a world border to hold a teleport within;
 //   * the stare's sound: a client plays it by itself, of the two flags it is told.
 #include <algorithm>
 #include <cmath>
@@ -239,6 +238,7 @@ void Game::snap_mob(u32 row, double x, double y, double z) {
         const Mover& mv = movers_[slot];
         if (mv.in_grid) move_in_push_grid(slot, x, z);
         if (mv.in_still_grid) move_in_still_grid(slot, x, z);
+        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);
     }
 }
 
@@ -337,7 +337,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     if (one_of(mobs::kEndermanDoesNotTeleportTo, world::block_of(onto))) return false;
     const PoseSize size = size_of(row);
     const world::Aabb box = world::entity_box(x, y, z, size.width, size.height);
-    if (!world::no_collision(world_, box)) return false;
+    if (!no_collision(box)) return false;
     // "level.containsAnyLiquid(aabb)", and "level.findBlocksIn(aabb).filterState(isInvalidPosition).anyMatched()".
     for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)
         for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
@@ -495,9 +495,9 @@ void Goals::leave_block_tick(T& t, const Row&, void*) {
     // AABB.unitCubeFromLowerCorner(Vec3.atLowerCornerOf(pos))).isEmpty()"
     if (!world::is_air(there) || world::is_air(below) || world::block_of(below) == world::block_of(gen::block::kBedrock)) return;
     if ((gp::kState[below] & gp::kShapeMask) != gp::kShapeCube || world::is_air(carried) || !g.can_survive(carried, pos)) return;
-    g.entities_touching({{static_cast<double>(xt), static_cast<double>(yt), static_cast<double>(zt)},
-                         {static_cast<double>(xt) + 1.0, static_cast<double>(yt) + 1.0, static_cast<double>(zt) + 1.0}},
-                        false);
+    const world::Aabb cube{{static_cast<double>(xt), static_cast<double>(yt), static_cast<double>(zt)},
+                           {static_cast<double>(xt) + 1.0, static_cast<double>(yt) + 1.0, static_cast<double>(zt) + 1.0}};
+    g.entities_in(cube, g.geyser_rows_);
     for (const u32 other : g.geyser_rows_)
         if (other != t.row) return;
     g.set_block(pos, carried);  // setBlockAndUpdate

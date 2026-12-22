@@ -66,6 +66,17 @@ ALWAYS_INLINE Aabb box_of(const Kind& k, const double pos[3]) {
     return world::entity_box(pos[0], pos[1], pos[2], k.width, k.height);
 }
 
+// World::walls_in: the boxes of who is a wall in `area`. (Only where there is anybody of the sort: the caller has asked.)
+NOINLINE std::span<const Aabb> walls_about(World& w, const Aabb& area) {
+    std::vector<Aabb>& walls = w.scratch.walls;
+    walls.clear();
+    w.walls_in(w.level, area, w.mover, walls);
+    w.walled |= !walls.empty();
+    return walls;
+}
+// "!getEntityCollisions(entity, box).isEmpty()": what Level.noCollision asks beside the blocks.
+ALWAYS_INLINE bool wall_in(World& w, const Aabb& box) { return UNLIKELY(w.walls_in != nullptr) && !walls_about(w, box).empty(); }
+
 // Entity.getOnPos(offset): the block `offset` below the feet, in the column of the block the
 // entity is known to stand on if there is one. A fence or wall it stands on is that block
 // itself: they are taller than their cell.
@@ -1037,9 +1048,16 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     }
     const double delta[3] = {dx, dy, dz};
     double mv[3] = {dx, dy, dz};
-    if (!w.open)
+    // Entity.collide: "getEntityCollisions(this, aabb.expandTowards(movement).expandTowards(0, maxUpStep(), 0))", then the
+    // blocks.
+    std::span<const Aabb> walls;
+    if (UNLIKELY(w.walls_in != nullptr)) {
+        const Aabb way = world::expand_towards(box_of(k, m.pos), dx, dy, dz);
+        walls = walls_about(w, world::expand_towards(way, 0.0, static_cast<double>(k.max_up_step), 0.0));
+    }
+    if (!w.open || UNLIKELY(!walls.empty()))
         world::collide(w.blocks, box_of(k, m.pos), delta, k.max_up_step, b.on_ground, mv, w.scratch.collide, w.near,
-                       who_of(k, m, b));
+                       who_of(k, m, b), walls);
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (len2 > 1.0e-7 || (dx * dx + dy * dy + dz * dz) - len2 < 1.0e-7) {
         if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
@@ -1126,9 +1144,8 @@ Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*ran
     }
     if (UNLIKELY(w.wet)) look_around(w, kItem, m);  // (a current may have given it a velocity that reaches further)
 
-    const Aabb box = box_of(kItem, m.pos);
-    b.no_physics =
-        !w.open && !world::no_collision(w.blocks, world::inflated(box, -1.0e-7, -1.0e-7, -1.0e-7), w.near, who_of(kItem, m, b));
+    const Aabb box = box_of(kItem, m.pos), within = world::inflated(box, -1.0e-7, -1.0e-7, -1.0e-7);
+    b.no_physics = (!w.open && !world::no_collision(w.blocks, within, w.near, who_of(kItem, m, b))) || wall_in(w, within);
     if (UNLIKELY(b.no_physics))
         move_towards_closest_space(w, m, m.pos[0], (box.min[1] + box.max[1]) / 2.0, m.pos[2], random_float, rng);
 
@@ -1184,7 +1201,7 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
     }
     // "colliding = !level().noCollision(getBoundingBox())": of nobody in particular (no entity is passed).
     const Aabb box = box_of(kOrb, m.pos);
-    const bool colliding = !w.open && !world::no_collision(w.blocks, box, w.near);
+    const bool colliding = (!w.open && !world::no_collision(w.blocks, box, w.near)) || wall_in(w, box);
     const double gravity = b.no_gravity ? 0.0 : kOrb.gravity;  // Entity.getGravity
     if (UNLIKELY(b.eyes_in_water)) {  // setUnderwaterMovement: it rises, to six hundredths of a block a tick
         m.vel[0] = m.vel[0] * 0.9900000095367432;
@@ -1215,7 +1232,8 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
     } else if (UNLIKELY(colliding)) {
         // "if (followingPlayer == null && colliding)": where its next step would leave it in a block as
         // well, it is shot out through the nearest side.
-        if (!world::no_collision(w.blocks, world::moved(box, m.vel[0], m.vel[1], m.vel[2]), w.near)) {
+        const Aabb next = world::moved(box, m.vel[0], m.vel[1], m.vel[2]);
+        if (!world::no_collision(w.blocks, next, w.near) || wall_in(w, next)) {
             move_towards_closest_space(w, m, m.pos[0], (box.min[1] + box.max[1]) / 2.0, m.pos[2], random_float, rng);
             b.needs_sync = true;
         }
@@ -1407,7 +1425,8 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         // shouldFall: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
         const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06},
                          {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
-        if (!(a.has_last_state && a.last_state == in) && (w.open || world::no_collision(w.blocks, about, w.near))) {
+        if (!(a.has_last_state && a.last_state == in) && (w.open || world::no_collision(w.blocks, about, w.near)) &&
+            !wall_in(w, about)) {
             a.in_ground = false;  // startFalling
             const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
             m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
@@ -1492,9 +1511,9 @@ ALWAYS_INLINE double fluid_falling_adjusted(const Kind& k, double gravity, bool 
 // LivingEntity.jumpOutOfFluid: against a wall, with room above it, it is lifted out.
 ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const Body& b, double old_y) {
     if (!b.horizontal_collision) return;
-    // Entity.isFree: no block in the way of its box moved there, and no fluid in it
+    // Entity.isFree: no block and no wall that lives in the way of its box moved there, and no fluid in it
     const Aabb box = world::moved(box_of(k, m.pos), m.vel[0], ((m.vel[1] + 0.6000000238418579) - m.pos[1]) + old_y, m.vel[2]);
-    if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !contains_liquid(w, box))
+    if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !wall_in(w, box) && !contains_liquid(w, box))
         m.vel[1] = 0.30000001192092896;
 }
 
@@ -1864,8 +1883,9 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     if (LIKELY(b.on_ground && m.vel[0] == 0 && m.vel[2] == 0 && m.vel[1] <= 0 &&
                !(fluid | stuck | b.climbs | b.slow_falling | k.flies | own.glides) && !b.levitation)) {
         // (Where its client says it stands and there is no block, for the second tick in a row, it stands on what has no
-        // collision here - a shulker: that holds its body as well, until its client says otherwise. Where a teleport put it on
-        // no ground it falls, faster every tick, until its client answers.)
+        // collision here: that holds its body as well, until its client says otherwise. A shulker and a boat have one
+        // (World::walls_in): on these its travel ends by itself, tick for tick. Where a teleport put it on no ground it falls,
+        // faster every tick, until its client answers.)
         const bool slowly = m.vel[1] >= -k.gravity;
         if (LIKELY(own.stands ? slowly : own.said && (own.held || !slowly))) {
             own.held = !own.stands;
@@ -2114,7 +2134,7 @@ bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id
                                          static_cast<u32>(static_cast<i32>(tick_count + t) + id) & 3, rest);
         if (!same_state(real, ticked, guess, kept)) return false;
     }
-    return true;
+    return !w.walled;
 }
 
 bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i32 z) {

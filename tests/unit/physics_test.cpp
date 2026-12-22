@@ -38,6 +38,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <span>
 #include <string>
@@ -710,6 +711,19 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
 
 }  // namespace
 
+// Mth.sin(double): "SIN[(int) ((long) (d * 10430.378350470453) & 65535L)]" - of a way a tag turned something by as well, which
+// may be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
+TEST(Physics, TheSineOfAnyNumber) {
+    EXPECT_EQ(phys::mth_sin(0.0), 0.0f);
+    EXPECT_EQ(phys::mth_cos(0.0), 1.0f);
+    EXPECT_EQ(phys::mth_sin(1e30), phys::sin_table()[65535]);  // of the largest long all the low bits are ones
+    EXPECT_EQ(phys::mth_sin(-1e30), phys::sin_table()[0]);     // ...of the least noughts
+    EXPECT_EQ(phys::mth_cos(1e30), phys::sin_table()[65535]);
+    EXPECT_EQ(phys::mth_sin(std::numeric_limits<double>::quiet_NaN()), 0.0f);
+    // 2^50 steps of the table: a long holds them, and they are whole turns.
+    EXPECT_EQ(phys::mth_sin(0x1.0p50 / 10430.378350470453), phys::sin_table()[0]);
+}
+
 TEST(Physics, WhatLiesStillIsNotTickedAndComesOutTheSame) {
     Ticking ticking;
     const std::vector<Scenario> scenarios = load_vectors(ticking);
@@ -1204,7 +1218,7 @@ struct Arena {
 void against_the_long_way(bool with_large, u32 rounds) {
     Arena a(with_large);
     CollideScratch scratch;
-    u32 collided = 0, stepped = 0, blocked = 0, supported = 0, landed = 0;
+    u32 collided = 0, stepped = 0, blocked = 0, supported = 0, landed = 0, walled = 0;
     for (u32 i = 0; i < rounds; ++i) {
         const Aabb box = a.box();
         const double move[3] = {a.component(), a.component(), a.component()};
@@ -1222,6 +1236,24 @@ void against_the_long_way(bool with_large, u32 rounds) {
         }
         collided += fast[0] != move[0] || fast[1] != move[1] || fast[2] != move[2];
         stepped += fast[1] > 0 && move[1] <= 0;
+        // ...and with one or two about it who are walls themselves, of any size.
+        if (a.rng() % 3 == 0) {
+            const auto beside = [&] {
+                const Aabb w = a.box();
+                double by[3];
+                for (u32 k = 0; k < 3; ++k) by[k] = box.min[k] + a.uniform(-1.5, 1.5) - w.min[k];
+                return moved(w, by[0], by[1], by[2]);
+            };
+            const Aabb about[2] = {beside(), beside()};
+            const std::span<const Aabb> walls(about, 1 + a.rng() % 2);
+            const double without[3] = {fast[0], fast[1], fast[2]};
+            collide(a.dim, box, move, step, on_ground, fast, scratch, kAskSections, {}, walls);
+            slow::collide(a.dim, box, move, step, on_ground, slow_out, walls);
+            for (u32 k = 0; k < 3; ++k)
+                ASSERT_EQ(bits(fast[k]), bits(slow_out[k]))
+                    << "round " << i << " axis " << k << ", with " << walls.size() << " walls";
+            walled += fast[0] != without[0] || fast[1] != without[1] || fast[2] != without[2];
+        }
 
         const bool free = no_collision(a.dim, box);
         ASSERT_EQ(free, slow::no_collision(a.dim, box)) << "round " << i;
@@ -1259,7 +1291,32 @@ void against_the_long_way(bool with_large, u32 rounds) {
     EXPECT_GT(blocked, rounds / 4);
     EXPECT_GT(supported, rounds / 20);
     EXPECT_GT(landed, rounds / 10);
+    EXPECT_GT(walled, rounds / 400);
 }
+
+// Who is a wall himself, as the game says of its shulkers and boats (Game::walls_in).
+struct Walls {
+    struct One {
+        Aabb box{};
+        u32 who = 0;
+        bool there = false;
+    };
+    One all[4];
+    mutable u32 asked = 0;
+    static void in(void* level, const Aabb& area, u32 mover, std::vector<Aabb>& out) {
+        const Walls& me = *static_cast<const Walls*>(level);
+        ++me.asked;
+        const Aabb wide = inflated(area, 1.0e-7, 1.0e-7, 1.0e-7);
+        for (const One& w : me.all)
+            if (w.there && w.who != mover && intersects(wide, w.box)) out.push_back(w.box);
+    }
+    // A shulker in the cell (x, y, z), its lid `open` high.
+    void put(u32 i, i32 x, i32 y, i32 z, double open = 0.0) {
+        const double lo[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+        all[i] = {{{lo[0], lo[1], lo[2]}, {lo[0] + 1.0, lo[1] + 1.0 + open, lo[2] + 1.0}}, 100 + i, true};
+    }
+    void ask(phys::World& w) { w.level = this, w.walls_in = &Walls::in; }
+};
 
 }  // namespace
 
@@ -1270,10 +1327,16 @@ void against_the_long_way(bool with_large, u32 rounds) {
 // something at rest that is not, or if phys::block_in_reach() misses a block that matters.
 float a_quarter(void*) { return 0.25f; }  // RandomSource.nextFloat for an item a block was put on: any number, the same twice
 
-TEST(Physics, AtRestOrNotItIsTheSameTick) {
+// `with_walls`: and with shulkers about, which come - under somebody, and whoever is within reach is woken
+// (Game::wake_at_wall) -, draw their lids in and go, and of that nobody is told: what one of them holds up or stops must not
+// be at rest.
+void at_rest_or_not(bool with_walls) {
     Arena a(true);
     phys::Scratch scratch;
     phys::World world{a.dim, scratch};
+    Walls walls;
+    if (with_walls) walls.ask(world);
+    u32 stood_on_one = 0;
     const phys::Kind kCow = phys::living_kind(entity_type::kCow);
     const phys::Kind kStand = phys::living_kind(entity_type::kArmorStand);
     struct Thing {
@@ -1339,6 +1402,24 @@ TEST(Physics, AtRestOrNotItIsTheSameTick) {
             a.dim.update_light();
             a.dim.end_tick();
         }
+        if (with_walls) {
+            for (Walls::One& w : walls.all) w.box.max[1] = std::max(w.box.min[1] + 1.0, w.box.max[1] - 0.05);
+            if (tick % 5 == 0) {
+                const u32 which = static_cast<u32>(a.rng() % std::size(walls.all));
+                walls.all[which].there = false;
+                if (a.rng() % 3) {
+                    Thing& who = things[a.rng() % things.size()];
+                    const i32 x = static_cast<i32>(std::floor(who.full.pos[0])),
+                              z = static_cast<i32>(std::floor(who.full.pos[2]));
+                    const i32 y = static_cast<i32>(std::floor(who.full.pos[1])) - static_cast<i32>(a.rng() % 2);
+                    walls.put(which, x, y, z, a.rng() % 2 ? 1.0 : 0.0);
+                    who.full.pos[1] = who.lazy.pos[1] = walls.all[which].box.max[1];  // (it stands on the lid)
+                    who.asleep = false;
+                    for (Thing& t : things)
+                        if (t.asleep && phys::block_in_reach(t.lazy, t.kind->width, t.kind->height, x, y, z)) t.asleep = false;
+                }
+            }
+        }
         for (u32 i = 0; i < things.size(); ++i) {
             Thing& t = things[i];
             const i32 id = static_cast<i32>(i) + 1;
@@ -1349,6 +1430,7 @@ TEST(Physics, AtRestOrNotItIsTheSameTick) {
             else
                 phys::living_tick(world, *t.kind, t.full, t.full_body);
             // With rest.
+            world.walled = false;  // (the game has a World a tick)
             if (t.asleep) {
                 ++rested;
                 t.lazy_body.needs_sync = item && phys::item_rest_tick(t.lazy.vel[0], t.lazy.vel[1], t.lazy.vel[2],
@@ -1368,9 +1450,10 @@ TEST(Physics, AtRestOrNotItIsTheSameTick) {
                 const phys::Motion before = t.lazy;
                 const phys::Body body_before = t.lazy_body;
                 phys::living_tick(world, *t.kind, t.lazy, t.lazy_body);
-                t.asleep = body_before.on_ground && before.vel[0] == 0 && before.vel[2] == 0 &&
+                t.asleep = body_before.on_ground && before.vel[0] == 0 && before.vel[2] == 0 && !world.walled &&
                            phys::same_state(before, body_before, t.lazy, t.lazy_body);
             }
+            stood_on_one += world.walled && t.lazy_body.on_ground && t.lazy_body.on_ground_no_blocks;
             ASSERT_TRUE(phys::same_state(t.full, t.full_body, t.lazy, t.lazy_body))
                 << "tick " << tick << ", thing " << i << (item ? " (an item)" : " (alive)") << (t.asleep ? ", at rest" : "")
                 << ": in full at (" << t.full.pos[0] << ", " << t.full.pos[1] << ", " << t.full.pos[2] << ") moving ("
@@ -1390,7 +1473,13 @@ TEST(Physics, AtRestOrNotItIsTheSameTick) {
     std::printf("            %llu ticks at rest, %llu times woken by a block, asked %llu times\n",
                 static_cast<unsigned long long>(rested), static_cast<unsigned long long>(woken),
                 static_cast<unsigned long long>(asked));
+    if (with_walls) {
+        EXPECT_GT(stood_on_one, 100u) << "nothing stood on a wall that lives: the test tests nothing";
+    }
 }
+
+TEST(Physics, AtRestOrNotItIsTheSameTick) { at_rest_or_not(false); }
+TEST(Physics, AtRestOrNotItIsTheSameTickWhereShulkersComeAndGo) { at_rest_or_not(true); }
 
 TEST(Collide, TheShortcutsAnswerAsTheLongWayDoes) { against_the_long_way(false, 150000); }
 TEST(Collide, TheSameWithFencesAndWallsAbout) { against_the_long_way(true, 150000); }
@@ -1614,6 +1703,53 @@ TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
     shapes.lid_up = false;
     collide(dim, entity_box(8.5, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
     EXPECT_EQ(out[1], -0.75);
+}
+
+TEST(Collide, WhoIsAWallIsInTheWayAsABlockOfThatSize) {
+    // Entity.collide has the boxes of who is a wall and the shapes of the blocks in one list
+    // (collectCollidersIgnoringWorldBorder): a shulker that is shut stops, holds up and is stepped onto as a stone in its place
+    // is - to the bit.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension stones(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    Dimension empty(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (Dimension* d : {&stones, &empty}) d->ticking(0, 0);
+    ASSERT_TRUE(stones.set_block(8, -40, 8, state_of("minecraft:stone")));  // (nothing else about: the ground is at -60)
+    const Aabb stone{{8.0, -40.0, 8.0}, {9.0, -39.0, 9.0}};
+    std::mt19937_64 rng{0x51'0B};
+    const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(rng() >> 11) * 0x1.0p-53); };
+    CollideScratch scratch;
+    u32 stopped = 0, stepped = 0, stood = 0;
+    for (u32 i = 0; i < 60000; ++i) {
+        static constexpr float kSizes[][2] = {{0.25f, 0.25f}, {0.9f, 1.4f}, {0.6f, 1.95f}, {1.4f, 0.9f}};
+        const auto& size = kSizes[rng() % std::size(kSizes)];
+        // (Often right on top of it, or on its floor.)
+        const double y = rng() % 3 == 0 ? -39.0 : rng() % 3 == 0 ? -40.0 : uniform(-41.5, -38.0);
+        const Aabb box = entity_box(uniform(6.5, 10.5), y, uniform(6.5, 10.5), size[0], size[1]);
+        const double move[3] = {rng() % 4 ? uniform(-0.8, 0.8) : 0.0, rng() % 2 ? -0.0784000015258789 : uniform(-0.8, 0.8),
+                                rng() % 4 ? uniform(-0.8, 0.8) : 0.0};
+        const float step = rng() % 2 ? 1.0f : 0.6f;
+        const bool on_ground = rng() % 2;
+        double by_stone[3], by_wall[3];
+        collide(stones, box, move, step, on_ground, by_stone, scratch);
+        // (What Entity.collide asks for: the way and the step up.)
+        const Aabb way = expand_towards(expand_towards(box, move[0], move[1], move[2]), 0.0, static_cast<double>(step), 0.0);
+        const std::span<const Aabb> walls(&stone, intersects(way, stone) ? 1 : 0);
+        collide(empty, box, move, step, on_ground, by_wall, scratch, kAskSections, {}, walls);
+        for (u32 k = 0; k < 3; ++k)
+            ASSERT_EQ(bits(by_stone[k]), bits(by_wall[k])) << "round " << i << " axis " << k << ": a stone leaves " << by_stone[k]
+                                                           << ", a wall " << by_wall[k] << " of " << move[k];
+        stopped += by_wall[0] != move[0] || by_wall[2] != move[2];
+        stepped += move[1] <= 0 && by_wall[1] > 0;
+        stood += move[1] < 0 && by_wall[1] == 0;
+    }
+    EXPECT_GT(stopped, 1000u);
+    EXPECT_GT(stepped, 100u);
+    EXPECT_GT(stood, 1000u);
+    // ...and a spawn egg's mob comes to rest on one (EntityType.getYOffset: "level.getCollisions(null, aabb)").
+    const Aabb pig = entity_box(8.5, -38.0, 8.5, 0.9f, 0.9f);
+    EXPECT_EQ(spawn_offset(stones, 8, -39, 8, true, pig, scratch), 0.0);
+    EXPECT_EQ(spawn_offset(empty, 8, -39, 8, true, pig, scratch, {&stone, 1}), 0.0);
+    EXPECT_EQ(spawn_offset(empty, 8, -39, 8, true, pig, scratch), -1.0);
 }
 
 TEST(Collide, AnEggsMobComesToRestOnWhatIsUnderIt) {
@@ -1860,6 +1996,127 @@ TEST(Physics, ASnifferPushesOffAsItJumps) {
     // Just under a tenth of a block a tick it is pushed, at more than that it is not.
     EXPECT_NEAR(jumps(true, 0.09).first, 0.09 + 0.10000000149011612, 1e-12);
     EXPECT_NEAR(jumps(true, 0.2).first, 0.2, 1e-12);
+}
+
+TEST(Physics, AShulkerIsAWallToWhateverMoves) {
+    // Entity.collide, "level().getEntityCollisions(this, ...)", and the noCollision of ItemEntity.tick, ExperienceOrb.tick,
+    // AbstractArrow.shouldFall: one that stands at (8, -60, 8), open by a half - its top is at -58.5.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    Walls walls;
+    walls.put(0, 8, -60, 8, 0.5);
+    const auto world = [&] {  // (the game makes one a tick)
+        phys::World w{dim, scratch};
+        walls.ask(w);
+        return w;
+    };
+
+    // An item comes to lie on its lid, on no block, and does not rest there; when it is gone the item lies on the grass, and
+    // does.
+    phys::Motion m{{8.5, -56.0, 8.5}, {0, 0, 0}};
+    phys::Body b;
+    phys::ItemRest rest;
+    u32 tick = 0;
+    const auto falls = [&](u32 ticks) {
+        bool rests = false;
+        for (u32 i = 0; i < ticks; ++i) {
+            phys::World w = world();
+            phys::item_tick(w, m, b, ++tick, 1, a_quarter, nullptr);
+            if (((tick + 1) & 3) == 0 && b.on_ground) rests = phys::item_rests(w, m, b, tick, 1, rest);
+        }
+        return rests;
+    };
+    EXPECT_FALSE(falls(60));
+    EXPECT_EQ(m.pos[1], -58.5);
+    EXPECT_TRUE(b.on_ground);
+    EXPECT_FALSE(b.has_support);
+    EXPECT_TRUE(b.on_ground_no_blocks);
+    walls.all[0].there = false;
+    EXPECT_TRUE(falls(60));
+    EXPECT_EQ(m.pos[1], -60.0);
+    EXPECT_TRUE(b.has_support);
+    // It comes to stand where the item lies: that is in it, and is shot out through the nearest side - of four as near, the
+    // north: moveTowardsClosestSpace, "random.nextFloat() * 0.2f + 0.1f" fast.
+    walls.all[0].there = true;
+    falls(1);
+    EXPECT_TRUE(b.no_physics);
+    EXPECT_NEAR(m.pos[2], 8.5 - 0.15, 1.0e-6);
+
+    // In the open air, where no block is near and none is looked at, as well.
+    walls.put(1, 8, 20, 8);
+    m = {{8.5, 23.0, 8.5}, {0, 0, 0}}, b = {};
+    falls(40);
+    EXPECT_EQ(m.pos[1], 21.0);
+    EXPECT_TRUE(b.on_ground);
+
+    // A cow walks into its side, and is where that is with half its 0.9; a block that is as low as a boat it steps up onto.
+    const phys::Kind cow = phys::living_kind(entity_type::kCow);
+    phys::Steer steer;
+    steer.zza = steer.speed = 0.2f;  // (east: yaw -90)
+    const auto walks = [&](double z) {
+        phys::Motion at{{6.5, -60.0, z}, {0, 0, 0}};
+        phys::Body body;
+        for (u32 i = 0; i < 40; ++i) {  // (0.088 a tick, once it has come to stand and set off)
+            phys::World w = world();
+            EXPECT_EQ(phys::living_begin(w, cow, at, body), phys::Fate::kStays);
+            phys::living_move(w, cow, at, body, steer, -90.0f);
+        }
+        return std::pair{at, body};
+    };
+    const auto [stopped, its] = walks(8.5);
+    EXPECT_NEAR(stopped.pos[0], 8.0 - 0.45, 1.0e-6);
+    EXPECT_EQ(stopped.pos[1], -60.0);
+    EXPECT_TRUE(its.horizontal_collision);
+    walls.all[2] = {{{8.0, -60.0, 11.5}, {30.0, -59.4375, 13.5}}, 102, true};
+    const auto [stepped, on_it] = walks(12.5);
+    EXPECT_GT(stepped.pos[0], 8.0);
+    EXPECT_EQ(stepped.pos[1], -59.4375);
+    EXPECT_TRUE(on_it.on_ground);
+
+    // Who is the wall is none to itself: it goes where it is moved, and another does not.
+    const phys::Kind shulker = phys::living_kind(entity_type::kShulker);
+    for (const bool itself : {true, false}) {
+        phys::World w = world();
+        w.mover = itself ? walls.all[0].who : 1;
+        phys::Motion at{{8.5, -60.0, itself ? 8.5 : 7.4}, {0, 0, 0}};
+        phys::Body body;
+        phys::move(w, shulker, at, body, 0.0, 0.0, 0.5);
+        EXPECT_NEAR(at.pos[2], itself ? 9.0 : 7.5, 1.0e-9) << itself;
+    }
+
+    // An orb that is in it does not fall (`colliding`), and an arrow whose block is gone beside it stays where it is stuck.
+    for (const bool there : {true, false}) {
+        walls.all[0].there = there;
+        phys::World w = world();
+        phys::Motion orb{{8.5, -59.5, 8.5}, {0, 0, 0}};
+        phys::Body orb_body;
+        phys::orb_tick(w, orb, orb_body, nullptr, a_quarter, nullptr);
+        EXPECT_EQ(orb_body.needs_sync, there);  // (shot out: moveTowardsClosestSpace)
+        phys::Motion stuck{{7.97, -59.5, 8.5}, {0, 0, 0}};
+        phys::Body arrow_body;
+        phys::Arrow arrow;
+        arrow.in_ground = arrow.has_last_state = true, arrow.last_state = state_of("minecraft:stone");
+        float rot[2] = {0, 0};
+        phys::Flight flight;
+        phys::World again = world();
+        phys::arrow_begin(again, stuck, arrow_body, arrow, rot, flight, a_quarter, nullptr);
+        EXPECT_EQ(arrow.in_ground, there);
+    }
+
+    // And a world without one asks nobody.
+    const u32 asked = walls.asked;
+    phys::World alone{dim, scratch};
+    phys::Motion past{{8.5, -57.0, 8.5}, {0, 0, 0}};
+    phys::Body past_body;
+    walls.all[0].there = true;
+    for (u32 i = 1; i <= 40; ++i) phys::item_tick(alone, past, past_body, i, 1, a_quarter, nullptr);
+    EXPECT_EQ(past.pos[1], -60.0);
+    EXPECT_EQ(walls.asked, asked);
+    EXPECT_FALSE(alone.walled);
 }
 
 TEST(Physics, ADirectionIsMadeOfTwoAngles) {

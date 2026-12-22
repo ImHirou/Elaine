@@ -3343,6 +3343,15 @@ PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrys
             "EnderDragonPart": True, "ArmorStand": True, "BlockAttachedEntity": True, "FallingBlockEntity": True,
             "PrimedTnt": True, "Player": True, "ShulkerBullet": True, "AbstractBoat": True, "AbstractMinecart": True,
             "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
+# Entity.canBeCollidedWith - who is a wall to whatever else moves (EntityGetter.getEntityCollisions) -, likewise. (A shulker is
+# one while it lives: the game asks. A happy ghast is one while it keeps still for somebody who stands on it, and to another
+# one while it is ridden: neither is anything it does here.)
+SOLID = {"Entity": False, "Shulker": True, "AbstractBoat": True, "HappyGhast": False}
+# Entity.blocksBuilding - whom no block is placed into (EntityGetter.isUnobstructed) - is a field: the classes that name it, and
+# whether each sets it for every one that is made. (A FallingBlockEntity's is set by the constructor of one that fell of itself
+# alone: the game keeps it. An ArmorStand takes it off one that is a marker, which has no box to be in the way with.)
+BLOCKS_BUILDING = {"Entity": False, "LivingEntity": True, "EndCrystal": True, "PrimedTnt": True, "AbstractBoat": True,
+                   "AbstractMinecart": True, "Strider": True, "ArmorStand": True, "FallingBlockEntity": False}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
 
@@ -3438,10 +3447,16 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         if not cls.endswith(".ZombifiedPiglin"):
             die(f"{cls}.isPreventingPlayerRest: read it, and teach emit_entities what it means")
         restful.add(cls)
-    # Entity.isPickable: of each type, what the first class up its chain that says anything says.
+    # Entity.isPickable, canBeCollidedWith, blocksBuilding: of each type, what the first class up its chain that says
+    # anything says.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        saying = [n[:-6].replace("/", ".") for n in z.namelist()
-                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"isPickable" in z.read(n)]
+        naming: dict[str, list[str]] = {"isPickable": [], "canBeCollidedWith": [], "blocksBuilding": []}
+        for n in z.namelist():
+            if n.startswith("net/minecraft/world/entity/") and n.endswith(".class"):
+                code = z.read(n)
+                for word, classes in naming.items():
+                    if word.encode() in code:
+                        classes.append(n[:-6].replace("/", "."))
         redirectable = json.loads(z.read("data/minecraft/tags/entity_type/redirectable_projectile.json"))["values"]
         # PotentSulfurBlockEntity's launch: what a geyser does not throw up.
         unmoved = json.loads(z.read("data/minecraft/tags/entity_type/not_affected_by_geysers.json"))["values"]
@@ -3449,18 +3464,30 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         die(f"#redirectable_projectile is {redirectable}: a tag in it - teach emit_entities to follow it")
     if any(not isinstance(e, str) or e.startswith("#") for e in unmoved):
         die(f"#not_affected_by_geysers is {unmoved}: a tag in it - teach emit_entities to follow it")
-    declares, current = set(), None
-    for line in mcgen.javap_text(version, ["-p"], sorted(saying)).splitlines():
-        m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
-        if m:
-            current = m.group(1).rsplit(".", 1)[1]
-        elif current and re.search(r"\bisPickable\(", line):
-            declares.add(current)
-    if declares != set(PICKABLE):
-        die(f"other entity classes declare isPickable than gen.PICKABLE says: {sorted(declares ^ set(PICKABLE))} - read them")
+
+    def declaring(method: str) -> set[str]:
+        """The classes that declare the method, of those that name it."""
+        declares, current = set(), None
+        for line in mcgen.javap_text(version, ["-p"], sorted(naming[method])).splitlines():
+            m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
+            if m:
+                current = m.group(1).rsplit(".", 1)[1]
+            elif current and re.search(rf"\b{method}\(", line):
+                declares.add(current)
+        return declares
+
+    def said(table: dict, i: int):
+        return next(table[c.rsplit(".", 1)[1]] for c in chain(rows[i][8]) if c.rsplit(".", 1)[1] in table)
+
+    for what, table, name, classes in (
+            ("declare isPickable", PICKABLE, "PICKABLE", declaring("isPickable")),
+            ("declare canBeCollidedWith", SOLID, "SOLID", declaring("canBeCollidedWith")),
+            ("name blocksBuilding", BLOCKS_BUILDING, "BLOCKS_BUILDING", {c.rsplit(".", 1)[1] for c in naming["blocksBuilding"]})):
+        if classes != set(table):
+            die(f"other entity classes {what} than gen.{name} says: {sorted(classes ^ set(table))} - read them")
     pickable = {}
     for i, r in rows.items():
-        says = next(PICKABLE[c.rsplit(".", 1)[1]] for c in chain(r[8]) if c.rsplit(".", 1)[1] in PICKABLE)
+        says = said(PICKABLE, i)
         pickable[i] = ("minecraft:" + r[0]) in redirectable if says == "#redirectable_projectile" else says
     saved = {}
     for i, r in rows.items():
@@ -3494,6 +3521,8 @@ struct Info {
     bool enemy;                       // implements Enemy: what a conduit hunts
     bool pickable;                    // Entity.isPickable: what flies can hit it (but a marker, a spectator: the game asks)
     bool geyser_immune;               // #not_affected_by_geysers: a geyser does not throw it up
+    bool blocks_building;             // Entity.blocksBuilding, as each is made: no block is placed into it (but a block that fell: the game asks)
+    bool solid;                       // Entity.canBeCollidedWith: nobody goes through it (a shulker while it lives: the game asks)
 };
 
 inline constexpr Info kInfo[kCount] = {
@@ -3505,7 +3534,8 @@ inline constexpr Info kInfo[kCount] = {
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
                    f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}, "
-                   f"{str(('minecraft:' + name) in unmoved).lower()}}},  // {name}\n")
+                   f"{str(('minecraft:' + name) in unmoved).lower()}, {str(said(BLOCKS_BUILDING, i)).lower()}, "
+                   f"{str(said(SOLID, i)).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

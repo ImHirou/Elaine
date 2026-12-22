@@ -529,6 +529,7 @@ class Client:
         self.animations: list[tuple] = []
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
+        self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -1595,10 +1596,13 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself.)
+        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
+        # of the state.)
         particle = r.varint()
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
+        if particle == PARTICLE["kBlock"]:
+            self.particle_blocks.append(r.varint())
         r.bool(), r.bool()
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))

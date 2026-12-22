@@ -13,7 +13,7 @@
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
 // loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens);
-// entities that collide like blocks (a boat, a shulker) in `noCollision`; the delay a client that comes later is
+// the delay a client that comes later is
 // shown, which is the one of the spawner's last update (vanilla writes the chunk's packet as it is sent).
 #include <algorithm>
 #include <cmath>
@@ -26,7 +26,6 @@
 #include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
-#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -35,7 +34,6 @@ namespace server {
 using namespace proto;
 namespace sp = proto::gen::spawning;
 namespace entity_type = proto::gen::entity_type;
-namespace mobs = proto::gen::mobs;
 using Data = SpawnerState::Data;
 
 namespace {
@@ -44,17 +42,6 @@ namespace {
 constexpr u32 kSpawnerSpawns = 2004;
 // Mob.spawnAnim: "level().broadcastEntityEvent(this, EntityEvent.POOF)" - the poof its clients show.
 constexpr u8 kPoof = 20;
-
-// Entity.getDimensions of what is about to be made of a tag and is no entity yet: as large as its type is - or, where the tag
-// says it is young (an AgeableMob's `Age`, a zombie's `IsBaby`), as its class says its young are. (Taken for grown: a young
-// one of what has no mind - what hatches, a villager -, for there is no row to say how large it is; and a camel that is to lie.)
-PoseSize size_to_be(u32 type, const entity::Cold& cold) {
-    const entity_type::Info& info = entity_type::kInfo[type];
-    const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
-    if (const u8 mob = mobs::kMobOf[type]; young && mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
-        return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    return {info.width, info.height, info.eye_height};
-}
 
 // InclusiveRange.INT (ExtraCodecs.intervalCodec): a number, a list of two, or {min_inclusive, max_inclusive} - and
 // then the least may be no more than the most. False: none of these.
@@ -348,9 +335,10 @@ Data& Game::spawner_next(SpawnerState& s, BlockPos pos) {
 // BaseSpawner.delay: a wait between the least and the most, what it makes the next time drawn, and block event 1
 // (its clients wait the least, as they turn it).
 void Game::spawner_delay(SpawnerState& s, BlockPos pos) {
-    s.delay = s.max_delay <= s.min_delay
-                  ? s.min_delay
-                  : s.min_delay + static_cast<i32>(random_int(static_cast<u32>(s.max_delay - s.min_delay)));
+    // "minSpawnDelay + random.nextInt(maxSpawnDelay - minSpawnDelay)", of any two ints a tag may say. (Two so far apart that
+    // the difference is none above nought stop a vanilla server - nextInt throws -: here it is the least.)
+    const i32 span = s.max_delay <= s.min_delay ? 0 : java_sub(s.max_delay, s.min_delay);
+    s.delay = span > 0 ? s.min_delay + static_cast<i32>(random_int(static_cast<u32>(span))) : s.min_delay;
     if (const u32 total = total_weight(s)) {
         const i32 drawn = draw_potential(s, random_int(total));
         if (drawn != SpawnerState::kNoNext) spawner_set_next(s, pos, drawn);
@@ -398,36 +386,32 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
     base::ByteBuf& bytes = spawner_bytes_;
     nbt::Doc& doc = spawner_doc_;
     const bool parsed = next->type != ~0u && parse_entity(*next, bytes, doc);
-    for (i32 c = 0; c < s.count; ++c) {
+    // (SpawnCount is any int a tag says, and vanilla tries as often in one tick; a save keeps a short of it, and no more
+    // tries than that are made here.)
+    const i32 tries = std::min(s.count, 32767);
+    for (i32 c = 0; c < tries; ++c) {
         if (next->type == ~0u) {  // EntityType.by: no type
             spawner_delay(s, pos);
             return;
         }
         const u32 type = next->type;
-        // where: its tag's "Pos" (Vec3.CODEC: three numbers), or a place drawn about the spawner
+        // where: its tag's "Pos" (Vec3.CODEC), or a place drawn about the spawner
         double x, y, z;
-        bool placed = false;
-        if (parsed) {
-            if (const nbt::Tag p = doc.root().get("Pos"); p.collection() && p.size() == 3) {
-                double v[3];
-                u32 n = 0;
-                for (const nbt::Tag e : p.elements())
-                    if (e.numeric()) v[n++] = e.as_double();
-                if (n == 3) x = v[0], y = v[1], z = v[2], placed = true;
-            }
-        }
-        // A place a tag names is anywhere a double can be, and what follows counts cells from it. Vanilla has no
-        // such test (its Mth.floor saturates, its loops stop); a mob outside the world (Level.isInSpawnableBounds,
-        // as /summon asks) is one that cannot be made here, and the spawner waits again.
-        if (placed && !(std::abs(x) < 30000000.0 && std::abs(z) < 30000000.0 && std::abs(y) < 20000000.0)) {
-            spawner_delay(s, pos);
-            return;
-        }
-        if (!placed) {
+        if (double v[3]; parsed && doubles_of(doc.root().get("Pos"), v)) {
+            x = v[0], y = v[1], z = v[2];
+        } else {
             const double r = static_cast<double>(s.range);
             x = pos.x + (random_double() - random_double()) * r + 0.5;
             y = static_cast<double>(pos.y + static_cast<i32>(random_int(3)) - 1);
             z = pos.z + (random_double() - random_double()) * r + 0.5;
+        }
+        // A place a tag names is anywhere a double can be, one drawn within its SpawnRange as far away as an int, and what
+        // follows counts cells from it. Vanilla has no such test (its Mth.floor saturates, its loops stop); a mob outside
+        // the world (Level.isInSpawnableBounds, as /summon asks) is one that cannot be made here, and the spawner waits
+        // again.
+        if (!(std::abs(x) < 30000000.0 && std::abs(z) < 30000000.0 && std::abs(y) < 20000000.0)) {
+            spawner_delay(s, pos);
+            return;
         }
         if (!spawn_box_free(type, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
         const BlockPos at{static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(y)), static_cast<i32>(std::floor(z))};

@@ -186,8 +186,9 @@ constexpr bool is_camel(u32 type) {
 namespace goat {
 inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
 }  // namespace goat
-// Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
-inline constexpr i32 kFullAir = INT32_MIN;
+// Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply). No int: a tag's `Air`
+// may be any of those.
+inline constexpr i64 kFullAir = INT64_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
 inline constexpr float kDefaultDropChance = 0.085f;  // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE: Cold::drop_chance as it is made
 static_assert(item::equip::kCount == 8, "Cold::drop_chance is made with eight");
@@ -238,7 +239,8 @@ struct Cold {
     u64 love_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
-    i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
+    i64 air = kFullAir;  // Entity.DATA_AIR_SUPPLY_ID, an int
+    i32 portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -403,7 +405,7 @@ class Store {
     i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
-        return c && c->air != kFullAir ? c->air : max_air(ei);
+        return c && c->air != kFullAir ? static_cast<i32>(c->air) : max_air(ei);
     }
     void set_air(u32 ei, i32 v) {
         if (v == air(ei)) return;
