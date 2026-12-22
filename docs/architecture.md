@@ -968,7 +968,7 @@ a block entity shows, what a client's packets have others told:
 | where | the bound | what happens beyond it |
 |---|---|---|
 | reading what a client sends | 4 MiB of stacks with components, or of the pages it writes into a book, in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
-| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it, a bundle that is clicked | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
+| copying it into what it is used for: a block entity, a mob, what is thrown and the cloud it leaves, what a grid, an anvil or a station makes of it, a bundle that is clicked | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
 | telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
 | copying to those who look: what is worn, the stack an entity is, its name, what a block entity shows, the long name of a sound | a purse for each player, two for each area of ground (`entity::Purses`, below) | what is heavy (names and tags: from a kilobyte on) is owed, and told when its turn comes; until then a stack is shown without its components, an entity without its name |
@@ -976,6 +976,8 @@ a block entity shows, what a client's packets have others told:
 | a tag a client reads | 2 MiB as `NbtAccounter` weighs it, 512 deep (`Dimension::set_block_entity_tag`) | the block entity is there and shows nothing; vanilla's client closes its connection |
 | a line of chat | a heavy stack is named without its components, a name of more than 4 KiB is not said, nor is what is nested 256 deep (`fits_a_line`) | it is called what it is |
 | what a client's packets have others told: sounds, level events, particles, cracks, the stack in a hand that is raised - and its clicks on signs that run a command, 16 each; not what a command does | 1 024 in hand, 32 more a tick (`Game::may_be_loud`) | the packets do what they do, unheard; the sign does not answer |
+| the effects a stack lists - a potion's own, a stew's | the first 256 of them, for whoever drinks or eats it, is hit or splashed by it or stands in its cloud, and for its colour (`item::kMostGiven`) | the rest is kept, and does nothing |
+| what potions that break and clouds give | 4 096 effects a tick over all they reach, whoever threw them (`Game::may_give`) | a splash reaches nobody more; a cloud comes to the others with its next fifth tick |
 | a player's file | 64 MiB (`Files::kMaxSize`): 46 stacks of a megabyte | - |
 
 None of this is vanilla's but the limits of a frame and of a tag - there the answer to too much is a disconnect, of the sender or of

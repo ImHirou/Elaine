@@ -178,7 +178,15 @@ inline constexpr Kind kArrowInGround = [] {
 }();
 // A living entity of some size (EntityType) with the default attributes of its type.
 // What has a tick and goes nowhere (AREA_EFFECT_CLOUD: "noPhysics = true", and no move of its own): resize() says how wide it is.
-inline constexpr Kind kCloud{6.0f, 0.5f, 0.0f, 0.0, 0.500001f, false};
+// A current does not push it here, as it does in vanilla: the push goes into a velocity that takes it nowhere and that no client
+// is told - `/data get` alone shows it -, and which way every cell of a pool runs is most of what a cloud in one costs: of a
+// thousand, six blocks wide in still water, the water was 8 ms a tick with it and is 2 without. Whether it is in water - which
+// puts out its fire - it is asked all the same.
+inline constexpr Kind kCloud = [] {
+    Kind k{6.0f, 0.5f, 0.0f, 0.0, 0.500001f, false};
+    k.pushed_by_fluid = false;
+    return k;
+}();
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
@@ -582,8 +590,8 @@ struct Flight {
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f);
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
-// Entity.baseTick of what does nothing else that is physics' (kCloud): the fluids it is in - a current is told in a velocity that
-// takes it nowhere -, its fire, and whether it is under the world.
+// Entity.baseTick of what does nothing else that is physics' (kCloud): the fluids it is in, its fire, and whether it is under the
+// world.
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);

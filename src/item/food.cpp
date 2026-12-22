@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/food.hpp"
 
+#include <algorithm>
 #include <vector>
 
 #include "item/codec.hpp"
@@ -74,7 +75,7 @@ void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
         }
     }
     if (r.u8v()) r.be32();
-    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+    for (u32 n = std::min(r.varint(), kMostGiven); n > 0 && r.ok; --n) {
         EffectInstance e{};
         e.effect = static_cast<u8>(r.varint());
         e.amplifier = static_cast<u8>(r.varint());
@@ -160,7 +161,7 @@ i32 contents_color(const ItemStack& stack, bool& empty) {
     const bool has_colour = r.u8v() != 0;
     const i32 colour = has_colour ? static_cast<i32>(r.be32()) : 0;
     const u32 custom = r.varint();
-    for (u32 n = custom; n > 0 && r.ok; --n) {
+    for (u32 n = std::min(custom, kMostGiven); n > 0 && r.ok; --n) {
         const u32 effect = r.varint(), amplifier = r.varint();
         r.varint();  // (its duration)
         r.u8v();     // (ambient)
@@ -168,7 +169,7 @@ i32 contents_color(const ItemStack& stack, bool& empty) {
         r.u8v(), r.u8v();  // (its icon; what lay under it: not kept)
         mix(effect, amplifier, visible);
     }
-    const bool named = r.u8v() != 0;
+    const bool named = custom <= kMostGiven && r.u8v() != 0;
     if (!r.ok) return kBasePotionColour;
     empty = !has_potion && !has_colour && custom == 0 && !named;  // PotionContents.EMPTY
     if (has_colour) return colour;
@@ -242,7 +243,7 @@ void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
     const std::span<const u8> value = set_value(stack, component::kSuspiciousStewEffects);
     if (value.empty()) return;
     proto::Reader r(value.data(), value.size());
-    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+    for (u32 n = std::min(r.varint(), kMostGiven); n > 0 && r.ok; --n) {
         EffectInstance e{};
         e.effect = static_cast<u8>(r.varint());
         e.duration = static_cast<i32>(r.varint());

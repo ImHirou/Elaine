@@ -67,29 +67,29 @@ bool string_joins(BlockState there, u32 dir) {
 u32 Game::count_entities(const world::Aabb& box, bool living_only) {
     u32 count = 0;
     const u32 np = static_cast<u32>(players_.size());
-    for (u32 pi = 0; pi < np; ++pi) count += !players_[pi].spectator() && world::intersects(box_of(pi), box);
+    const auto there = [&](u32 row) { return world::intersects(box_of(row), box) && in_search(row, box); };
+    for (u32 pi = 0; pi < np; ++pi) count += !players_[pi].spectator() && there(pi);
     if (push_grid_.size() > np) {
         const double wide = static_cast<double>(push_half_width_);
         push_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
                                 const u32 row = ents_.by_slot(slot);
                                 if (row < np || ents_.type[row] == entity_type::kBat) return;
-                                count += world::intersects(box_of(row), box);
+                                count += there(row);
                             });
     }
     if (living_only) return count;
     const auto in_grid = [&](const ItemGrid& grid, u32 type) {
         const double half = static_cast<double>(entity_type::kInfo[type].width / 2.0f);
         grid.for_each(item_cell_of(box.min[0] - half), item_cell_of(box.min[2] - half), item_cell_of(box.max[0] + half),
-                      item_cell_of(box.max[2] + half),
-                      [&](u32 slot) { count += world::intersects(box_of(ents_.by_slot(slot)), box); });
+                      item_cell_of(box.max[2] + half), [&](u32 slot) { count += there(ents_.by_slot(slot)); });
     };
     in_grid(item_grid_, entity_type::kItem);
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
-    for (const u32 slot : tnt_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
-    for (const u32 slot : falling_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
-    for (const u32 slot : shot_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);  // an arrow in it
-    for (const Cloud& c : clouds_) count += world::intersects(box_of(ents_.by_slot(c.slot)), box);
+    for (const u32 slot : tnt_) count += there(ents_.by_slot(slot));
+    for (const u32 slot : falling_slots_) count += there(ents_.by_slot(slot));
+    for (const u32 slot : shot_slots_) count += there(ents_.by_slot(slot));  // an arrow in it
+    for (const Cloud& c : clouds_) count += there(ents_.by_slot(c.slot));
     return count;
 }
 

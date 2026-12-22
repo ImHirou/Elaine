@@ -138,6 +138,7 @@ inline constexpr u8 kCritical = 1, kNoPhysics = 2, kInGround = 4;
 inline constexpr u8 kItemSet = 8;
 // A cloud: AreaEffectCloud.DATA_WAITING.
 inline constexpr u8 kWaiting = 16;
+static_assert((kWaiting & (kCritical | kNoPhysics | kInGround | kItemSet)) == 0);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
