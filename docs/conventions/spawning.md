@@ -132,9 +132,11 @@ over that call.
 
 ## What a mob is made as
 
-`finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a herd's
-young: one in twenty behind the first; a zombie pack is young or not, all of it; spiders on hard share an effect).
-Null for a mob that is made alone (`/summon`, an egg).
+`finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a zombie pack
+is young or not, all of it; spiders on hard share an effect). Of a herd each behind the first is young by its class's chance
+(`SpawnGroup::baby_chance`: one in twenty, of camels one in five, of polar bears all); a hoglin draws one in five for itself
+before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
+(`/summon`, an egg).
 
 ## Left out
 

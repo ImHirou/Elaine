@@ -96,6 +96,11 @@ TEST(Effects, TicksDownToWhatLiesUnderIt) {
     EXPECT_TRUE(a.hidden.empty());
     EXPECT_TRUE(a.now.remaining());
 
+    // "duration = mapDuration(d -> d - 1)", of one that a tag gave the least int there is: Java's goes round.
+    Active least{speed(600, 1), {speed(INT32_MIN, 0)}};
+    least.tick_down();
+    EXPECT_EQ(least.hidden[0].duration, INT32_MAX);
+
     Active forever{speed(Effect::kInfinite, 0), {}};
     forever.tick_down();
     EXPECT_EQ(forever.now.duration, Effect::kInfinite);

@@ -56,6 +56,10 @@ ALWAYS_INLINE void store_le(void* p, T v) {
 ALWAYS_INLINE u16 load_be16(const void* p) { return __builtin_bswap16(load_le<u16>(p)); }
 ALWAYS_INLINE u32 load_be32(const void* p) { return __builtin_bswap32(load_le<u32>(p)); }
 ALWAYS_INLINE u64 load_be64(const void* p) { return __builtin_bswap64(load_le<u64>(p)); }
+// memcpy, of what may be nothing: string.h declares that neither address is null, and an empty view or vector has none.
+ALWAYS_INLINE void copy_bytes(void* to, const void* from, usize n) {
+    if (LIKELY(n)) std::memcpy(to, from, n);
+}
 ALWAYS_INLINE void store_be16(void* p, u16 v) { store_le<u16>(p, __builtin_bswap16(v)); }
 ALWAYS_INLINE void store_be32(void* p, u32 v) { store_le<u32>(p, __builtin_bswap32(v)); }
 ALWAYS_INLINE void store_be64(void* p, u64 v) { store_le<u64>(p, __builtin_bswap64(v)); }
@@ -65,6 +69,11 @@ struct Uuid {
     u64 lo = 0;
     bool operator==(const Uuid&) const = default;
 };
+// Java's sum and difference of two ints: past either end they go on from the other, where C++'s are undefined. For a number
+// that a tag or a packet says, which may be any.
+constexpr i32 java_add(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) + static_cast<u32>(b)); }
+constexpr i32 java_sub(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) - static_cast<u32>(b)); }
+static_assert(java_add(INT32_MAX, 1) == INT32_MIN && java_sub(INT32_MIN, 1) == INT32_MAX && java_sub(0, INT32_MIN) == INT32_MIN);
 // UUID.hashCode
 constexpr i32 java_hash(const Uuid& id) {
     const u64 hilo = id.hi ^ id.lo;

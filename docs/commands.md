@@ -14,7 +14,9 @@ tools/check.py -k chest --unit 'Container*'                # build what these ne
                                                            # `tools/check.py full`: everything "done" asks for (the verify skill)
 cmake --preset dev && cmake --build --preset dev           # Debug + ASan/UBSan + DCHECKs; --target server_exe is all the
                                                            # line below needs: no tests, no benchmarks, a third fewer files
-ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"
+ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"; undefined
+                                                           # behaviour stops the server and fails the scenario (run.py sets
+                                                           # UBSAN_OPTIONS=halt_on_error=1; a dev server started by hand goes on)
 
 build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
 python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);

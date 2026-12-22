@@ -318,7 +318,7 @@ class Writer {
         DCHECK(name.size() <= kMaxStringBytes);
         *p = type;
         store_be16(p + 1, static_cast<u16>(name.size()));
-        std::memcpy(p + 3, name.data(), name.size());
+        copy_bytes(p + 3, name.data(), name.size());
         return p + 3 + name.size();
     }
     template <class T>

@@ -229,6 +229,9 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
+    // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
+    // which what a tag said of it is over.
+    u64 love_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
@@ -371,10 +374,11 @@ class Store {
     }
     // Entity.getMaxAirSupply / getAirSupply / setAirSupply (DATA_AIR_SUPPLY_ID: told to the
     // entity's own client and nobody else - the tracker says why).
-    i32 max_air(u32 ei) const {
-        const u32 most = proto::gen::damage::kEntity[type[ei]].max_air;
+    static i32 max_air_of(u32 kind) {
+        const u32 most = proto::gen::damage::kEntity[kind].max_air;
         return most ? static_cast<i32>(most) : 300;  // (what does not live: Entity's)
     }
+    i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
         return c && c->air != kFullAir ? c->air : max_air(ei);

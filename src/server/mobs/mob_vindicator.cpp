@@ -90,8 +90,8 @@ void Game::finalize_raider(u32 row) {
     if (!m || !is_a(*m, mobs::kClassRaider)) return;
     RaiderOwn& o = own<RaiderOwn>(*m, mobs::kClassRaider);
     o.can_join_raid = true;  // (a witch is no raider that thinks)
-    // (A new one leads nobody yet. Of an egg's, whose tag was read already, what is drawn stands here, and what the tag says
-    // is put over it: raider_keys_over - so one that an egg's tag makes a leader has no banner for it, as in vanilla.)
+    // (A new one leads nobody yet. One that a spawn egg's tag makes a leader has no banner for it: the tag is loaded behind
+    // this.)
     o.leader = random_float() < 0.06f;
     if (!o.leader) return;
     set_mob_item(row, equip::kHead, ominous_banner());
@@ -104,16 +104,14 @@ void Game::vindicator_step(MobTick& t) { t.mind.nav.can_open_doors = false; }
 
 // ---------------------------------------------------------------------------- one that is called Johnny
 
-// Vindicator.setCustomName: "if (!isJohnny && name != null && name.getString().equals("Johnny")) isJohnny = true" - and no
-// other name makes it another. (`name`: a component's bytes, Cold::name.)
-bool Game::is_johnny(std::span<const u8> name) { return !name.empty() && text::Text::encoded(name).plain() == "Johnny"; }
-
-// ...of one that was given the name it has now, by a name tag. (One that a tag names is what "Johnny" says there: Entity.load
-// sets the name before readAdditionalSaveData sets the flag over it. An egg's is in the tag it is made of: spawn_eggs.cpp.)
+// Vindicator.setCustomName, of one that was given the name it has now by a name tag or by the stack of its egg: "if (!isJohnny
+// && name != null && name.getString().equals("Johnny")) isJohnny = true" - and no other name makes it another. (One that a
+// tag names is what "Johnny" says there: Entity.load sets the name before readAdditionalSaveData sets the flag over it.)
 void Game::mob_named(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassVindicator)) return;
-    if (const entity::Cold* c = ents_.cold(row); c && is_johnny(c->name))
+    const entity::Cold* c = ents_.cold(row);
+    if (c && !c->name.empty() && text::Text::encoded(c->name).plain() == "Johnny")
         own<VindicatorOwn>(*m, mobs::kClassVindicator).johnny = true;
 }
 
@@ -155,16 +153,6 @@ void Game::raider_loaded(u32 row, const RaiderTag& tag) {
                                               .can_join_raid = tag.can_join_raid,
                                               .wave = tag.wave};
     if (is_a(*m, mobs::kClassVindicator)) own<VindicatorOwn>(*m, mobs::kClassVindicator).johnny = tag.johnny;
-}
-
-// What an egg's tag says of what finalize_raider has just made of its mob: vanilla loads that tag behind finalizeSpawn, and
-// here it was read before it (Game::hatch_egg). (The banner stays on its head: that is the equipment's key.)
-void Game::raider_keys_over(u32 slot, nbt::Tag over) {
-    ai::Mind* m = mind_of(slot);
-    if (!m || !is_a(*m, mobs::kClassRaider)) return;
-    RaiderOwn& o = own<RaiderOwn>(*m, mobs::kClassRaider);
-    if (over.get("CanJoinRaid")) o.can_join_raid = bool_or(over, "CanJoinRaid", false);
-    if (over.get("PatrolLeader")) o.leader = bool_or(over, "PatrolLeader", false);
 }
 
 // addAdditionalSaveData of the three. `all`: every key, as a vanilla server writes them (`/data get`); else what is not what

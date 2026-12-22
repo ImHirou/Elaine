@@ -100,7 +100,7 @@ def enchantments(vanilla) -> list:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Shoots arrows, snowballs and eggs, primes TNT, fills an empty bucket, lights with flint and steel, places a shulker box; other special items fail with a click."),
+    "dispenser": ("part", "Shoots arrows, snowballs and eggs, puts armour, heads and saddles on whoever stands before it, primes TNT, fills an empty bucket, lights with flint and steel, places a shulker box; other special items fail with a click."),
 }
 
 
@@ -138,35 +138,48 @@ MOBS_DONE: set[str] = set()
 MOBS_PART = {
     "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet.",
     "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning does not change it yet.",
-    "pig": "Walks, strolls, follows a carrot, breeds. Cannot be saddled or ridden yet.",
+    "pig": "Walks, strolls, follows a carrot, breeds; a dispenser puts a saddle on it. Cannot be saddled by hand or ridden yet.",
     "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
     "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
-    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon. Does not break doors, call reinforcements, pick things up or drown into a drowned yet.",
-    "husk": "Hunts as a zombie does and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet; like a zombie it does not break doors, call reinforcements or pick things up.",
+    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon, and picks up what is better. On hard some break down doors, and a hurt one may call another. Tramples turtle eggs. Does not drown into a drowned yet.",
+    "husk": "Hunts as a zombie does - doors, calls for help and turtle eggs included - and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet.",
     "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills. Lightning does not charge it yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
     "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
-    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour.",
+    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour, and picks up a bow or better armour that lies about.",
     "stray": "Shoots as a skeleton does, and its arrows slow. Spawns dressed as a skeleton.",
     "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns dressed as a skeleton.",
     "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns dressed as a skeleton.",
-    "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Picks nothing up yet.",
+    "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Does not spawn on a nether fortress by itself yet.",
     "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
-    "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. No hoglin becomes one yet.",
+    "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. A hoglin outside the nether becomes one.",
     "endermite": "Bites, calls its kind when hit, climbs out of powder snow, and is gone after two minutes; endermen hunt it.",
     "blaze": "Burns, shoots three small fireballs and rests; hits what comes close; rises to whom it is after and falls slowly. Does not spawn on a nether fortress by itself yet - its spawners there make it.",
     "silverfish": "Bites and calls its kind; hurt, it wakes what is infested about it, and with nothing to do it goes into stone.",
-    "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open. Is not solid to the server yet, and defends no team.",
+    "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open. End cities come without them yet, it is not solid to the server, and defends no team.",
     "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
-                        "forty seconds; carries a golden sword; spawners make it. Does not pick things up, use its spear, come out "
-                        "of a portal or spawn by itself in the nether yet.",
+                        "forty seconds; carries a golden sword. Does not use its spear or come out of a portal yet.",
     "polar_bear": "Leaves you alone unless you hit it or come near its cub - then it stands up, growls and swipes; "
-                  "a hurt cub runs and calls the grown ones; hunts foxes. Its footsteps are not heard yet.",
+                  "a hurt cub runs and calls the grown ones; hunts foxes. Cannot be leashed yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
     "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
     "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever hurts "
                   "it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; strolls about. "
-                  "Has no village to keep yet, gives no poppy to a copper golem, and cannot be leashed.",
+                  "Villages come without one yet; gives no poppy to a copper golem, and cannot be leashed.",
+    "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is called "
+                  "Johnny. There are no raids or patrols yet, and no mansion has one.",
+    "camel": "Strolls, lies down and gets up by itself, follows a cactus and is bred with one; hurt or in water it is up at "
+             "once; a dispenser puts a saddle on it. Cannot be saddled by hand, ridden or leashed yet.",
+    "hoglin": "Attacks players and throws what it hits, calls its kind when hurt, keeps away from piglins and flees when there "
+              "are more of them; warped fungus drives it off, crimson fungus breeds it; outside the nether it becomes a "
+              "zoglin. Cannot be leashed yet, and no piglin hunts it.",
+    "sniffer": "Sniffs out a place to dig, digs up torchflower seeds and pitcher pods, follows torchflower seeds; two that are "
+               "fed leave an egg. Cannot be leashed yet.",
+    "goat": "Rams whoever it sees and throws them, loses a horn on a log or a stone, jumps far, gives milk, follows wheat and "
+            "breeds; one in fifty screams. Cannot be leashed yet.",
+    "frog": "Croaks, strolls, swims and comes ashore, leaps onto lily pads and big dripleaves, follows slime balls; catches "
+            "small slimes and magma cubes with its tongue - a magma cube leaves a froglight of the frog's colour -, and two "
+            "that are fed lay frogspawn on the water. No tadpole grows into one yet, and it cannot be leashed.",
 }
 
 
@@ -478,7 +491,7 @@ AREAS: list = [
          ("Lightning", "todo", "Nothing is struck yet."),
          ("Cauldrons filling", "done", ""),
          ("Farmland in the rain", "todo", "Rain does not wet farmland."),
-         ("Riptide and endermen in the rain", "todo", "A trident's riptide does not work, and endermen are not hurt."),
+         ("Riptide and endermen in the rain", "part", "Rain hurts endermen and snow golems; a trident's riptide does not work yet."),
      ])]),
 ]
 
@@ -533,11 +546,39 @@ LATER = [
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
     "The End": "Its islands, cities and ships are made; the dragon and its fight are what is left.",
-    "500 players in online mode": "Encryption moves off the tick thread.",
+    "500 players in online mode": "Encryption moves off the tick threads.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-22", "Mobs", "Goats, on snowy slopes and peaks, ram whoever stands about - a shield halves the throw -, break a "
+     "horn off on a log or a stone, leap up to five blocks to where they cannot walk, and give milk; one in fifty screams. "
+     "Frogs, in the swamps, croak, leap onto lily pads, lay frogspawn on the water and catch small slimes and magma cubes "
+     "with their tongue - a magma cube leaves a froglight; both come out of their eggs alone yet.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Camels, in the desert, stroll, lie down for a while and get up again, come for a cactus and have "
+     "young ones - and are on their feet at once when something hurts them; riding is still to come. Sniffers sniff out a "
+     "place and dig up torchflower seeds and pitcher pods, and two that are fed leave a sniffer egg.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Hoglins, in crimson forests, charge at players and toss what they hit, call each other when one is "
+     "hurt, keep away from warped fungus and turn into zoglins outside the nether. Vindicators, out of their egg, are after "
+     "players, villagers and iron golems with an axe - and after everything that lives, once you name one Johnny.",
+     "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Mobs are heard as they walk and swim: each by its own step, or by the block it walks on. "
+     "Other players' footsteps are still to come.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "On hard, some zombies break down doors of wood and copper, and a zombie that is hurt may "
+     "call another out of the dark. Whatever the difficulty, zombies go for a turtle's eggs and trample them until "
+     "they are gone.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Some zombies and skeletons pick up a better weapon or better armour that lies about, and "
+     "drop it whole when they die. A dispenser puts armour and heads on whoever stands before it - a player, an "
+     "armor stand, one of those mobs - and a saddle on a pig or a camel.", "area.html?a=mobs"),
+    ("2026-12-22", "Health & hunger", "What a monster's blow, its arrow or an explosion takes of you goes by the "
+     "difficulty: less on easy, half as much again on hard - and in a peaceful world nothing, though a blast still "
+     "throws you.", ""),
+    ("2026-12-22", "Mobs", "What a spawn egg says of its mob holds, whatever is drawn as it hatches: a zombie that is to be "
+     "grown is never a baby, one that is to pick nothing up never does. One mob in twenty is left-handed. And a young mob "
+     "is as small as it looks: a calf is hit, thrown, pushed and looked at as a calf and not as a cow, and a chick floats "
+     "in water a hen stands in.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Monsters come by themselves in the nether and the end by the light there, whatever the "
+     "hour in the overworld: hoglins and zombified piglins, and endermen in the end.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Zombies and skeletons are made dressed: as the world grows older and harder, now and then in a set of armour from leather "
      "to diamond, sometimes enchanted, a zombie with an iron sword, spear or shovel, a skeleton with an enchanted bow - "
      "and a pumpkin on the head on Halloween. What a mob wears drops by the chance its tag gives it.", "area.html?a=mobs"),
@@ -559,7 +600,7 @@ RECENT = [
     ("2026-12-21", "Mobs", "Snow golems: they throw snowballs at monsters, leave a trail of snow, melt in deserts, "
      "badlands, savannas and the nether, are hurt by water and rain, and shears take their pumpkin off.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "
-     "floating, hide in their shell and teleport when hurt - and the ones in end cities do all of it. Silverfish wake "
+     "floating, hide in their shell and teleport when hurt; end cities come without them yet. Silverfish wake "
      "their friends out of infested stone, and go back into it. Blazes burn, shoot volleys of three fireballs that "
      "set you and the ground alight, and leave their rods.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Endermen: look one in the eyes and it comes for you, teleporting away from arrows, water "

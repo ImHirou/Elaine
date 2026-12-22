@@ -1025,7 +1025,7 @@ void Game::leave_still_grid(u32 slot) {
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_still_grid = false;
-    if (const u32 row = ents_.by_slot(slot); row != kNone) count_type(ents_.type[row], -1);
+    if (const u32 row = ents_.by_slot(slot); row != kNone) left_grid(ents_.type[row], still_half_width_, true);
 }
 
 // ...put somewhere else (a teleport).

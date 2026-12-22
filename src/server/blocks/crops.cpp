@@ -89,18 +89,14 @@ void Game::push_entities_up(BlockPos pos, double from) {
 void Game::push_entities_up(const world::Aabb& gained) {
     const BlockPos pos{floor_int(gained.min[0]), floor_int(gained.min[1]), floor_int(gained.min[2])};
     item_scratch_.clear();
-    const auto meets = [&](u32 row, float width, float height) {
-        if (world::intersects(gained, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], width, height)))
-            item_scratch_.push_back(ents_.slot[row]);
+    const auto meets = [&](u32 row) {
+        if (world::intersects(gained, box_of(row))) item_scratch_.push_back(ents_.slot[row]);
     };
     const u32 np = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < np; ++pi)
-        if (!players_[pi].spectator()) meets(pi, pose_size(ents_.pose[pi]).width, pose_size(ents_.pose[pi]).height);
+        if (!players_[pi].spectator()) meets(pi);
     const auto others = [&](u32 slot) {
-        const u32 row = ents_.by_slot(slot);
-        if (row == kNone || row < np) return;
-        const entity_type::Info& type = entity_type::kInfo[ents_.type[row]];
-        meets(row, type.width, type.height);
+        if (const u32 row = ents_.by_slot(slot); row != kNone && row >= np) meets(row);
     };
     const i32 x0 = pos.x - 2, z0 = pos.z - 2, x1 = pos.x + 3, z1 = pos.z + 3;  // (no box here is wider than four blocks)
     push_grid_.for_each(push_cell_of(x0), push_cell_of(z0), push_cell_of(x1), push_cell_of(z1), others);
@@ -117,16 +113,13 @@ void Game::push_entities_up(const world::Aabb& gained) {
 }
 
 // FarmlandBlock.fallOn, before Block's: the further the fall the likelier, what lives and is
-// large enough - a player, a cow; not a chicken - tramples the farmland it comes down on.
+// large enough - a player, a cow; not a chicken, not a calf - tramples the farmland it comes down on.
 void Game::trample(u32 row, BlockPos pos, double distance) {
     if (!(static_cast<double>(random_float()) < distance - 0.5)) return;
     const BlockState state = state_for_client(pos);
     if (world::block_info_of(state).kind != block_kind::kFarmland) return;
-    const bool player = row < players_.size();
-    const entity_type::Info& type = entity_type::kInfo[ents_.type[row]];
-    const float width = player ? pose_size(ents_.pose[row]).width : type.width;
-    const float height = player ? pose_size(ents_.pose[row]).height : type.height;
-    if (width * width * height > 0.512f) turn_to_base_block(state, pos);
+    const PoseSize size = size_of(row);
+    if (size.width * size.width * size.height > 0.512f) turn_to_base_block(state, pos);
 }
 
 // CropBlock.getGrowthSpeed: the ground under the crop and around it - farmland counts, wet farmland

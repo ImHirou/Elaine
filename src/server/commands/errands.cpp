@@ -22,7 +22,6 @@
 namespace server {
 
 using text::Text;
-namespace entity_type = proto::gen::entity_type;
 
 namespace {
 
@@ -114,8 +113,7 @@ cmd::Named Game::named(u32 row) const {
     n.type = ents_.type[row];
     n.x = ents_.x[row], n.y = ents_.y[row], n.z = ents_.z[row];
     n.yaw = ents_.yaw[row], n.pitch = ents_.pitch[row];
-    // Entity.getEyeHeight(): a type's own; a player's follows its pose (Avatar.POSES).
-    n.eyes = n.player ? pose_size(ents_.pose[row]).eyes : entity_type::kInfo[ents_.type[row]].eye_height;
+    n.eyes = size_of(row).eyes;  // Entity.getEyeHeight(), as it is now
     base::ByteBuf shown;
     display_name(row).encode(shown);
     n.shown.assign(shown.data, shown.data + shown.len);

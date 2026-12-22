@@ -12,8 +12,8 @@
 //   OfferFlowerGoal                        by day, now and then, it holds a poppy out to one beside it
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
 // What is NOT here: the poppy it gives a copper golem at the end of an offer (OfferFlowerGoal.stop: "setItemSlot(
-// CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here, and what
-// a mob drops of what it wears has no chance of its own by slot: Mob.dropChances is not kept); the village it would
+// CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
+// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance); the village it would
 // keep (no points of interest, no villager's gossip or brain: DefendVillageTargetGoal never finds anybody,
 // gen_mobs.GOALS), and a leash.
 #include <algorithm>

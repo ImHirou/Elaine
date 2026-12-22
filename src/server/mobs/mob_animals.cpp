@@ -143,7 +143,7 @@ u8 Game::random_sheep_color(u32 climate) {
 // The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a
 // cow's, a pig's, a chicken's variant by it (VariantUtils.selectVariantToSpawn: of the variants whose
 // conditions hold, those of the highest priority - which is one, drawn all the same) and a sound variant
-// drawn from all there are. (What a tag said of it stays: a spawn egg's tag is on the entity already.)
+// drawn from all there are.
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
@@ -152,24 +152,15 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
     if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, baby_start_age(ents_.type[row]));
-    const entity::Cold* c = ents_.cold(row);
-    if (mob->classes & mobs::kClassSheep) {
-        // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
-        const u8 color = random_sheep_color(climate);
-        if (!c || !(c->wool & 15)) set_wool(row, static_cast<u8>((c ? c->wool & 16 : 0) | color));
-    }
+    if (mob->classes & mobs::kClassSheep) set_wool(row, random_sheep_color(climate));  // (one just made: it has its wool)
     if (mob->classes & mobs::kClassFrog) {  // Frog's: of biomes of its own - and what its brain begins with (initMemories)
         random_int(1);                      // (as below)
-        if (!c || !c->variant)
-            set_variant(row,
-                        biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
+        set_variant(row, biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
         frog_memories(row);  // (server/mobs/mob_frog.cpp)
     } else if (mob->variants != mobs::kVariantsNone) {
         random_int(1);  // Util.getRandomSafe(selected, random)
-        if (!c || !c->variant) set_variant(row, mobs::kVariantOf[climate]);
-        const u32 sound = random_int(mob->sound_count);  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
-        c = ents_.cold(row);
-        if (!c || !c->sound) set_sound_variant(row, sound);
+        set_variant(row, mobs::kVariantOf[climate]);
+        set_sound_variant(row, random_int(mob->sound_count));  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
     }
     if (mob->classes & mobs::kClassGoat) finalize_goat(row);  // (server/mobs/mob_goat.cpp)
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
@@ -379,7 +370,8 @@ i32 Game::egg_time(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassChicken)) return 0;
     const ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
-    if (c.egg_at == kNever) return c.egg_time;
+    // (What a tag says that is less than one is as due, with its next tick, and until then as it was said.)
+    if (c.egg_at == kNever || c.egg_time <= 0) return c.egg_time;
     const u64 next = next_pass();
     return c.egg_at >= next ? static_cast<i32>(std::min<u64>(c.egg_at + 1 - next, 0x7FFFFFFF)) : 0;
 }
@@ -578,7 +570,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
-    remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
+    tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
+    remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;
 }
 
@@ -812,29 +805,6 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
 void Game::animal_hurt(u32 row) {
     if (ai::Mind* m = mind_of(ents_.slot[row]); m && (m->bits & ai::kInLove)) reset_love(row);
-}
-
-// What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
-bool Game::has_own_tag(u32 row) const {
-    if (entity::is_camel(ents_.type[row])) return true;  // ("Tame": write_camel_tag)
-    const ai::Mind* m = mind_of(ents_.slot[row]);
-    if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
-        const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
-        return c.max_swell != 30 || c.radius != 3;
-    }
-    if (const NeutralOwn* n = m ? neutral_of(*m) : nullptr; n && (n->anger_end != -1 || n->has_angry_at))
-        return true;  // (anger_end_time, angry_at: write_anger_tag)
-    if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
-    if (m && is_a(*m, mobs::kClassHoglin)) {  // (TimeInOverworld, CannotBeHunted: write_hoglin_tag)
-        const HoglinOwn& h = own<HoglinOwn>(*m, mobs::kClassHoglin);
-        if (h.time_in_overworld != 0 || h.cannot_be_hunted) return true;
-    }
-    // (A husk's tracker - InWaterTime, DrownedConversionTime -, a zombified piglin's and a skeleton's are always
-    // written: write_monster_tag.) (...and an armadillo's scute_time; and what a brain keeps of its memories.)
-    return m && ((m->bits & ai::kInLove) ||
-                 is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassZombifiedPiglin | mobs::kClassSkeleton |
-                              mobs::kClassArmadillo) ||
-                 has_brain_tag(row));
 }
 
 }  // namespace server

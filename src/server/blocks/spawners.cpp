@@ -26,6 +26,7 @@
 #include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -34,6 +35,7 @@ namespace server {
 using namespace proto;
 namespace sp = proto::gen::spawning;
 namespace entity_type = proto::gen::entity_type;
+namespace mobs = proto::gen::mobs;
 using Data = SpawnerState::Data;
 
 namespace {
@@ -42,6 +44,17 @@ namespace {
 constexpr u32 kSpawnerSpawns = 2004;
 // Mob.spawnAnim: "level().broadcastEntityEvent(this, EntityEvent.POOF)" - the poof its clients show.
 constexpr u8 kPoof = 20;
+
+// Entity.getDimensions of what is about to be made of a tag and is no entity yet: as large as its type is - or, where the tag
+// says it is young (an AgeableMob's `Age`, a zombie's `IsBaby`), as its class says its young are. (Taken for grown: a young
+// one of what hatches and has no mind, for there is no row to say how large it is - and a camel that is to lie.)
+PoseSize size_to_be(u32 type, const entity::Cold& cold) {
+    const entity_type::Info& info = entity_type::kInfo[type];
+    const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
+    if (const u8 mob = mobs::kMobOf[type]; young && mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
+        return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
+    return {info.width, info.height, info.eye_height};
+}
 
 // InclusiveRange.INT (ExtraCodecs.intervalCodec): a number, a list of two, or {min_inclusive, max_inclusive} - and
 // then the least may be no more than the most. False: none of these.
@@ -444,17 +457,23 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        const float yaw = random_float() * 360.0f;  // "entity.snapTo(..., random.nextFloat() * 360.0f, 0)"
+        const float yaw = random_float() * 360.0f;
         const bool mob = sp::kTypes[type].flags & sp::kMob;
-        // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction
-        if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom)) continue;
+        // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
+        // getBoundingBox of the mob its tag has been read into.
+        const PoseSize size = size_to_be(type, read.cold);
+        if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw);
+        const u32 slot = summon(type, x, y, z, doc.root(), why);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;
         }
+        // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over
+        // its tag's Rotation - of which its head and its body stay turned.
+        ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
+        tracker_.created_turned(ents_.by_slot(slot));
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
         if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet

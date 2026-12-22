@@ -316,12 +316,12 @@ bool Game::spawn_unobstructed(const world::Aabb& box) {
 // so before one is made: Mob.checkSpawnRules (a PathfinderMob: a place it would walk to - an animal anywhere,
 // a monster only in the dark; `rules` false: a spawner's custom rules stand for it) and Mob.checkSpawnObstruction
 // of its classes (no liquid in its box, nobody in it that a block could not be built through - asked of the
-// world, which a chunk that is being made is not in yet).
-bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules) {
+// world, which a chunk that is being made is not in yet). `size`: how large it is to be, if that is not its type's size.
+bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules, const PoseSize* size) {
     const sp::Type& t = sp::kTypes[type];
     const BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
     if (rules && (t.flags & sp::kPathfinder) && spawn_walk_value(type, at) < 0.0f) return false;
-    const world::Aabb box = world::entity_box(x, y, z, t.width, t.height);
+    const world::Aabb box = world::entity_box(x, y, z, size ? size->width : t.width, size ? size->height : t.height);
     // LevelReader.containsAnyLiquid: a cell the box reaches into that holds a fluid.
     const auto liquid = [&] {
         for (i32 by = floor_i(box.min[1]); by <= floor_i(box.max[1]); ++by)

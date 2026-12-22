@@ -129,19 +129,15 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
-        const entity_type::Info& info = entity_type::kInfo[type];
+        const PoseSize size = size_of(row);
         if (e.flags & dmg::kWetByEyes) {  // isUnderWater(): its eyes
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row] + static_cast<double>(info.eye_height), ents_.z[row])
-                    .eyes;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row] + static_cast<double>(size.eyes),
+                                      ents_.z[row])
+                      .eyes;
         } else if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
         } else {
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row], ents_.z[row])
-                    .in;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row]).in;
         }
     }
     return death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
@@ -914,7 +910,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
                 change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
             bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
         }
-        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
+        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = java_sub(air, 1);
     }
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
@@ -1055,9 +1051,9 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
     const bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can) frozen = std::min(kTicksToFreeze, frozen + static_cast<i32>(freezes));
+    if (can) frozen = std::min(kTicksToFreeze, java_add(frozen, static_cast<i32>(freezes)));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, frozen - 2);
+    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
     const u32 slot = ents_.slot[row];

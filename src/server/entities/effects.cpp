@@ -25,6 +25,7 @@
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "item/food.hpp"
 #include "phys/mth.hpp"
@@ -153,8 +154,7 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
         if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
             play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
-        if (row >= players_.size() && slot < movers_.size() && movers_[slot].kind == gp::kMoverNone)
-            effects_pending_.push_back(ents_.handle(row));  // nothing ticks it: its effects are counted with the entities' tick
+        queue_effects(row);
     } else if (have->update(e)) {
         on_effect_updated(row, have->now, true);
         changed = true;
@@ -383,17 +383,27 @@ bool Game::tick_effects(u32 row) {
     return ents_.resolve(self) != kNone;
 }
 
-// What lives and has no tick here, and effects: counted with the entities' tick, while it has any.
+// What lives and has no tick here (a player has its own), and effects: they are counted with the entities' tick, from the
+// next one on - all it has of them in one turn, so it is queued for one, however many it is given.
+void Game::queue_effects(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (row < players_.size() || slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone) return;
+    if (std::exchange(movers_[slot].effects_queued, true)) return;
+    effects_pending_.push_back(ents_.handle(row));
+}
+
+// ...and counted, while it has any.
 void Game::tick_untickable_effects() {
     if (LIKELY(effects_pending_.empty())) return;
     std::vector<entity::Handle> now;
     now.swap(effects_pending_);
     for (const entity::Handle h : now) {
         u32 row = ents_.resolve(h);
-        if (row == kNone || !ents_.effects.any(ents_.slot[row])) continue;
-        if (!tick_effects(row)) continue;
+        if (row == kNone) continue;
+        movers_[ents_.slot[row]].effects_queued = false;
+        if (!ents_.effects.any(ents_.slot[row]) || !tick_effects(row)) continue;
         row = ents_.resolve(h);
-        if (row != kNone && ents_.effects.any(ents_.slot[row])) effects_pending_.push_back(h);
+        if (row != kNone && ents_.effects.any(ents_.slot[row])) queue_effects(row);
     }
 }
 
@@ -449,7 +459,6 @@ void Game::send_active_effects(u32 pi) {
 // is over. Weaving leaves cobwebs about, wind charged a burst of wind; oozing would leave slimes -
 // of a size, which a slime has none of here: none is made.
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
-    const u32 type = ents_.type[row];
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
             // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
@@ -491,8 +500,8 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
                              gen::particle::kGustEmitterSmall,
                              gen::particle::kGustEmitterLarge,
                              gen::sound::kEntityBreezeWindBurst};
-            explode(ents_.x[row], ents_.y[row] + static_cast<double>(entity_type::kInfo[type].height / 2.0f), ents_.z[row],
-                    strength, ents_.slot[row], &wind);
+            explode(ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height / 2.0f), ents_.z[row], strength,
+                    ents_.slot[row], &wind);
             break;
         }
         default: break;
@@ -514,7 +523,7 @@ void Game::on_mob_hurt(u32 row) {
     for (u32 i = 0; i < count; ++i) {
         if ((row = ents_.resolve(self)) == kNone) return;
         const double x = ents_.x[row], z = ents_.z[row];
-        const double y = ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].height) / 2.0;
+        const double y = ents_.y[row] + static_cast<double>(size_of(row).height) / 2.0;
         // "Mth.randomBetween(random, -1.5707964f, 1.5707964f)"; "mob.getLookAngle().toVector3f().mul(0.3f).mul(1, 1.5f, 1)
         // .rotateY(randomAngle)" - in floats, as JOML has it.
         const float angle = random_float() * (1.5707964f - -1.5707964f) + -1.5707964f;
@@ -613,8 +622,8 @@ void Game::load_effects(u32 row, std::vector<Active>&& effects) {
         put.hidden = std::move(a.hidden);
     }
     effects_dirty(row);
-    if (row >= players_.size() && !effects.empty()) {
-        if (slot < movers_.size() && movers_[slot].kind == gp::kMoverNone) effects_pending_.push_back(ents_.handle(row));
+    if (row >= players_.size() && !(effects.empty() && had.empty())) {
+        queue_effects(row);
         effect_moves(row, 0);
     }
 }

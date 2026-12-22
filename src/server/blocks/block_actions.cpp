@@ -37,10 +37,6 @@ namespace {
 // Attributes.BLOCK_INTERACTION_RANGE is 4.5; ServerPlayer adds 0.5 in creative (Game::block_reach).
 // The server then checks with some slack (isWithinBlockInteractionRange(pos, buffer)): one block
 // for a click, four for a menu that is open on a block.
-// Avatar.POSES: the two poses a creative player on foot can be in. Floats, widened exactly as
-// vanilla does (EntityDimensions.makeBoundingBox, Entity.getEyeY).
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f;
-constexpr float kHalfWidth = 0.6f / 2.0f, kHeightStanding = 1.8f, kHeightCrouching = 1.5f;
 // handleUseItemOn: how far from the centre of the clicked block the hit location may be, per axis.
 constexpr double kHitLimit = 1.0000001;
 // Shapes.joinIsNotEmpty merges coordinates closer than this: thinner overlaps do not count.
@@ -53,11 +49,10 @@ constexpr u32 kAxisOf[6] = {1, 1, 2, 2, 0, 0};
 
 // ---------------------------------------------------------------------------- helpers
 
-// Player.isWithinBlockInteractionRange: distance from the eyes to the block's unit cube.
+// Player.isWithinBlockInteractionRange: distance from the eyes - where its pose has them (getEyePosition) - to the
+// block's unit cube.
 bool Game::within_reach(u32 pi, BlockPos pos, double buffer) const {
-    const Player& p = players_[pi];
-    const double ex = ents_.x[pi], ey = ents_.y[pi] + static_cast<double>(crouching(p) ? kEyeCrouching : kEyeStanding),
-                 ez = ents_.z[pi];
+    const double ex = ents_.x[pi], ey = eye_y(pi), ez = ents_.z[pi];
     const double dx = std::max(std::max(pos.x - ex, ex - (pos.x + 1.0)), 0.0);
     const double dy = std::max(std::max(pos.y - ey, ey - (pos.y + 1.0)), 0.0);
     const double dz = std::max(std::max(pos.z - ez, ez - (pos.z + 1.0)), 0.0);
@@ -102,13 +97,10 @@ bool Game::obstructed(BlockState s, BlockPos pos) const {
         }
         return false;
     };
-    const double w = static_cast<double>(kHalfWidth);
     for (u32 i = 0; i < players_.size(); ++i) {
         if (players_[i].spectator()) continue;  // EntityGetter.getEntities(except, box): NO_SPECTATORS
-        const double h = static_cast<double>(crouching(players_[i]) ? kHeightCrouching : kHeightStanding);
-        const double lo[3] = {ents_.x[i] - w, ents_.y[i], ents_.z[i] - w};
-        const double hi[3] = {ents_.x[i] + w, ents_.y[i] + h, ents_.z[i] + w};
-        if (overlaps(lo, hi)) return true;
+        const world::Aabb box = box_of(i);      // (its pose's)
+        if (overlaps(box.min, box.max)) return true;
     }
     const entity_type::Info& tnt = entity_type::kInfo[entity_type::kTnt];
     const double tw = static_cast<double>(tnt.width / 2.0f), th = static_cast<double>(tnt.height);
@@ -842,8 +834,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
 // Player.isWithinEntityInteractionRange(entity, buffer): from the eyes to the entity's box.
 bool Game::within_entity_reach(u32 pi, u32 row, double buffer) const {
     const world::Aabb box = box_of(row);
-    const double eye[3] = {ents_.x[pi], ents_.y[pi] + static_cast<double>(crouching(players_[pi]) ? kEyeCrouching : kEyeStanding),
-                           ents_.z[pi]};
+    const double eye[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
     double d2 = 0;
     for (u32 a = 0; a < 3; ++a) {
         const double d = std::max(std::max(box.min[a] - eye[a], eye[a] - box.max[a]), 0.0);

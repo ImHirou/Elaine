@@ -830,8 +830,12 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
             }
         }
         const double half = static_cast<double>(k.width / 2.0f), height = static_cast<double>(k.height);
-        found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
-                               floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
+        // (Unless it came from far away - a client may say that it stands at the other end of the world: what lies between is
+        // then not asked, chunk by chunk of a square; the legs below stop after sixteen blocks.)
+        found = ~0u;
+        if (LIKELY(hi[0] - lo[0] < 64.0 && hi[2] - lo[2] < 64.0))
+            found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
+                                   floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
         if (!(found & (world::Dimension::kEntityBlocks | world::Dimension::kFluids))) return;
     }
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;  // Entity.isOnFire
