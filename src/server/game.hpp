@@ -52,6 +52,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
+#include "server/precipitation.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
@@ -1171,10 +1172,46 @@ class Game {
     void fishing_hook_gone(u32 slot);
     // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
     // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
-    // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class.
+    // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class - of the entity in `row`, by the bolt
+    // in the slot `bolt`.
     u32 strike_lightning(double x, double y, double z, u32 cause = kNone, bool visual = false);
     void struck_by_lightning(u32 row, u32 bolt);
     void tick_lightning(u32 slot, u32 row);
+    struct Bolt {
+        u32 slot = 0;
+        i32 life = 2;              // LightningBolt.START_LIFE
+        i32 flashes = 0;           // ...how often it is seen again
+        bool visual = false;       // visualOnly
+        entity::Handle cause = 0;  // whose it is; 0: nobody's. (Vanilla asks it for one criterion alone, CHANNELED_LIGHTNING.)
+    };
+    std::vector<Bolt> bolts_;  // (each there for a second or so)
+    // Whom a bolt has changed, and which the last was that did: MushroomCow.lastLightningBoltUUID - kept while there is any bolt,
+    // for a UUID that is gone does not come again.
+    struct Changed {
+        entity::Handle who;
+        Uuid by;
+    };
+    std::vector<Changed> changed_by_bolt_;
+    std::vector<u32> bolt_near_;
+    std::vector<entity::Handle> bolt_hits_;
+    std::vector<entity::Handle> bolt_targets_;  // (lightning_target's)
+    Bolt* bolt_of(u32 slot);
+    u32 add_bolt(Uuid uuid, double x, double y, double z, float yaw, float pitch);
+    void bolt_gone(u32 slot);
+    void bolt_lights(proto::BlockPos pos, u32 more);
+    void bolt_powers_rod(proto::BlockPos pos);
+    void bolt_cleans_copper(proto::BlockPos struck);
+    void bolt_hits(u32 slot, double x, double y, double z);
+    bool changed_before(u32 row, u32 bolt);
+    bool pig_struck(u32 row);
+    bool villager_struck(u32 row);
+    // ...and where it comes from: ServerLevel.tickThunder.
+    void tick_thunder();
+    void thunder_in(i32 cx, i32 cz);
+    proto::BlockPos lightning_target(i32 x, i32 z);
+    bool nearest_rod(proto::BlockPos center, proto::BlockPos& rod);
+    void note_rod(i32 cx, i32 cz);
+    u64 thunder_in_ = 0;  // draws_before_hit: how many chunks are passed by before the next that is struck
     void amethyst_chimes(proto::BlockPos pos);
     void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- what shoots (server/items/ranged_weapons.cpp): a bow and a crossbow
@@ -3035,15 +3072,24 @@ class Game {
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
-    // The chunks that may hold a cauldron: the ones the rain is asked about (tick_precipitation).
+    void handle_precipitation(world::BlockState state, proto::BlockPos pos, bool snow);
+    // ---- what falls and what freezes (server/precipitation.cpp): ServerLevel.tickChunk's "iceandsnow"
     struct ChunkXz {
         i32 x, z;
     };
-    std::vector<ChunkXz> rained_chunks_;
-    void note_cauldron(i32 cx, i32 cz);
-    void find_cauldrons(const world::Chunk& c);
+    SkyChunks sky_chunks_;  // the chunks the sky may do anything to
+    u64 settles_in_ = 0;    // draws_before_hit: how many columns are passed by before the next that is looked at
+    // The chunks that may hold a lightning rod (Game::nearest_rod).
+    std::vector<ChunkXz> rod_chunks_;
+    void look_at_new_chunk(const world::Chunk& c);
     void tick_precipitation();
-    void handle_precipitation(world::BlockState state, proto::BlockPos pos, bool snow);
+    void precipitate(const world::Chunk& c, u32 column, bool rains);
+    // Level.getBlockRandomPos, of a column: x | z << 4.
+    u32 random_column() {
+        random_value_ = random_value_ * 3u + 1013904223u;
+        const u32 v = random_value_ >> 2;
+        return (v & 15) | (v >> 8 & 15) << 4;
+    }
     // ---- speleothems: the sulfur spike and the pointed dripstone (server/blocks/speleothems.cpp)
     bool speleothem_tip(world::BlockState state, proto::BlockPos pos, i32 max, proto::BlockPos& tip) const;
     bool drips_through(proto::BlockPos pos, world::BlockState state) const;
@@ -4295,6 +4341,8 @@ class Game {
     // The game rule fire_spread_radius_around_player: how near a player must be for a fire to burn on and for
     // lava to light one - -1: everywhere, 0: nowhere (/gamerule).
     i32 fire_spread_radius_ = 128;
+    // The game rule max_snow_accumulation_height: how many layers of snow a snowfall lays, 0: none (/gamerule).
+    i32 max_snow_height_ = 1;
     bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
     // The game rules of commands and of the blocks that run them or spawn (/gamerule; vanilla's defaults at every start):
     // command_blocks_work, command_block_output, send_command_feedback, log_admin_commands, spawner_blocks_work,
@@ -4313,7 +4361,8 @@ class Game {
     std::vector<u32> crystal_rows_;  // (crystals_in, of a spear, a piston and a lid)
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
-    const WorldInfo& info_;  // what the server was started with: nothing of it changes
+    const WorldInfo& info_;                                       // what the server was started with: nothing of it changes
+    const i64 zoom_seed_ = worldgen::obfuscate_seed(info_.seed);  // BiomeManager.biomeZoomSeed: a SHA-256, made once
     // What the server has one of and this game writes in the tick it needs it: the random sequences,
     // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
     Shared& shared_;

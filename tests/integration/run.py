@@ -30453,6 +30453,472 @@ def rain_fills_a_cauldron(srv: Server):
     assert collect(a, ticks=100) == {}, "a full cauldron in the rain"
 
 
+# ---- lightning (server/lightning.cpp), and what the sky lays down (server/precipitation.cpp)
+
+def lightning_start(srv: Server) -> tuple:
+    """An operator in a game that stands still, where no fire is lit (nobody is ever near enough) - and a bolt, by /summon."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+
+    def bolt(x: float, y: float, z: float):
+        return _mob(a, "kLightningBolt", f"summon lightning_bolt {x} {y} {z}")
+    return a, bolt
+
+
+def bolt_ends(a: Client, bolt) -> None:
+    """A bolt is seen two ticks, and then one to three times again, each at most ten ticks later: it is gone in fifty."""
+    for _ in range(12):
+        if bolt.id not in a.entities:
+            return
+        step_game(a, 5)
+    raise AssertionError("a bolt that stays")
+
+
+@test()
+def lightning_strikes_each_in_its_own_way(srv: Server):
+    """Entity.thunderHit: five points, which are nobody's, and a tick of fire - so what dies of it is roasted, and what it drops is
+    hit by the bolt's next tick -; a creeper is charged besides (Creeper); a turtle dies (Turtle); a pig is a zombified piglin and a
+    villager a witch, who stay (Pig, Villager) - but not in peace, where they are hit as any other -; a mooshroom is of the other
+    colour, once a bolt, and is not hurt (MushroomCow); an armor stand is let be (ArmorStand). A bolt hits in its first two ticks,
+    and whoever it has just hit is hurt once."""
+    a, bolt = lightning_start(srv)
+    x, y, z = SPAWN
+    LIGHTNING, BOOL, INT = mc.DAMAGE_TYPE["minecraft:lightning_bolt"], mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kInt"]
+
+    def struck(kind: str, dx: int, dz: int, more: str = "", ticks: int = 2) -> tuple:
+        """One that stands there, and a bolt on it: it, the bolt, and how often it was hurt by lightning in so many ticks."""
+        name = re.sub(r"(?<!^)(?=[A-Z])", "_", kind[1:]).lower()
+        one = _mob(a, kind, f"summon {name} {x + dx} {y} {z + dz} {{NoAI:1b{more}}}")
+        hits = len(a.damage_events)
+        it = bolt(x + dx, y, z + dz)
+        assert one.id in a.entities and len(a.damage_events) == hits, "a bolt has its turn with the game's"
+        step_game(a, ticks)
+        assert all(e[1:4] == (LIGHTNING, None, None) for e in a.damage_events[hits:]), a.damage_events[hits:]
+        return one, it, [e[0] for e in a.damage_events[hits:]]
+
+    def tag(e, path: str) -> str:
+        return _entity_tag(a, _dashed(e), path)
+
+    def only(kind: str):
+        (one,) = of_type(a, kind).values()
+        return one
+
+    cow, _, hurt = struck("kCow", 10, 0)
+    assert hurt == [cow.id] and tag(cow, "Health") == "5.0f", (hurt, tag(cow, "Health"))
+    creeper, _, hurt = struck("kCreeper", 20, 0)
+    assert hurt == [creeper.id] and tag(creeper, "Health") == "15.0f", (hurt, tag(creeper, "Health"))
+    assert creeper.data[mc.CREEPER_DATA["kIsPowered"]] == (BOOL, True), creeper.data
+    turtle, _, hurt = struck("kTurtle", 10, 10)
+    assert hurt == [turtle.id] and turtle.data[D_HEALTH][1] == 0.0, (hurt, turtle.data)
+    stand, _, hurt = struck("kArmorStand", 20, 10)
+    assert hurt == [] and stand.id in a.entities and tag(stand, "Health") == "20.0f", (hurt, a.entities)
+
+    # One that has five points left: what it leaves is cooked, for it burns as it dies - and is not there a tick later.
+    weak, _, hurt = struck("kCow", 10, -10, ",Health:5.0f", ticks=1)
+    assert hurt == [weak.id] and weak.data[D_HEALTH][1] == 0.0
+    assert items_of(a, "kCookedBeef") and not items_of(a, "kBeef"), of_type(a, "kItem")
+    step_game(a, 1)
+    assert not of_type(a, "kItem"), of_type(a, "kItem")
+
+    # ...and so is what a cod leaves, though nothing here ticks a cod: it is alight while the bolt has it.
+    cod, _, hurt = struck("kCod", -20, 0, ticks=1)
+    assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0
+    assert items_of(a, "kCookedCod") and not items_of(a, "kCod"), of_type(a, "kItem")
+    step_game(a, 1)
+
+    # Of a mooshroom a bolt changes the colour, and none but another bolt does so again.
+    colour = mc.MOOSHROOM_DATA["kType"]
+    converts = lambda: [s[0] for s in a.sounds].count(mc.SOUND["kEntityMooshroomConvert"])
+    moo, first, hurt = struck("kMooshroom", 20, -10, ',Type:"red"', ticks=1)
+    assert hurt == [] and moo.data[colour] == (INT, 1), (hurt, moo.data)
+    bolt_ends(a, first)
+    assert moo.data[colour] == (INT, 1) and converts() == 1, (moo.data, a.sounds)
+    second = bolt(x + 20, y, z - 10)
+    step_game(a, 1)
+    assert moo.data[colour] == (INT, 0), moo.data
+    bolt_ends(a, second)
+    assert moo.data[colour] == (INT, 0) and converts() == 2 and tag(moo, "Health") == "10.0f", (moo.data, a.sounds)
+
+    # A pig is another in the bolt's first tick - with its name, and a blade in its hand -, and is hit as what it is in the next.
+    pig, _, hurt = struck("kPig", -10, 0, ',CustomName:"Olaf",CanPickUpLoot:1b', ticks=1)
+    piglin = only("kZombifiedPiglin")
+    assert hurt == [] and pig.id not in a.entities and piglin.pos == pig.pos, (hurt, piglin.pos)
+    assert [tag(piglin, key) for key in ("PersistenceRequired", "CanPickUpLoot", "CustomName")] == ["1b", "1b", '"Olaf"']
+    assert tag(piglin, "equipment.mainhand.id").strip('"') in ("minecraft:golden_sword", "minecraft:golden_spear")
+    hits = len(a.damage_events)
+    step_game(a, 1)
+    # (It has two points of armor, which no bolt goes by: a fifth of them at the least counts, "5 * (1 - 0.4 / 25)" is 4.92.)
+    assert [e[0] for e in a.damage_events[hits:]] == [piglin.id], a.damage_events[hits:]
+    assert abs(float(tag(piglin, "Health").rstrip("f")) - 15.08) < 1e-4, tag(piglin, "Health")
+    villager, _, hurt = struck("kVillager", -10, 10, ticks=1)
+    witch = only("kWitch")
+    assert hurt == [] and villager.id not in a.entities and witch.pos == villager.pos and tag(witch, "PersistenceRequired") == "1b"
+
+    # A player who can be hurt.
+    run_command(a, "gamemode survival @s")
+    hits = len(a.damage_events)
+    bolt(x, y, z)
+    step_game(a, 2)
+    assert [e[:4] for e in a.damage_events[hits:]] == [(a.entity_id, LIGHTNING, None, None)] and a.health == 15.0, (a.damage_events[hits:], a.health)
+    run_command(a, "gamemode creative @s")
+
+    # In peace nobody is made a monster.
+    run_command(a, "difficulty peaceful")
+    step_game(a, 60)
+    for kind, dx, left in (("kPig", -10, "5.0f"), ("kVillager", -20, "15.0f")):
+        one, _, hurt = struck(kind, dx, -10)
+        assert hurt == [one.id] and one.id in a.entities and tag(one, "Health") == left, (kind, hurt)
+    assert not of_type(a, "kZombifiedPiglin") and not of_type(a, "kWitch")
+
+
+@test()
+def lightning_lights_a_fire(srv: Server):
+    """LightningBolt.spawnFire: where the game is normal or hard a bolt lights the place it comes down at in its first tick, and
+    what else will burn of four places drawn about it; where it is easy only when it is seen again, and that place alone. Nowhere is
+    a fire lit that no player is near enough to (the game rule fire_spread_radius_around_player)."""
+    a, bolt = lightning_start(srv)
+    fires = lambda changes: {pos for pos, state in changes.items() if is_fire(state)}
+    run_command(a, "fill 11 -61 11 32 -61 21 netherrack")       # (on it a fire burns on)
+    bolt(13.5, -60, 13.5)
+    assert not fires(step_game(a, 60)), "nobody is near enough"
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 128")
+    beside = 0
+    # (None of the forty draws of ten bolts to come down on the ground beside its bolt: 19/27 to the fortieth, one in a million.)
+    for x, z in ((x, z) for z in (13, 18) for x in (13, 17, 21, 25, 29)):
+        bolt(x + 0.5, -60, z + 0.5)
+        lit = fires(step_game(a, 1))
+        assert (x, -60, z) in lit, lit
+        assert all(abs(px - x) <= 1 and py == -60 and abs(pz - z) <= 1 for px, py, pz in lit), lit
+        beside += len(lit) - 1
+    assert beside > 0
+    step_game(a, 60)
+    run_command(a, "fill 10 -60 10 33 -60 22 air")
+    run_command(a, "difficulty easy")
+    it = bolt(21.5, -60, 15.5)
+    assert not fires(step_game(a, 2)), "a fire in its first two ticks, on easy"
+    assert fires(step_game(a, 50)) == {(21, -60, 15)} and it.id not in a.entities
+
+
+@test()
+def a_bolt_powers_a_lightning_rod(srv: Server):
+    """LightningRodBlock.onLightningStrike: the rod a bolt comes down on gives a signal for eight ticks, and sparks run along it (level
+    event 3002, with its axis). A bolt beside one does nothing to it. One that has weathered is as new after it, and goes out as well."""
+    a, bolt = lightning_start(srv)
+    B = mc.BLOCK
+    rod, lamp = B["kLightningRod"], B["kRedstoneLamp"]      # (unpowered, dry, upright; dark)
+    pos, beside = (18, -60, 12), (19, -60, 12)
+    for line, state, axis in (("lightning_rod", rod, 1), ("lightning_rod[facing=east]", rod - 12, 0), ("lightning_rod[facing=north]", rod - 16, 2),
+                              ("oxidized_lightning_rod", B["kOxidizedLightningRod"], 1)):
+        run_command(a, f"setblock {beside[0]} {beside[1]} {beside[2]} redstone_lamp")
+        assert run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"].get(pos) == state, line
+        events = len(a.level_events)
+        away = bolt(pos[0] + 0.5, -60, pos[2] + 2.5)
+        assert not step_game(a, 1) and len(a.level_events) == events, line
+        bolt_ends(a, away)
+        bolt(pos[0] + 0.5, -59, pos[2] + 0.5)
+        changes = step_game(a, 1)
+        new = rod if line.startswith("oxidized") else state     # (of the block it is now)
+        assert changes.get(pos) == new - 2 and changes.get(beside) == lamp - 1, (line, changes)
+        assert (3002, pos, axis, False) in a.level_events[events:], (line, a.level_events[events:])
+        assert pos not in step_game(a, 7), line
+        assert step_game(a, 1).get(pos) == new, line
+        step_game(a, 50)
+        run_command(a, f"fill {pos[0]} {pos[1]} {pos[2]} {beside[0]} {beside[1]} {beside[2]} air")
+
+
+@test()
+def lightning_cleans_copper(srv: Server):
+    """LightningBolt.clearCopperOnLightningStrike: copper that is struck is as new, whatever its shape, and walks go out from it along
+    the copper it touches, each block of which loses a stage - from waxed copper too, which stays as it is; and from nothing else."""
+    a, bolt = lightning_start(srv)
+    B = mc.BLOCK
+    stages = [B[k] for k in ("kCopperBlock", "kExposedCopper", "kWeatheredCopper", "kOxidizedCopper")]
+    middle = (20, -61, 14)
+
+    def plate(of: str) -> dict:
+        """Five by five of oxidized copper in the ground, with that in the middle."""
+        run_command(a, "fill 18 -61 12 22 -61 16 oxidized_copper")
+        run_command(a, "setblock {} {} {} {}".format(*middle, of))
+        return {(x, -61, z): 3 for x in range(18, 23) for z in range(12, 17) if (x, -61, z) != middle}
+
+    def strikes(times: int) -> dict:
+        changes = {}
+        for _ in range(times):
+            bolt(middle[0] + 0.5, -60, middle[2] + 0.5)
+            changes.update(step_game(a, 1))
+        return changes
+
+    # (A walk that takes no step has drawn ten places without copper, two thirds of all to the tenth: one in fifty. No other block
+    # changed by twelve walks is one in 10^10.)
+    about = plate("oxidized_copper")
+    events = len(a.level_events)
+    changes = strikes(4)
+    assert changes.pop(middle) == stages[0], changes
+    assert changes and set(changes) <= set(about) and all(state in stages[:3] for state in changes.values()), changes
+    sparks = [e for e in a.level_events[events:] if e[0] == 3002]
+    assert sparks and all(e[2] == -1 and e[1] in {middle, *about} for e in sparks) and set(changes) <= {e[1] for e in sparks}, sparks
+
+    about = plate("waxed_oxidized_copper")
+    changes = strikes(4)
+    assert changes and set(changes) <= set(about) and all(state in stages[:3] for state in changes.values()), changes
+    plate("stone")
+    assert not strikes(3), "copper about a stone that is struck"
+
+    # Stairs stay the stairs they are.
+    shape = "[facing=east,half=top]"
+    new = run_command(a, f"setblock 28 -60 20 cut_copper_stairs{shape}")["blocks"][(28, -60, 20)]
+    run_command(a, f"setblock 28 -60 14 oxidized_cut_copper_stairs{shape}")
+    bolt(28.5, -59, 14.5)
+    assert step_game(a, 1).get((28, -60, 14)) == new
+
+
+def sprint(srv: Server, a: Client, ticks: int) -> None:
+    """So many ticks as fast as they go; what `a` is told of them goes into its model."""
+    mark = len(srv.read_log())
+    srv.console(f"tick sprint {ticks}")
+    srv.wait_log("Sprint completed", timeout=240, since=mark, clients=(a,))
+    a.mark_chat_read()
+    collect(a, ticks=4)
+    a.mark_chat_read()
+
+
+def storm_start(srv: Server) -> tuple:
+    """An operator with a wide view of a plain where nothing lights a fire, and what so many ticks show it of bolts: where each was."""
+    a = srv.client()
+    join(a, "Alice", view=10)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+
+    def bolts(ticks: int) -> list:
+        since = len(a.entity_log)
+        sprint(srv, a, ticks)
+        # (No mob comes by itself, and nothing drops: whoever is shown is a bolt.)
+        return [e[2] for e in a.entity_log[since:] if e[0] == "add_entity"]
+    return a, bolts
+
+
+def away_until_unloaded(a: Client, pos: tuple) -> None:
+    """She goes three thousand blocks away, and waits until the chunk of that place has left the world."""
+    run_command(a, "tp @s 3008.5 -60 8.5", ticks=30)
+
+    def gone() -> bool:
+        said = run_command(a, f"setblock {pos[0]} 200 {pos[2]} air", ticks=6)["said"][0]
+        return (said.get("translate") or said["extra"][0].get("translate")) == "argument.pos.unloaded"
+    let(a, gone, ticks=1500)
+
+
+def check_storm_on_a_rod(a: Client, bolts, rod: tuple) -> None:
+    """Two hundred chunks have a player near, and one in a hundred thousand is struck a tick: none in ten thousand is a chance of
+    e^-20. Each comes down on the rod - but for one whose column is further from it than 128 blocks."""
+    events = len(a.level_events)
+    there = bolts(10000)
+    on_it = [p for p in there if p == (rod[0] + 0.5, rod[1] + 1.0, rod[2] + 0.5)]
+    assert on_it, there
+    assert all(math.dist(p, (rod[0] + 0.5, rod[1], rod[2] + 0.5)) > 126 for p in there if p not in on_it), there
+    assert sum(e[:3] == (3002, rod, 1) for e in a.level_events[events:]) == len(on_it), (on_it, a.level_events[events:])
+
+
+@test()
+def a_thunderstorm_strikes(srv: Server):
+    """ServerLevel.tickThunder: in a thunderstorm, and in no other weather, lightning strikes now and then in the chunks about a player -
+    on the nearest lightning rod that has nothing over it (findLightningRod), and where there is none anywhere on the ground."""
+    a, bolts = storm_start(srv)
+    rod = (8, -59, 14)
+    run_command(a, f"setblock {rod[0]} {rod[1] - 1} {rod[2]} stone")
+    run_command(a, f"setblock {rod[0]} {rod[1]} {rod[2]} lightning_rod")
+    run_command(a, "weather clear 1000000")
+    assert not bolts(5000), "lightning out of a clear sky"
+    run_command(a, "weather rain 1000000")
+    assert not bolts(5000), "lightning without thunder"
+    run_command(a, "weather thunder 1000000")
+    check_storm_on_a_rod(a, bolts, rod)
+    # Under a roof it is not the highest of its column, and draws nothing.
+    run_command(a, f"setblock {rod[0]} {rod[1] + 3} {rod[2]} glass")
+    there = bolts(10000)
+    assert there and all(p[0] % 1 == p[2] % 1 == 0.5 for p in there), there
+    assert all(p[1] == (-55.0 if p[::2] == (rod[0] + 0.5, rod[2] + 0.5) else -60.0) for p in there) and len({p[::2] for p in there}) > 1, there
+
+
+@test(simulation_distance=2)
+def lightning_seeks_who_stands_under_the_sky(srv: Server):
+    """ServerLevel.findLightningTargetAround: whoever lives within three blocks of the column that is drawn is struck where they stand and
+    not the ground - if they see the sky. Armor stands hang ten blocks up, one to every seven by seven columns of the twenty-five
+    chunks that tick; those of the three westernmost rows have a stone over their heads, and nothing comes down on them."""
+    a, bolts = storm_start(srv)
+    run_command(a, "gamerule minecraft:send_command_feedback false")
+    row = range(-29, 49, 7)                 # (each has the three columns to either side of it: from -32 to 51)
+    roofed = {(x, z) for x in row[:3] for z in row}
+    for x in row:
+        for z in row:
+            srv.console(f"summon armor_stand {x + 0.5} -50 {z + 0.5} {{NoGravity:1b}}")
+            if (x, z) in roofed:
+                srv.console(f"setblock {x} -47 {z} stone")
+    let(a, lambda: len(of_type(a, "kArmorStand")) == len(row) ** 2, ticks=600)
+    collect(a, ticks=5)
+    a.mark_chat_read()
+    run_command(a, "weather thunder 1000000")
+    # (Fifteen strikes are to be expected, and three in four of them where a stand is open to the sky: none in e^11.)
+    there = bolts(60000)
+    open_ = {(x + 0.5, -50.0, z + 0.5) for x in row for z in row if (x, z) not in roofed}
+    assert open_ & set(there), there
+    for p in there:
+        under_a_roof = p[0] < row[2] + 4 and p[1] in (-60.0, -46.0)     # (on the ground, or on that stone)
+        assert p in open_ or p == (8.5, -60.0, 8.5) or under_a_roof, (p, there)
+
+
+@test()
+def no_lightning_without_rain():
+    """ServerLevel.tickThunder asks isRainingAt of the place: where it snows and where it never rains a thunderstorm strikes nothing."""
+    for biome in ("snowy_plains", "desert"):
+        world = flat_world_of(biome)
+        srv = None
+        try:
+            srv = Server(EXE, world=world)
+            a, bolts = storm_start(srv)
+            run_command(a, "weather thunder 1000000")
+            assert not bolts(10000), biome          # (in the plains: twenty)
+            assert a.thunder_level == 1.0, a.thunder_level
+        finally:
+            if srv is not None:
+                srv.stop()
+            shutil.rmtree(world, ignore_errors=True)
+
+
+@test(random_tick_speed=4096, simulation_distance=2, chunk_unload_seconds=1)
+def a_cauldron_that_was_away_fills(srv: Server):
+    """The chunks the rain is asked about are known as they come: a cauldron whose chunk has left the world and come back fills as before, and
+    so does one beside it that was set since."""
+    a, put, hit, hold = block_start(srv)
+    water = mc.BLOCK["kWaterCauldron"]
+    first, second = (8, -60, 12), (24, -60, 12)
+    put(first, "cauldron")
+    away_until_unloaded(a, first)
+    run_command(a, "tp @s 8.5 -60 8.5", ticks=30)
+    let(a, lambda: a.block_at(first) == mc.BLOCK["kCauldron"])
+    put(second, "cauldron")
+    run_command(a, "weather rain 1000000")
+    seen = {}
+    until(a, lambda ch: seen.update(ch) or (seen.get(first) == seen.get(second) == water + 2), ticks=6000)
+
+
+@test()
+def lightning_and_a_restart():
+    """EntityType.canSerialize: a bolt that is there as the world is saved is not when it is loaded, and neither is the knot of a leash. And a
+    rod that comes with its chunk draws lightning as one that was just set does - of a world that begins again, and of a chunk that
+    has left it and come back, while a storm looked for rods in vain."""
+    world = tempfile.mkdtemp(prefix="world-storm-")
+    srv = None
+    rod = (8, -60, 14)
+    try:
+        srv = Server(EXE, world=world)
+        a, bolt = lightning_start(srv)
+        run_command(a, f"setblock {rod[0]} {rod[1]} {rod[2]} lightning_rod")
+        bolt(4.5, -60, 14.5)
+        _mob(a, "kLeashKnot", "summon leash_knot 6 -60 14")
+        _mob(a, "kArmorStand", "summon armor_stand 2.5 -60 14.5")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world, chunk_unload_seconds=1)
+        a, bolts = storm_start(srv)
+        until(a, lambda ch: of_type(a, "kArmorStand"))      # (their chunk has come, with whom it kept)
+        collect(a, ticks=5)
+        assert [e[2] for e in a.entity_log if e[0] == "add_entity"] == [(2.5, -60.0, 14.5)], a.entity_log
+        run_command(a, "weather thunder 1000000")
+        check_storm_on_a_rod(a, bolts, rod)
+        away_until_unloaded(a, rod)
+        assert bolts(10000), "no lightning three thousand blocks away"
+        run_command(a, "tp @s 8.5 -60 8.5", ticks=30)
+        let(a, lambda: of_type(a, "kArmorStand"))
+        collect(a, ticks=5)
+        check_storm_on_a_rod(a, bolts, rod)
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def snow_lies_and_water_freezes():
+    """ServerLevel.tickPrecipitation where it is cold (snowy plains, flat): open water freezes from its edge inwards, in any weather, but
+    not under a roof nor beside a light (Biome.shouldFreeze); when it snows a layer lies on the ground - not on ice, nor under the
+    roof, nor by the light (shouldSnow) - and grows to as many as the game rule max_snow_accumulation_height says, none if that is
+    nought; whoever stands in it is lifted (Block.pushEntitiesUp); and a cauldron fills with powder snow."""
+    world = flat_world_of("snowy_plains")
+    srv = None
+    try:
+        srv = Server(EXE, world=world, random_tick_speed=4096, simulation_distance=2)
+        a, put, hit, hold = block_start(srv)
+        B = mc.BLOCK
+        ice, snow, powder = B["kIce"], B["kSnow"], B["kPowderSnowCauldron"]
+        pond = {(x, -61, z) for x in range(4, 9) for z in range(14, 19)}
+        beside = lambda p: {(p[0] + dx, p[1], p[2] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        lit = {(x, -61, z) for x in range(14, 17) for z in range(14, 17)}
+        roofed = (22, -61, 14)
+        seen = {}
+
+        def cold(changes: dict) -> None:
+            seen.update(changes)
+            assert not any(seen.get(p) == ice for p in lit | {roofed}), "ice beside a light, or under a roof"
+
+        def ask(line: str) -> list:
+            """(What a command's own ticks bring is not to be missed.)"""
+            got = run_command(a, line)
+            cold(got["blocks"])
+            return got["said"]
+
+        put((8, -57, 8), "stone")       # (over Alice, who would be lifted by the snow as well, and told so)
+        put((15, -59, 15), "glowstone")
+        put((roofed[0], -57, roofed[2]), "stone")
+        put(roofed, "water")
+        ask("fill 14 -61 14 16 -61 16 water")
+        ask("fill 4 -61 14 8 -61 18 water")
+
+        def frozen(changes: dict) -> bool:
+            cold(changes)
+            solid = {p for p in pond if seen.get(p) == ice}
+            for p in solid:         # (what is ice has had, beside it, something else than water)
+                assert not beside(p) <= pond - solid, p
+            return solid == pond
+        until(a, frozen, ticks=1500)
+        cold(collect(a, ticks=40))
+        layers = lambda: {p: s - snow + 1 for p, s in seen.items() if snow <= s < snow + 8}
+        assert not layers(), "snow out of a clear sky"
+
+        cauldron, open_, stood = (12, -60, 20), [(4, -60, 11), (12, -60, 11), (2, -60, 20)], (10, -60, 11)
+        put(cauldron, "cauldron")
+        _mob(a, "kArmorStand", "summon armor_stand {} -60 {}".format(stood[0] + 0.5, stood[2] + 0.5))
+        rule = "gamerule minecraft:max_snow_accumulation_height"
+        assert ask(rule) == [tr("commands.gamerule.query", "max_snow_accumulation_height", "1")]
+        assert ask(rule + " 9")[0] == failure(tr("argument.integer.big", 8, 9))
+        ask("weather rain 1000000")
+
+        def lies(depth: int):
+            def done(changes: dict) -> bool:
+                cold(changes)
+                assert max(layers().values(), default=0) <= depth, layers()
+                return all(seen.get(p) == snow + depth - 1 for p in [*open_, stood])
+            return done
+        until(a, lies(1), ticks=1500)
+        until(a, lambda ch: lies(1)(ch) and seen.get(cauldron) == powder + 2, ticks=6000)
+        bare = {(x, -60, z) for x, _, z in pond} | {(x, -60, z) for x in range(13, 18) for z in range(13, 18)} | {(roofed[0], -60, roofed[2])}
+        assert not bare & set(layers()), bare & set(layers())
+        assert ask(rule + " 3") == [tr("commands.gamerule.set", "max_snow_accumulation_height", "3")]
+        until(a, lies(3), ticks=3000)
+        assert lies(3)(collect(a, ticks=60))
+        assert _entity_tag(a, "@e[type=armor_stand,limit=1]", "Pos[1]") == "-59.75d"
+        # None: what lies there stays, and where it is taken away no more comes.
+        assert ask(rule + " 0") == [tr("commands.gamerule.set", "max_snow_accumulation_height", "0")]
+        put(open_[0], "air")
+        assert not any(snow <= s < snow + 8 for s in collect(a, ticks=100).values())
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def pointed_dripstone(srv: Server):
     """Pointed dripstone is a speleothem as the sulfur spike is - as thick as its place in its column says, and it

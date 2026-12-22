@@ -32,7 +32,7 @@
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
-//   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
+//   * the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
 //   * a spider's jockey (the effect a group is made with on hard is here: Game::finalize_monster);

@@ -1109,4 +1109,12 @@ bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z, i32 sea_level) {
 
 bool has_precipitation(u16 biome) { return wg::kBiomeTemperature[biome].has_precipitation != 0; }
 
+bool may_freeze(u16 biome, i32 max_y, i32 sea_level) {
+    const wg::BiomeTemperature& b = wg::kBiomeTemperature[biome];
+    const float least = b.frozen ? std::min(b.temperature, 0.2f) : b.temperature;  // (0.2: the patches of a frozen one)
+    // The noise its height is moved by is within one block and minus one, eight times over: twice that is on the safe side.
+    const i32 above = std::max(max_y - (sea_level + 17), 0) + 16;
+    return least - static_cast<float>(above) * 0.05f / 40.0f < 0.15f;
+}
+
 }  // namespace worldgen

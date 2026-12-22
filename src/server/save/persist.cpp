@@ -83,6 +83,11 @@ namespace {
 using namespace record;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
+// "!EntityType.canSerialize()", of the four types whose builder says noSave(): no chunk keeps one.
+bool never_saved(u32 type) {
+    return type == entity_type::kLeashKnot || type == entity_type::kLightningBolt || type == entity_type::kPlayer ||
+           type == entity_type::kFishingBobber;
+}
 
 }  // namespace
 
@@ -630,7 +635,8 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
                                         [](const EntityAt& e, u64 key) { return e.chunk < key; });
     if (first == entities_at_.end() || first->chunk != chunk) return;
     out.commit(put_u8(out.reserve(1), kEntitiesVersion));
-    for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it) write_entity(it->slot, out);
+    for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it)
+        if (LIKELY(!never_saved(ents_.type[ents_.by_slot(it->slot)]))) write_entity(it->slot, out);
 }
 
 // One entity's record, as the top of this file lays it out (of the version kEntitiesVersion). What a chunk keeps
@@ -851,6 +857,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&
               std::isfinite(vz)))
             return true;
+        // One that no chunk keeps, of a chunk that an older version wrote: a bolt that stood there as anything else that nothing
+        // moved would strike now.
+        if (UNLIKELY(never_saved(type)) && !at) return true;
         // EntityStorage.loadEntities -> EntityType.loadEntitiesRecursive(..., LOAD) -> EntityType.create: in peace no
         // monster ("Skipping Entity with id"). Gone for good: a chunk that had entities is written again when it is
         // saved (save_chunk: saved_entities), without it.
@@ -924,6 +933,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             const u32 row = ents_.by_slot(slot);
             ents_.vx[row] = vx, ents_.vy[row] = vy, ents_.vz[row] = vz;
             tracker_.created_with_velocity(row);
+        } else if (type == entity_type::kLightningBolt) {
+            slot = add_bolt(uuid, x, y, z, yaw, pitch);  // (one that a command sent here from another dimension: a new one)
         } else {
             entity::Store::Moves moved;
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);

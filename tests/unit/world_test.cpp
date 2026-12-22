@@ -1058,6 +1058,28 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     // ...and what weathers with a shape keeps it: the next block's states lie as its own do.
     EXPECT_EQ(block_info_of(blk::kCutCopperStairs).next_stage, block_info_of(blk::kExposedCutCopperStairs).first_state);
     EXPECT_EQ(block_info_of(blk::kWaxedCutCopperStairs).next_stage, 0);
+    // Both ways round (lightning takes a stage back - WeatheringCopper.getPrevious -, and starts from what has wax on too):
+    // fifteen families of four, of which three have weathered from another, and each of the sixty has its own with wax.
+    EXPECT_EQ(weathered_from(block_of(blk::kExposedCopper)), blk::kCopperBlock);
+    EXPECT_EQ(weathered_from(block_of(blk::kCopperBlock)), 0u);
+    EXPECT_EQ(weathered_from(block_of(blk::kExposedCutCopperStairs)), block_info_of(blk::kCutCopperStairs).first_state);
+    EXPECT_EQ(weathered_from(block_of(blk::kWaxedExposedCopper)), 0u);
+    EXPECT_TRUE(has_wax_on(block_of(blk::kWaxedCopperBlock)));
+    EXPECT_FALSE(has_wax_on(block_of(blk::kCopperBlock)));
+    EXPECT_FALSE(has_wax_on(block_of(blk::kStone)));
+    EXPECT_EQ(weathered_from(block_of(blk::kStone)), 0u);
+    u32 from = 0, waxed = 0;
+    for (u32 b = 0; b < st::kBlockCount; ++b) {
+        if (const u32 back = weathered_from(b)) {
+            ++from;
+            EXPECT_EQ(block_info(b).weather, block_info_of(static_cast<BlockState>(back)).weather + 1) << block_name(b);
+            EXPECT_EQ(block_info(b).state_count, block_info_of(static_cast<BlockState>(back)).state_count) << block_name(b);
+        }
+        waxed += has_wax_on(b);
+        EXPECT_FALSE(has_wax_on(b) && block_info(b).weather) << block_name(b);
+    }
+    EXPECT_EQ(from, 45u);
+    EXPECT_EQ(waxed, 60u);
     EXPECT_EQ(st::kRandom[blk::kCutCopperStairs] & (st::kRandomTick | st::kRandomAlways), st::kRandomTick | st::kRandomAlways);
     EXPECT_EQ(st::kRandom[blk::kOxidizedCutCopperStairs] & st::kRandomTick, 0);
     // A block whose updateShape only asks for the tick of the water in it has a shape hook while

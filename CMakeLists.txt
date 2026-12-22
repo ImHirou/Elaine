@@ -435,6 +435,7 @@ add_library(core STATIC
   src/server/entities/ender_eyes.cpp
   src/server/entities/fishing.cpp
   src/server/lightning.cpp
+  src/server/precipitation.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
