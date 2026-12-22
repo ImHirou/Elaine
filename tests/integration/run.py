@@ -31218,8 +31218,14 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     x, y, z = SPAWN
     LIGHTNING, BOOL, INT = mc.DAMAGE_TYPE["minecraft:lightning_bolt"], mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kInt"]
 
+    def calm() -> None:
+        """The bolts there are are over: one that is seen again hits whoever is left where it came down once more, whenever that is."""
+        for other in list(of_type(a, "kLightningBolt").values()):
+            bolt_ends(a, other)
+
     def struck(kind: str, dx: int, dz: int, more: str = "", ticks: int = 2) -> tuple:
-        """One that stands there, and a bolt on it: it, the bolt, and how often it was hurt by lightning in so many ticks."""
+        """One that stands there, and a bolt on it, the only one there is: it, the bolt, and who was hurt by lightning in so many ticks."""
+        calm()
         name = re.sub(r"(?<!^)(?=[A-Z])", "_", kind[1:]).lower()
         one = _mob(a, kind, f"summon {name} {x + dx} {y} {z + dz} {{NoAI:1b{more}}}")
         hits = len(a.damage_events)
@@ -31255,7 +31261,7 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
 
     # ...and so is what a cod leaves, though nothing here ticks a cod: it is alight while the bolt has it.
     cod, _, hurt = struck("kCod", -20, 0, ticks=1)
-    assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0
+    assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0, (hurt, cod.data)
     assert items_of(a, "kCookedCod") and not items_of(a, "kCod"), of_type(a, "kItem")
     step_game(a, 1)
 
@@ -31288,12 +31294,13 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     assert hurt == [] and villager.id not in a.entities and witch.pos == villager.pos and tag(witch, "PersistenceRequired") == "1b"
 
     # A player who can be hurt.
-    run_command(a, "gamemode survival @s")
+    calm()
+    change_mode(a, "gamemode survival")
     hits = len(a.damage_events)
     bolt(x, y, z)
     step_game(a, 2)
     assert [e[:4] for e in a.damage_events[hits:]] == [(a.entity_id, LIGHTNING, None, None)] and a.health == 15.0, (a.damage_events[hits:], a.health)
-    run_command(a, "gamemode creative @s")
+    change_mode(a, "gamemode creative")
 
     # In peace nobody is made a monster.
     run_command(a, "difficulty peaceful")
@@ -31581,7 +31588,7 @@ def snow_lies_and_water_freezes():
     world = flat_world_of("snowy_plains")
     srv = None
     try:
-        srv = Server(EXE, world=world, random_tick_speed=4096, simulation_distance=2)
+        srv = Server(EXE, world=world, simulation_distance=2)
         a, put, hit, hold = block_start(srv)
         B = mc.BLOCK
         ice, snow, powder = B["kIce"], B["kSnow"], B["kPowderSnowCauldron"]
@@ -31607,6 +31614,9 @@ def snow_lies_and_water_freezes():
         put(roofed, "water")
         ask("fill 14 -61 14 16 -61 16 water")
         ask("fill 4 -61 14 8 -61 18 water")
+        # (Only now: light comes to a block that is set with the end of the tick, and at this speed - every column looked at in every
+        # third tick - water that is set beside a light would be ice by then. At three it is one in four thousand.)
+        ask("gamerule minecraft:random_tick_speed 4096")
 
         def frozen(changes: dict) -> bool:
             cold(changes)
