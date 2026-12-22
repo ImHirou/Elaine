@@ -1114,6 +1114,35 @@ TEST(Collide, ABoxAgainstTheGroundAndAWall) {
     EXPECT_FALSE(clip_hits(dim, eye, eye));
 }
 
+// The same rays, each asked of the world step by step and what it takes put into a set: ServerExplosion's
+// calculateExplodedPositions as it is written, of blocks that hold no fluid.
+static std::set<std::tuple<i32, i32, i32>> rays_step_by_step(const Dimension& dim, double x, double y, double z, float radius,
+                                                             std::span<const float, kBlastRays> strengths) {
+    std::set<std::tuple<i32, i32, i32>> taken;
+    u32 ray = 0;
+    for (i32 xx = 0; xx < 16; ++xx)
+        for (i32 yy = 0; yy < 16; ++yy)
+            for (i32 zz = 0; zz < 16; ++zz) {
+                if (xx % 15 != 0 && yy % 15 != 0 && zz % 15 != 0) continue;
+                double d[3] = {static_cast<double>(static_cast<float>(xx) / 15.0f * 2.0f - 1.0f),
+                               static_cast<double>(static_cast<float>(yy) / 15.0f * 2.0f - 1.0f),
+                               static_cast<double>(static_cast<float>(zz) / 15.0f * 2.0f - 1.0f)};
+                const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                double at[3] = {x, y, z};
+                for (float left = radius * (0.7f + strengths[ray] * 0.6f); left > 0.0f; left -= 0.22500001f) {
+                    const auto cell = [](double v) { return static_cast<i32>(std::floor(v)); };
+                    const i32 bx = cell(at[0]), by = cell(at[1]), bz = cell(at[2]);
+                    if (by < dim.min_y() || by > dim.max_y()) break;
+                    const BlockState state = dim.block(bx, by, bz);
+                    if (!is_air(state)) left -= (block_info_of(state).explosion_resistance + 0.3f) * 0.3f;
+                    if (left > 0.0f) taken.insert({bx, by, bz});
+                    for (int a = 0; a < 3; ++a) at[a] += d[a] / length * 0.30000001192092896;
+                }
+                ++ray;
+            }
+    return taken;
+}
+
 TEST(Collide, TheRaysOfAnExplosion) {
     // A TNT's worth (radius 4) on flat ground: grass and dirt give way (resistance 0.6 and 0.5),
     // the bedrock under them stops every ray, and nothing beyond seven blocks is reached.
@@ -1165,6 +1194,19 @@ TEST(Collide, TheRaysOfAnExplosion) {
         EXPECT_TRUE(b.x > 6 && b.x < 10 && b.z > 6 && b.z < 10 && b.y < -57) << b.x << ' ' << b.y << ' ' << b.z;
     }
     EXPECT_GT(below, 20u);
+    // As the rays are, whatever the size - one that keeps what it looked up, and one whose cube is too large for that: neither
+    // leaves more behind than a blast of no absurd size needs. And at the bottom of the world, whose cube is cut there.
+    for (const auto& [at_y, radius] : {std::pair{-59.93875, 4.0f}, {-63.5, 6.0f}, {-59.93875, 40.0f}}) {
+        blast_positions(dim, 8.5, at_y, 8.5, radius, strengths, scratch, more);
+        std::set<std::tuple<i32, i32, i32>> taken;
+        for (const BlockAt& b : more) taken.insert({b.x, b.y, b.z});
+        EXPECT_EQ(taken.size(), more.size()) << radius;
+        EXPECT_TRUE(taken == rays_step_by_step(dim, 8.5, at_y, 8.5, radius, strengths)) << radius;
+        EXPECT_LE(scratch.resistance.capacity(), usize{1} << 21) << radius;
+        EXPECT_LE(scratch.reached.capacity(), usize{1} << 15) << radius;
+    }
+    blast_positions(dim, 8.5, 5000.0, 8.5, 4.0f, strengths, scratch, more);  // nowhere near the world
+    EXPECT_TRUE(more.empty());
     // A creeper's radius is the byte its tag says, and twice that if it is charged: of nought or less no ray sets out.
     for (const float radius : {0.0f, -1.0f, -56.0f, -256.0f}) {
         more.assign(1, {1, 2, 3});
