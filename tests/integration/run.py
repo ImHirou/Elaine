@@ -189,7 +189,9 @@ class Server:
         if self.proc.poll() is None:
             plat.ask_stop(self.proc)
             try:
-                self.proc.wait(timeout=5)
+                # (As long as a client waits for a silent server: a world of thirty megabytes of signs took five seconds to
+                # be written beside a build, and was killed for it.)
+                self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
@@ -2752,12 +2754,19 @@ def heavy_stacks_are_used_at_a_measure(srv: Server):
     def wholes() -> int:
         return sum(m[0] == "set_cursor_item" for m in c.menu_log[mark:])
 
+    def now() -> int:
+        since = len(srv.read_log())
+        srv.console("time query gametime")
+        return int(re.search(r"The game time is (\d+) tick", srv.wait_log(" tick(s)", since=since)[since:]).group(1))
+
     mark = len(c.menu_log)
+    began = now()
     for _ in range(16):
         menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
         settle(c, ticks=1)
     n = wholes()
-    assert 4 <= n <= 10, n
+    passed = now() - began                  # (more than sixteen, where the client is the slower of the two)
+    assert 4 <= n <= 9 + passed // 25, (n, passed)
     menu_click(c, 45, 0, PICKUP, state=(c.state_id + 1000) & 32767)      # the last is done at once, and shown when its time comes
     for _ in range(80):
         if wholes() > n and c.cursor:
