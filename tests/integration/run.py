@@ -17831,6 +17831,35 @@ def a_way_across_the_world_is_no_search(srv: Server):
 
 
 @test()
+def what_is_thrown_across_the_world_is_no_search(srv: Server):
+    """What a player throws flies on by the step it has just taken (Projectile.shootFromRotation: getKnownMovement), a spear
+    reaches further by it (ProjectileUtil.getHitEntitiesAlong), and a step is what the client says it was. What stands in the
+    way of either is looked for among what there is - not square by square of all the world between, of which there are
+    four hundred thousand million from as far as this - and the blocks along it for the first sixteen thousand. What
+    is hit is what would be: a golem two blocks away."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    make_op(srv, a, "Alice")
+    for stack in ("snowball 16", "iron_spear"):
+        run_command(a, f"give Alice {stack}")
+    run_command(a, "summon iron_golem {} {} {} {{NoAI:1b}}".format(SPAWN[0] - 2.0, SPAWN[1], SPAWN[2] - 2.0))
+    (golem,) = of_type(a, "kIronGolem")
+    # From the south-east, twenty million blocks away on both axes, and back in the same loop - two ticks of the client's -,
+    # looking the way it came.
+    step = (("move_player_pos", struct.pack(">dddB", 2.0e7, SPAWN[1], 2.0e7, 1)), ("client_tick_end",),
+            ("move_player_pos_rot", struct.pack(">dddffB", *SPAWN, 135.0, 0.0, 1)))
+    mark = len(a.sounds)
+    a.send_together(*step, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 135.0, 0.0)), ("client_tick_end",))
+    collect(a)
+    assert mc.SOUND["kEntitySnowballThrow"] in [s[0] for s in a.sounds[mark:]], a.sounds[mark:]
+    hold(a, 1)
+    collect(a, ticks=30)     # (an arm that has rested all a spear asks)
+    a.send_together(*step, ("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)), ("client_tick_end",))   # STAB
+    until(a, lambda _: golem in a.entities and a.entities[golem].data[D_HEALTH][1] < 100.0)
+
+
+@test()
 def fire_burns_what_burns_and_dies(srv: Server):
     """FireBlock.tick: a fire beside wool burns it away - into more fire, or into nothing - and with nothing left
     to burn every fire that came of it goes out; TNT beside a fire goes off. All of it is chance: the scenario

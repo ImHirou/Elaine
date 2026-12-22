@@ -1482,6 +1482,31 @@ TEST(Collide, ALookIsStoppedByWhatItMeets) {
     EXPECT_TRUE(look(1.5, -57.0, 0.5, 1.5, -59.9, 0.5).y == -60);      // (1, 0): a tenth east of the middle, still under the look
 }
 
+// A line is looked along for kFarthestLook blocks and no further, however long it is: a shot comes on by the step of who
+// shot it, and that is whatever a client says it is.
+TEST(Collide, ALookAcrossTheWorldEnds) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    constexpr i32 kNear = static_cast<i32>(kFarthestLook) - 40, kFar = static_cast<i32>(kFarthestLook) + 40;
+    dim.ticking(kNear >> 4, 0);
+    dim.ticking(kFar >> 4, 0);
+    ASSERT_TRUE(dim.set_block(kNear, -58, 3, state_of("minecraft:stone")));
+    ASSERT_TRUE(dim.set_block(kFar, -58, 3, state_of("minecraft:stone")));
+    const auto look = [&](double x, double z, double tx, double tz) {
+        const double from[3] = {x, -57.5, z}, to[3] = {tx, -57.5, tz};
+        return clip(dim, from, to, ClipBlock::kCollider, ClipFluid::kNone);
+    };
+    // Further than any step an unmodified client takes, a block in the way is met...
+    ClipHit h = look(0.5, 3.5, 3.0e7, 3.5);
+    EXPECT_EQ(std::tie(h.hit, h.x, h.y, h.z, h.face), std::tuple(true, kNear, -58, 3, static_cast<u8>(kWest)));
+    ASSERT_TRUE(dim.set_block(kNear, -58, 3, state_of("minecraft:air")));
+    // ...and the look is over before the one behind it; from there on it is met again.
+    EXPECT_FALSE(look(0.5, 3.5, 3.0e7, 3.5).hit);
+    EXPECT_EQ(look(200.5, 3.5, 3.0e7, 3.5).x, kFar);
+    // From corner to corner of the world.
+    EXPECT_FALSE(look(-3.0e7, -3.0e7, 3.0e7, 3.0e7).hit);
+}
+
 TEST(Collide, AFenceIsMetFromTheCellAbove) {
     // A fence post is 1.5 blocks tall: a box that stands in the cell above it, a quarter of a
     // block over the post's top, comes down on that top - the cell the fence is in is not

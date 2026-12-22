@@ -84,24 +84,21 @@ class BasicGrid {
         c.items[pos] = e;
     }
 
-    // f(e) for every entity in the cells [cx0, cx1] x [cz0, cz1].
+    // f(e) for every entity in the cells [cx0, cx1] x [cz0, cz1]: region after region and, in each, cell after cell, z
+    // before x. (f neither adds to this grid nor takes out of it.)
+    //
+    // A box is a few regions, and each is looked up. Where it is more of them than the table has places, the table is
+    // gone through instead, so that no question costs more than what the grid holds: the ends of a box may be a
+    // client's word - a step across the world, which is millions of regions a side.
     template <class F>
     void for_each(i32 cx0, i32 cz0, i32 cx1, i32 cz1, F&& f) const {
-        for (i32 rz = cz0 >> kRegionShift; rz <= cz1 >> kRegionShift; ++rz) {
-            for (i32 rx = cx0 >> kRegionShift; rx <= cx1 >> kRegionShift; ++rx) {
-                const Region* r = find(rx, rz);
-                if (!r) continue;
-                const i32 bx = rx << kRegionShift, bz = rz << kRegionShift;  // first cell of the region
-                const i32 x0 = std::max(cx0 - bx, 0), x1 = std::min<i32>(cx1 - bx, kRegionCells - 1);
-                const i32 z0 = std::max(cz0 - bz, 0), z1 = std::min<i32>(cz1 - bz, kRegionCells - 1);
-                for (i32 z = z0; z <= z1; ++z) {
-                    for (i32 x = x0; x <= x1; ++x) {
-                        const Cell& c = r->cells[(z << kRegionShift) | x];
-                        for (u32 i = 0; i < c.n; ++i) f(c.items[i]);
-                    }
-                }
-            }
-        }
+        const i32 rx0 = cx0 >> kRegionShift, rz0 = cz0 >> kRegionShift;
+        const i32 rx1 = cx1 >> kRegionShift, rz1 = cz1 >> kRegionShift;
+        if (UNLIKELY((i64{rx1} - rx0 + 1) * (i64{rz1} - rz0 + 1) > static_cast<i64>(table_.size())))
+            return for_each_of_many(cx0, cz0, cx1, cz1, f);
+        for (i32 rz = rz0; rz <= rz1; ++rz)
+            for (i32 rx = rx0; rx <= rx1; ++rx)
+                if (const Region* r = find(rx, rz)) for_each_in(*r, rx, rz, cx0, cz0, cx1, cz1, f);
     }
 
     usize size() const { return size_; }
@@ -114,6 +111,38 @@ class BasicGrid {
         u64 key = 0;
         Region* region = nullptr;
     };
+
+    // for_each, of one region: what stands in those of its cells that are in the box.
+    template <class F>
+    ALWAYS_INLINE static void for_each_in(const Region& r, i32 rx, i32 rz, i32 cx0, i32 cz0, i32 cx1, i32 cz1, F& f) {
+        const i32 bx = rx << kRegionShift, bz = rz << kRegionShift;  // first cell of the region
+        const i32 x0 = std::max(cx0 - bx, 0), x1 = std::min<i32>(cx1 - bx, kRegionCells - 1);
+        const i32 z0 = std::max(cz0 - bz, 0), z1 = std::min<i32>(cz1 - bz, kRegionCells - 1);
+        for (i32 z = z0; z <= z1; ++z) {
+            for (i32 x = x0; x <= x1; ++x) {
+                const Cell& c = r.cells[(z << kRegionShift) | x];
+                for (u32 i = 0; i < c.n; ++i) f(c.items[i]);
+            }
+        }
+    }
+    // for_each, of a box of more regions than the table has places: the regions there are, in the order in which they
+    // would have been looked up.
+    template <class F>
+    NOINLINE void for_each_of_many(i32 cx0, i32 cz0, i32 cx1, i32 cz1, F& f) const {
+        struct At {
+            i32 rz, rx;
+            const Region* region;
+        };
+        std::vector<At> in;
+        for (const Slot& s : table_) {
+            const i32 rx = static_cast<i32>(s.key >> 32), rz = static_cast<i32>(s.key & 0xFFFFFFFFu);
+            if (s.region && rx >= cx0 >> kRegionShift && rx <= cx1 >> kRegionShift && rz >= cz0 >> kRegionShift &&
+                rz <= cz1 >> kRegionShift)
+                in.push_back({rz, rx, s.region});
+        }
+        std::sort(in.begin(), in.end(), [](const At& a, const At& b) { return a.rz != b.rz ? a.rz < b.rz : a.rx < b.rx; });
+        for (const At& at : in) for_each_in(*at.region, at.rx, at.rz, cx0, cz0, cx1, cz1, f);
+    }
 
     static u64 key_of(i32 rx, i32 rz) { return (static_cast<u64>(static_cast<u32>(rx)) << 32) | static_cast<u32>(rz); }
     static u32 hash(u64 key) { return static_cast<u32>((key * 0x9E3779B97F4A7C15ull) >> 32); }

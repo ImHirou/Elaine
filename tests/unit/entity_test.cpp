@@ -3,6 +3,8 @@
 // what a player's connection would carry and its picture of the world is compared with the truth.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -1987,4 +1989,56 @@ TEST(Grid, SmallCellsForSmallQuestions) {
     EXPECT_EQ(found(0, 0, 0, 0), (std::set<u32>{101}));
     EXPECT_EQ(grid.remove(0, 0, 0), ~0u);
     EXPECT_EQ(grid.size(), 2u);
+}
+
+// A box of more regions than the table has places is not looked up region by region: a step from one end of the world to
+// the other - which is what a client may say it took - is a box of two million regions a side. What is in it comes out as
+// ever, region after region.
+TEST(Grid, ABoxAcrossTheWorldIsNoSearch) {
+    using Cells = entity::BasicGrid<2>;
+    constexpr i32 kEdge = Cells::cell_of(30'000'000), kSpan = 60;  // (regions a side of where most of them stand)
+    Cells grid;
+    std::mt19937 random(20261222);
+    std::vector<std::array<i32, 2>> at;
+    const auto put = [&](i32 cx, i32 cz) {
+        grid.add(cx, cz, static_cast<u32>(at.size()));
+        at.push_back({cx, cz});
+    };
+    for (u32 i = 0; i < 600; ++i)
+        put(static_cast<i32>(random() % (kSpan * 8)) - kSpan * 4, static_cast<i32>(random() % (kSpan * 8)) - kSpan * 4);
+    put(kEdge, kEdge);
+    put(-kEdge - 1, kEdge);
+    put(kEdge, -kEdge - 1);
+    put(-kEdge - 1, -kEdge - 1);
+    const auto found = [&](i32 x0, i32 z0, i32 x1, i32 z1) {
+        std::vector<u32> out;
+        grid.for_each(x0, z0, x1, z1, [&](u32 e) { out.push_back(e); });
+        return out;
+    };
+    // The whole world: everybody, once.
+    std::vector<u32> all = found(-kEdge - 1, -kEdge - 1, kEdge, kEdge);
+    EXPECT_EQ(all.front(), 603u);  // (north-west corner first, south-east last)
+    EXPECT_EQ(all.back(), 600u);
+    std::sort(all.begin(), all.end());
+    ASSERT_EQ(all.size(), at.size());
+    for (u32 i = 0; i < all.size(); ++i) EXPECT_EQ(all[i], i);
+    // A large box, whose ends are in the middle of a region, hands out in the order of the small ones it is made of,
+    // each of which is looked up.
+    const i32 x0 = -kSpan * 4 + 3, z0 = -kSpan * 4 + 5, x1 = kSpan * 4 - 6, z1 = kSpan * 4 - 2;
+    std::vector<u32> by_region;
+    for (i32 rz = z0 >> 3; rz <= z1 >> 3; ++rz) {
+        for (i32 rx = x0 >> 3; rx <= x1 >> 3; ++rx) {
+            const std::vector<u32> part =
+                found(std::max(x0, rx * 8), std::max(z0, rz * 8), std::min(x1, rx * 8 + 7), std::min(z1, rz * 8 + 7));
+            by_region.insert(by_region.end(), part.begin(), part.end());
+        }
+    }
+    EXPECT_EQ(found(x0, z0, x1, z1), by_region);
+    usize inside = 0;
+    for (const auto& [x, z] : at) inside += x >= x0 && x <= x1 && z >= z0 && z <= z1;
+    EXPECT_EQ(by_region.size(), inside);
+    EXPECT_GT(inside, 500u);
+    // A box that ends before it begins holds nothing, however far.
+    EXPECT_TRUE(found(kEdge, kEdge, -kEdge, -kEdge).empty());
+    EXPECT_TRUE(found(kEdge, 0, -kEdge, 0).empty());
 }

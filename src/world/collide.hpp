@@ -168,6 +168,11 @@ struct ClipHit {
     double at[3] = {0, 0, 0};  // getLocation
 };
 ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock block, ClipFluid fluid);
+// How far clip() looks along a line, in the blocks it goes through. (Vanilla looks to its end.) A look is 128 blocks at the
+// most; what a player throws, and the reach of its spear, are longer by the step it has just taken, and a step is what
+// a client says it was: a few blocks, 3,200 with movement_speed at its most (1024) - or sixty million, of one that says it
+// came from the other end of the world.
+inline constexpr u32 kFarthestLook = 1u << 14;
 inline ClipHit clip_outline(const Dimension& w, const double from[3], const double to[3], ClipFluid fluid) {
     return clip(w, from, to, ClipBlock::kOutline, fluid);
 }

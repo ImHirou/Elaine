@@ -882,7 +882,7 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         const double frac = a[k] - std::floor(a[k]);  // Mth.frac
         t[k] = t_delta[k] * (sign[k] > 0 ? 1.0 - frac : frac);
     }
-    while (t[0] <= 1.0 || t[1] <= 1.0 || t[2] <= 1.0) {
+    for (u32 left = kFarthestLook; left != 0 && (t[0] <= 1.0 || t[1] <= 1.0 || t[2] <= 1.0); --left) {
         const u32 k = t[0] < t[1] ? (t[0] < t[2] ? 0u : 2u) : (t[1] < t[2] ? 1u : 2u);
         cell[k] += sign[k];
         t[k] += t_delta[k];
