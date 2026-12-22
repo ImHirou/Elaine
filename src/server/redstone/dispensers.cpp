@@ -262,12 +262,12 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         take_one();
         dispensed(true);
     } else if (item == it::kChest) {
-        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none; else "super.execute(source,
-        // dispensed)": it is dropped, and that is no success.
-        const bool worn = dispense_chest(front);
-        if (!worn) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none ("setSuccess(true)"); else
+        // "super.execute(source, dispensed)": it is dropped - and nobody ever says that this was no success, which it begins
+        // with.
+        if (!dispense_chest(front)) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
         take_one();
-        dispensed(worn);
+        dispensed(true);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item)) &&
                chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {

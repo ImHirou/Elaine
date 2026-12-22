@@ -61,9 +61,11 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
         if (const Used used = shear_equipment(pi, row, hand); used != Used::kPass) return used;  // (Entity.interact)
-        if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) {
+        // Mob.interact: "if (interactionResult.consumesAction()) return interactionResult; return PASS" - and Player.interactOn
+        // goes on to the stack of a click that its class let pass, whoever above that was not asked (kFail).
+        if (const Used used = mob_interact(pi, row, hand); used != Used::kPass && used != Used::kFail) {
             // Hoglin.mobInteract: "if (interactionSucceeded.consumesAction()) setPersistenceRequired()" - one that was fed stays.
-            if (used != Used::kFail && (row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
+            if ((row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
                 ents_.make_cold(row).bits |= entity::cold::kPersistent;
             return used;
         }

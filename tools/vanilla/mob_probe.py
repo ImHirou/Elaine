@@ -65,11 +65,6 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             water, in fire; what a hand does with a cactus and with nothing - whole, hurt, in love, young, grazing -; two
             in love, one of them hurt, then whole; for how long one that grazes wants nothing; a fall and a push, tick by
             tick. The tick a pose changed in is told from the step's first: the servers are not of one age.
-  horse     a horse and its kin (-k horse -k donkey: a donkey alone): what each is told to be; forty of each, by what every
-            draw of theirs has in common; a hand with nothing, a thing that is no food, a saddle, an armour, a carpet, a chest,
-            each food - wild, tame, hurt, young -; who sits on a wild one of the worst and of the best temper; how long it
-            stands, has its mouth open, grazes; a blow, a fall; who has a young one of whom, and what that is; its screen,
-            what is put into it and what it leaves; what it follows.
             A hoglin (-k brain -k hoglin: its steps alone): what it is told to be; with a player it may attack, and the
             way it comes, tick by tick; warped fungus (passive, no fight, no love, how far it looks and which of two it
             finds, the ticks it stays passive); two fed; a young one that hits, and is hurt; one hurt beside another; a
@@ -88,6 +83,13 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             water; a leap onto a lily pad, tick by tick, what else it leaps onto and what not, and level ground, where it
             does not; pregnant, in a pond and on dry land; two that are fed; its egg used on it; what a fall does to it;
             led by a slime ball, tick by tick; hit. (Its paths are scenarios of `paths`: -k paths -k 'a frog'.)
+  horse     a horse and its kin (-k horse -k donkey: a donkey alone; -k horse -k the_horse: a horse): what each is told to be;
+            forty of each, by what every draw of theirs has in common; a hand with nothing, a thing that is no food, a saddle,
+            an armour, a carpet, a chest, each food - wild, tame, hurt, young -; who sits on a wild one of the worst and of
+            the best temper; how long it stands, has its mouth open, grazes; a blow, a fall; who has a young one of whom, and
+            what that is; its screen, what is put into it and what it leaves; what it follows; a skeleton horse that is a
+            trap, with nobody near and then with somebody, and one that nobody came to in time; a trader's llama, which goes
+            by itself. (What a llama spits flies in shot_probe.py.)
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
             hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite

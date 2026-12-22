@@ -190,7 +190,7 @@ SHOT_DECLARES = {
     # (Its ticks are their own as well: server/entities/wind_charges.cpp, fishing.cpp - which say what they make of these.)
     "AbstractWindCharge": {"makeBoundingBox", "push"},
     "FishingHook": {"getDefaultGravity"},
-    # (server/mobs/mob_llama.cpp: phys::kSpit, phys::spit_end)
+    # (Its tick is its own: server/mobs/mob_llama.cpp, tick_spit - whose kSpit and kSpitDrag say what these answer.)
     "LlamaSpit": {"getAirDrag", "getDefaultGravity"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they

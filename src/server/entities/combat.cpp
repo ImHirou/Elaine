@@ -671,10 +671,10 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         if (h == self) continue;
         const u32 row = ents_.resolve(h);
         if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) continue;  // (isPickable: its parts are, below)
-        // PiercingWeapon.canHitEntity: not what nothing hurts, not what is dying; no marker
-        // (canBeHitByProjectile: isPickable); a player only where players may hurt players.
+        // PiercingWeapon.canHitEntity: not what nothing hurts, for good or for a while yet (isInvulnerable), not what is dying;
+        // no marker (canBeHitByProjectile: isPickable); a player only where players may hurt players.
         const entity::Cold* cold = ents_.cold(row);
-        if (cold && (cold->bits & entity::cold::kInvulnerable)) continue;
+        if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) continue;
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (row < players_.size() && !pvp_) continue;

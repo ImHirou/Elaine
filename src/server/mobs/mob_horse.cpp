@@ -546,7 +546,7 @@ bool Game::horse_eats(u32 row, u32 pi, u32 item) {
 }
 
 // mobInteract, of its class and of AbstractHorse. kPass: what is above them is asked - Animal's and AgeableMob's, of a young one
-// and of one that somebody sits on; kFail: it answered "PASS", and nobody else is.
+// and of one that somebody sits on; kFail: it answered "PASS", and they are not - what is in the hand still is (interact_on).
 Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     const u32 type = ents_.type[row], slot = ents_.slot[row];
     if (mobs::kMobOf[type] == mobs::kNoMob) return Used::kPass;
@@ -555,7 +555,8 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     const bool baby = age_of(row) < 0, ridden = is_vehicle(row);
     const bool tame = ents_.horse_flag(row, entity::horse::kTame);
     // SkeletonHorse.mobInteract: "if (!isTamed()) return PASS; return super.mobInteract(player, hand)" - AbstractHorse's, which
-    // gives it nothing to eat. ZombieHorse.interact: whoever touches one has it stay ("setPersistenceRequired()").
+    // gives it nothing to eat. (A saddle goes on a wild one all the same: Player.interactOn has the stack do that.)
+    // ZombieHorse.interact: whoever touches one has it stay ("setPersistenceRequired()").
     const bool bones = type == entity_type::kSkeletonHorse;
     if (bones && !tame) return Used::kFail;
     if (type == entity_type::kZombieHorse) ents_.make_cold(row).bits |= entity::cold::kPersistent;
@@ -589,9 +590,9 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     if (!held.empty()) {
         // "itemStack.interactLivingEntity(player, this, hand)": a saddle goes on (server/mobs/pickup.cpp)
         if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return used;
-        const entity::Cold* c = ents_.cold(row);
-        const bool armored = c && c->worn[equip::kBody].equip_slot() == equip::kBody && !c->worn[equip::kBody].empty();
-        if (held.equip_slot() == equip::kBody && can_use_slot(row, equip::kBody) && pickup::fits(held, type) && !armored) {
+        // "if (isEquippableInSlot(itemStack, BODY) && !isWearingBodyArmor())"
+        if (held.equip_slot() == equip::kBody && can_use_slot(row, equip::kBody) && pickup::fits(held, type) &&
+            !wears_rightly(row, equip::kBody)) {
             equip_in_world(row, equip::kBody, held.with_count(1));  // equipBodyArmor: "consumeAndReturn(1, player)"
             ents_.make_cold(ents_.by_slot(slot)).drop_chance[equip::kBody] = kGuaranteedDrop;
             consume(pi, hand);
@@ -819,9 +820,10 @@ void Game::spring_trap(u32 slot) {
 }
 
 // SkeletonTrapGoal.createSkeleton: with a helmet of iron if it has nothing on its head, and what it holds and wears there
-// enchanted, whatever it had of that. Its slot, or kNone.
+// enchanted, whatever it had of that. Its slot, or kNone: in peace there is no skeleton (EntityType.create: "if
+// (!canSpawn(level)) return null"), and the trap is one tame horse by a bolt.
 u32 Game::trap_rider(double x, double y, double z, float special) {
-    if (UNLIKELY(ents_.full())) return kNone;
+    if (!can_spawn(entity_type::kSkeleton) || UNLIKELY(ents_.full())) return kNone;
     const u32 slot = summon(entity_type::kSkeleton, x, y, z, 0.0f);
     finalize_spawn(slot, nullptr, SpawnReason::kOther);  // (TRIGGERED)
     u32 row = ents_.by_slot(slot);

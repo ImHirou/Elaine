@@ -12,6 +12,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/pickup.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -178,12 +179,17 @@ void Game::unride(u32 row, bool leaves) {
 
 // ---------------------------------------------------------------------------- who steers
 
-bool Game::saddled(u32 row) const {
+// Mob.hasValidEquippableItemForSlot: "hasItemInSlot(slot) && isEquippableInSlot(getItemBySlot(slot), slot)" - something is there
+// that belongs there, of what it may wear and where it may: a tag puts a saddle on a donkey that nobody has tamed, or on a llama,
+// and neither is saddled by it.
+bool Game::wears_rightly(u32 row, u32 slot) const {
     const entity::Cold* c = ents_.cold(row);
     if (!c) return false;
-    const ItemStack& saddle = c->worn[equip::kSaddle];
-    return !saddle.empty() && saddle.equip_slot() == equip::kSaddle;
+    const ItemStack& worn = c->worn[slot];
+    return !worn.empty() && worn.equip_slot() == slot && can_use_slot(row, slot) && pickup::fits(worn, ents_.type[row]);
 }
+
+bool Game::saddled(u32 row) const { return wears_rightly(row, equip::kSaddle); }
 
 void Game::turn_ridden(u32 row, float yaw, float pitch) {
     // Entity.setRot, and setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)"

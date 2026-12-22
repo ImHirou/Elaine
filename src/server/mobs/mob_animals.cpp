@@ -552,7 +552,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
 // keeps the one and not the other) - and this one is gone.
 // kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
-// tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
+// tick puts out - setSharedFlagOnFire.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     namespace cold = entity::cold;
     if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
@@ -608,6 +608,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
         // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
         to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        to.safe_until = safe_for(row);  // "to.setInvulnerableTime(from.getInvulnerableTime())": counted from its first tick
         if (to.portal_cooldown > 0) watch_portal(made);
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
