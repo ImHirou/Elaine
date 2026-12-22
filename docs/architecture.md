@@ -796,9 +796,9 @@ Read off a diff against a vanilla 26.3 server (`tools/vanilla/entity_probe.py`: 
 watching the other walk, turn, sneak, sprint, jump, swim, leave and return). Walking, turning, the head
 lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), options, range, leaving: the same bytes. What differs:
 
-- The locator bar (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a
-  player walk). (`update_attributes` is sent, and compared: "Attributes", above - with what a
-  viewer is not told of another's left out of both recordings.)
+- The locator bar (`waypoint`): not sent. (`update_attributes` is, and compared: "Attributes", above -
+  with what a viewer is not told of another's left out of both recordings. So are a player's steps,
+  strokes and splashes, to those who can hear them: `docs/conventions/physics.md`.)
 - Vanilla 26.x simulates a player's movement on the server as well as on the client, and so do we as
   far as its velocity goes ("A player's body"): a jump is told to its viewers as `set_entity_motion`.
   What vanilla knows from that and we do not is the ground: there a player stands on it before its
@@ -1469,9 +1469,6 @@ differs:
 - `update_recipes` at join carries the same nine property sets (which items a furnace takes...)
   and the stonecutter's recipes, byte for byte (a client lists them itself: the server is sent
   the place of one among those of the input);
-- not sent at all, a known gap rather than a difference in what is sent: a player's footsteps.
-  (A block breaking is seen and heard by the others: level event 2001; a block placed is heard
-  by them: `BlockItem.place`'s sound.)
 - ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
   What a furnace has cooked it pays ("Experience");
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
