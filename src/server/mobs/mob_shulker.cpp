@@ -242,8 +242,9 @@ bool Game::shulker_touches(const world::Aabb& box, u32 but) const {
 bool Game::shulker_can_stay(u32 row, BlockPos target, u32 face) const {
     const BlockState in = world_.block(target.x, target.y, target.z);
     if (!world::is_air(in)) {
-        const bool own_piston = world::block_of(in) == gen::block::kMovingPiston && target.x == floor_int(ents_.x[row]) &&
-                                target.y == floor_int(ents_.y[row]) && target.z == floor_int(ents_.z[row]);
+        const bool own_piston = world::block_of(in) == world::block_of(gen::block::kMovingPiston) &&
+                                target.x == floor_int(ents_.x[row]) && target.y == floor_int(ents_.y[row]) &&
+                                target.z == floor_int(ents_.z[row]);
         if (!own_piston) return false;
     }
     const u32 opposite = world::opposite(face);

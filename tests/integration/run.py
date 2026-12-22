@@ -22658,6 +22658,53 @@ def a_shulker_sits_and_shoots(srv: Server):
 
 
 @test()
+def a_piston_moves_a_shulker_on(srv: Server):
+    """A piston that comes out into the block a shulker is in, or pushes a stone there, moves the shulker on by a block, on
+    the face it sat on (PistonMovingBlockEntity.moveCollidedEntities; Shulker.setPos: the middle of a block): a block of its
+    own that a piston is moving is not in its way (Shulker.isPositionBlocked). Any other is: with a stone in its block it is
+    elsewhere, seen and heard to go."""
+    a = monster_start(srv)
+    MOVED, WENT = 2016, mc.SOUND["kEntityShulkerTeleport"]
+    x, y, z = 12, -51, 8
+    # Floors two blocks apart, all about: of the seventeen heights a shulker may draw (eight up and down) it can sit at eleven, and
+    # of the five tries of a tick one finds a place in 994 ticks of a thousand. (One that thinks its block is filled is gone.)
+    for floor in range(y - 7, y + 9, 3):
+        run_command(a, f"fill {x - 9} {floor} {z - 9} {x + 9} {floor} {z + 12} stone")
+    # One is moved by the piston's head, the other by a stone.
+    pushed = {tag: _mob(a, "kShulker", f'summon shulker {x + 0.5} {y} {lane + 0.5} {{Tags:["{tag}"]}}')
+              for tag, lane in (("head", z), ("stone", z + 3))}
+    run_command(a, f"setblock {x - 1} {y} {z} piston[facing=east]")
+    run_command(a, f"setblock {x - 1} {y} {z + 3} stone")
+    run_command(a, f"setblock {x - 2} {y} {z + 3} piston[facing=east]")
+
+    def places() -> list:
+        return [tuple(float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")) for tag in pushed]
+    step_game(a, 3)
+    assert places() == [(x + 0.5, y, z + 0.5), (x + 0.5, y, z + 3.5)], places()
+    events, heard = len(a.level_events), len(a.sounds)
+    run_command(a, f"setblock {x - 2} {y} {z} redstone_block")
+    run_command(a, f"setblock {x - 3} {y} {z + 3} redstone_block")
+    # (The block event moves the blocks, the shulkers have their tick with those in their places, and then they are pushed.)
+    step_game(a, 1)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    step_game(a, 5)
+    settle(a)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    assert [e.pos for e in pushed.values()] == places(), [e.pos for e in pushed.values()]
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "AttachFace") for tag in pushed] == ["0b", "0b"]
+    assert not [e for e in a.level_events[events:] if e[0] == MOVED] and WENT not in [s[0] for s in a.sounds[heard:]], a.level_events[events:]
+    # A stone in its block.
+    run_command(a, f"setblock {x + 1} {y} {z} stone")
+    for _ in range(10):
+        step_game(a, 1)
+        if any(e[0] == MOVED for e in a.level_events[events:]):
+            break
+    trails = [e[1] for e in a.level_events[events:] if e[0] == MOVED]
+    assert trails == [(x + 1, y, z)] and [s[0] for s in a.sounds[heard:]].count(WENT) == 1, trails
+    assert places()[0] != (x + 1.5, y, z + 0.5) and places()[1] == (x + 1.5, y, z + 3.5), places()
+
+
+@test()
 def a_creeper_goes_off(srv: Server):
     """A creeper goes to its target, stands within three blocks of it and swells (SwellGoal) - heard, and shown - for
     thirty ticks, and is gone in a blast that breaks the ground and hurts who stands there; its fuse burns back when

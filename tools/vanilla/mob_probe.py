@@ -63,6 +63,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             from three blocks, hit by an arrow, in water (elsewhere: the trail, the puff); the block it carries -
             shown, kept, left as silk touch takes it; twenty-five among dirt (how many take a block up) and by day
             (how many put one down, that none goes before its six-hundredth tick, and one under a roof not at all).
+            Two shulkers, one in a piston's way and one in that of a stone it pushes: moved on by a block, tick by tick.
   golem     a snow golem: its goals; beside a cow (it is after none) and a zombie (the ticks of its snowballs from the
             start of its RangedAttackGoal, each heard); the snow it leaves where it stands; shears (the pumpkin that
             drops, shown and in its tag, once); what a tag's "Pumpkin" says; its health in water, tick by tick. An iron
@@ -3788,6 +3789,34 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                          "and was hurt": of_tag(tag, "Health")}
                 break
         out.append(("a bullet hits an open shulker", facts))
+        # ---- a piston that comes out into the block one is in, and one that pushes a stone there: a block of its own that a piston
+        # is moving is not in its way. It is moved on by a block, and goes nowhere - among floors that would let it (a tick in
+        # which it thinks its block is filled sends it off nine times in ten)
+        begin("creative")
+        for floor in (2, 5, 8):
+            lock.console(f"fill {at((-1, floor, -1))} {at((SIZE, floor, SIZE))} minecraft:glass")
+        lanes = ((5, 7), (10, 6))       # (z, and where the piston is: beside the shulker, or behind a stone)
+        pushed = []
+        for lz, lx in lanes:
+            hx, hy, hz = w((8, 6, lz))
+            pushed.append(summon_even("shulker", hx + 0.5, float(hy), hz + 0.5)[1])
+            lock.console(f"setblock {at((lx, 6, lz))} minecraft:piston[facing=east]")
+        lock.console(f"setblock {at((7, 6, 10))} minecraft:stone")
+        lock.run(3)
+        a.absorb()
+        since, heard = len(a.level_events), len(a.sounds)
+        for lz, lx in lanes:
+            lock.console(f"setblock {at((lx - 1, 6, lz))} minecraft:redstone_block")
+        facts = {}
+        for tick in range(1, 6):
+            lock.run(1)
+            facts[f"tick {tick}"] = [st and tuple(st["pos"]) for st in map(asked, pushed)]
+        a.absorb()
+        facts.update({"their faces": [of_tag(tag, "AttachFace") for tag in pushed],
+                      "what is where they were": [a.block(*w((8, 6, lz))) for lz, _ in lanes],
+                      "gone from": [pos for kind, pos, _ in a.level_events[since:] if kind == MOVED],
+                      "heard to go": a.sounds[heard:].count(mc.SOUND["kEntityShulkerTeleport"])})
+        out.append(("a piston moves two shulkers", facts))
         away()
         return out
 
