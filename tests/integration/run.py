@@ -24568,6 +24568,22 @@ def who_glides_is_told_so_and_seen_to(srv: Server):
     settle(a, b)
     assert [what for name, what in log_of(b, idb, mark) if name == "set_entity_data"] == [{D_FLAGS: (BYTE, 0)}], b.entity_log[mark:]
 
+    # Who leaves in the middle of a glide comes back in it (LivingEntity.readAdditionalSaveData: "FallFlying"): his client is a
+    # new one, and hears of it from the server.
+    b.send(*place((x + 12.0, y + 8.0, z)))
+    jumps_in_the_air()
+    assert shown() == (0x80, mc.POSE["kFallFlying"]), shown()
+    a.ignore.add("player_info_remove")
+    b.close()
+    settle(a, ticks=6)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    b.ignore |= PASSED_BY
+    settle(a, b)
+    bob = a.entities[b.entity_id]
+    assert shown() == (0x80, mc.POSE["kFallFlying"]) and near(bob.pos, (x + 12.0, y + 8.0, z)), (shown(), bob.pos)
+
 
 @test()
 def who_climbs_is_nobodys_to_push(srv: Server):

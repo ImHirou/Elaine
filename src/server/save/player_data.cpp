@@ -17,7 +17,8 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     u8* p = out.reserve(5 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
     p = proto::put_u8(p, d.dimension);
-    p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0)));
+    p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0) |
+                                         (d.glides ? record::kPlayerGlides : 0)));
     p = proto::put_u8(p, static_cast<u8>(d.mode < 0 ? 0 : d.mode));
     p = proto::put_u8(p, static_cast<u8>(d.prev_mode + 1));
     p = proto::put_f64(p, d.x);
@@ -96,9 +97,10 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     out.dimension = version >= 12 ? r.u8v() : 0;  // (before there was more than one: the overworld)
     if (out.dimension >= kDimensionCount) return false;
     const u8 flags = r.u8v();
-    if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying)) return false;
+    if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying | (version >= 14 ? record::kPlayerGlides : 0))) return false;
     out.on_ground = flags & record::kPlayerOnGround;
     out.flying = flags & record::kPlayerFlying;
+    out.glides = flags & record::kPlayerGlides;
     out.mode = out.prev_mode = -1;
     if (version >= 2) {
         const u8 mode = r.u8v(), prev = r.u8v();

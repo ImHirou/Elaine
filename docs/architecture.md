@@ -2795,10 +2795,10 @@ that a block which is there for it alone goes. (Whoever lands says so in a packe
 falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
 ground it sees, as on a vanilla server.)
 
-Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and a glide that is not
-over when its player leaves (`FallFlying`: it comes back falling); a teleport told again to a client that
-has not answered it for twenty ticks (`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
-had taken it, which is from where its client has it here.
+Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and what a rocket does for
+it; a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
+the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel had taken it,
+which is from where its client has it here.
 
 ### Compared with vanilla
 

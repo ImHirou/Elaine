@@ -947,7 +947,12 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     const u32 slot = ents_.slot[pi];
     if (saved.on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
     tracker_.created_on_ground(pi);
-    if (joining) p.flying = saved.flying;
+    if (joining) {
+        p.flying = saved.flying;
+        // "setSharedFlag(7, input.getBooleanOr("FallFlying", false))": its client, a new one, glides when it hears of that.
+        p.own.glides = saved.glides;
+        ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, saved.glides);
+    }
     for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
     p.menu.inv.selected = saved.selected;
@@ -1466,6 +1471,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.pitch = ents_.pitch[pi];
     d.on_ground = ents_.flags[pi] & entity::flag::kOnGround;
     d.flying = p.flying;
+    d.glides = p.own.glides;
     d.mode = static_cast<i8>(p.mode);
     d.prev_mode = p.prev_mode;
     d.selected = p.menu.inv.selected;
