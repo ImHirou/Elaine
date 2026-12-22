@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <utility>
@@ -363,6 +364,7 @@ bool MapData::toggle_banner(Banner banner, i8 rot) {
         banners.push_back(std::move(banner));
     }
     add_decoration(type, key, x, z, rot);
+    ++banner_changes;
     unsaved = true;
     return true;
 }
@@ -370,23 +372,99 @@ bool MapData::toggle_banner(Banner banner, i8 rot) {
 void MapData::remove_banner(u32 at) {
     const u64 key = banners[at].key;
     banners.erase(banners.begin() + at);
+    ++banner_changes;
     remove_decoration(key);
     unsaved = true;
 }
 
-std::span<const u8> MapData::name_of(const Decoration& d, u32& near) const {
+u32 MapData::banner_of(const Decoration& d, u32& near) const {
     const u32 n = static_cast<u32>(banners.size());
-    if (n == 0 || d.shown.type - banner_mark(0) >= kColors) return {};
+    if (n == 0 || d.shown.type - banner_mark(0) >= kColors) return n;
     // (A stack may bring a thousand marks that look like banners: those are not looked for, but where one is expected.)
-    if (d.brought && d.brought == d.shown && banners[near < n ? near : 0].key != d.key) return {};
+    if (d.brought && d.brought == d.shown && banners[near < n ? near : 0].key != d.key) return n;
     for (u32 i = 0; i < n; ++i) {
         const u32 at = near + i < n ? near + i : near + i - n;
         if (banners[at].key != d.key) continue;
         near = at + 1 < n ? at + 1 : 0;
-        // (A stack's own mark by that name, where the banner's could not be put, has none.)
-        return d.shown.type == banner_mark(banners[at].color) ? std::span<const u8>(banners[at].name) : std::span<const u8>();
+        // (A stack's own mark by that name, where the banner's could not be put, is of none.)
+        return d.shown.type == banner_mark(banners[at].color) ? at : n;
     }
-    return {};
+    return n;
+}
+
+std::span<const u8> MapData::name_of(const Decoration& d, u32& near) const {
+    const u32 at = banner_of(d, near);
+    return at < banners.size() ? std::span<const u8>(banners[at].name) : std::span<const u8>();
+}
+
+namespace {
+
+template <class T>
+void put_raw(std::vector<u8>& out, const T& v) {
+    const usize at = out.size();
+    out.resize(at + sizeof v);
+    std::memcpy(&out[at], &v, sizeof v);
+}
+template <class T>
+bool take_raw(std::span<const u8>& in, T& v) {
+    if (in.size() < sizeof v) return false;
+    std::memcpy(&v, in.data(), sizeof v);
+    in = in.subspan(sizeof v);
+    return true;
+}
+
+}  // namespace
+
+void put_marks(const MapData& map, MapData::Holder& h, u64 hidden, MapPart& part, std::vector<u8>& tail) {
+    if (h.banners != map.banner_changes) {
+        h.banners = map.banner_changes;
+        part.has_banners = 1;
+        part.banners = static_cast<u32>(map.banners.size());
+        for (const MapData::Banner& b : map.banners) {
+            put_raw(tail, b.color);
+            put_raw(tail, static_cast<u32>(b.name.size()));
+            tail.insert(tail.end(), b.name.begin(), b.name.end());
+        }
+    }
+    h.marks = map.marks;
+    part.has_marks = 1;
+    tail.reserve(tail.size() + map.decorations.size() * (sizeof(MapData::Mark) + sizeof(u32)));
+    u32 near = 0;
+    for (const MapData::Decoration& d : map.decorations) {
+        const MapData::Mark mark = d.key == hidden ? d.brought : d.shown;
+        if (!mark) continue;
+        const u32 banner = map.banner_of(d, near);
+        put_raw(tail, mark);
+        put_raw(tail, banner < map.banners.size() ? banner + 1 : 0u);
+        ++part.marks;
+    }
+}
+
+void take_marks(MapData& map, const MapPart& part, std::span<const u8> tail) {
+    // (Nobody asks a copy for a mark by a name: its keys are numbers, a banner's beyond those of the others.)
+    constexpr u64 kBanner = 1ull << 63;
+    if (part.has_banners) {
+        map.banners.clear();
+        for (u32 i = 0; i < part.banners; ++i) {
+            u8 color;
+            u32 length;
+            if (!take_raw(tail, color) || !take_raw(tail, length) || length > tail.size()) return;
+            MapData::Banner& b = map.banners.emplace_back();
+            b.color = color;
+            b.key = kBanner | i;
+            b.name.assign(tail.begin(), tail.begin() + static_cast<std::ptrdiff_t>(length));
+            tail = tail.subspan(length);
+        }
+    }
+    if (!part.has_marks) return;
+    map.decorations.clear();
+    for (u32 i = 0; i < part.marks; ++i) {
+        MapData::Mark mark;
+        u32 banner;
+        if (!take_raw(tail, mark) || !take_raw(tail, banner)) break;
+        map.decorations.push_back({banner != 0 ? kBanner | (banner - 1) : i, mark, {}});
+    }
+    ++map.marks;
 }
 
 void map_preview(const u8* watery, MapData& map) {
@@ -1188,26 +1266,7 @@ void Game::tend_watched() {
                     map.colors.copy(static_cast<usize>(h.min_x + (h.min_y + y) * MapData::kSide), part.width,
                                     &tail[sizeof part + static_cast<usize>(y) * part.width]);
             }
-            if (map.marks_due(h)) {
-                h.marks = map.marks;
-                part.has_marks = 1;
-                usize at = tail.size(), names = 0;
-                for (const MapData::Banner& b : map.banners) names += b.name.size();
-                tail.resize(at + map.decorations.size() * (sizeof(MapData::Mark) + sizeof(u32)) + names);
-                u32 near = 0;
-                for (const MapData::Decoration& d : map.decorations) {
-                    const MapData::Mark mark = d.key == hidden ? d.brought : d.shown;
-                    if (!mark) continue;
-                    const std::span<const u8> name = map.banners.empty() ? std::span<const u8>() : map.name_of(d, near);
-                    const u32 length = static_cast<u32>(name.size());
-                    std::memcpy(&tail[at], &mark, sizeof mark);
-                    std::memcpy(&tail[at + sizeof mark], &length, sizeof length);
-                    copy_bytes(tail.data() + at + sizeof mark + sizeof length, name.data(), length);
-                    at += sizeof mark + sizeof length + length;
-                    ++part.marks;
-                }
-                tail.resize(at);
-            }
+            if (map.marks_due(h)) put_marks(map, h, hidden, part, tail);
             std::memcpy(tail.data(), &part, sizeof part);
             Note note;
             note.kind = Note::kMapPart;
@@ -1252,24 +1311,7 @@ void Game::map_part(const Note& note, std::span<const u8> tail) {
     map.owner = note.from;
     for (i32 y = 0; y < part.height; ++y)
         for (i32 x = 0; x < part.width; ++x) map.update_color(part.x + x, part.y + y, part.blank ? u8{0} : tail[at++]);
-    if (!part.has_marks) return;
-    map.decorations.clear();
-    map.banners.clear();
-    for (u32 i = 0; i < part.marks && tail.size() - at >= sizeof(MapData::Mark) + sizeof(u32); ++i) {
-        MapData::Decoration& d = map.decorations.emplace_back(MapData::Decoration{i, {}, {}});  // (nobody asks a copy by a name)
-        u32 length = 0;
-        std::memcpy(&d.shown, &tail[at], sizeof d.shown);
-        std::memcpy(&length, &tail[at + sizeof d.shown], sizeof length);
-        at += sizeof d.shown + sizeof length;
-        if (length == 0) continue;
-        if (length > tail.size() - at) break;
-        MapData::Banner& b = map.banners.emplace_back();
-        b.key = i;
-        b.color = static_cast<u8>(d.shown.type - banner_mark(0));
-        b.name.assign(tail.begin() + static_cast<std::ptrdiff_t>(at), tail.begin() + static_cast<std::ptrdiff_t>(at + length));
-        at += length;
-    }
-    ++map.marks;
+    take_marks(map, part, tail.subspan(at));
 }
 
 // ---------------------------------------------------------------------------- a map used on a banner

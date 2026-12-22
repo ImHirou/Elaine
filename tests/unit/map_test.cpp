@@ -788,6 +788,63 @@ TEST(Maps, AStacksMarkBesideABanners) {
     EXPECT_EQ(name_of(map, 1), "");
 }
 
+// Note::kMapPart: what a game that watches a map is told of its marks - all of them whenever one has moved, the names of its
+// banners once and when those have changed.
+TEST(Maps, WhoWatchesAMapIsToldItsNamesOnce) {
+    const u32 player = server::map_decoration_type("minecraft:player");
+    MapData map, copy;
+    MapData::Holder game;
+    const auto told = [&](u64 hidden = 0) {
+        server::MapPart part;
+        std::vector<u8> tail;
+        server::put_marks(map, game, hidden, part, tail);
+        EXPECT_FALSE(map.marks_due(game));
+        server::take_marks(copy, part, tail);
+        return tail.size();
+    };
+    const auto same = [&] {
+        ASSERT_EQ(copy.decorations.size(), map.decorations.size());
+        for (usize i = 0; i < map.decorations.size(); ++i) {
+            EXPECT_EQ(copy.decorations[i].shown, map.decorations[i].shown) << i;
+            EXPECT_EQ(name_of(copy, i), name_of(map, i)) << i;
+        }
+    };
+    map.add_decoration(player, 5, 0, 0, 0);
+    ASSERT_TRUE(map.toggle_banner(banner(1, 2, 3, 4, std::string(200, 'n')), 8) && map.toggle_banner(banner(4, 5, 6, 7), 8) &&
+                map.toggle_banner(banner(7, 8, 9, 7, "third"), 8));
+    EXPECT_GT(told(), 200u);
+    same();
+    EXPECT_EQ(name_of(copy, 1), std::string(200, 'n'));
+    // Somebody goes a step: four marks, eight bytes each.
+    map.add_decoration(player, 5, 3, 0, 0);
+    ASSERT_TRUE(map.marks_due(game));
+    EXPECT_EQ(told(), 4u * 8);
+    same();
+    // The first banner goes: the names are others', and told anew. So they are to a game that has let go of its copy.
+    ASSERT_TRUE(map.toggle_banner(banner(1, 2, 3, 4, std::string(200, 'n')), 8));
+    EXPECT_EQ(told(), 3u * 8 + (1 + 4) + (1 + 4 + 3 + 5));
+    same();
+    game.all_of_it();
+    copy = MapData();
+    EXPECT_EQ(told(), 3u * 8 + (1 + 4) + (1 + 4 + 3 + 5));
+    same();
+    map.remove_banner(1);
+    EXPECT_EQ(told(), 2u * 8 + (1 + 4));
+    same();
+    // Whose mark is not for that game: it is left out, and the banners are whose they were.
+    ASSERT_TRUE(map.toggle_banner(banner(7, 8, 9, 7, "third"), 8));
+    told(5);
+    ASSERT_EQ(copy.decorations.size(), 2u);
+    EXPECT_EQ(name_of(copy, 1), "third");
+    // A piece that is cut short is taken as far as it goes.
+    server::MapPart part;
+    std::vector<u8> tail;
+    game.all_of_it();
+    server::put_marks(map, game, 0, part, tail);
+    for (usize n = 0; n <= tail.size(); ++n) server::take_marks(copy, part, std::span<const u8>(tail).first(n));
+    same();
+}
+
 TEST(Maps, AMapsFileHoldsItsBanners) {
     const u32 white = server::map_decoration_type("minecraft:banner_white");
     MapData map;
