@@ -703,7 +703,6 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
     EXPECT_EQ(in.p, in.end);
 }
 
-// PlayerSpawnFinder.getLevelRespawnPos, of columns written out by hand: from the lowest block up, as many of each.
 TEST(Worldgen, WhereWaterFreezesSomewhere) {
     // may_freeze, by which the chunks are found that snow and ice are asked about: it may say so of a biome that is nowhere cold,
     // but never of one that is that it is not. Up to the height of the overworld and over a flat world's sea, which lies deeper.
@@ -725,6 +724,7 @@ TEST(Worldgen, WhereWaterFreezesSomewhere) {
     EXPECT_FALSE(may_freeze(biome::kTaiga, 100, 63));  // ...and none is as high as that where the world ends below it
 }
 
+// PlayerSpawnFinder.getLevelRespawnPos, of columns written out by hand: from the lowest block up, as many of each.
 TEST(Worldgen, OneStandsOnTheGroundOfAColumn) {
     namespace blk = proto::gen::block;
     constexpr i32 kMinY = -64, kHeight = 384, kNowhere = -1000;
