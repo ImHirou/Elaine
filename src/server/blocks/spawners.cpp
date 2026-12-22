@@ -23,6 +23,7 @@
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -165,15 +166,6 @@ void write_data(const Data& d, nbt::Writer& w) {
     }
     if (!d.equipment.empty())
         w.put_raw("equipment", static_cast<nbt::Type>(d.equipment[0]), std::span<const u8>(d.equipment).subspan(1));
-}
-
-i32 short_or(nbt::Tag tag, std::string_view key, i32 otherwise) {
-    const nbt::Tag t = tag.get(key);
-    return t.numeric() ? static_cast<i16>(t.as_int()) : otherwise;  // getShortOr: NumericTag.shortValue
-}
-i32 int_or(nbt::Tag tag, std::string_view key, i32 otherwise) {
-    const nbt::Tag t = tag.get(key);
-    return t.numeric() ? t.as_int() : otherwise;
 }
 
 // The entity a spawn data makes, as a document over `bytes` (which it reads in place: kept as long as it is).

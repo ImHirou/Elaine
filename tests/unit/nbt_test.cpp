@@ -12,6 +12,7 @@
 
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
+#include "server/save/tag_values.hpp"
 
 namespace {
 
@@ -75,6 +76,97 @@ TEST(Nbt, NumbersAsRootTags) {
     EXPECT_EQ(doc.root().as_int(), 0);  // NaN
     EXPECT_TRUE(std::isnan(doc.root().as_double()));
     EXPECT_FALSE(doc.root().collection());
+}
+
+// What a getter reads of a number (NumericTag.longValue, intValue, shortValue, byteValue) and what a codec does
+// (java.lang.Number's, and NbtOps.getBooleanValue): the same of a whole number that fits, and of little else.
+TEST(Nbt, AGetterFloorsWhereACodecCuts) {
+    constexpr i64 kMost = std::numeric_limits<i64>::max(), kLeast = std::numeric_limits<i64>::min();
+    constexpr double kNone = std::numeric_limits<double>::quiet_NaN(), kEndless = std::numeric_limits<double>::infinity();
+    const auto real = [](double v) { return root(6, be64(std::bit_cast<u64>(v))); };
+    const auto single = [](float v) { return root(5, be32(std::bit_cast<u32>(v))); };
+    const auto whole = [](i32 v) { return root(3, be32(static_cast<u32>(v))); };
+    const auto wide = [](i64 v) { return root(4, be64(static_cast<u64>(v))); };
+    struct Case {
+        const char* what;
+        Bytes bytes;
+        i64 long_value;  // a getter's four
+        i32 int_value, short_value, byte_value;
+        i64 as_long;  // a codec's: Codec.LONG, INT, BOOL
+        i32 as_int;
+        bool as_bool;
+    };
+    const Case cases[] = {
+        {"-0.5d", real(-0.5), -1, -1, -1, -1, 0, 0, true},
+        {"0.9d", real(0.9), 0, 0, 0, 0, 0, 0, true},
+        {"0.0d", real(0.0), 0, 0, 0, 0, 0, 0, false},
+        {"-3.0d", real(-3.0), -3, -3, -3, -3, -3, -3, true},
+        {"-2.75d", real(-2.75), -3, -3, -3, -3, -2, -2, true},
+        {"300.7d", real(300.7), 300, 300, 300, 44, 300, 300, true},
+        // Beyond an int it is the last one there is, whose low bits are all ones - or, of the least, all noughts.
+        {"2147483648.5d", real(2147483648.5), 2147483648, 2147483647, -1, -1, 2147483648, 2147483647, true},
+        {"-1e300d", real(-1e300), kLeast, -2147483647 - 1, 0, 0, kLeast, -2147483647 - 1, true},
+        {"+infinity", real(kEndless), kMost, 2147483647, -1, -1, kMost, 2147483647, true},
+        {"-infinity", real(-kEndless), kLeast, -2147483647 - 1, 0, 0, kLeast, -2147483647 - 1, true},
+        {"NaN", real(kNone), 0, 0, 0, 0, 0, 0, true},
+        // FloatTag.longValue alone is "(long) value".
+        {"-0.5f", single(-0.5f), 0, -1, -1, -1, 0, 0, true},
+        {"-2.75f", single(-2.75f), -2, -3, -3, -3, -2, -2, true},
+        {"NaN f", single(std::numeric_limits<float>::quiet_NaN()), 0, 0, 0, 0, 0, 0, true},
+        {"40000", whole(40000), 40000, 40000, -25536, 64, 40000, 40000, true},
+        {"200", whole(200), 200, 200, 200, -56, 200, 200, true},
+        {"256", whole(256), 256, 256, 256, 0, 256, 256, true},
+        {"300", whole(300), 300, 300, 300, 44, 300, 300, true},
+        {"-1", whole(-1), -1, -1, -1, -1, -1, -1, true},
+        {"300s", root(2, be16(300)), 300, 300, 300, 44, 300, 300, true},
+        {"-1b", root(1, {0xFF}), -1, -1, -1, -1, -1, -1, true},
+        {"4294967296L", wide(4294967296), 4294967296, 0, 0, 0, 4294967296, 0, true},
+        {"4294967551L", wide(4294967551), 4294967551, 255, 255, -1, 4294967551, 255, true},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        Doc doc;
+        ASSERT_EQ(parse(doc, c.bytes), Error::kNone);
+        const Tag t = doc.root();
+        EXPECT_EQ(t.long_value(), c.long_value);
+        EXPECT_EQ(t.int_value(), c.int_value);
+        EXPECT_EQ(t.short_value(), c.short_value);
+        EXPECT_EQ(t.byte_value(), c.byte_value);
+        EXPECT_EQ(t.as_long(), c.as_long);
+        EXPECT_EQ(t.as_int(), c.as_int);
+        EXPECT_EQ(t.as_bool(), c.as_bool);
+    }
+    // A long is a float at once: 2^53 + 2^29 + 1 lies above the middle of two floats - as a double it would lie on it, and
+    // go to the even one below.
+    Doc doc;
+    ASSERT_EQ(parse(doc, wide(9007199791611905)), Error::kNone);
+    EXPECT_EQ(doc.root().as_float(), 9007200328482816.0f);
+    EXPECT_EQ(static_cast<float>(doc.root().as_double()), 9007199254740992.0f);
+}
+
+// TagValueInput's getters (server/save/tag_values.hpp): a number of any kind, or else the fallback.
+TEST(TagValues, WhatAFieldIsReadAs) {
+    const auto real = [](std::string_view name, double v) { return entry(6, name, be64(std::bit_cast<u64>(v))); };
+    Doc doc;
+    ASSERT_EQ(parse(doc, root(10, compound({real("under", -0.5), real("half", 0.5), i("many", 256), i("Fuse", 40000),
+                                            i("ExplosionRadius", 200), i("Color", 257), real("dye", -0.5), s("word", "1")}))),
+              Error::kNone);
+    const Tag t = doc.root();
+    EXPECT_TRUE(server::bool_or(t, "under", false));  // HasLeftHorn:-0.5d: a goat has it
+    EXPECT_FALSE(server::bool_or(t, "half", true));
+    EXPECT_FALSE(server::bool_or(t, "many", true));
+    EXPECT_TRUE(server::bool_or(t, "word", true));  // (no number: the fallback)
+    EXPECT_FALSE(server::bool_or(t, "nothing", false));
+    EXPECT_EQ(server::short_or(t, "Fuse", 30), -25536);
+    EXPECT_EQ(server::byte_or(t, "ExplosionRadius", 3), -56);
+    EXPECT_EQ(server::int_or(t, "under", 7), -1);
+    EXPECT_EQ(server::long_or(t, "under", 7), -1);
+    EXPECT_EQ(server::int_or(t, "word", 7), 7);
+    EXPECT_EQ(server::float_or(t, "half", 1.0f), 0.5f);
+    EXPECT_EQ(server::float_or(t, "word", 1.0f), 1.0f);
+    // ...and DyeColor.LEGACY_ID_CODEC, which is none of them: Number.byteValue - of 257 orange's, of -0.5 white's.
+    EXPECT_EQ(server::dye_or(t, "Color", 5), 1);
+    EXPECT_EQ(server::dye_or(t, "dye", 5), 0);
 }
 
 TEST(Nbt, EndAloneIsNoTag) {

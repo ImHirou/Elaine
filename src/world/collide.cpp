@@ -926,6 +926,8 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
+    out.clear();
+    if (!(radius > 0.0f)) return;  // (no ray gets anywhere - a creeper's radius is what its tag says -, and there is no cube)
     // What the rays take is a set (a HashSet<BlockPos> in vanilla): here a bit per block of the
     // cube a ray can reach - it loses 0.225 of at most 1.3 radii every 0.3 blocks. Next to it,
     // what each of those blocks resists with, looked up when a ray first comes by: the rays
@@ -982,7 +984,6 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
             }
         }
     }
-    out.clear();
     for (u32 word = 0; word < scratch.reached.size(); ++word) {
         for (u64 bits = scratch.reached[word]; bits; bits &= bits - 1) {
             const i32 bit = static_cast<i32>(word * 64 + static_cast<u32>(std::countr_zero(bits)));

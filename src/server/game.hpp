@@ -1290,7 +1290,7 @@ class Game {
     struct MonsterTag {
         u16 monster = 0;
         i16 creeper_fuse = 30;
-        u8 creeper_radius = 3;
+        i8 creeper_radius = 3;
         i32 affliction_time = 0, conversion_time = -1;
         // NeutralMob.readPersistentAngerSaveData's: `anger_end_time`, the old `AngerTime`, `angry_at`.
         i64 anger_end = -1;
@@ -1882,7 +1882,7 @@ class Game {
         bool has_hurt_by = false;
         i32 hurt_by_ticks = 0;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
-        u8 creeper_radius = 3;
+        i8 creeper_radius = 3;
         // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.

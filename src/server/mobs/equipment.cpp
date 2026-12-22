@@ -97,7 +97,7 @@ void read_drop_chances(nbt::Tag tag, float chances[eq::kCount]) {
     for (u32 s = 0; s < eq::kCount; ++s) {
         const nbt::Tag v = tag.get(kSlotNames[s]);
         if (!v.numeric()) continue;  // Codec.FLOAT: a number tag, as Number.floatValue hands it out
-        const float f = v.type == nbt::kLong ? static_cast<float>(v.as_long()) : static_cast<float>(v.as_double());
+        const float f = v.as_float();
         // NON_NEGATIVE_FLOAT: "value.compareTo(0.0f) < 0 || value.compareTo(Float.MAX_VALUE) > 0" is an error - and
         // by Float.compareTo -0.0 is below 0.0 and a NaN above everything.
         if (std::signbit(f) || std::isnan(f) || f > std::numeric_limits<float>::max()) continue;

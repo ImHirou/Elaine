@@ -9,3 +9,10 @@ written in the order vanilla's code puts its entries: the order they are shown i
 client sent is stored only as `Doc::write` puts it out (one form per value), and a text component only
 through `text::transcode`. Anything that is read by a vanilla `Codec` rather than a `StreamCodec` gets
 its cases into `component_probe.py` before it is called done.
+
+A number is read the way vanilla reads that very field, and there are two. What an entity or a block entity reads with a
+getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with those of `server/save/tag_values.hpp`:
+`NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true), a short of 40000 is -25536 and a boolean is
+a byte that is not nought (256 is false). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
+component, is read with `Tag::as_int` and its like: `java.lang.Number`'s, of which a fraction goes toward zero, and whose
+boolean (`Codec.BOOL`, `Tag::as_bool`) is any number but nought (256 is true). Look which of the two the class calls.

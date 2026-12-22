@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a block entity's loadAdditional reads of a tag, as TagValueInput's getters take it: a number of any kind
-// where a number is asked for, the fallback where there is none - and BlockPos.CODEC, and where a position may be.
+// What a block entity's loadAdditional and an entity's readAdditionalSaveData read of a tag, as TagValueInput's getters
+// take it: a number of any kind where a number is asked for, the fallback where there is none - and BlockPos.CODEC, and
+// where a position may be. The getters are for what vanilla reads with getIntOr and its like: of a fraction, and of a
+// number too large for what is asked, a codec ("input.read(name, SOME_CODEC)") makes another one (nbt::Tag).
 #pragma once
 
 #include <span>
@@ -9,6 +11,7 @@
 
 #include "base/types.hpp"
 #include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
 #include "world/block.hpp"
 
 namespace server {
@@ -16,21 +19,37 @@ namespace server {
 // getIntOr: NumericTag.intValue.
 inline i32 int_or(nbt::Tag in, std::string_view key, i32 fallback) {
     const nbt::Tag t = in.get(key);
-    return t.numeric() ? t.as_int() : fallback;
+    return t.numeric() ? t.int_value() : fallback;
+}
+// getShortOr: NumericTag.shortValue - of 40000, -25536.
+inline i32 short_or(nbt::Tag in, std::string_view key, i32 fallback) {
+    const nbt::Tag t = in.get(key);
+    return t.numeric() ? t.short_value() : fallback;
+}
+// getByteOr: NumericTag.byteValue - of 200, -56.
+inline i32 byte_or(nbt::Tag in, std::string_view key, i32 fallback) {
+    const nbt::Tag t = in.get(key);
+    return t.numeric() ? t.byte_value() : fallback;
 }
 // getLongOr: NumericTag.longValue.
 inline i64 long_or(nbt::Tag in, std::string_view key, i64 fallback) {
     const nbt::Tag t = in.get(key);
-    return t.numeric() ? t.as_long() : fallback;
+    return t.numeric() ? t.long_value() : fallback;
 }
-// getBooleanOr: "NumericTag.byteValue() != 0" - of 256, false.
+// getFloatOr: NumericTag.floatValue.
+inline float float_or(nbt::Tag in, std::string_view key, float fallback) {
+    const nbt::Tag t = in.get(key);
+    return t.numeric() ? t.as_float() : fallback;
+}
+// getBooleanOr: "NumericTag.byteValue() != 0" - of 256 false, and of a half; of -0.5 true.
 inline bool bool_or(nbt::Tag in, std::string_view key, bool fallback) {
     const nbt::Tag t = in.get(key);
-    return t.numeric() ? static_cast<u8>(t.as_long()) != 0 : fallback;
+    return t.numeric() ? t.byte_value() != 0 : fallback;
 }
 // DyeColor.LEGACY_ID_CODEC: "Codec.BYTE.xmap(DyeColor::byId, ...)" - the byte of a number of any kind
-// (Number.byteValue: the low bits, of a fraction its int's), and byId is "ByIdMap.continuous(..., ZERO)": one that
-// is none of the sixteen is white. `fallback` where there is no number (the reader's orElse).
+// (Number.byteValue: the low bits, of a fraction those of the int it is cut to), and byId is
+// "ByIdMap.continuous(..., ZERO)": one that is none of the sixteen is white. `fallback` where there is no number (the
+// reader's orElse).
 inline i32 dye_or(nbt::Tag in, std::string_view key, i32 fallback) {
     const nbt::Tag t = in.get(key);
     if (!t.numeric()) return fallback;

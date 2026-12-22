@@ -556,7 +556,7 @@ static void write_details(nbt::Writer& w, const entity::Effect& e, std::span<con
 static bool read_details(nbt::Tag t, entity::Effect& e, std::vector<entity::Effect>& hidden, u32 depth) {
     const auto flag = [&](std::string_view name, bool otherwise) {
         const nbt::Tag f = t.get(name);
-        return f.numeric() ? f.as_int() != 0 : otherwise;
+        return f.numeric() ? f.as_bool() : otherwise;
     };
     if (const nbt::Tag f = t.get("amplifier"); f.numeric()) e.amplifier = static_cast<u8>(f.as_int());  // UNSIGNED_BYTE
     if (const nbt::Tag f = t.get("duration"); f.numeric()) e.duration = static_cast<i32>(f.as_int());

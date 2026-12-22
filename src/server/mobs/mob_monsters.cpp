@@ -197,7 +197,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
         const CreeperOwn& o = own<CreeperOwn>(*m, mobs::kClassCreeper);
         if (all || (bits & cold::kPowered)) w.put_byte("powered", (bits & cold::kPowered) != 0);
         if (all || o.max_swell != 30) w.put_short("Fuse", o.max_swell);
-        if (all || o.radius != 3) w.put_byte("ExplosionRadius", static_cast<i8>(o.radius));
+        if (all || o.radius != 3) w.put_byte("ExplosionRadius", o.radius);
         if (all || (bits & cold::kIgnited)) w.put_byte("ignited", (bits & cold::kIgnited) != 0);
     } else if (is_a(*m, mobs::kClassSkeleton)) {
         write_conversion(row, *m, kSkeletonFreezes, movers_[slot].body.in_powder_snow, w);

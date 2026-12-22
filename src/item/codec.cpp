@@ -62,13 +62,13 @@ bool as_int(Tag t, i32& v) {
 }
 bool as_float(Tag t, float& v) {
     if (!t.numeric()) return false;
-    v = static_cast<float>(t.as_double());
+    v = t.as_float();
     return true;
 }
-// Codec.BOOL: NbtOps.getBooleanValue - a number whose byteValue() is not 0.
+// Codec.BOOL: NbtOps.getBooleanValue - a number whose doubleValue() is not 0.
 bool as_bool(Tag t, bool& v) {
     if (!t.numeric()) return false;
-    v = static_cast<i8>(t.as_int()) != 0;
+    v = t.as_bool();
     return true;
 }
 bool as_string(Tag t, std::string& v) {
