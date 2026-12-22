@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "proto/wire.hpp"
 
@@ -1625,4 +1626,126 @@ TEST(Packets, DebugSubscriptionLayouts) {
     EXPECT_EQ(rb.varint(), 0u);  // pois
     EXPECT_EQ(rb.varint(), 0u);  // potentialPois
     EXPECT_TRUE(rb.done());
+}
+
+namespace {
+
+// The body of a packet at its widest: every VarInt in five bytes, which vanilla's reader takes for any number, and every
+// character in three.
+struct Widest {
+    std::vector<u8> b;
+    Widest& var(u32 v) {
+        for (u32 i = 0; i < 5; ++i) b.push_back(static_cast<u8>((v >> (7 * i) & 0x7F) | (i < 4 ? 0x80 : 0)));
+        return *this;
+    }
+    Widest& raw(usize n, u8 v = 1) {
+        b.insert(b.end(), n, v);
+        return *this;
+    }
+    Widest& text(u32 chars) {
+        var(3 * chars);
+        for (u32 i = 0; i < chars; ++i) b.insert(b.end(), {0xE4, 0xB8, 0x96});  // U+4E16
+        return *this;
+    }
+    Widest& name(u32 chars) { return var(chars).raw(chars, 'a'); }  // an identifier, which is ASCII
+    Widest& hashed_stack() {
+        raw(1).var(1).var(64).var(256);
+        for (u32 i = 0; i < 256; ++i) var(i).raw(4);
+        var(256);
+        for (u32 i = 0; i < 256; ++i) var(i);
+        return *this;
+    }
+};
+
+}  // namespace
+
+// proto/body_limits.hpp: a number that is too small there puts players out. What can be sent at the most is taken by the packet's
+// reader to its end - and with a byte more, which is what a reactor hands on of anything longer, is not.
+TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
+    namespace id = ids::play::sb;
+    const auto check = [](u32 which, Widest w, auto&& decode, bool exact = true) {
+        const u32 most = kPlayBodyLimits[which].bytes;
+        EXPECT_TRUE(kPlayBodyLimits[which].read) << id::kNames[which];
+        EXPECT_LE(w.b.size(), most) << id::kNames[which];
+        EXPECT_EQ(w.b.size() == most, exact) << id::kNames[which] << ": " << w.b.size();
+        Reader r(w.b.data(), w.b.size());
+        decode(r);
+        EXPECT_TRUE(r.done()) << id::kNames[which];
+        w.raw(1);
+        Reader longer(w.b.data(), w.b.size());
+        decode(longer);
+        EXPECT_FALSE(longer.done()) << id::kNames[which];
+    };
+    check(id::kAcceptTeleportation, Widest().var(7).raw(32), sb::AcceptTeleportation::decode);
+    check(id::kAttack, Widest().var(7), sb::Attack::decode);
+    check(id::kChangeGameMode, Widest().var(1), sb::ChangeGameMode::decode);
+    check(id::kChatAck, Widest().var(1), sb::ChatAck::decode);
+    check(id::kChatCommand, Widest().text(32767), sb::ChatCommand::decode);
+    Widest command;
+    command.text(32767).raw(16).var(8);
+    for (u32 i = 0; i < 8; ++i) command.text(16).raw(256);
+    check(id::kChatCommandSigned, command.var(0).raw(4), sb::ChatCommand::decode_signed);
+    check(id::kChat, Widest().text(256).raw(16).raw(1 + 256).var(0).raw(4), sb::Chat::decode);
+    check(id::kChatSessionUpdate, Widest().raw(24).var(512).raw(512).var(4096).raw(4096), sb::ChatSessionUpdate::decode);
+    check(id::kChunkBatchReceived, Widest().raw(4), sb::ChunkBatchReceived::decode);
+    check(id::kClientCommand, Widest().var(2), sb::ClientCommand::decode);
+    check(id::kClientInformation, Widest().text(16).raw(1).var(0).raw(2).var(1).raw(2).var(2), sb::ClientInformation::decode);
+    check(id::kCommandSuggestion, Widest().var(1).text(32500), sb::CommandSuggestion::decode);
+    check(id::kContainerButtonClick, Widest().var(1).var(1), sb::ContainerButtonClick::decode);
+    Widest click;
+    click.var(0).var(1).raw(3).var(0).var(128);
+    for (u32 i = 0; i < 128; ++i) click.raw(2).hashed_stack();
+    check(id::kContainerClick, click.hashed_stack(), [](Reader& r) {
+        sb::ContainerClick c;
+        sb::ContainerClick::decode(r, c);
+    });
+    check(id::kContainerClose, Widest().var(1), sb::ContainerClose::decode);
+    check(id::kContainerSlotStateChanged, Widest().var(1).var(1).raw(1), sb::ContainerSlotStateChanged::decode);
+    Widest debug;
+    debug.var(32);
+    for (u32 i = 0; i < 32; ++i) debug.var(i);
+    check(id::kDebugSubscriptionRequest, debug, [](Reader& r) { r.ok &= sb::DebugSubscriptionRequest::decode(r, 32).ok; });
+    check(id::kInteract, Widest().var(1).var(1).raw(6, 0x05).var(1).raw(1), sb::Interact::decode);  // (bit 2: a long scale)
+    check(id::kKeepAlive, Widest().raw(8), [](Reader& r) { r.be64(); });
+    check(id::kMovePlayerPos, Widest().raw(25), sb::MovePlayer::decode_pos);
+    check(id::kMovePlayerPosRot, Widest().raw(33), sb::MovePlayer::decode_pos_rot);
+    check(id::kMovePlayerRot, Widest().raw(9), sb::MovePlayer::decode_rot);
+    check(id::kMovePlayerStatusOnly, Widest().raw(1), sb::MovePlayer::decode_status);
+    check(id::kPickItemFromBlock, Widest().raw(9), sb::PickItemFromBlock::decode);
+    check(id::kPickItemFromEntity, Widest().var(1).raw(1), sb::PickItemFromEntity::decode);
+    check(id::kPingRequest, Widest().raw(8), [](Reader& r) { r.be64(); });
+    check(id::kPlaceRecipe, Widest().var(1).var(1).raw(1), sb::PlaceRecipe::decode);
+    check(id::kPlayerAbilities, Widest().raw(1), sb::PlayerAbilities::decode);
+    check(id::kPlayerAction, Widest().var(8).raw(9).var(1), sb::PlayerAction::decode);
+    check(id::kPlayerCommand, Widest().var(1).var(6).var(1), sb::PlayerCommand::decode);
+    check(id::kPlayerInput, Widest().raw(1), sb::PlayerInput::decode);
+    check(id::kPunch, Widest(), sb::Punch::decode);
+    check(id::kRenameItem, Widest().text(32767), sb::RenameItem::decode);
+    check(id::kSetBeacon, Widest().raw(1).var(1).raw(1).var(1), sb::SetBeacon::decode);
+    check(id::kSetCarriedItem, Widest().raw(2), sb::SetCarriedItem::decode);
+    check(id::kSetCommandBlock, Widest().raw(8).text(32767).var(2).raw(1), sb::SetCommandBlock::decode);
+    check(id::kSetCommandMinecart, Widest().var(1).text(32767).raw(1), sb::SetCommandMinecart::decode);
+    check(id::kSetJigsawBlock, Widest().raw(8).name(32767).name(32767).name(32767).text(32767).text(32767).var(1).var(1),
+          sb::SetJigsawBlock::decode, false);
+    check(id::kSetStructureBlock,
+          Widest().raw(8).var(3).var(3).text(32767).raw(6).var(2).var(3).text(128).raw(4).raw(9, 0x81).raw(1).raw(1),
+          sb::SetStructureBlock::decode);
+    check(id::kSetTestBlock, Widest().raw(8).var(3).text(32767), sb::SetTestBlock::decode);
+    check(id::kSignUpdate, Widest().raw(8).text(384).text(384).text(384).text(384).var(1), sb::SignUpdate::decode);
+    check(id::kSpectatorAction, Widest().var(1), sb::SpectatorAction::decode);
+    check(id::kTeleportToEntity, Widest().raw(16), sb::TeleportToEntity::decode);
+    check(id::kUseItemOn, Widest().var(1).raw(8).var(5).raw(12).raw(2).var(1), sb::UseItemOn::decode);
+    check(id::kUseItem, Widest().var(1).var(1).raw(8), sb::UseItem::decode);
+
+    // An action that is none (readEnum) - and what the client is told of it, and of an id there is not.
+    const u8 none[] = {3};
+    Reader r(none, 1);
+    sb::ClientCommand::decode(r);
+    EXPECT_FALSE(r.done());
+    EXPECT_EQ(undecodable(id::kNames, id::kClientCommand),
+              "Internal Exception: io.netty.handler.codec.DecoderException: Failed to decode packet "
+              "'serverbound/minecraft:client_command'");
+    EXPECT_EQ(
+        undecodable(id::kNames, id::kCount),
+        "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id " + std::to_string(id::kCount));
 }

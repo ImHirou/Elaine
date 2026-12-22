@@ -1964,6 +1964,88 @@ def malformed_item_stacks_disconnect(srv: Server):
     check_join(join(c, "Alice"), "Alice")
 
 
+@test()
+def what_does_not_decode_disconnects(srv: Server):
+    """A play packet that is cut short, that goes on behind its end or holds what there is not, one of an id there is not
+    and an answer that nobody asked for: each closes its connection, as on a vanilla server, and no other."""
+    a = srv.client()
+    join(a, "Alice")
+    a.ignore = {"player_info_update", "player_info_remove"}
+    said = 0
+
+    def told(send) -> dict:
+        nonlocal said
+        c = srv.client()
+        join(c, f"Mallory{said}")
+        said += 1
+        send(c)
+        got, r = c.recv()
+        assert got == "disconnect", got
+        c.expect_closed()
+        c.close()
+        return r.nbt()
+
+    for name, body in [
+        ("move_player_pos", struct.pack(">dd", 8.5, -60.0)),
+        ("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1) + b"\x00"),
+        ("punch", b"\x00"),
+        ("client_tick_end", bytes(100)),
+        ("set_carried_item", struct.pack(">h", 1) + bytes(100000)),
+        ("custom_payload", mc.mc_str("minecraft:x") + bytes(140000)),    # nobody reads it, but it cannot be so long
+        ("keep_alive", bytes(7)),
+        ("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)),   # there are nine actions,
+        ("player_command", varint(0) + varint(7) + varint(0)),                             # seven commands
+        ("client_command", varint(3)),                                                     # and three of these
+        ("debug_subscription_request", varint(1) + varint(99)),
+        ("chat_command", varint(5) + b"list"),
+        ("rename_item", mc.mc_str("x" * 32768)),
+        ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129)),
+    ]:
+        assert told(lambda c: c.send(name, body)) == not_decoded(name), name
+    # (0 behind the length: stored, not deflated.)
+    assert told(lambda c: c.send_raw(varint(3) + b"\x00" + varint(0x7E) + b"\x01")) == tr(
+        "disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id 126")
+    assert told(lambda c: c.send("configuration_acknowledged")) == tr(
+        "disconnect.genericReason",
+        "Internal Exception: java.lang.IllegalStateException: Client acknowledged config, but none was requested")
+    assert told(lambda c: c.send("cookie_response", mc.mc_str("minecraft:crumb") + b"\x00")) == tr(
+        "multiplayer.disconnect.unexpected_query_response")
+    assert told(lambda c: c.send("keep_alive", bytes(8))) == tr("disconnect.timeout")   # ServerCommonPacketListenerImpl
+    settle(a)
+
+
+@test(gamemode="survival")
+def what_vanilla_passes_over_closes_nothing(srv: Server):
+    """The other side of that: two packets that vanilla skips however they look, those that this server does not read yet,
+    and the longest a client may send of what it does."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wide = "\u4e16"                       # three bytes, and one character
+    stack = b"\x01" + varint(1) + varint(64) + varint(256) + b"".join(varint(i) + bytes(4) for i in range(256)) + varint(0)
+    for name, body in [
+        # Of who has no infinite materials a creative slot is not read (GameProtocols.HAS_INFINITE_MATERIALS), and of who may
+        # not write into a command block no suggestion that is longer than a line of chat (CHAT_ONLY_STREAM_CODEC).
+        ("set_creative_mode_slot", struct.pack(">h", 36) + b"\xff" * 40),
+        ("command_suggestion", varint(1) + mc.mc_str("/" + "x" * 256)),
+        ("command_suggestion", varint(1) + mc.mc_str(wide * 32500)),
+        ("command_suggestion", varint(1) + varint(200) + b"/x"),
+        ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
+        ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
+        ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),
+        ("recipe_book_change_settings", varint(0) + b"\x01\x00"),
+        ("bundle_item_selected", varint(36) + varint(0)),
+        ("pong", bytes(4)),
+        ("resource_pack", bytes(16) + varint(0)),
+        ("rename_item", mc.mc_str(wide * 32767)),
+        ("chat_command", mc.mc_str("x" * 32767)),
+        ("container_click", varint(7) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(128) +
+         b"".join(struct.pack(">h", i) + stack for i in range(128)) + stack),
+    ]:
+        c.send(name, body)
+        settle(c, ticks=1)
+
+
 # At vanilla's rate: what a client sends is forgiven by the tick, and the burst below has to come
 # within a tick or two. (Megabytes through the test client: it fills a core by itself.)
 @test(tick_rate=20)
@@ -2414,11 +2496,6 @@ def arm_swings(srv: Server):
     punch()
     settle(b, a)
     assert swings(mark) == [default, default], swings(mark)
-    # A packet with something behind it is not a punch.
-    mark = rest()
-    b.send("punch", b"\x00")
-    settle(b, a)
-    assert swings(mark) == []
 
     # ---- placing a block swings the hand that placed it (once: see Game::on_use_item_on).
     give(b, 36, I["kStone"], 64)
@@ -10296,7 +10373,7 @@ def keepalive_timeout_kicks(srv: Server):
     c = srv.client(timeout=50)
     join(c, "Silent")
     c.expect("keep_alive")  # never answered
-    assert c.expect("disconnect").nbt_text() == "Timed out"
+    assert c.expect("disconnect").nbt() == tr("disconnect.timeout")
     c.expect_closed()
 
 

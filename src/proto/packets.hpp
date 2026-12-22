@@ -2212,9 +2212,13 @@ struct SpectatorAction {
 // client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
 // screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
 struct ClientCommand {
-    static constexpr u32 kPerformRespawn = 0;
+    static constexpr u32 kPerformRespawn = 0, kActionCount = 3;
     u32 action;
-    static ClientCommand decode(Reader& r) { return {r.varint()}; }
+    static ClientCommand decode(Reader& r) {
+        const ClientCommand c{r.varint()};
+        if (c.action >= kActionCount) r.ok = false;  // readEnum throws
+        return c;
+    }
 };
 
 // teleport_to_entity: a spectator's pick in its menu of players - by UUID.
