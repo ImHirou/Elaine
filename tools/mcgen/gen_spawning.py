@@ -536,12 +536,19 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             words[b // 64] |= 1 << (b % 64)
         return ", ".join(f"0x{w:016X}ull" for w in words)
 
-    overworld = json.loads(data.zip.read("data/minecraft/dimension_type/overworld.json"))
-    light = overworld["monster_spawn_light_level"]
-    if isinstance(light, int):
-        light = {"type": "minecraft:uniform", "min_inclusive": light, "max_inclusive": light}
-    if light.get("type") != "minecraft:uniform":
-        die(f"gen_spawning: the overworld's monster_spawn_light_level is not read: {light}")
+    # A dimension type by its id - its place among the names, sorted, as reg::dimension_type has it. An IntProvider: a
+    # number (ConstantInt, which draws nothing) or uniform.
+    prefix = "data/minecraft/dimension_type/"
+    monster_light = []
+    for path in sorted(n for n in data.zip.namelist() if n.startswith(prefix) and n.endswith(".json")):
+        kind = json.loads(data.zip.read(path))
+        light = kind["monster_spawn_light_level"]
+        if isinstance(light, int):
+            light = {"type": "minecraft:uniform", "min_inclusive": light, "max_inclusive": light}
+        if light.get("type") != "minecraft:uniform":
+            die(f"gen_spawning: {path}: monster_spawn_light_level is not read: {light}")
+        monster_light.append(f"    {{{kind['monster_spawn_block_light_limit']}, {light['min_inclusive']}, {light['max_inclusive']}}},"
+                             f"  // {path[len(prefix):-5]}")
 
     # The surface slime chance: the attribute's default, no biome or dimension type that names it, and the timeline
     # `moon` of the overworld's timelines - constant keyframes a day apart, taken as the most of them and the default.
@@ -662,9 +669,10 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append(f"inline constexpr unsigned long long kSurfaceSlimes[{words}] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")
     o.append(f"inline constexpr unsigned long long kTropicalFishAnywhere[{words}] = "
              f"{{{biome_bits('allows_tropical_fish_spawns_at_any_height')}}};\n\n")
-    o.append("// ---- the overworld's dimension type: DimensionType.monsterSpawnBlockLightLimit, monsterSpawnLightTest (uniform).\n")
-    o.append(f"inline constexpr int kMonsterBlockLightLimit = {overworld['monster_spawn_block_light_limit']};\n")
-    o.append(f"inline constexpr int kMonsterLightMin = {light['min_inclusive']}, kMonsterLightMax = {light['max_inclusive']};\n\n")
+    o.append("// ---- how dark it has to be for a monster, by reg::dimension_type: DimensionType.monsterSpawnBlockLightLimit (15: a\n"
+             "// block's light is not asked), and monsterSpawnLightTest - drawn between the two, or the number both are (no draw).\n")
+    o.append("struct MonsterLight {\n    signed char block_limit, min, max;\n};\n")
+    o.append(f"inline constexpr MonsterLight kMonsterLight[{len(monster_light)}] = {{\n" + "\n".join(monster_light) + "\n};\n\n")
     o.append("// EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE in the overworld (a slime at a swamp's surface): nothing sets it but\n"
              "// the timeline `moon`, a value a day of its period (the clock overworld), the most of that and the default.\n")
     o.append(f"inline constexpr int kMoonPeriod = {moon_period}, kMoonDay = {moon_step};\n")

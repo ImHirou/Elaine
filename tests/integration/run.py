@@ -21731,6 +21731,83 @@ def mobs_spawn_by_themselves(srv: Server):
 
 
 @test()
+def a_monster_spawns_by_the_light_of_its_dimension(srv: Server):
+    """Monster.isDarkEnoughToSpawn asks the dimension type: in the nether a block's light may be seven (the_nether.json:
+    monster_spawn_block_light_limit 15, monster_spawn_light_level 7), in the end the sky's may be all there is, and a
+    block's none (the_end.json: 0 and 15) - where the overworld has none of a block's, and a draw below eight. Spawners
+    say where (Pos): each tries every tick until it has made one."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 6000")
+
+    def spawner(at: tuple, kind: str, where: tuple) -> None:
+        run_command(a, "setblock %d %d %d " % at + "spawner{Delay:1s,MinSpawnDelay:4000s,MaxSpawnDelay:4000s,SpawnCount:1s,"
+                    'SpawnData:{entity:{id:"minecraft:%s",Pos:[%sd,%sd,%sd]}}}' % (kind, *where))
+
+    def made(kind: str) -> list:
+        return [tuple(e.spawned[0]) for e in of_type(a, kind).values()]
+
+    # The nether, on a floor: a torch (14), and places six and seven blocks from it - eight, seven.
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 12.5")
+    run_command(a, "fill 0 69 0 20 69 16 stone")
+    run_command(a, "setblock 2 70 4 torch")
+    collect(a, ticks=4)
+    spawner((8, 69, 2), "skeleton", (8.5, 70.0, 4.5))
+    collect(a, ticks=40)
+    assert not made("kSkeleton"), made("kSkeleton")
+    spawner((9, 69, 2), "skeleton", (9.5, 70.0, 4.5))
+    pass_ticks((a,), lambda _: made("kSkeleton"), ticks=40)
+    collect(a, ticks=20)
+    assert made("kSkeleton") == [(9.5, 70.0, 4.5)], made("kSkeleton")
+
+    # The end, under its open sky at the overworld's noon (a draw of 32 against the sky's fifteen: 17 of them let it): seven
+    # blocks from the torch, and fourteen - where nothing of its light is left.
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 12.5")
+    run_command(a, "fill 0 69 0 20 69 16 stone")
+    run_command(a, "setblock 2 70 4 torch")
+    collect(a, ticks=4)
+    spawner((9, 69, 2), "enderman", (9.5, 70.0, 4.5))
+    collect(a, ticks=40)
+    assert not made("kEnderman"), made("kEnderman")
+    spawner((15, 69, 2), "enderman", (16.5, 70.0, 4.5))
+    pass_ticks((a,), lambda _: made("kEnderman"), ticks=60)
+    collect(a, ticks=20)
+    assert made("kEnderman") == [(16.5, 70.0, 4.5)], made("kEnderman")
+
+
+@test()
+def mobs_spawn_in_the_nether(srv: Server):
+    """Natural spawning in the nether: none where there is nothing (a column of air is tried at the bottom of the
+    world, and NaturalSpawner.spawnCategoryForChunk wants a block over it), and the nether wastes' own on what is
+    built there - right about the world's spawn too, which is a place in the overworld
+    (isRightDistanceToPlayerAndSpawnPoint: "respawnData.dimension() == level.dimension()")."""
+    a = srv.client()
+    join(a, "Alice", view=5)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "difficulty normal")
+    run_command(a, "setworldspawn 8 2 8")
+    # Thirty-three blocks and more from where the floor will be (24 is too near), and three chunks.
+    cross_over(a, "execute in minecraft:the_nether run tp @s 48.5 2 8.5", view=5)
+    run_command(a, "gamerule minecraft:spawn_mobs true")
+    collect(a, ticks=200)
+    assert not a.entities, {e.type for e in a.entities.values()}
+    # A floor a chunk wide, all of it within twelve blocks of 8 2 8: a third of the heights drawn in its columns is on it.
+    run_command(a, "fill 0 1 0 15 1 15 netherrack")
+    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman")        # (of nether_wastes.json's, those that have a mind)
+    came = lambda: [e for kind in KINDS for e in of_type(a, kind).values()]     # noqa: E731
+    pass_ticks((a,), lambda _: came(), ticks=400)
+    for e in came():
+        x, y, z = e.spawned[0]
+        assert abs(y - 2.0) < 0.01 and -0.5 < x < 16.5 and -0.5 < z < 16.5, e.spawned
+
+
+@test()
 def a_zombie_comes_and_hits(srv: Server):
     """A zombie is after who hurt it (HurtByTargetGoal) and, by itself, after a player it sees
     (NearestAttackableTargetGoal): it goes to it (ZombieAttackGoal: a MeleeAttackGoal), raises its arms and hits when

@@ -53,6 +53,10 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
     three groups from it      spawnCategoryForPosition, step for step and draw for draw
 ```
 
+- **A dimension's own.** How dark a monster wants it is the dimension type's (`spawning::kMonsterLight`): in the nether up to
+  seven of a block's light, in the end any light of the sky's but none of a block's. The 24 blocks about the world's spawn
+  are kept free in the dimension it is in, and in no other. A column with nothing in it is tried at the bottom of the world,
+  which is no place: a nether of nothing (the tests') spawns nothing.
 - **The area** (`SpawnArea`) is `DistanceManager.naturalSpawnChunkCounter`: the chunks within eight of a player's,
   loaded or not - their number is what a cap is measured by. Counted when a player crosses into another chunk
   (`move_spawn_area`, called by `move_simulation`), never per tick.

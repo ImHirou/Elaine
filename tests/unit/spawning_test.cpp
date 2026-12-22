@@ -5,6 +5,7 @@
 // by hand, not by the generator.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <map>
 #include <utility>
 
@@ -267,10 +268,15 @@ TEST(Spawning, ABiomeSpawnsWhatItsFileSays) {
     // "gameplay/creature_world_gen_spawn_probability": 0.07 in a snowy plain, a tenth where nothing is said.
     EXPECT_FLOAT_EQ(sp::kCreatureChance[biome::kPlains], 0.1f);
     EXPECT_FLOAT_EQ(sp::kCreatureChance[biome::kSnowyPlains], 0.07f);
-    // The overworld: "monster_spawn_block_light_limit": 0, "monster_spawn_light_level": uniform 0 to 7.
-    EXPECT_EQ(sp::kMonsterBlockLightLimit, 0);
-    EXPECT_EQ(sp::kMonsterLightMin, 0);
-    EXPECT_EQ(sp::kMonsterLightMax, 7);
+    // "monster_spawn_block_light_limit" and "monster_spawn_light_level" of a dimension type: 0 and uniform 0 to 7 in the
+    // overworld; 15 (not asked) and 7 in the nether; 0 and 15 in the end.
+    const auto light = [](u32 type) {
+        const sp::MonsterLight& l = sp::kMonsterLight[type];
+        return std::array<int, 3>{l.block_limit, l.min, l.max};
+    };
+    EXPECT_EQ(light(proto::reg::dimension_type::kOverworld), (std::array<int, 3>{0, 0, 7}));
+    EXPECT_EQ(light(proto::reg::dimension_type::kTheNether), (std::array<int, 3>{15, 7, 7}));
+    EXPECT_EQ(light(proto::reg::dimension_type::kTheEnd), (std::array<int, 3>{0, 15, 15}));
 }
 
 }  // namespace

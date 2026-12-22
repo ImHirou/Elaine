@@ -5,6 +5,7 @@
 // (proto::gen::spawning, tools/mcgen/gen_spawning.py): nothing here knows a mob by name. Asked by natural
 // spawning (server/mobs/spawning.cpp) and by whatever else makes a mob where the rules hold.
 #include <cmath>
+#include <iterator>
 
 #include "server/game.hpp"
 
@@ -91,17 +92,23 @@ BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) cons
     return top;
 }
 
-// Monster.isDarkEnoughToSpawn: a draw against the sky's light, none of a block's (the overworld's limit), and
-// a draw against what there is of both - in a thunderstorm the sky counts ten less.
+static_assert(std::size(sp::kMonsterLight) == std::size(proto::gen::dimension::kTypes));
+
+// Monster.isDarkEnoughToSpawn: a draw against the sky's light, no more of a block's than the dimension's limit (none
+// in the overworld and the end; in the nether it is not asked), and what there is of both against the dimension's
+// test - in the overworld a draw, in the nether seven, in the end fifteen, which is any. In a thunderstorm the sky
+// counts ten less.
 bool Game::dark_enough_to_spawn(BlockPos pos) {
+    const sp::MonsterLight& limit = sp::kMonsterLight[dim_.type];
     const world::LightEngine& light = world_.light();
     const u32 sky = world_.has_skylight() ? light.light(world::LightEngine::kSky, pos.x, pos.y, pos.z) : 0;
     if (sky > random_int(32)) return false;
-    if (sp::kMonsterBlockLightLimit < 15 &&
-        static_cast<i32>(light.light(world::LightEngine::kBlock, pos.x, pos.y, pos.z)) > sp::kMonsterBlockLightLimit)
+    if (limit.block_limit < 15 &&
+        static_cast<i32>(light.light(world::LightEngine::kBlock, pos.x, pos.y, pos.z)) > limit.block_limit)
         return false;
     const i32 brightness = static_cast<i32>(thundering() ? raw_brightness(pos, 10) : raw_brightness(pos));
-    return brightness <= sp::kMonsterLightMin + static_cast<i32>(random_int(sp::kMonsterLightMax - sp::kMonsterLightMin + 1));
+    if (limit.min == limit.max) return brightness <= limit.min;
+    return brightness <= limit.min + static_cast<i32>(random_int(static_cast<u32>(limit.max - limit.min + 1)));
 }
 
 // LevelReader.canSeeSkyFromBelowWater: at the sea's level or over, the sky; under it, the sky seen from the sea's
