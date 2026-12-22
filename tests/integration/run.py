@@ -16211,6 +16211,26 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
 
 
 @test()
+def a_vanilla_worlds_spawn_is_taken_whole_or_not_at_all():
+    """PrimaryLevelData.parse: "input.get("spawn").read(RespawnData.CODEC).result()" - the dimension, the place and the two angles, each
+    as its codec has it, or none of them. Of four ints for the place its codec got three, and complained: so the world finds its
+    spawn anew, as a flat one that was made here does, and nobody faces the way that was written beside them."""
+    world = tempfile.mkdtemp(prefix="world-anvil4-")
+    srv = None
+    try:
+        anvil_world(world, facing=(135.0, 5.0), spawn=("minecraft:overworld", (4, -60, 4, 4)))
+        srv = Server(EXE, world=world, start_timeout=30)
+        ja = join(srv.client(), "Alice")
+        assert ja["spawn"] == ("minecraft:overworld", (8, -60, 8), 0.0, 0.0), ja["spawn"]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def a_vanilla_world_is_imported():
     """A vanilla world in the server's directory becomes the server's own, once: its blocks,
     biomes and light, its chests and furnaces; what the server does not read is kept and inert.
