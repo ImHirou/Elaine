@@ -97,7 +97,9 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
   `Game::passed_by` has every stamp of it go along with the pass that goes by - `Mover::born`, so whatever goes by
   `tickCount` (a bow that is drawn, who hurt it last, the seed a sniffer digs for, an effect that lasts for ever); an age,
   love, a hen's egg. A stamp that is new goes along there too, or it runs on: what is counted down in a tick waits by
-  itself. (`ages_apart_wait`: the age of what no pass comes by.) A time of the world's goes on, as in vanilla.
+  itself. (`ages_apart_wait`: the age of what no pass comes by.) Nothing rests in such a chunk, or it would be passed
+  over and not come by: whoever does is up again as the chunk stops (`tend_chunks`). A time of the world's goes on, as in
+  vanilla.
 - **The id** is the network id (`slot + 1`): which of two mobs thinks on even ticks is another draw here than
   there, and nothing more.
 - **A tick is cut around the mind**, as a projectile's is around who is in its way: `phys::living_tick` becomes

@@ -410,16 +410,15 @@ void Game::tend_chunks() {
         world_.unload(*c);
     }
     if (!leaving_.empty()) LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded", leaving_.size(), world_.chunk_count());
-    // The chunks around one that left no longer tick. An item at rest in one of them would go on
-    // ageing (its tick at rest does not ask where it is): it is ticked in full again, which for
-    // a chunk that does not tick means not at all.
-    if (!world_.stopped().empty() && asleep_ != asleep_living_) {
-        for (u32 row = n; row < ents_.size(); ++row) {
-            const u32 slot = ents_.slot[row];
-            if (slot >= movers_.size() || !movers_[slot].asleep) continue;
-            const world::Chunk* c = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-            if (c && !c->ticking) wake(slot);
-        }
+    // The chunks around one that left no longer tick, and nothing rests in such a one: what does would go on ageing - an item,
+    // whose tick at rest does not ask where it is, and the living, whom a pass over the entities does not come by. It is
+    // ticked in full again, which for a chunk that does not tick means not at all: it is passed by, and what it counts waits.
+    for (const world::Chunk* c : world_.stopped()) {
+        const double x0 = c->x * 16.0, z0 = c->z * 16.0, x1 = x0 + 15.5, z1 = z0 + 15.5;
+        const auto up = [&](u32 slot) { wake(slot); };
+        if (asleep_ != asleep_living_)
+            item_grid_.for_each(item_cell_of(x0), item_cell_of(z0), item_cell_of(x1), item_cell_of(z1), up);
+        if (asleep_living_ != 0) push_grid_.for_each(push_cell_of(x0), push_cell_of(z0), push_cell_of(x1), push_cell_of(z1), up);
     }
     world_.stopped().clear();
 }

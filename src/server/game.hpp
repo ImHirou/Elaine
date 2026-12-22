@@ -925,11 +925,11 @@ class Game {
     void count_apart(u32 row);
     void ages_apart_wait();
     struct GrowingUp {
-        u64 at;  // entity::Cold::grows_at, as it was when this was entered (it may have waited since: grow_up_due)
+        u64 at;  // entity::Cold::grows_entered: when it is grown, as it was as this was entered (it may have waited since)
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age or a love that counts and no mind: a turtle, a happy ghast, a camel husk (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)

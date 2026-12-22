@@ -8022,6 +8022,95 @@ def an_age_waits_for_its_chunk(srv: Server):
     assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed")] == [0, 20, 15, 0], now
 
 
+@test()
+def an_age_that_is_set_again_counts_from_there(srv: Server):
+    """AgeableMob.setAge of one that was growing already, by a tag: what counts from then on is the new age alone, whether
+    that has it grown sooner or later - and what was to be before is nothing: each is grown with the tick its last age
+    says (aiStep: a tick a tick), and not a tick before."""
+    a = wet_start(srv)
+    BABY = mc.AGEABLE_DATA["kBaby"]
+    ages = {"sooner": (-60, -12), "later": (-12, -30), "twice": (-40, -20)}
+    calves = {}
+    for i, (tag, (first, _)) in enumerate(ages.items()):
+        calves[tag] = _mob(a, "kCow", f'summon cow {4.5 + 4 * i} -60 13.5 {{{NO_SPEED},Age:{first},Tags:["{tag}"]}}')
+    step_game(a, 2)
+    for tag, (_, second) in ages.items():
+        run_command(a, f"data merge entity @e[tag={tag},limit=1] {{Age:{second}}}")
+    run_command(a, "data merge entity @e[tag=twice,limit=1] {Age:-22}")
+    grown = {}
+    for tick in range(1, 65):
+        step_game(a, 1)
+        for tag, calf in calves.items():
+            if not calf.data[BABY][1]:
+                grown.setdefault(tag, tick)
+    assert grown == {"sooner": 12, "later": 30, "twice": 22}, grown
+
+
+@test(chunk_unload_seconds=1)
+def an_age_waits_once_a_pass(srv: Server):
+    """What has no mind and rests - a horse - is come by by no pass over the entities; one that rested in a chunk that ticks
+    no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
+    very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    a = wet_start(srv)
+    horse = "@e[type=horse,limit=1]"
+
+    def age() -> int:
+        return int(_entity_tag(a, horse, "Age"))
+
+    # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
+    run_command(a, "tp @s 72.5 -60 8.5")
+    run_command(a, "summon horse 88.5 -60 8.5 {Age:1000,Tame:1b}")
+    until(a, lambda _: of_type(a, "kHorse"), ticks=1000)
+    step_game(a, 30)        # (it stands, and comes to rest)
+    assert age() == 970, age()
+    # She goes back, and a second later what is farther has left: the horse's chunk ticks no more.
+    run_command(a, "tp @s 8.5 -60 8.5")
+    for _ in range(200):
+        was = age()
+        step_game(a, 1)
+        if age() == was:
+            break
+        settle(a, ticks=10)
+    else:
+        raise AssertionError("its chunk ticks yet")
+    step_game(a, 10)
+    assert age() == was, "...and what no pass comes by goes on ageing"
+    # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
+    a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
+    said = run_command(a, f"data get entity {horse} Age", ticks=6)["said"]
+    assert shown(said[-1]["with"][-1]) == str(was), (was, said)
+
+
+@test()
+def nobody_is_pushed_where_nothing_ticks(srv: Server):
+    """LivingEntity.isPushable asks first whether the chunk one stands in ticks (Level.isPositionEntityTicking): of two calves
+    that stand in each other, one on either side of the border of what ticks, the one that ticks pushes nobody and is
+    pushed by nobody - and the other has no velocity, which it would keep until its chunk ticks. Where both sides tick
+    the two are apart in twenty ticks, where neither does they stand as they were."""
+    a = wet_start(srv)
+    # Two calves, 0.45 wide, a fifth of a block apart at each border of chunks to the east of her, up to the last chunk that
+    # is loaded for her view of two (a_mob_waits_for_its_chunk). Which of them tick their ages say.
+    for k in range(1, 6):
+        for side, x in (("west", 16 * k - 0.1), ("east", 16 * k + 0.1)):
+            run_command(a, f'summon cow {x} -60 4.5 {{{NO_SPEED},Age:-1000,Tags:["{side}{k}"]}}')
+    step_game(a, 20)
+
+    def told(who: str, path: str) -> float:
+        return float(_entity_tag(a, f"@e[tag={who},limit=1]", path).rstrip("d"))
+
+    borders = 0
+    for k in range(1, 6):
+        west, east = f"west{k}", f"east{k}"
+        ticks = [told(who, "Age") != -1000 for who in (west, east)]
+        at, moves = [told(who, "Pos[0]") for who in (west, east)], [told(who, "Motion[0]") for who in (west, east)]
+        if ticks == [True, True]:
+            assert at[1] - at[0] >= 0.45, (k, at)
+        else:
+            assert at == [16 * k - 0.1, 16 * k + 0.1] and moves == [0.0, 0.0], (k, ticks, at, moves)
+            borders += ticks == [True, False]
+    assert borders == 1, "no border of what ticks among them: nothing was asked"
+
+
 # ----------------------------------------------------------------------------- commands
 
 def run_command(c: Client, line: str, ticks: int = 3) -> dict:
