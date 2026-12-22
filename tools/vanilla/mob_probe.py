@@ -9360,6 +9360,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 facts = {"rides": on_it, "runs": a.started.get((eid, "RunAroundLikeCrazyGoal"), 0) > 0}
                 if on_it:
                     facts["settled"] = wait(seen(lambda: any(what in (6, 7) for who, what in a.events if who == eid)), 1000, 5) is not None
+                    lock.run(1)     # (the event is said at once, and its flags with what the tracker tells behind the tick)
+                    a.absorb()
                 facts.update({"told": sorted(what for who, what in a.events if who == eid), "flags": flags(eid) & ~MOUTH, "heard": sorted(heard()),
                               "tag": tags(tag), "its owner is B": of_tag(tag, "Owner") is not None and
                               of_tag(tag, "Owner") == query(name_b, "UUID")})

@@ -245,8 +245,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("one that is nobody's, at a pig: it goes through it, and hurts nothing", lambda: (
         summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
         summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.5d],NoGravity:1b")), run=8)
-    # (What the pig leaves is drawn, and would splash.)
-    step("one into water", lambda: (lock.console(f"tp @e[type=pig] {home[0]} -300 {home[2]}"), clear(),
+    # (What the enderman left lies there, and what the pig leaves is drawn: they would splash.)
+    step("one into water", lambda: (lock.console("kill @e[type=item]"), lock.console(f"tp @e[type=pig] {home[0]} -300 {home[2]}"), clear(),
                                     lock.console(f"setblock {block(0, 0, 5)} minecraft:water"),
                                     summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.4d],NoGravity:1b")), run=10)
     step("...the water is taken away", lambda: (
