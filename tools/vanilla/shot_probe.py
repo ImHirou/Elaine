@@ -4,7 +4,8 @@
 on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
-    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, dispense, blocks
+    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, dispense, blocks, splash,
+                                                        # clouds, breath
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -23,6 +24,12 @@ on ours, and diff.
             is picked up again.
   dispense  a dispenser the console fills and powers: arrows, snowballs, eggs - and a pearl, which it drops.
   blocks    what an arrow does to the blocks it hits: a target, a wooden button, a plate.
+  splash    bottles that break, summoned with what they fly by: water on fire, candles, a campfire and on what water hurts; potions
+            by how far off who is there is - pigs, zombies, B -, an effect too short to be given; and a bottle o' enchanting.
+  clouds    lingering potions and clouds out of a tag, tick by tick: how wide, waiting, of which particle; whom they reach, whose
+            doing it is; smaller and sooner gone by it; two over one; at the end of their time; a creeper's.
+  breath    the dragon's fireball: how it speeds up, the cloud it leaves, about whom; glass bottles filled of a cloud that is a
+            dragon's, and with water; mud.
 
 What is compared, step by step, of what each bot was told: the projectiles that appeared (whose they are, the
 data they came with), what happened in order - sounds, entity events, hits, the arm, cooldowns, health, a
@@ -65,11 +72,15 @@ MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_po
 LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
                   "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position",
                   "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
-                  "block_update", "section_blocks_update", "disconnect", "projectile_power"}
+                  "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles"}
 # The entities a recording is about, by type: what flies, who throws, and what is hit.
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
-    ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"))}
+    ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
+    ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
+    ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"))}
+# Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
+LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 EAST = -90.0    # the yaw of who looks east
 
@@ -318,6 +329,33 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dispense("a snowball", "snowball")
     dispense("an egg", "egg")
     dispense("a pearl: dropped", "ender_pearl")
+    dispense("a splash potion of healing", 'splash_potion["minecraft:potion_contents":{potion:"minecraft:healing"}]')
+    dispense("a lingering one of poison", 'lingering_potion["minecraft:potion_contents":{potion:"minecraft:poison"}]')
+    dispense("a bottle o' enchanting", "experience_bottle")
+    step("nothing of them is left", lambda: (lock.console("kill @e[type=area_effect_cloud]"), lock.console("kill @e[type=experience_orb]")))
+
+    def at_block(name: str, item: str, front: str, count: int = 1) -> None:
+        """What a dispenser does to the block before it with a bottle: that block, and what comes out."""
+        def load():
+            lock.console("kill @e[type=item]")
+            for where, what in (((1, 0, 2), "air"), ((0, 0, 2), "air"), ((0, 0, 3), front)):
+                lock.console(f"setblock {block(*where)} minecraft:{what}")
+            lock.console(f"setblock {block(0, 0, 2)} minecraft:dispenser[facing=south]{{Items:[{{Slot:0b,id:\"minecraft:{item.split('[')[0]}\","
+                         f"count:{count}{',components:{' + item.split('[', 1)[1][:-1] + '}' if '[' in item else ''}}}]}}")
+            lock.console(f"setblock {block(1, 0, 2)} minecraft:redstone_block")
+        step(name, load, run=6, drawn=True)
+
+    WATER = 'potion["minecraft:potion_contents":{potion:"minecraft:water"}]'
+    at_block("a bottle of water on dirt: mud", WATER, "dirt")
+    at_block("...on coarse dirt", WATER, "coarse_dirt")
+    at_block("...on stone: dropped", WATER, "stone")
+    at_block("an awkward one on dirt: dropped", 'potion["minecraft:potion_contents":{potion:"minecraft:awkward"}]', "dirt")
+    at_block("a glass bottle at water that is held in", "glass_bottle", "oak_slab[waterlogged=true]")
+    at_block("...at nothing: dropped, and it is a failure", "glass_bottle", "air")
+    at_block("...at a hive that is full, two of them", "glass_bottle", "beehive[honey_level=5]", 2)
+    at_block("...at one that is not", "glass_bottle", "beehive[honey_level=4]")
+    step("what was before it is taken away", lambda: (lock.console(f"setblock {block(0, 0, 3)} minecraft:air"),
+                                                      lock.console("kill @e[type=item]")))
     step("the dispenser is taken away", lambda: (lock.console(f"setblock {block(1, 0, 2)} minecraft:air"),
                                                  lock.console(f"setblock {block(0, 0, 2)} minecraft:air")))
 
@@ -359,6 +397,152 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the blocks are taken away", lambda: [lock.console(f"setblock {block(dx, dy, dz)} minecraft:air") for dx, dy, dz in (
         (0, 0, 5), (2, 0, 5), (-2, 0, 5), (4, 1, 5), (4, 0, 5), (-4, 0, 5), (6, 0, 3))])
 
+    # ---- bottles that break: summoned with what they fly by.
+    section[0] = "splash"
+
+    def bottle(what: str, dx: float, dy: float, dz: float, contents: str = "", more: str = "Motion:[0.0d,-0.5d,0.0d]", scale: str = "") -> None:
+        """One of it, of the potion or with the PotionContents that `contents` is."""
+        holds = f',components:{{"minecraft:potion_contents":{contents}{scale}}}' if contents else ""
+        summon(what, dx, dy, dz, f'{more},Item:{{id:"minecraft:{what}",count:1{holds}}}')
+
+    def splash(dx: float, dy: float, dz: float, potion: str, **kw) -> None:
+        bottle("splash_potion", dx, dy, dz, potion if potion.startswith("{") else f'{{potion:"minecraft:{potion}"}}', **kw)
+
+    def put(dx: int, dy: int, dz: int, what: str) -> None:
+        lock.console(f"setblock {block(dx, dy, dz)} minecraft:{what}")
+
+    step("nothing is about; B is a survivor in a world that hurts", lambda: (
+        clear(), lock.console("time set 18000"), lock.console("difficulty normal"),     # (by day a zombie burns, by a draw)
+        lock.console("gamerule minecraft:natural_health_regeneration false"), lock.console(f"gamemode survival {name_b}")), ticks=10, run=24)
+    step("a bottle of nothing breaks", lambda: summon("splash_potion", 0, 1.5, 4, "Motion:[0.0d,0.2d,0.3d]"), run=30)
+    step("one that is silent", lambda: bottle("splash_potion", 0, 1, 5, '{potion:"minecraft:water"}', "Motion:[0.0d,-0.5d,0.0d],Silent:1b"),
+         run=5)
+    step("water: a fire, candles, a campfire about where it broke are out", lambda: (
+        put(0, -1, 5, "netherrack"), put(0, 0, 5, "fire"), put(1, 0, 5, "candle[candles=3,lit=true]"), put(-1, 0, 5, "campfire"),
+        put(0, 0, 4, "candle_cake[lit=true]"), put(0, 0, 6, "candle"), splash(0, 1.5, 5, "water")), run=6)
+    step("...a potion of something else puts out nothing", lambda: (
+        put(1, 0, 5, "candle[candles=3,lit=true]"), put(-1, 0, 5, "campfire"), splash(0, 1.5, 5, "swiftness")), run=6)
+    step("...nor water that hits somebody", lambda: (
+        summon("pig", 0, 0, 5, still), splash(0, 1.6, 5, "water")), run=6)
+    step("...and that is taken away", lambda: (clear(), [put(*w, "air") for w in ((1, 0, 5), (-1, 0, 5), (0, 0, 4), (0, 0, 6), (0, 0, 5))],
+                                              put(0, -1, 5, "grass_block")), run=24)
+    step("water: a blaze and a golem of snow a point the worse, a pig that burns out, one that is far off not", lambda: (
+        summon("blaze", -2, 0, 6, still), summon("snow_golem", 2, 0, 6, still), summon("pig", 1, 0, 7, still + ",Fire:100s"),
+        summon("pig", 5, 0, 6, still + ",Fire:100s"), splash(0, 1.5, 6, "water")), run=6)
+    step("...as both go on", run=30)
+    step("nothing of them is left", clear, run=24)
+    step("strong healing: pigs by how far off they are, a zombie is hurt by it", lambda: (
+        summon("pig", 0, 0, 7, still + ",Health:1f"), summon("pig", 2, 0, 5, still + ",Health:1f"),
+        summon("pig", 3.5, 0, 5, still + ",Health:1f"), summon("zombie", -2, 0, 5, still), splash(0, 1.5, 5, "strong_healing")), run=6)
+    step("nothing of those is left", clear, run=24)
+    step("swiftness two blocks from B: so much of its time", lambda: splash(0, 1.5, 2.5, "swiftness"), run=6)
+    step("...the effects of it are gone", lambda: lock.console(f"effect clear {name_b}"))
+    step("the turtle master's two, of a bottle that lasts half as long", lambda: splash(1.5, 1.5, 1, "turtle_master",
+                                                                                      scale=',"minecraft:potion_duration_scale":0.5f'), run=6)
+    # (One after the other: several at once go in the order of a HashMap of what has no hash of its own.)
+    step("...those are gone", lambda: (lock.console(f"effect clear {name_b} minecraft:slowness"),
+                                       lock.console(f"effect clear {name_b} minecraft:resistance")))
+    step("effects of a second and a half, three blocks off: not given; one for ever: given; one that is not shown", lambda: splash(
+        0, 1.5, 3.2, '{custom_effects:[{id:"minecraft:speed",duration:30},{id:"minecraft:haste",duration:-1,amplifier:1b},'
+        '{id:"minecraft:jump_boost",duration:600,show_particles:0b,show_icon:1b}]}'), run=6)
+    step("...that is gone", lambda: (lock.console(f"effect clear {name_b} minecraft:haste"),
+                                     lock.console(f"effect clear {name_b} minecraft:jump_boost")))
+    step("harming on B itself: by magic", lambda: splash(0, 3.5, 0, "harming"), run=6)
+    step("B is whole again", lambda: lock.console(f"effect give {name_b} minecraft:instant_health 1 5"), run=24)
+    step("harming that is a pig's, two blocks from B", lambda: (
+        summon("pig", 5, 0, 5, f"{still},UUID:{(PIG := uuid('a second pig of ' + name_a))}"),
+        splash(0, 1.5, 2.5, "harming", more=f"Motion:[0.0d,-0.5d,0.0d],Owner:{PIG},LeftOwner:1b")), run=6)
+    step("B is whole once more", lambda: (clear(), lock.console(f"effect give {name_b} minecraft:instant_health 1 5")), run=24)
+    step("a bottle o' enchanting breaks", lambda: summon("experience_bottle", 0, 1.5, 6, "Motion:[0.0d,-0.3d,0.0d]"), run=5)
+    step("...and its points are taken away", lambda: lock.console("kill @e[type=experience_orb]"))
+
+    # ---- clouds.
+    section[0] = "clouds"
+
+    def cloud(dx: float, dz: float, more: str) -> None:
+        summon("area_effect_cloud", dx, 0, dz, more)
+
+    step("nothing is there; B a survivor", lambda: (
+        clear(), lock.console("kill @e[type=area_effect_cloud]"), lock.console("time set 18000"), lock.console("difficulty normal"),
+        lock.console("gamerule minecraft:natural_health_regeneration false"), lock.console(f"gamemode survival {name_b}")), ticks=10, run=24)
+    step("a lingering potion of poison: a cloud where it broke, that waits", lambda: bottle(
+        "lingering_potion", 0, 1.5, 7, '{potion:"minecraft:poison"}'), run=5)
+    step("...is there, and smaller with every tick", run=12)
+    step("...and smaller", run=20)
+    step("one with a name, and a colour of its own, that breaks on a pig", lambda: (
+        lock.console("kill @e[type=area_effect_cloud]"), summon("pig", 4, 0, 6, still),
+        bottle("lingering_potion", 4, 1.8, 6.2, '{potion:"minecraft:swiftness",custom_color:1193046}', scale=',"minecraft:custom_name":"Fog"')), run=5)
+    step("...reaches it", run=20)
+    step("a cloud of a tag, without anything in it", lambda: (clear(), lock.console("kill @e[type=area_effect_cloud]"), cloud(0, 5, "Duration:30")))
+    step("...waits for a second", run=19)
+    step("...no more", run=1)
+    step("...is there until its time is over", run=29)
+    step("...and gone", run=1)
+    step("healing by half, of a cloud: pigs and a zombie; smaller by each, and shorter-lived", lambda: (
+        summon("pig", 1, 0, 5, still + ",Health:1f"), summon("pig", 0, 0, 3.5, still + ",Health:1f"), summon("zombie", -1.5, 0, 5, still),
+        summon("pig", 2.6, 0, 7.4, still + ",Health:1f"),
+        cloud(0, 5, 'WaitTime:0,Duration:200,DurationOnUse:-20,RadiusOnUse:-0.25f,potion_contents:{potion:"minecraft:strong_healing"}')), run=4)
+    step("...with its fifth tick", run=1)
+    step("...and again when twenty are over", run=21)
+    step("nobody is left in it", clear, run=24)
+    step("two over B, of one effect and of another; one that is B's", lambda: (
+        cloud(0, 0, 'WaitTime:0,Duration:100,ReapplicationDelay:10,RadiusPerTick:-0.02f,potion_contents:{potion:"minecraft:swiftness"},'
+                    'potion_duration_scale:0.25f'),
+        cloud(0.5, 0.5, f'WaitTime:0,Duration:12,Radius:1.5f,Owner:{uuid(name_b)},potion_contents:{{potion:"minecraft:harming"}}')), run=5)
+    step("...later", run=8)
+    step("...and later", run=20)
+    step("those are gone, and B whole", lambda: (clear(), lock.console(f"effect clear {name_b}"),
+                                               lock.console(f"effect give {name_b} minecraft:instant_health 1 5")), run=24)
+    step("one that grows, to thirty-two and no more", lambda: cloud(0, 5, "WaitTime:0,Radius:31f,RadiusPerTick:0.75f"), run=3)
+    step("one that shrinks away", lambda: (clear(), cloud(0, 5, "WaitTime:0,Radius:1f,RadiusPerTick:-0.25f")), run=2)
+    step("...is gone", run=1)
+    step("clouds of a particle of their own", lambda: (
+        clear(), cloud(0, 5, 'custom_particle:{type:"minecraft:flame"}'), cloud(0, 7, 'custom_particle:{type:"minecraft:dragon_breath",power:0.5f}'),
+        cloud(3, 7, 'custom_particle:{type:"minecraft:entity_effect",color:[1.0f,0.5f,0.0f,0.25f]}'),
+        cloud(-3, 7, 'custom_particle:{type:"minecraft:entity_effect",color:-65536},potion_contents:{potion:"minecraft:poison"}')))
+    step("a creeper with effects goes off: a cloud of them", lambda: (
+        clear(), summon("creeper", 0, 0, 7, 'NoAI:0b,ExplosionRadius:0b,Fuse:1s,ignited:1b,attributes:[{id:"minecraft:movement_speed",base:0d}],'
+                        'active_effects:[{id:"minecraft:speed",duration:400,amplifier:1b},{id:"minecraft:regeneration",duration:1000}]')), run=3)
+    step("...that waits half a second", run=12)
+    step("nothing of clouds is left", lambda: lock.console("kill @e[type=area_effect_cloud]"))
+
+    # ---- a dragon's.
+    section[0] = "breath"
+    DRAGON = uuid("a dragon of " + name_a)
+    step("nothing is there at all; a dragon that does nothing, high up; B is creative", lambda: (
+        clear(), lock.console("kill @e[type=area_effect_cloud]"), lock.console(f"gamemode creative {name_b}"),
+        summon("ender_dragon", 0, 40, 0, f"NoAI:1b,UUID:{DRAGON}")), ticks=10, run=2)
+    step("a dragon's fireball south: it speeds up", lambda: summon("dragon_fireball", 0, 3, 2, "Motion:[0.0d,0.0d,0.1d]"), run=10)
+    step("one that comes down: a cloud of breath", lambda: (
+        clear(), summon("dragon_fireball", 0, 1.5, 5, "Motion:[0.0d,-0.3d,0.0d]"), summon("ender_dragon", 0, 40, 0, f"NoAI:1b,UUID:{uuid('a second dragon of ' + name_a)}")), run=6)
+    step("...grows, when its second is over", run=20)
+    step("...about a pig that is near", lambda: (
+        lock.console("kill @e[type=area_effect_cloud]"), summon("pig", 2.5, 0, 6, still), summon("dragon_fireball", 0, 1.5, 5, "Motion:[0.0d,-0.3d,0.0d]")), run=6)
+    step("...which it hurts, in time", run=20)
+    step("B holds glass bottles", lambda: (lock.console("kill @e[type=area_effect_cloud]"), lock.console("kill @e[type=pig]"),
+                                           lock.console("kill @e[type=ender_dragon]"), b.give(36, "kGlassBottle", 3), b.give(37, "kDirt", 1), b.select(0), b.look(0.0, 0.0)), ticks=10)
+    OTHER = uuid("a third dragon of " + name_a)
+    step("...and is a survivor beside a cloud that is a dragon's", lambda: (
+        lock.console(f"gamemode survival {name_b}"), summon("ender_dragon", 0, 40, 0, f"NoAI:1b,UUID:{OTHER}"),
+        cloud(0, 4, f"WaitTime:0,Radius:2.5f,Owner:{OTHER}")), ticks=10, run=1)
+    step("a bottle is filled with its breath: it is half a block less", b.use, ticks=10, run=1)
+    step("...a cloud that is nobody's gives none", {0: lambda: (lock.console("kill @e[type=area_effect_cloud]"), cloud(0, 4, "WaitTime:0")), 4: b.use},
+         ticks=10, run=1)
+    step("water that B looks at", {0: lambda: (lock.console("kill @e[type=area_effect_cloud]"), put(0, -1, 2, "water"), b.look(0.0, 41.0)), 4: b.use},
+         ticks=10, run=1)
+    step("B is creative again", lambda: (lock.console(f"gamemode creative {name_b}"), put(0, -1, 2, "grass_block"), put(1, 0, 2, "dirt")), ticks=10)
+    step("...with bottles of water and of something else", lambda: (
+        b.give(36, "kPotion", 1, {"kPotionContents": b"\x01\x00\x00\x00\x00"}), b.give(38, "kPotion", 1, {"kPotionContents": b"\x01\x03\x00\x00\x00"}),
+        b.give(39, "kSplashPotion", 1, {"kPotionContents": b"\x01\x00\x00\x00\x00"})), ticks=10)
+    dirt = tuple(math.floor(v) + d for v, d in zip(home, (1, 0, 2)))
+    step("...and a survivor: the other one on dirt does nothing", {0: lambda: (lock.console(f"gamemode survival {name_b}"), b.select(2)),
+                                                                   4: lambda: b.use_on(dirt)}, ticks=10, run=1)
+    step("...nor does water from below", {0: lambda: b.select(0), 2: lambda: b.use_on(dirt, 0, 0, (0.5, 0.0, 0.5))}, ticks=8, run=1)
+    step("water on dirt: mud, and an empty bottle", lambda: b.use_on(dirt), ticks=8, run=1)
+    step("water that is to be thrown, on dirt: the same", {0: lambda: (put(1, 0, 2, "coarse_dirt"), b.select(3)), 3: lambda: b.use_on(dirt)}, ticks=9, run=1)
+    step("all of it is taken away", lambda: (clear(), put(1, 0, 2, "air"), lock.console("kill @e[type=ender_dragon]"), lock.console("kill @e[type=item]"),
+                                            lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
+
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
     lock.close()
@@ -378,6 +562,8 @@ class Seen:
         self.entity_log: list = []
         self.attribute_log: list = []
         self.in_bundle = False
+        self.vanished: set = set()
+        self.left_behind: set = set()
         self.entity_id = own
         self.own_data: dict = {}
         self.own_attributes: dict = {}
@@ -461,7 +647,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
                 # (Where a pig stands that has not moved is told again every sixty loops, in a game that stands too: in which step
                 # that falls is each server's own.)
-                if eid != own and not (name.startswith("move_entity") and names[eid].startswith("pig")):
+                if eid != own and not (name.startswith("move_entity") and names[eid].rstrip("0123456789") in LIVE):
                     touched.add(eid)
                 if name == "entity_event":
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
@@ -469,17 +655,26 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     collector = seen.entity_log[-1][2][0]
                     happened.append((name, f"{names[eid]} -> {names.get(collector, collector)}"))
                 elif name == "swing_animation":
-                    happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
+                    row = (name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}")
+                    # (A use on a block swings twice on a vanilla server - handleUseItemOn has the branch twice - and ours
+                    # says the second, which nobody sees, to nobody: Game::swing.)
+                    if row not in happened[-1:]:
+                        happened.append(row)
             elif name == "sound":
                 holder, source = r.varint(), r.varint()
                 x, _, z = r.i32() / 8.0, r.i32() / 8.0, r.i32() / 8.0
                 event = sounds.get(holder - 1, str(holder - 1))
-                # (What flies, who throws, what is hit and what a dispenser says; not what an animal says by itself.)
+                # (What flies, who throws, what is hit and what a dispenser says; not what an animal says by itself - nor a dragon
+                # that the console takes away.)
+                if event == "entity.generic.death":
+                    continue
                 if not near(x, z) or not event.startswith(("entity.arrow", "entity.snowball", "entity.egg", "entity.ender_pearl",
                                                            "entity.player.teleport", "entity.player.hurt", "entity.pig.hurt",
                                                            "entity.generic", "block.dispenser", "item.", "block.wooden_button",
                                                            "block.wooden_pressure_plate", "entity.item.pickup", "entity.tnt",
-                                                           "block.amethyst", "block.candle", "block.chorus", "block.stone_button")):
+                                                           "block.amethyst", "block.candle", "block.chorus", "block.stone_button",
+                                                           "entity.splash_potion", "entity.lingering_potion",
+                                                           "entity.experience_bottle")):
                     continue
                 volume, pitch = r.f32(), r.f32()
                 fixed = event in ("entity.player.teleport",) or (
@@ -506,7 +701,13 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 kind = r.i32()
                 pos = mc.unpack_block_pos(r.u64())
                 if near(pos[0], pos[2]):
-                    happened.append((name, f"{kind} at {rel(pos)} data {r.i32()}"))
+                    # (Where a bottle that was thrown breaks is drawn as its flight is.)
+                    where = "somewhere" if drawn and kind in (1053, 1054, 2002, 2007) else rel(pos)
+                    happened.append((name, f"{kind} at {where} data {r.i32()}"))
+            elif name == "level_particles":     # (what of them is not drawn: which, and how many)
+                kind = r.varint()
+                if kind == mc.PARTICLE["kSplash"]:
+                    happened.append((name, f"{kind}"))
             elif name == "game_event":
                 event = r.u8()
                 if event == 6:      # PLAY_ARROW_HIT_SOUND: its arrow hit a player
@@ -536,9 +737,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             e = seen.entities[eid]
             if names[eid] in ("A", "B") or names[eid].startswith(("player", "item", "tnt")):
                 continue
-            if names[eid].startswith("pig"):       # (what is hit: how it is thrown is the damage section's business)
+            kind = names[eid].rstrip("0123456789")
+            if kind in LIVE:       # (what is hit: how it is thrown is the damage section's business)
                 # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
-                health = e.data.get(mc.DATA["kHealth"], (None, 10.0))[1]
+                health = e.data.get(mc.DATA["kHealth"], (None, LIVE[kind]))[1]
                 if health <= 0:     # (the console killed it: in which step that is told is not this probe's business)
                     continue
                 last.append(("told", f"{names[eid]} health " + ("(drawn)" if drawn else f"{health:g}")))
