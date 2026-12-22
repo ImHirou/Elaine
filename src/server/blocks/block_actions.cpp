@@ -207,7 +207,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // contents this server does not read is not opened as if it were empty.
         const world::BlockEntityRef* be =
             block.block_entity != gen::kNoBlockEntity ? world_.block_entity(pos.x, pos.y, pos.z) : nullptr;
-        const bool unknown = takes_click && (block.kind == gen::block_kind::kPlain || (be && (be->data & kOpaqueBlockEntity)));
+        // (Nor is one that is asked for its name and its lock too often, where those are heavy: each click reads them.)
+        const bool unknown = takes_click && (block.kind == gen::block_kind::kPlain || (be && (be->data & kOpaqueBlockEntity)) ||
+                                             (be && !admit_copy(p, kept_bytes(*be, block.kind))));
         // InteractionResult.SUCCESS - of the block, or of BlockItem.place: the arm swings. The
         // client predicted it for itself; the others see the hand's interact animation, which no
         // item changes (gen.py checks). Vanilla runs the swing twice here - the same branch
@@ -315,9 +317,9 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         // ServerPlayerGameMode.useItem: where the hand holds another stack than it used, the whole
         // menu is told anew (sendAllDataToRemote); else what changed is, as with any tick.
         if (!item::matches(held, u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]))
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            resend_menu(pi);
         else
-            p.menu.send_changes(out(pi), p.threshold);
+            tell_menu(pi);
         dirty_[pi] |= kEquipDirty;
         return;
     }
@@ -348,8 +350,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         throw_item(pi, held, u.hand);
         // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
         // the whole menu is told anew (sendAllDataToRemote). Then the arm, which its own client predicted.
-        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before)
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
         return;
@@ -363,9 +364,9 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
         const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         if (now.count() != before || now.item() != item_before)
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            resend_menu(pi);
         else
-            p.menu.send_changes(out(pi), p.threshold);
+            tell_menu(pi);
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
         return;
@@ -382,7 +383,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     swing(pi, u.hand, {}, used == Used::kSuccessServer);
     // Player.inventoryMenu.broadcastChanges comes with the player's tick; what the hand holds is
     // what the use made of it (a creative player keeps its bucket: ItemUtils.createFilledResult).
-    p.menu.send_changes(out(pi), p.threshold);
+    tell_menu(pi);
     dirty_[pi] |= kEquipDirty;
 }
 
@@ -498,6 +499,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // that says where the piece goes.)
     const bool on_water = item.kind == gen::item_kind::kPlaceOnWater, scaffolding = item.kind == gen::item_kind::kScaffolding;
     if (on_water != from_use) return false;
+    if (kind != block_flag::kPlaceNone && !may_use(pi, held)) return false;  // (its components become the block entity's)
     if (kind == block_flag::kPlaceNone ||
         !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket ||
           on_water || scaffolding) ||
@@ -757,6 +759,11 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (!within_reach(pi, pos) || pos.y < world_.min_y() || pos.y > world_.max_y()) return;  // Level.isLoaded
     const u32 block_id = world::block_of(world_.block(pos.x, pos.y, pos.z));
     const world::BlockInfo& block = world::block_info(block_id);
+    // (What a stack of a banner, a pot, a statue is made of is read and copied with every click.)
+    if (const world::BlockEntityRef* be =
+            block.block_entity != gen::kNoBlockEntity ? world_.block_entity(pos.x, pos.y, pos.z) : nullptr;
+        be && !admit_copy(p, kept_bytes(*be, block.kind)))
+        return;
     // BlockBehaviour.getCloneItemStack is `new ItemStack(asItem())`; the blocks that answer
     // otherwise (crops, potted plants, banners...) cannot be in the world yet.
     // TallSeagrassBlock.getCloneItemStack: "new ItemStack(Blocks.SEAGRASS)" - it has no item of its own.
@@ -850,7 +857,7 @@ void Game::pick_item(u32 pi, const ItemStack& stack) {
     Player& p = players_[pi];
     p.menu.pick(stack, p.instabuild());
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
-    p.menu.send_changes(out(pi), p.threshold);
+    tell_menu(pi);
     dirty_[pi] |= kEquipDirty;
 }
 

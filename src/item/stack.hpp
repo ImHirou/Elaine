@@ -212,12 +212,13 @@ inline bool humanoid_armor(u32 slot) { return slot >= equip::kFeet && slot <= eq
 
 // ---------------------------------------------------------------------------- wire
 
+// The bytes of a stack's components, as they are held and sent. 0 for a stack that has none of its own.
+inline u32 patch_bytes(const ItemStack& s) { return LIKELY(!s.patch()) ? 0 : static_cast<u32>(patches().wire(s.patch()).size()); }
 // A stack as packets carry it to a client (proto::put_item).
 // What a stack costs whoever is sent it, if it is heavy (kHeavyPatchBytes): its patch's bytes. 0 for the rest.
 inline u32 heavy_bytes(const ItemStack& s) {
-    if (LIKELY(!s.patch())) return 0;
-    const usize n = patches().wire(s.patch()).size();
-    return n > kHeavyPatchBytes ? static_cast<u32>(n) : 0;
+    const u32 n = patch_bytes(s);
+    return n > kHeavyPatchBytes ? n : 0;
 }
 
 inline proto::ItemView view(const ItemStack& s) {

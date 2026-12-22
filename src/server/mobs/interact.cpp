@@ -81,6 +81,7 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
     const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     const item::Patches::Found name = item::effective(held, item::component::kCustomName);
     if (name.state != item::Patches::State::kSet || name.value.empty() || row < players_.size()) return Used::kPass;
+    if (!may_use(pi, held)) return Used::kFail;
     if (alive(row)) {
         entity::Cold& c = ents_.make_cold(row);
         c.name.assign(name.value.begin(), name.value.end());
@@ -118,6 +119,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
     // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
+    if (!may_use(pi, held)) return Used::kFail;
     u32 slot;
     if (ageable) {
         slot = spawn_offspring(mob.offspring, x, y, z, offspring_of(row, row));

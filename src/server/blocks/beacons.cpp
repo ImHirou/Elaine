@@ -346,7 +346,7 @@ Game::Used Game::use_beacon(u32 pi, BlockPos pos, u32 hand) {
     open_menu(pi, Menu::Kind::kBeacon, gen::menu::kBeacon, title, 0);
     p.open_pos = pos;
     p.open_data[0] = gadget;
-    p.menu.send_all(out(pi), p.threshold, containers(p));
+    send_menu(pi);
     return Used::kSuccess;
 }
 

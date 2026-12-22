@@ -557,7 +557,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             open_menu(pi, Menu::Kind::kBrewing, gen::menu::kBrewingStand, title, 0);
             p.open_pos = pos;
             p.open_data[0] = id;
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            send_menu(pi);
             return Used::kSuccess;
         }
         case block_kind::kJukebox: return use_jukebox(pi, pos, state, held, hand);  // server/blocks/jukeboxes.cpp
@@ -599,7 +599,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             open_menu(pi, Menu::Kind::kFurnace, menu, title, 0);
             p.open_pos = pos;
             p.open_data[0] = data;
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            send_menu(pi);
             return Used::kSuccess;
         }
         case block_kind::kHopper:
@@ -644,7 +644,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                       title, 1, hopper ? 5 : 9, crafter);
             p.open_pos = pos;
             p.open_data[0] = id;
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            send_menu(pi);
             return Used::kSuccess;
         }
         case block_kind::kShulkerBox:  // ShulkerBoxBlock.useWithoutItem: a ShulkerBoxMenu, where its lid has room to go up
@@ -683,7 +683,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                       shulker);
             p.open_pos = pos;
             p.open_data[0] = barrel;
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            send_menu(pi);
             return Used::kSuccess;
         }
         case block_kind::kChest: {  // ChestBlock.useWithoutItem -> getMenuProvider -> DoubleBlockCombiner
@@ -753,7 +753,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_pos = pos;
             p.open_data[0] = first;
             p.open_data[1] = second;
-            p.menu.send_all(out(pi), p.threshold, containers(p));
+            send_menu(pi);
             return Used::kSuccess;
         }
         // FenceBlock.useWithoutItem -> LeadItem.bindPlayerMobs: the mobs the player leads are tied
@@ -815,10 +815,12 @@ bool predicate_matches(nbt::Tag lock, const ItemStack& held) {
         for (const nbt::Tag e : components.entries()) {
             const std::string key = nbt::to_utf8(e.name());
             const u32 type = item::find_component(key);
+            // (Whether it has the component at all comes first: the lock's is read for that alone, and may be long.)
+            const item::Patches::Found has =
+                held.empty() || type == item::kNoComponent ? item::Patches::Found{} : item::effective(held, type);
+            if (has.state != item::Patches::State::kSet) return false;
             expected.clear();
-            if (type == item::kNoComponent || item::value_from_nbt(type, e, expected) != item::Verdict::kOk) return false;
-            const item::Patches::Found has = held.empty() ? item::Patches::Found{} : item::effective(held, type);
-            if (has.state != item::Patches::State::kSet || has.value.size() != expected.len ||
+            if (item::value_from_nbt(type, e, expected) != item::Verdict::kOk || has.value.size() != expected.len ||
                 std::memcmp(has.value.data(), expected.data, expected.len) != 0)
                 return false;
         }
@@ -827,6 +829,20 @@ bool predicate_matches(nbt::Tag lock, const ItemStack& held) {
 }
 
 }  // namespace
+
+u32 Game::kept_of(const world::BlockEntityRef& ref, u32 kind) const {
+    return ref.data & kOpaqueBlockEntity  ? ref.data & ~kOpaqueBlockEntity
+           : chest_kind(kind)             ? chests_[ref.data].keep
+           : kind == block_kind::kFurnace ? furnaces_[ref.data].keep
+           : sign_kind(kind)              ? signs_[ref.data].keep
+           : kind == block_kind::kConduit ? conduits_[ref.data].keep
+           : gadget_kind(kind)            ? gadgets_[ref.data].keep
+                                          : kNone;
+}
+u32 Game::kept_bytes(const world::BlockEntityRef& ref, u32 kind) const {
+    const u32 keep = kept_of(ref, kind);
+    return keep < opaque_.size() ? static_cast<u32>(opaque_[keep].size()) : 0;  // (kNone is beyond them all)
+}
 
 bool Game::unlocks(u32 keep, const ItemStack& held) const {
     nbt::Doc doc;
@@ -1097,7 +1113,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
-    if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) p.menu.send_all(out(pi), p.threshold);
+    if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) send_menu(pi);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
 }
 

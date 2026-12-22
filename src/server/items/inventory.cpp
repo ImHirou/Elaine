@@ -397,6 +397,7 @@ ItemStack Menu::safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx) {
 // three of these.
 void Menu::grid_changed(const Ctx& cx) {
     const bool table = kind_ == Kind::kCrafting;
+    works(table ? table_ : craft, table ? 9 : 4);
     ItemStack made = table ? item::craft(table_, 3, 3, cx.w) : item::craft(craft, 2, 2, cx.w);
     (table ? table_result_ : result_) = made;
     remote_is(0, made);
@@ -472,6 +473,7 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     ItemStack* grid = table ? table_ : craft;
     const u32 side = table ? 3 : 2, n = side * side;
     // getRemainingItems(input) - of the recipe the grid makes, looked up again - is asked before anything is removed.
+    works(grid, n);
     u32 recipe = item::kNoRecipe;
     item::craft(grid, side, side, cx.w, &recipe);
     ItemStack remainder[9];
@@ -953,6 +955,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
 // the menu holds. Nothing here tells the client: a click's changes go out when the click is done
 // (handleContainerClick: suppressRemoteUpdates).
 void Menu::station_changed(const Ctx& cx) {
+    works(table_, 3);
     switch (kind_) {
         case Kind::kStonecutter:
             // "if (!input.is(this.input.getItem()))" setupRecipeList: another item, and nothing is chosen
@@ -1071,6 +1074,7 @@ bool Menu::button(i32 id, const Ctx& cx) {
     if (kind_ == Kind::kLoom) {
         if (id < 0 || id >= pattern_count_) return false;
         data_ = id;
+        works(table_, 3);
         // setupResultSlot: "if (!ItemStack.matches(result, resultSlot.getItem())) resultSlot.set(result)"
         table_result_ = item::loom_result(table_[0], table_[1], patterns_[id]);
         return true;
@@ -1093,6 +1097,7 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     crafter_ = crafter;
     shulker_ = shulker;
     shown_ = {};
+    for (ItemStack& s : shown_of_) s = {};
     DCHECK(kind_ == Kind::kInventory && kind != Kind::kInventory);
     own_carried_ = std::move(carried);  // each menu has a cursor of its own
     carried = {};
@@ -1139,7 +1144,8 @@ void Menu::close(const Ctx& cx) {
     const i32 base = inventory_base();
     for (i32 k = 0; k < kInventorySlots && kind_ != Kind::kLectern; ++k) {
         const i32 from = base + k, to = menu_slot::kInvFirst + k;
-        const bool known = (open_.known[from >> 6] >> (from & 63)) & 1;
+        // (A menu that closes with all of it still owed: what its client holds of them is not known.)
+        const bool known = !open_.owed && ((open_.known[from >> 6] >> (from & 63)) & 1);
         own_.remote[to] = known ? open_.remote[from] : ItemStack();
         own_.known[0] = (own_.known[0] & ~(1ull << to)) | (static_cast<u64>(known) << to);
     }
@@ -1235,9 +1241,38 @@ void Menu::own_remote_is_unknown(i32 slot) {
 // CrafterBlockEntity.containerData: 0..8 a slot that is shut, 9 a signal holds it.
 static i32 crafter_data(const Chest& crafter, u32 i) { return i < 9 ? (crafter.disabled >> i & 1) : crafter.triggered ? 1 : 0; }
 
+static u32 bytes_in(const ItemStack* in, u32 n) {
+    u32 bytes = 0;
+    for (u32 k = 0; k < n; ++k) bytes += item::patch_bytes(in[k]);
+    return bytes;
+}
+u32 Menu::own_at_work(i32 slot) const {
+    const u32 grid = bytes_in(craft, 4);
+    // (A click elsewhere puts nothing into the grid - but one outside of the window may end a drag that went over it.)
+    const bool there = slot == menu_slot::kOutside || (slot >= menu_slot::kCraftFirst && slot < menu_slot::kCraftEnd);
+    return grid == 0 && !there ? 0 : grid + item::patch_bytes(kind_ == Kind::kInventory ? carried : own_carried_);
+}
+u32 Menu::at_work(i32 slot, const Containers& c) const {
+    if (kind_ == Kind::kInventory) return own_at_work(slot);
+    if (kind_ == Kind::kAnvil) return bytes_in(anvil_, 2) + item::patch_bytes(carried);
+    if (kind_ == Kind::kCrafting || station(kind_)) return bytes_in(table_, 9) + item::patch_bytes(carried);
+    if (crafter() && c.chest[0]) return bytes_in(c.chest[0], 9) + item::patch_bytes(carried);
+    return 0;  // (the rest hold what they are given)
+}
+
+void Menu::show_made(const Containers& c) {
+    bool same = true;
+    for (u32 k = 0; k < 9; ++k) same &= matches(shown_of_[k], c.chest[0][k]);
+    if (LIKELY(same)) return;  // (its nine are looked at every tick, while its screen is open)
+    std::copy_n(c.chest[0], 9, shown_of_);
+    works(shown_of_, 9);
+    shown_ = item::craft(shown_of_, 3, 3, c.world);
+}
+
 void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
-    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3, c.world);
+    sync().owed = false;
+    if (crafter()) show_made(c);
     const i32 n = slot_count();
     ItemView items[menu_slot::kMax];
     for (i32 slot = 0; slot < n; ++slot) {
@@ -1246,7 +1281,9 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
     }
     remote_carried_is(carried);
     const cb::ContainerSetContent all{container_id(), next_state_id(), {items, static_cast<usize>(n)}, item::view(carried)};
-    if (LIKELY(all.bound() + 16 <= proto::kMaxFrame)) {
+    const usize bound = all.bound();
+    told_ += bound;
+    if (LIKELY(bound + 16 <= proto::kMaxFrame)) {
         write_packet(out, threshold, all);
     } else {
         // Heavy stacks, more of them than one frame holds: the same slots one by one, under the
@@ -1295,17 +1332,20 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
 void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
     Sync& s = sync();
-    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3, c.world);
+    if (UNLIKELY(s.owed)) return send_all(out, threshold, c);
+    if (crafter()) show_made(c);
     const i32 n = slot_count();
     for (i32 slot = 0; slot < n; ++slot) {
         const ItemStack& now = at(slot);
         if (LIKELY((s.known[slot >> 6] >> (slot & 63)) & 1) && LIKELY(matches(s.remote[slot], now))) continue;
         remote_is(slot, now);
+        tell(now);
         write_packet(out, threshold,
                      cb::ContainerSetSlot{container_id(), next_state_id(), static_cast<i16>(slot), item::view(now)});
     }
     if (!(s.carried_known && matches(s.remote_carried, carried))) {
         remote_carried_is(carried);
+        tell(carried);
         write_packet(out, threshold, cb::SetCursorItem{item::view(carried)});
     }
     if (crafter()) {

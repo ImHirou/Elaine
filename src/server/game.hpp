@@ -173,6 +173,7 @@ class Game {
 
     // dirty_ bits: what a player's tick has to look at again.
     static constexpr u8 kMenuDirty = 1;   // slots may differ from what the client was told (Menu::send_changes)
+    static constexpr u8 kMenuTold = 64;   // a packet of this loop has had all of a menu told: the next waits for the loop's end
     static constexpr u8 kEquipDirty = 2;  // hands or armour may differ from what viewers were told
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
@@ -261,7 +262,7 @@ class Game {
         // stack thrown out of the creative inventory, -1 a tick.
         u32 drop_spam = 0;
         u64 drop_spam_tick = 0;
-        // Bytes of heavy stacks this client sent of late, as of heavy_inflow_tick (admit_heavy).
+        // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
@@ -283,6 +284,9 @@ class Game {
         // one it opens - and whether the menu that is open shows it (open_data[0] is then the chest whose lid is up).
         ItemStack ender[Chest::kSlots];
         bool open_ender = false;
+        // Bytes of components that what it did has copied of late, as of copied_tick (admit_copy) - and when what its client was
+        // told of its menus was last forgiven (menu_in_time).
+        u64 copied = 0, copied_tick = 0, menu_told_tick = 0;
         // What is on disk of this player (save_player): the tick it was last looked at for
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
@@ -554,6 +558,9 @@ class Game {
     nbt::Tag kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const;
     // BaseContainerBlockEntity.canOpen: does what the player holds open the lock, if there is one?
     bool unlocks(u32 keep, const ItemStack& held) const;
+    // The entry of opaque_ beside a block entity whose block is of this kind (kNone: none), and how many bytes that is.
+    u32 kept_of(const world::BlockEntityRef& ref, u32 kind) const;
+    u32 kept_bytes(const world::BlockEntityRef& ref, u32 kind) const;
     // sendChestLockedNotifications: "<name> is locked!" over the hotbar, and the rattle.
     void chest_locked(u32 pi, double x, double y, double z, const text::Text& name);
 
@@ -698,7 +705,7 @@ class Game {
     // ---- the inventory (server/items/inventory_actions.cpp)
     void on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported);
     // ---- heavy stacks (item::kHeavyPatchBytes): what one client may make the server read and hold
-    static constexpr u32 kHeavyInflowLimit = 4u << 20;     // bytes of them a client may send in a burst...
+    static constexpr u32 kHeavyInflowLimit = 4u << 20;     // bytes of components a client may send in a burst...
     static constexpr u32 kHeavyInflowPerTick = 64u << 10;  // ...and what a tick forgives: 1.25 MiB a second
     // What a player may come to carry of them by creative slots, /give and picking up. (Out of
     // a chest somebody else filled it can be more: a stack is never lost to this.)
@@ -712,6 +719,27 @@ class Game {
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
     void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
+    // What a stack is used for copies its components: into the block entity or the mob it makes, into the stack a crafting grid
+    // makes of it. A packet of twenty bytes may so copy a mebibyte, to be kept - and the next one another. So a client may have
+    // that many copied at once, and that many more with every tick; what is beyond is not done. (A held button places one
+    // block in four ticks: stacks of half a mebibyte, for ever; a shulker box of enchanted gear is two kilobytes.)
+    static constexpr u64 kCopiedAtOnce = 16u << 20, kCopiedPerTick = 128u << 10;
+    bool admit_copy(Player& p, u64 bytes) { return LIKELY(bytes == 0) || count_copy(p, bytes); }
+    bool count_copy(Player& p, u64 bytes);
+    void pay_copy(Player& p, u64 bytes);
+    bool may_use(u32 pi, const ItemStack& held);
+    // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
+    bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
+    // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
+    // a click on an older state of the menu with all of it, and a client that lags sends a second of them at once. What counts
+    // for its client is the last answer; so the first packet of a loop is answered at once, and the rest of them together, at its
+    // end. And of heavy stacks a client is told so much at once, so much more with every tick, and the rest later.
+    static constexpr u64 kMenuAtOnce = 16u << 20, kMenuPerTick = 128u << 10;  // (8 MiB: the most it may come to carry)
+    bool menu_in_time(Player& p);                                             // it has not been told more than that
+    bool tells_menu(u32 pi);   // what changed may go out now; else it does with sync_menus, in this loop or a later one
+    void tell_menu(u32 pi);    // broadcastChanges
+    void send_menu(u32 pi);    // sendAllDataToRemote, of a menu that opens
+    void resend_menu(u32 pi);  // ...and of one that is open: broadcastFullState
     // The menus without a block entity: server/blocks/stations.cpp.
     static constexpr u32 kStationCount = 5;
     void on_container_button(u32 pi, const proto::sb::ContainerButtonClick& c);

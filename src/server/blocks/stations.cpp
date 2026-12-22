@@ -84,9 +84,9 @@ void Game::on_container_button(u32 pi, const sb::ContainerButtonClick& c) {
     if (p.menu.kind() != Menu::Kind::kInventory && !menu_still_valid(pi)) return;
     if (p.menu.kind() == Menu::Kind::kLectern) return lectern_button(pi, c.button);  // LecternMenu's (server/blocks/lecterns.cpp)
     if (p.menu.kind() == Menu::Kind::kEnchantment) return enchant_button(pi, c.button);  // server/blocks/enchanting.cpp
-    const bool accepted = p.menu.button(c.button, menu_ctx(pi));
+    const bool accepted = may_work(p, -1) && p.menu.button(c.button, menu_ctx(pi));
     apply_effects(pi);
-    if (accepted) p.menu.send_changes(out(pi), p.threshold, containers(p));
+    if (accepted) tell_menu(pi);
 }
 
 // What a station's result slot does to the world as its result is taken (the lambdas of onTake, run where the

@@ -5,6 +5,9 @@
 // vanilla server and this one to compare the packets that come back.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <random>
 #include <vector>
 
 #include "proto/frame.hpp"
@@ -753,4 +756,242 @@ TEST(MenuSync, OnlyWhatTheClientDoesNotKnow) {
         out.clear();
     }
     EXPECT_EQ(m.state_id(), 5u + 32767u - 32768u);
+}
+
+namespace {
+
+// What a client holds of its own menu, by what it is sent (ClientPacketListener.handleContainerContent, handleContainerSetSlot,
+// handleSetCursorItem): a whole menu puts its slots, its cursor and its state id in the place of what was there, a slot
+// itself and the state id, the cursor itself.
+struct Client {
+    Is slots[ms::kCount] = {};
+    Is cursor = kNothing;
+    u32 state = 0, wholes = 0;
+    void hear(base::ByteBuf& out) {
+        namespace cbid = ids::play::cb;
+        for (const Sent& s : packets(out)) {
+            Reader r(s.body.data(), s.body.size());
+            const auto stack = [&r]() -> Is {
+                const u32 count = r.varint();
+                if (count == 0) return kNothing;
+                const u32 item = r.varint();
+                EXPECT_EQ(r.be16(), 0);  // no components
+                return is(item, count);
+            };
+            if (s.id == cbid::kContainerSetContent) {
+                EXPECT_EQ(r.varint(), 0u);
+                state = r.varint();
+                EXPECT_EQ(r.varint(), static_cast<u32>(ms::kCount));
+                for (Is& slot : slots) slot = stack();
+                cursor = stack();
+                ++wholes;
+            } else if (s.id == cbid::kContainerSetSlot) {
+                EXPECT_EQ(r.varint(), 0u);
+                state = r.varint();
+                const u32 slot = r.be16();
+                ASSERT_LT(slot, static_cast<u32>(ms::kCount));
+                slots[slot] = stack();
+            } else {
+                EXPECT_EQ(s.id, cbid::kSetCursorItem);
+                cursor = stack();
+            }
+            EXPECT_TRUE(r.done());
+        }
+    }
+    bool shows(Menu& m) const {
+        for (i32 slot = 0; slot < ms::kCount; ++slot)
+            if (slots[slot] != is(m.at(slot))) return false;
+        return cursor == is(m.carried) && state == m.state_id();
+    }
+};
+
+// A menu and its client, and how the clicks of one loop are answered: each for itself, as vanilla does - or as Game does: the
+// first that asks for the whole menu at once, all the others when the loop ends (Game::resend_menu, tell_menu, sync_menus).
+struct Answered {
+    Fixture f;
+    Client client;
+    base::ByteBuf out;
+    bool waits, told = false;
+    explicit Answered(bool later) : waits(later) {}
+
+    void click(i32 slot, i32 button, u32 input, bool stale, bool foreseen) {
+        Menu& m = f.m;
+        EXPECT_TRUE(f.click(slot, button, input));
+        for (const Effect& e : f.fx) {  // (what a grid makes goes out as it changes: Game::apply_effects)
+            if (e.kind != Effect::kSetSlot) continue;
+            if (waits && m.owed())
+                m.owe_all(e.slot);
+            else
+                write_packet(out, kNoCompression, cb::ContainerSetSlot{e.slot, e.value, 0, item::view(e.stack)});
+        }
+        f.fx.clear();
+        if (foreseen) {  // its client did the same by itself, and says so
+            for (i32 s = 0; s < ms::kCount; ++s) {
+                m.remote_is(s, m.at(s));
+                client.slots[s] = is(m.at(s));
+            }
+            m.remote_carried_is(m.carried);
+            client.cursor = is(m.carried);
+        }
+        if (stale && waits && told)
+            m.owe_all();
+        else if (stale)
+            told = true, m.send_all(out, kNoCompression);
+        else if (!waits || !m.owed())
+            m.send_changes(out, kNoCompression);
+    }
+    void loop_ends() {
+        f.m.send_changes(out, kNoCompression);
+        told = false;
+        client.hear(out);
+    }
+};
+
+}  // namespace
+
+// A loop's clicks, of a client that has seen none of the answers: they are good until the first thing it is told, and stale from
+// then on. It is left with the same menu whether each is answered or the first and all the rest - and here with two whole ones at
+// the most.
+TEST(MenuSync, AnswersThatWaitLeaveTheSameMenu) {
+    std::mt19937 rng(14);
+    u32 most = 0;
+    for (u32 round = 0; round < 400; ++round) {
+        Answered each(false), once(true);
+        const u32 what[] = {it::kStone, it::kDirt, it::kOakLog, it::kOakPlanks};
+        for (u32 k = 0; k < inv::kItems; ++k) {
+            const ItemStack s = rng() % 2 ? ItemStack(what[rng() % 4], 1 + rng() % 64) : ItemStack();
+            each.f.m.inv.items[k] = once.f.m.inv.items[k] = s;
+        }
+        for (Answered* a : {&each, &once}) {
+            a->f.m.send_all(a->out, kNoCompression);
+            a->client.hear(a->out);
+            ASSERT_TRUE(a->client.shows(a->f.m));
+            a->client.wholes = 0;
+        }
+        for (u32 loop = 0; loop < 4; ++loop) {
+            const u32 seen[2] = {each.client.state, once.client.state};
+            // (One of four loops comes from a client that is told something else first: all its clicks are stale.)
+            const bool behind = rng() % 4 == 0;
+            for (u32 n = 1 + rng() % 12; n > 0; --n) {
+                const i32 slot = static_cast<i32>(rng() % ms::kCount), button = static_cast<i32>(rng() % 2);
+                const u32 input = std::array<u32, 4>{C::kPickup, C::kPickup, C::kQuickMove, C::kPickupAll}[rng() % 4];
+                const bool foreseen = rng() % 4 != 0;
+                each.click(slot, button, input, behind || each.f.m.state_id() != seen[0], foreseen);
+                once.click(slot, button, input, behind || once.f.m.state_id() != seen[1], foreseen);
+            }
+            const bool owed = once.f.m.owed();
+            each.loop_ends();
+            once.loop_ends();
+            for (i32 s = 0; s < ms::kCount; ++s) {
+                ASSERT_EQ(is(each.f.m.at(s)), is(once.f.m.at(s)));
+                ASSERT_EQ(each.client.slots[s], once.client.slots[s]) << "round " << round << " slot " << s;
+            }
+            ASSERT_EQ(each.client.cursor, once.client.cursor);
+            if (owed) {
+                ASSERT_TRUE(once.client.shows(once.f.m));
+            }
+            ASSERT_LE(once.client.wholes, 2u);
+            most = std::max(most, each.client.wholes);
+            each.client.wholes = once.client.wholes = 0;
+        }
+    }
+    EXPECT_GT(most, 8u);  // (there were loops in which each answer was a whole menu)
+}
+
+// ...and of one whose clicks are good and stale in any order, which no client's are: what was owed is told as it is when the
+// loop ends, and where nothing was it is told what vanilla tells.
+TEST(MenuSync, GoodAndStaleInAnyOrder) {
+    std::mt19937 rng(41);
+    for (u32 round = 0; round < 400; ++round) {
+        Answered each(false), once(true);
+        for (u32 k = 0; k < inv::kItems; ++k)
+            each.f.m.inv.items[k] = once.f.m.inv.items[k] = ItemStack(rng() % 2 ? it::kStone : it::kOakLog, 1 + rng() % 64);
+        for (Answered* a : {&each, &once}) {
+            a->f.m.send_all(a->out, kNoCompression);
+            a->client.hear(a->out);
+        }
+        for (u32 n = rng() % 10; n > 0; --n) {
+            const i32 slot = static_cast<i32>(rng() % ms::kCount), button = static_cast<i32>(rng() % 2);
+            const bool stale = rng() % 2, foreseen = rng() % 2;
+            each.click(slot, button, C::kPickup, stale, foreseen);
+            once.click(slot, button, C::kPickup, stale, foreseen);
+        }
+        const bool owed = once.f.m.owed();
+        each.loop_ends();
+        once.loop_ends();
+        if (owed) {
+            ASSERT_TRUE(once.client.shows(once.f.m)) << round;
+        } else {
+            ASSERT_TRUE(std::equal(each.client.slots, each.client.slots + ms::kCount, once.client.slots)) << round;
+            ASSERT_EQ(each.client.cursor, once.client.cursor) << round;
+            ASSERT_EQ(each.client.state, once.client.state) << round;
+        }
+        ASSERT_FALSE(once.f.m.owed());
+    }
+}
+
+// Whose debt it is, and what becomes of it when its menu closes.
+TEST(MenuSync, ADebtIsOfOneMenu) {
+    namespace cbid = ids::play::cb;
+    Fixture f;
+    Menu& m = f.m;
+    base::ByteBuf out;
+    m.inv.items[0] = stone(3);
+    m.send_all(out, kNoCompression);
+    out.clear();
+    EXPECT_FALSE(m.owed());
+    m.owe_all(5);  // of a menu that is not open: nothing
+    EXPECT_FALSE(m.owed());
+
+    m.open(Menu::Kind::kCrafting, 1);
+    m.send_all(out, kNoCompression);
+    out.clear();
+    m.owe_all(0);  // the player's own, under the one that is open
+    EXPECT_TRUE(m.owed());
+    m.send_changes(out, kNoCompression);
+    EXPECT_EQ(out.len, 0u);  // nothing of the open one changed
+    EXPECT_TRUE(m.owed());
+    m.owe_all(1);
+    m.send_changes(out, kNoCompression);  // ...which is told when it is owed itself
+    auto sent = packets(out);
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].id, cbid::kContainerSetContent);
+    EXPECT_EQ(sent[0].body[0], 1u);  // its container id
+    m.send_own_changes(out, kNoCompression);
+    sent = packets(out);
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].id, cbid::kContainerSetContent);
+    EXPECT_EQ(sent[0].body[0], 0u);
+    EXPECT_FALSE(m.owed());
+
+    // A menu that closes in debt: what its client holds of the inventory nobody knows, and all thirty-six slots are told.
+    m.inv.items[0] = stone(4);
+    m.owe_all();
+    m.close({false, f.fx});
+    EXPECT_FALSE(m.owed());
+    m.send_changes(out, kNoCompression);
+    sent = packets(out);
+    EXPECT_EQ(sent.size(), 36u);
+    for (const Sent& s : sent) EXPECT_EQ(s.id, cbid::kContainerSetSlot);
+    // ...and one that owes nothing: what changed.
+    m.open(Menu::Kind::kCrafting, 2);
+    m.send_all(out, kNoCompression);
+    out.clear();
+    m.inv.items[0] = stone(5);
+    m.close({false, f.fx});
+    m.send_changes(out, kNoCompression);
+    EXPECT_EQ(packets(out).size(), 1u);
+
+    // What a client is told is counted until time has forgiven it (Game::menu_in_time).
+    EXPECT_GT(m.told(0), 0u);
+    EXPECT_EQ(m.told(~0ull), 0u);
+    m.send_changes(out, kNoCompression);
+    EXPECT_EQ(m.told(0), 0u);
+    m.send_all(out, kNoCompression);
+    const u64 whole = m.told(0);
+    EXPECT_GE(whole, out.len);
+    EXPECT_EQ(m.told(10), whole - 10);
+    m.inv.items[0] = stone(6);
+    m.send_changes(out, kNoCompression);
+    EXPECT_GT(m.told(0), whole - 10);
 }
