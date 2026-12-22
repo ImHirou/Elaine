@@ -1586,9 +1586,9 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
     const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
     const BlockState in = block_at(w, {bx, by, bz});
     if (UNLIKELY(!world::is_air(in)) && physics) {
-        bool dynamic = false;
+        world::Box own;
         const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
-        for (const world::Box& box : world::collision_boxes(in, dynamic)) {
+        for (const world::Box& box : world::collision_boxes_at(in, bx, bz, own)) {
             // "aabb.move(blockPos).contains(position)"
             bool contains = true;
             for (u32 axis = 0; axis < 3; ++axis)
