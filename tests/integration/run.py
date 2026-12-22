@@ -18440,6 +18440,39 @@ def fire_burns_what_burns_and_dies(srv: Server):
 
 
 @test()
+def a_fire_on_bedrock_burns_for_ever_in_the_end(srv: Server):
+    """DimensionType.infiniburn: on what a fire does not go out is its dimension's to say - on netherrack everywhere, and in
+    the end on bedrock as well (#infiniburn_end). Asked of fires of the last age with nothing beside them that burns: on
+    any other ground such a one is gone with its first tick (FireBlock.tick: "age > 3"), thirty to thirty-nine ticks
+    after it was set. Asserted: which of three are, in the overworld and in the end, and that no other goes out later."""
+    a = wet_start(srv)
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    grounds = ("netherrack", "bedrock", "end_stone")
+
+    def burns_on(y: int) -> set:
+        fires = {ground: (4 + 3 * i, y + 1, 12) for i, ground in enumerate(grounds)}
+        for ground, (x, _, z) in fires.items():
+            run_command(a, f"setblock {x} {y} {z} {ground}")
+            placed = run_command(a, f"setblock {x} {y + 1} {z} fire[age=15]")["blocks"]
+            assert is_fire(placed.get(fires[ground])), (ground, placed)
+        changed = {}
+        for _ in range(20):         # (in a world she has just come to the chunk may have to wait for those about it)
+            changed.update(step_game(a, 39))
+            if fires["end_stone"] in changed:
+                break
+        changed.update(step_game(a, 39))
+        assert all(changed.get(at, AIR) == AIR for at in fires.values()), changed
+        gone = {ground for ground, at in fires.items() if at in changed}
+        later = step_game(a, 200)
+        assert not any(at in later for at in fires.values()), later
+        return set(grounds) - gone
+
+    assert burns_on(-60) == {"netherrack"}
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    assert burns_on(69) == {"netherrack", "bedrock"}
+
+
+@test()
 def fire_goes_out_in_the_rain(srv: Server):
     """Level.isRainingAt, as a fire asks it and as what burns does: under an open sky, in the rain, a fire's tick
     puts it out one time in five and more, and a burning pig is out at once; under a roof both burn on - and so

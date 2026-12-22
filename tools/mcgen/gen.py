@@ -2616,18 +2616,22 @@ namespace proto::gen {
         for s in blocks[name]["states"]:
             if (s.get("properties", {}).get("waterlogged") == "true") != (cols["fluid_state"][s["id"]] != 0):
                 die(f"{name}: burns, and a state of it holds a fluid without being waterlogged (FireBlock.getBurnOdds)")
-    infiniburn = json.loads(vanilla.zip.read("data/minecraft/dimension_type/overworld.json")).get("infiniburn", "")
-    if not infiniburn.startswith("#minecraft:") or overworld_attributes.get("minecraft:gameplay/increased_fire_burnout") is not None:
-        die("the overworld's infiniburn is no tag, or the dimension itself has increased_fire_burnout: read FireBlock.tick")
+    burns_on, _ = infiniburn_of(vanilla)
     fire_tags = (("kIgnitedByLava", None, "BlockBehaviour.Properties.ignitedByLava: lava sets fire to it (LavaFluid.isFlammable)"),
                  ("kSoulBase", tagged("soul_fire_base_blocks"), "#soul_fire_base_blocks: a fire on it is soul fire"),
-                 ("kInfiniburn", tagged(infiniburn[11:]), f"{infiniburn}, the dimension type's: a fire on it does not go out"),
-                 ("kStopsLavaFire", tagged("blocks_lava_fire_spread"), "#blocks_lava_fire_spread: lava under it sets fire to nothing above"))
+                 ("kStopsLavaFire", tagged("blocks_lava_fire_spread"), "#blocks_lava_fire_spread: lava under it sets fire to nothing above"),
+                 *((ident(tags[0].split(":", 1)[1]), tagged(tags[0].split(":", 1)[1]), f"#{', #'.join(tags)}: a fire on it does not go out")
+                   for tags in burns_on))
+    if len(fire_tags) > 8:
+        die("more is asked of a block about fire than gen::fire::Odds::flags has bits")
     meal_table.append("// What a block is to a fire (server/blocks/fire.cpp): FireBlock's igniteOdds and burnOdds - how readily fire takes to a\n"
                       "// place beside it, how readily it burns away - and the tags and settings a fire or lava asks, by block id.\n"
                       "namespace fire {\nstruct Odds {\n    unsigned char ignite, burn, flags;\n};\n")
     for i, (cname, _, why) in enumerate(fire_tags):
         meal_table.append(f"inline constexpr unsigned char {cname} = {1 << i};  // {why}\n")
+    meal_table.append("// ...of which one is a dimension type's own (DimensionType.infiniburn): by dimension::Type::infiniburn.\n"
+                      f"inline constexpr unsigned char kInfiniburn[{len(burns_on)}] = "
+                      f"{{{', '.join(ident(tags[0].split(':', 1)[1]) for tags in burns_on)}}};\n")
     meal_table.append(f"inline constexpr Odds kOdds[{len(ext_blocks)}] = {{\n")
     for b in ext_blocks:
         f = sum(1 << i for i, (_, members, _) in enumerate(fire_tags)
@@ -2953,6 +2957,28 @@ def timelines_of(dimension: dict, vanilla: "VanillaData") -> list[str]:
     return [name for value in ([which] if isinstance(which, str) else which) for name in named(value)]
 
 
+def infiniburn_of(vanilla: "VanillaData") -> tuple[list[list[str]], dict[str, int]]:
+    """DimensionType.infiniburn: the block tag that a fire asks about what is under it, in a dimension of that type. The
+    tags there are, those that come to the same blocks together, and of each dimension type (its path) which of them is its
+    own."""
+    raw = vanilla.tags("block")
+    names = {with_ns(b["id"] if isinstance(b, dict) else b) for blocks in raw.values() for b in blocks}
+    flat = flatten_tags(raw, {name: name for name in names if not name.startswith("#")}, "minecraft:block")
+    tags: list[list[str]] = []
+    own = {}
+    for path in sorted(n for n in vanilla.names if n.startswith("data/minecraft/dimension_type/") and n.endswith(".json")):
+        kind, j = path.rsplit("/", 1)[1][:-5], json.loads(vanilla.zip.read(path))
+        tag = j.get("infiniburn", "")
+        if not tag.startswith("#") or tag[1:] not in flat or "minecraft:gameplay/increased_fire_burnout" in j.get("attributes", {}):
+            die(f"{path}: its infiniburn is no block tag, or the dimension itself has increased_fire_burnout - read FireBlock.tick")
+        own[kind] = next((i for i, same in enumerate(tags) if set(flat[same[0]]) == set(flat[tag[1:]])), len(tags))
+        if own[kind] == len(tags):
+            tags.append([tag[1:]])
+        elif tag[1:] not in tags[own[kind]]:
+            tags[own[kind]].append(tag[1:])
+    return tags, own
+
+
 def emit_dimension_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     entries = dict(regs)["dimension_type"]
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
@@ -2997,6 +3023,9 @@ struct Type {
     // Whether the timelines `day` and `moon` run here (DimensionType.timelines). Where one does not, every attribute it
     // says something of is its default, whatever the overworld's clock is at: gen.TIMELINE_ATTRIBUTES names those the server reads
     bool has_day, has_moon;
+    // DimensionType.infiniburn: which of gen::fire::kInfiniburn a block has here that a fire on it does not go out on
+    // (FireBlock.tick)
+    unsigned char infiniburn;
 };
 
 """]
@@ -3020,6 +3049,7 @@ struct Type {
                         die(f"{path} says something of {attribute}, which the server reads off the timeline {timeline} alone "
                             "(dimension::Type::has_day, has_moon)")
     out.append(f"inline constexpr Type kTypes[{len(entries)}] = {{\n")
+    _, infiniburn = infiniburn_of(vanilla)
     for name in entries:
         j = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{name.split(':', 1)[1]}.json"))
         if j["min_y"] % 16 or j["height"] % 16:
@@ -3061,7 +3091,7 @@ struct Type {
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
                    f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}, {str(piglins).lower()}, "
-                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}}},  // {name}\n")
+                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}, {infiniburn[name.split(':', 1)[1]]}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 

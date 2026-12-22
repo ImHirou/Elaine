@@ -19,6 +19,7 @@
 #include "world/dimension.hpp"
 #include "world/section.hpp"
 
+#include PROTO_GEN_DIMENSION_TYPES_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
@@ -702,8 +703,14 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_FALSE(burns(blk::kStone).flags & fire::kIgnitedByLava);
     EXPECT_TRUE(burns(blk::kSoulSand).flags & burns(blk::kSoulSoil).flags & fire::kSoulBase);
     EXPECT_FALSE(burns(blk::kNetherrack).flags & fire::kSoulBase);
-    EXPECT_TRUE(burns(blk::kNetherrack).flags & burns(blk::kMagmaBlock).flags & fire::kInfiniburn);
-    EXPECT_FALSE(burns(blk::kStone).flags & fire::kInfiniburn);
+    // (What a fire does not go out on is its dimension type's own tag: in the end bedrock is of it as well.)
+    namespace kind = proto::reg::dimension_type;
+    for (const u32 type : {kind::kOverworld, kind::kTheNether, kind::kTheEnd}) {
+        const u8 infiniburn = fire::kInfiniburn[proto::gen::dimension::kTypes[type].infiniburn];
+        EXPECT_TRUE(burns(blk::kNetherrack).flags & burns(blk::kMagmaBlock).flags & infiniburn) << type;
+        EXPECT_EQ((burns(blk::kBedrock).flags & infiniburn) != 0, type == kind::kTheEnd) << type;
+        EXPECT_FALSE((burns(blk::kStone).flags | burns(blk::kEndStone).flags) & infiniburn) << type;
+    }
     EXPECT_TRUE(burns(blk::kStone).flags & fire::kStopsLavaFire);  // (#blocks_motion)
     EXPECT_FALSE(burns(blk::kFire).flags & fire::kStopsLavaFire);
     // FallingBlock.isFree: air, a liquid, fire, what can be replaced.

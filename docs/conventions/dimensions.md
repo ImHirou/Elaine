@@ -825,7 +825,8 @@ its generator and whatever is its own - not a search through the code.
 **What of a dimension is its type's** is read from the generated type (`type_of(kDimensions[dimension_])`,
 `dimension::Type`): `min_y`, `height`, lava's speed, water that evaporates, a bed's rule, whether its time is fixed,
 whether a snow golem melts there and a hoglin becomes a zoglin, how much light its sky gives and how bright a place
-without any is (`sky_light_level`, `ambient_light`) - and which timelines run in it. **The day and the moon run in the
+without any is (`sky_light_level`, `ambient_light`), what a fire does not go out on (`infiniburn`: bedrock too, in the
+end) - and which timelines run in it. **The day and the moon run in the
 overworld alone** (`has_day`, `has_moon`): in the nether and the end whatever they say something of is its attribute's
 default, whatever the overworld's clock is at - eleven levels are missing of the sky's light in the nether and none in
 the end, the sun stands at noon, no undead burns, a turtle's egg hatches rarely, an eyeblossom stays as it is, the moon
@@ -833,9 +834,8 @@ is full. So who reads the overworld's clock for something that vanilla reads as 
 type first, as `server/clock.cpp` does; `gen.TIMELINE_ATTRIBUTES` lists the attributes, and the generator stops when a
 biome or another timeline sets one. (How dark a monster wants it is by the type too: `spawning::kMonsterLight`.)
 
-**What a game still takes for the overworld's**, each a place where step 5 puts a player who can tell: what burns for
-ever (`infiniburn`). A respawn anchor's rule (`respawn_anchor_works`) is read by nobody yet. Read each from the
-generated type when it is needed.
+**What a game still takes for the overworld's**: nothing that is known of. A respawn anchor's rule
+(`respawn_anchor_works`) is read by nobody yet: read it from the generated type when it is needed.
 
 What the count is bound by:
 
