@@ -509,6 +509,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
         if (at != kNever) at = at - c.tick + tick_;
     };
     if (p.loaded_at_tick != 0) move(p.loaded_at_tick);
+    move(p.back_tick);
+    if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     move(p.swing_tick);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
@@ -520,8 +522,6 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.last_damage_tick);
     move(p.combat_start_tick);
     move(p.combat_end_tick);
-    move(p.back_tick);
-    if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     for (Player::Stabbed& s : p.stabbed) s.at = s.at - c.time + time_;
 }
 
