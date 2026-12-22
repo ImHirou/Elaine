@@ -241,9 +241,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
 // a hundredth of a point a block, sprinting on the ground a tenth - by the centimetre, rounded.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
     const Player& p = players_[pi];
-    // "Math.round((float) Math.sqrt(...) * 100.0f)"
+    // "Math.round((float) Math.sqrt(...) * 100.0f)" (of a client that says it is at the other end of the world: an int's most)
     const auto cm = [](double square) {
-        return static_cast<i32>(std::floor(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5));
+        return floor_int(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5);
     };
     if (((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1) || p.eyes_in_water) {
         if (const i32 distance = cm(dx * dx + dy * dy + dz * dz); distance > 0)

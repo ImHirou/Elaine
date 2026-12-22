@@ -8,6 +8,7 @@
 // the same words, some ticks later. One search is out at a time and the others wait their turn, as
 // they would in vanilla - so the answers come in the order of the questions, and whoever asks a
 // hundred times has one worker busy, not all of them.
+#include <algorithm>
 #include <cmath>
 
 #include "base/clock.hpp"
@@ -72,9 +73,11 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     asked->name = std::move(printable);
     asked->tag = tag;
     // "BlockPos.containing(source.getPosition())"
-    asked->search.x = static_cast<i32>(std::floor(in.source.x));
-    asked->search.y = static_cast<i32>(std::floor(in.source.y));
-    asked->search.z = static_cast<i32>(std::floor(in.source.z));
+    // (`execute positioned` takes any three numbers: held to where every place the search may come to is an int still)
+    constexpr i32 kFarthest = 2'000'000'000;
+    asked->search.x = std::clamp(proto::floor_int(in.source.x), -kFarthest, kFarthest);
+    asked->search.y = proto::floor_int(in.source.y);
+    asked->search.z = std::clamp(proto::floor_int(in.source.z), -kFarthest, kFarthest);
     asked->began_ns = base::now_ns();
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
@@ -155,7 +158,7 @@ void Game::answer_locating(const Locating& l) {
     // and the root taken of a float.
     const u32 dx = static_cast<u32>(s.at[0]) - static_cast<u32>(s.x), dz = static_cast<u32>(s.at[2]) - static_cast<u32>(s.z);
     const float squared = static_cast<float>(static_cast<i32>(dx * dx + dz * dz));
-    const i32 distance = static_cast<i32>(std::floor(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
+    const i32 distance = proto::floor_int(static_cast<double>(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
     // The place in brackets, green; a click on it writes a /tp there. The height is not known: "~".
     const std::string x = std::to_string(s.at[0]), z = std::to_string(s.at[2]);
     Text coordinates = tr("chat.square_brackets").arg(tr("chat.coordinates").arg(s.at[0]).arg("~").arg(s.at[2]));

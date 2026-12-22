@@ -206,9 +206,12 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
     wake(slot);
-    i8& left = item_health_[item_of_slot_[slot]];
-    left = static_cast<i8>(std::clamp(java_int(static_cast<double>(static_cast<float>(left) - damage)), -128, 127));
-    if (left <= 0) remove_item(slot);
+    // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
+    const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
+    if (left <= 0)
+        remove_item(slot);
+    else
+        item_health_[item_of_slot_[slot]] = static_cast<i16>(left);  // (no more than it had, which was a short)
     return true;
 }
 
@@ -312,7 +315,7 @@ void Game::ignite(u32 row, float seconds) {
     if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
     phys::Body& body = movers_[slot].body;
     if (body.fire_ticks < ticks) body.fire_ticks = ticks;
-    if (ents_.frozen(row) > 0) {  // "clearFreeze()"
+    if (ents_.frozen(row) != 0) {  // "clearFreeze()"
         ents_.set_frozen(row, 0);
         frost_speed(row);
     }
@@ -818,8 +821,8 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                      ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
-    if (UNLIKELY(kind == entity_type::kGoat)) damage = static_cast<i32>(static_cast<u32>(damage) - 10u);
-    if (UNLIKELY(kind == entity_type::kFrog)) damage = static_cast<i32>(static_cast<u32>(damage) - 5u);
+    if (UNLIKELY(kind == entity_type::kGoat)) damage = java_sub(damage, 10);
+    if (UNLIKELY(kind == entity_type::kFrog)) damage = java_sub(damage, 5);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
@@ -1027,7 +1030,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
     if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
-    if (UNLIKELY(freezes || ignited || ents_.frozen(row) > 0)) {
+    if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }

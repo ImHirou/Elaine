@@ -384,9 +384,9 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
         namespace fx = gen::effect;
         const i32 dig = std::max(ents_.effects.amplifier(slot, fx::kHaste), ents_.effects.amplifier(slot, fx::kConduitPower));
         if (dig >= 0)
-            len = static_cast<i32>(static_cast<u32>(len) - static_cast<u32>(1 + dig));
+            len = java_sub(len, 1 + dig);
         else if (const i32 fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue); fatigue >= 0)
-            len = static_cast<i32>(static_cast<u32>(len) + static_cast<u32>((1 + fatigue) * 2));
+            len = java_add(len, (1 + fatigue) * 2);
     }
     if (row < players_.size()) {
         Player& p = players_[row];

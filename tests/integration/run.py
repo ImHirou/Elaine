@@ -14881,6 +14881,297 @@ def numbers_in_a_tag(srv: Server):
 
 
 @test()
+def an_items_delay_and_age_are_any_short(srv: Server):
+    """ItemEntity's `PickupDelay`, `Age` and `Health` are shorts, and a tag may say any. A delay of 40000 is -25536, which does not
+    count ("if (pickupDelay > 0 && pickupDelay != 32767) pickupDelay--"): no player takes the item, who wants "pickupDelay == 0",
+    and a mob does, which only asks whether it is above nought (hasPickUpDelay). An age of -32768 stays what it is and ends
+    nothing; one below nought has as much longer to go. And a blast takes off its health what it takes - "(int) ((float) health
+    - damage)", an int -, and nothing of what may not be hurt."""
+    a = monster_start(srv)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+
+    def lay(tag: str, dx: float, more: str, item: str = "stick", dy: float = 0.0, dz: float = 0.0):
+        return _mob(a, "kItem", f'summon item {x + dx} {y + dy} {z + dz} '
+                                f'{{Tags:[{tag}],Item:{{id:"minecraft:{item}",count:1}},{more}}}')
+
+    def told(tag: str, path: str) -> str:
+        return _entity_tag(a, f"@e[tag={tag},limit=1]", path)
+
+    # ---- at her feet: what may be taken in five ticks is, and what never counts down is not, however long she stands in it
+    soon, never = lay("soon", 0.0, "PickupDelay:5", "apple"), lay("never", 0.0, "PickupDelay:40000")
+    assert told("never", "PickupDelay") == "-25536s"
+    step_game(a, 30)
+    assert soon.id not in a.entities and never.id in a.entities and told("never", "PickupDelay") == "-25536s", a.entities
+    # ---- ...while a zombie takes such a one in the first tick there is
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 8} {y} {z} {{NoAI:1b,CanPickUpLoot:1b}}")
+    sword = lay("sword", 9.0, "PickupDelay:40000", "stone_sword")
+    mark = len(a.entity_log)
+    step_game(a, 1)
+    assert ("take_item_entity", sword.id, (zombie.id, 1)) in a.entity_log[mark:] and sword.id not in a.entities, a.entity_log[mark:]
+
+    # ---- an age that does not count, one ten ticks from its end, one that is yet to begin
+    ageless, old, young = lay("ageless", -6.0, "Age:-32768"), lay("old", -8.0, "Age:5990"), lay("young", -10.0, "Age:-20")
+    assert [told(tag, "Age") for tag in ("ageless", "old", "young")] == ["-32768s", "5990s", "-20s"]
+    step_game(a, 5)
+    assert [told(tag, "Age") for tag in ("ageless", "old", "young")] == ["-32768s", "5995s", "-15s"]
+    step_game(a, 5)
+    assert old.id not in a.entities and ageless.id in a.entities and young.id in a.entities, a.entities
+    # ---- ...and past the six thousand that end whatever else lies there
+    mark = len(srv.read_log())
+    srv.console("tick sprint 6100")
+    srv.wait_log("Sprint completed", timeout=120, since=mark, clients=(a,))
+    a.mark_chat_read()
+    collect(a, ticks=4)
+    a.mark_chat_read()
+    assert never.id not in a.entities and young.id not in a.entities, a.entities
+    assert ageless.id in a.entities and told("ageless", "Age") == "-32768s"
+
+    # ---- a blast of ten, half a block from each, in the open air: a fortieth of the way to its end, so 0.975 of it arrives, which
+    # is (float) ((0.975 * 0.975 + 0.975) / 2 * 7 * 20 + 1) = 135.79 points. Of five they leave (int) -130.79, which a byte would
+    # make 126; of three hundred (int) 164.2; and of what is invulnerable all.
+    in_the_air = f"summon creeper {x - 4} {y + 40} {z} {{NoAI:1b,NoGravity:1b,Fuse:0,ExplosionRadius:10}}"
+    _mob(a, "kCreeper", in_the_air)
+    weak = lay("weak", -4.5, "NoGravity:1b", "stick", 40.0)
+    lay("tough", -3.5, "NoGravity:1b,Health:300", "apple", 40.0)
+    lay("hard", -4.0, "NoGravity:1b,Invulnerable:1b", "bone", 40.0, 0.5)
+    step_game(a, 1)
+    assert not of_type(a, "kCreeper") and weak.id not in a.entities, a.entities
+    assert told("tough", "Health") == "164s" and told("hard", "Health") == "5s", (told("tough", "Health"), told("hard", "Health"))
+
+
+@test()
+def an_items_shorts_are_kept():
+    """What a chunk's bytes keep of an item is what its tag said: a delay that does not count, an age that does not and one that is
+    below nought, a health that is more than a byte holds; and of an experience orb an age below nought."""
+    world = tempfile.mkdtemp(prefix="world-shorts-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        stick = 'Item:{id:"minecraft:stick",count:1}'
+        for line in (f"summon item 14.5 -60 8.5 {{Tags:[kept],{stick},PickupDelay:40000,Age:-32768,Health:300}}",
+                     f"summon item 18.5 -60 8.5 {{Tags:[young],{stick},PickupDelay:32767,Age:-20000}}",
+                     "summon experience_orb 22.5 -60 8.5 {Tags:[orb],Value:5,Count:3,Age:-20000}"):
+            assert said_one(a, line)["translate"] == "commands.summon.success", line
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        told = lambda tag, *paths: [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]  # noqa: E731
+        assert told("kept", "PickupDelay", "Age", "Health") == ["-25536s", "-32768s", "300s"]
+        assert told("young", "PickupDelay", "Health") == ["32767s", "5s"] and told("orb", "Count", "Value") == ["3", "5s"]
+        # (These two have aged since the server is up: by less than the twenty thousand ticks they were short of nought.)
+        for tag in ("young", "orb"):
+            (age,) = told(tag, "Age")
+            assert -20000 <= int(age.removesuffix("s")) < 0, (tag, age)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_blocks_counters_are_any_int(srv: Server):
+    """What counts in a block entity is an int, a tag may say any, and Java's go on from the other end where C++'s are undefined.
+    Java's cast of a fraction stops at an int's ends, and Mth.clamp - "Math.min(Math.max(value, min), max)" - gives the upper end
+    where that is the lesser. The numbers are the jar's ticks, worked out by hand."""
+    a = wet_start(srv)
+    y = -60
+    lit = "lit_time_remaining:1000,lit_total_time:1000"
+    stones = 'Items:[{Slot:0b,id:"minecraft:cobblestone",count:2}]'
+    beef = lambda *slots: "Items:[%s]" % ",".join('{Slot:%db,id:"minecraft:beef",count:1}' % slot for slot in slots)  # noqa: E731
+    bottle = '{Slot:0b,id:"minecraft:potion",components:{"minecraft:potion_contents":{potion:"minecraft:water"}}}'
+
+    def put(pos: tuple, line: str) -> dict:
+        got = run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")
+        assert got["said"][0]["translate"] == "commands.setblock.success", (line, got["said"])
+        return got["blocks"]
+
+    # ---- one tick of each
+    rows = (
+        # HopperBlockEntity.pushItemsTick: "--cooldownTime", and it waits while that is above nought
+        ((4, y, 12), "hopper{TransferCooldown:-2147483648}", {"TransferCooldown": "2147483647"}),
+        # AbstractFurnaceBlockEntity.serverTick: "++cookingTimer" - which is far from two hundred then;
+        ((6, y, 12), "furnace{%s,cooking_time_spent:2147483647,cooking_total_time:200,%s}" % (lit, stones),
+         {"cooking_time_spent": "-2147483648", "lit_time_remaining": "999"}),
+        # ...done, and the next takes "(int) Math.ceil((float) 200 / speedMultiplier)";
+        ((8, y, 12), "furnace{%s,speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,%s}" % (lit, stones),
+         {"cooking_time_spent": "0", "cooking_total_time": "2147483647", "Items[{Slot:2b}].id": '"minecraft:stone"'}),
+        # ...and with nothing in it "Mth.clamp(cookingTimer - 2, 0, cookingTotalTime)".
+        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "-5"}),
+        # BrewingStandBlockEntity.serverTick: "(int) Math.ceil(400.0f / speedMultiplier)"
+        ((12, y, 12), 'brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[%s,{Slot:3b,id:"minecraft:nether_wart",count:1}]}' % bottle,
+         {"BrewTime": "2147483647", "total_brew_time": "2147483647", "Fuel": "0"}),
+        # CampfireBlockEntity.cookTick: "cookingProgress[slot]++", of one that goes on and of one that is done at once;
+        ((4, y, 15), "campfire{%s,CookingTimes:[I;2147483647,5,0,0],CookingTotalTimes:[I;600,-2147483648,0,0]}" % beef(0, 1),
+         {"CookingTimes": "[I; -2147483648, 6, 0, 0]", "Items[0].Slot": "0b"}),
+        # ...cooldownTick, of one that is out: the furnace's clamp.
+        ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
+         {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+        # BaseSpawner.delay: "minSpawnDelay + random.nextInt(maxSpawnDelay - minSpawnDelay)", of two whose difference is -1 (which
+        # stops a vanilla server: here it is the least - and all three are shorts to a tag) and of two whose is the most there is;
+        ((8, y, 15), "spawner{Delay:-1s,MinSpawnDelay:-2147483648,MaxSpawnDelay:2147483647}",
+         {"Delay": "0s", "MinSpawnDelay": "0s", "MaxSpawnDelay": "-1s"}),
+        ((10, y, 15), "spawner{Delay:-1s,MinSpawnDelay:-2147483648,MaxSpawnDelay:-1}", {"MaxSpawnDelay": "-1s"}),
+        # ...and as many tries as a tag says, each at a place in the ground (here no more than a save keeps of them).
+        ((12, y, 15), 'spawner{Delay:0s,SpawnCount:2147483647,SpawnData:{entity:{id:"minecraft:zombie",Pos:[12.5d,-62.5d,15.5d]}}}',
+         {"Delay": "0s", "SpawnCount": "-1s"}),
+        # SculkSpreader.updateCursors: a charge that is out of the catalyst's reach is lost (isPosUnreasonable).
+        ((14, y, 15), "sculk_catalyst{cursors:[{pos:[I;-2147483648,-60,2147483647],charge:10}]}", {"cursors": "[]"}),
+    )
+    for pos, line, _ in rows:
+        put(pos, line)
+    step_game(a, 1)
+    for pos, line, want in rows:
+        assert {path: block_data(srv, pos, path) for path in want} == want, (line, block_data(srv, pos))
+    assert not of_type(a, "kZombie")
+    put((12, y, 15), "air")         # (thirty thousand tries a tick)
+    # A spawner whose SpawnRange is as large draws places outside the world, and goes on.
+    put((14, y, 12), 'spawner{Delay:0s,SpawnRange:2147483647,SpawnData:{entity:{id:"minecraft:zombie"}}}')
+    step_game(a, 3)
+
+    # ---- BaseCommandBlock: "successCount++" when its command is done, which may have set the count itself
+    ran = (8, y, 18)
+    put(ran, 'repeating_command_block{auto:1b,Command:"setblock 8 -60 18 repeating_command_block{SuccessCount:2147483647}"}')
+    step_game(a, 3)
+    assert block_data(srv, ran, "SuccessCount") == "-2147483648" and block_data(srv, ran, "Command") == '""', block_data(srv, ran)
+
+    # ---- What a comparator gives is what its block entity holds, any int - of which one above nought is a signal
+    # (SignalGetter.hasNeighborSignal), and the best of six begins at nought (getBestNeighborSignal: dust, with a lamp behind it).
+    for at, signal, lit_up in ((21, -5, False), (23, 5, True), (25, -2147483648, False)):
+        put((11, y, at), "redstone_lamp")
+        got = put((10, y, at), "comparator[facing=west,powered=true]{OutputSignal:%d}" % signal)
+        assert (got.get((11, y, at)) == LAMP_LIT) == lit_up, (signal, got)
+        put((5, y, at), "redstone_lamp")
+        put((4, y, at), "redstone_wire")
+        got = put((3, y, at), "comparator[facing=west,powered=true]{OutputSignal:%d}" % signal)
+        assert (got.get((5, y, at)) == LAMP_LIT) == lit_up, (signal, got)
+    # ---- ...and it takes in the successes of a command block as many as they are (CommandBlock.getAnalogOutputSignal): below
+    # nought they are less than the nothing at its sides, and it gives none.
+    put((10, y, 28), "comparator[facing=west]")
+    for successes, given in ((20, "20"), (-3, "0"), (2147483647, "2147483647")):
+        put((9, y, 28), "command_block{SuccessCount:%d}" % successes)
+        step_game(a, 4)
+        assert block_data(srv, (10, y, 28), "OutputSignal") == given, (successes, block_data(srv, (10, y, 28)))
+
+    # ---- What a furnace's tag says it owes is paid when it is broken: a tenth of a point for each of 2147483647 stones, which as a
+    # float are 2^31 - 214748368, to the point (0.1f is 13421773 * 2^-27) -, and not in a hundred thousand orbs.
+    owes = (22, y, 22)
+    put(owes, 'furnace{RecipesUsed:{"minecraft:stone":2147483647}}')
+    put(owes, "air destroy")
+    said = run_command(a, "execute as @e[type=experience_orb] run data get entity @s", ticks=6)["said"]
+    assert 0 < len(said) < 2000 and all(line["translate"] == "commands.data.entity.query" for line in said), len(said)
+    number = lambda text, key: int(re.search(r"\b%s: (-?\d+)" % key, text)[1])  # noqa: E731
+    points = sum(number(text, "Value") * number(text, "Count") for text in (shown(line["with"][-1]) for line in said))
+    assert points == 214748368, (points, len(said))
+
+
+@test()
+def an_entitys_counters_are_any_int(srv: Server):
+    """The same of an entity's: its breath, its frost, a husk's way to a zombie, an armadillo's scutes, a falling block's time,
+    how long ago it was hurt, its age, an effect that waits under another, an experience orb that is many. And what names
+    somebody, or a place, is so many ints - of an array or of a list, and of more the first."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+
+    def told(tag: str, *paths: str) -> list:
+        return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
+
+    def summon(line: str) -> None:
+        assert said_one(a, "summon " + line)["translate"] == "commands.summon.success", line
+
+    # Three cells of water, each under a lid.
+    run_command(a, "fill 19 -60 3 25 -57 5 stone")
+    for cell in (20, 22, 24):
+        run_command(a, f"fill {cell} -60 4 {cell} -58 4 water")
+    # Who hurt two of them: named by an array of ints, and by a list.
+    summon(f"cow {x - 6} {y} {z} {{NoAI:1b,Tags:[by]}}")
+    (by,) = told("by", "UUID")
+    listed = "[" + by.removeprefix("[I;").strip()
+    rows = (
+        # LivingEntity.decreaseAirSupply: "currentSupply - 1", under water - the largest int, which a tag has as a short;
+        ("breath", f"pig 20.5 -60 4.5 {{{NO_SPEED},Tags:[breath],Air:-2147483648}}", {"Air": "-1s"}),
+        # ConversionTracker.tick: "--conversionTime", and it is a zombie below nought; "++afflictionTime", up to six hundred;
+        ("turning", f"husk 22.5 -60 4.5 {{{NO_SPEED},Tags:[turning],DrownedConversionTime:-2147483648}}",
+         {"DrownedConversionTime": "2147483647"}),
+        ("soaked", f"husk 24.5 -60 4.5 {{{NO_SPEED},Tags:[soaked],InWaterTime:2147483647}}",
+         {"InWaterTime": "-2147483648", "DrownedConversionTime": "-1"}),
+        # LivingEntity.aiStep: "Math.max(0, ticksFrozen - 2)";
+        ("frozen", f"cow {x - 6} {y} {z + 3} {{{NO_SPEED},Tags:[frozen],TicksFrozen:-2147483648}}", {"TicksFrozen": "2147483646"}),
+        # Armadillo.customServerAiStep: "--scuteTime <= 0";
+        ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
+        # FallingBlockEntity.tick: "++time", and it is gone past six hundred;
+        ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647}}',
+         {"Time": "-2147483648"}),
+        # LivingEntity: "lastHurtByMobTimestamp = tickCount - ticks", and "tickCount - lastHurtByMobTimestamp" is what is told (and
+        # forgotten when it is above a hundred): 1 - (0 - 2147483647), and 1 - (0 - -2147483648);
+        ("long", f"pig {x - 6} {y} {z - 3} {{NoAI:1b,Tags:[long],last_hurt_by_mob:{by},ticks_since_last_hurt_by_mob:2147483647}}",
+         {"last_hurt_by_mob": by, "ticks_since_last_hurt_by_mob": "-2147483648"}),
+        ("ahead", f"pig {x - 6} {y} {z - 6} {{NoAI:1b,Tags:[ahead],last_hurt_by_mob:{listed},ticks_since_last_hurt_by_mob:-2147483648}}",
+         {"last_hurt_by_mob": by, "ticks_since_last_hurt_by_mob": "-2147483647"}),
+        # MobEffectInstance.tickDownDuration: what lies under what lies under what one has counts down as well.
+        ("swift", f"pig {x - 3} {y} {z - 6} {{NoAI:1b,Tags:[swift],active_effects:[{{id:speed,amplifier:3,duration:100,hidden_effect:"
+                  "{amplifier:2,duration:200,hidden_effect:{amplifier:1,duration:300,hidden_effect:{duration:-2147483648}}}}]}",
+         {"active_effects[0].duration": "99", "active_effects[0].hidden_effect.hidden_effect.duration": "299",
+          "active_effects[0].hidden_effect.hidden_effect.hidden_effect.duration": "2147483647"}),
+    )
+    for _, line, _ in rows:
+        summon(line)
+    step_game(a, 1)
+    for tag, line, want in rows:
+        assert dict(zip(want, told(tag, *want))) == want, (line, told(tag, *want))
+    assert not of_type(a, "kZombie") and not items_of(a, "kArmadilloScute")
+
+    # ---- A calf of the least age there is: fed, it is "(int) ((float) (-age / 20) * 0.1f)" seconds older, and as old as that comes
+    # to is above nought - it grows up. By how much it was brought on, 0 - -2147483648, is its forced age, which it then is.
+    calf = _mob(a, "kCow", f"summon cow {x + 2} {y} {z} {{NoAI:1b,Tags:[calf],Age:-2147483648}}")
+    assert told("calf", "Age", "ForcedAge") == ["-2147483648", "0"]
+    _use_on(a, calf, I["kWheat"])
+    assert told("calf", "Age", "ForcedAge") == ["-2147483648", "-2147483648"], told("calf", "Age", "ForcedAge")
+    step_game(a, 1)
+    assert told("calf", "Age") == ["-2147483647"]
+
+    # ---- A fireball that would be out of every world in its first tick is out of the chunks there are in a few.
+    summon(f"small_fireball {x} {y + 20} {z} {{Motion:[0.1d,0.0d,0.0d],acceleration_power:1e300d}}")
+    step_game(a, 5)
+    assert not of_type(a, "kSmallFireball")
+
+    # ---- So many ints of a list, or of more: an arrow's Owner, whom a vindicator's patrol goes to, a conduit's Target, a hive's
+    # flower. Of fewer none.
+    summon(f"arrow {x} {y + 30} {z} {{NoGravity:1b,Tags:[shot],Owner:[1,2,3,4,5]}}")
+    summon(f"arrow {x} {y + 32} {z} {{NoGravity:1b,Tags:[stray],Owner:[1,2,3]}}")
+    summon(f"vindicator {x - 3} {y} {z + 6} {{NoAI:1b,Tags:[goes],patrol_target:[7,-60.9d,9L]}}")
+    assert told("shot", "Owner") == ["[I; 1, 2, 3, 4]"] and told("goes", "patrol_target") == ["[I; 7, -60, 9]"]
+    stray = shown(said_one(a, "data get entity @e[tag=stray,limit=1]")["with"][-1])
+    assert not re.search(r"\bOwner:", stray), stray
+    for pos, line, path, want in (((4, y, 14), "conduit{Target:[1,2,3,4]}", "Target", "[I; 1, 2, 3, 4]"),
+                                  ((6, y, 14), "beehive{flower_pos:[1,2,3,4]}", "flower_pos", "[I; 1, 2, 3]"),
+                                  # (...and of a cursor's numbers one that is out of its range is as none; without a place it is none.)
+                                  ((8, y, 14), "sculk_catalyst{cursors:[{charge:5},{pos:[8,-60,20,7],charge:2000,update_delay:9}]}",
+                                   "cursors", "[{pos: [I; 8, -60, 20], update_delay: 9}]")):
+        run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")
+        assert block_data(srv, pos, path) == want, (line, block_data(srv, pos))
+
+    # ---- Orbs of one worth at one place, of which those whose numbers are the same modulo forty become one (ExperienceOrb.merge:
+    # "count += orb.count"): so many as are made here, one a tick, cannot all have others. (How many are in one is not said here:
+    # who takes the number of one that is gone is taken in next.)
+    run_command(a, "gamerule minecraft:command_block_output false")
+    run_command(a, 'setblock 26 -60 24 repeating_command_block{auto:1b,Command:"summon experience_orb 24.5 -60 20.5 '
+                   '{Value:5,Count:2147483647}"}')
+    step_game(a, 50)
+    run_command(a, "setblock 26 -60 24 air")
+    counts = [int(shown(line["with"][-1])) for line in
+              run_command(a, "execute as @e[type=experience_orb] run data get entity @s Count", ticks=6)["said"]]
+    of_many = {(n * 2147483647 + 2 ** 31) % 2 ** 32 - 2 ** 31 for n in range(2, 52)}      # as ints that wrap: -2, 2147483645, -4...
+    merged = [count for count in counts if count != 2147483647]
+    assert merged and set(merged) <= of_many and len(counts) <= 41, counts
+
+
+@test()
 def spawn_eggs(srv: Server):
     """A spawn egg on a block makes what its entity_data names, where vanilla puts it: on top of the
     block that was clicked, beside it, into a plant - coming down on a slab, on a fence - looking a

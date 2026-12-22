@@ -79,10 +79,10 @@ void Game::bookshelf_slot_changed(BlockPos pos, u32 slot) {
 }
 
 // ChiseledBookShelfBlock.getAnalogOutputSignal: the slot that was touched last, counted from one.
-u32 Game::bookshelf_output_signal(BlockPos pos) const {
+i32 Game::bookshelf_output_signal(BlockPos pos) const {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return 0;
-    return static_cast<u32>(chests_[ref->data].num[Chest::kLastSlot] + 1);
+    return java_add(chests_[ref->data].num[Chest::kLastSlot], 1);  // "blockEntity.getLastInteractedSlot() + 1", of any int
 }
 
 // ChiseledBookShelfBlock.useItemOn: a book in either hand goes into the sixth that was hit, if that is empty

@@ -79,3 +79,9 @@ constexpr i32 java_hash(const Uuid& id) {
     const u64 hilo = id.hi ^ id.lo;
     return static_cast<i32>(static_cast<u32>(hilo >> 32) ^ static_cast<u32>(hilo));
 }
+// The same of two longs, and the product of two ints.
+constexpr i64 java_add(i64 a, i64 b) { return static_cast<i64>(static_cast<u64>(a) + static_cast<u64>(b)); }
+constexpr i64 java_sub(i64 a, i64 b) { return static_cast<i64>(static_cast<u64>(a) - static_cast<u64>(b)); }
+constexpr i32 java_mul(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) * static_cast<u32>(b)); }
+static_assert(java_add(INT64_MAX, i64{1}) == INT64_MIN && java_sub(INT64_MIN, i64{1}) == INT64_MAX &&
+              java_mul(INT32_MIN, -1) == INT32_MIN);

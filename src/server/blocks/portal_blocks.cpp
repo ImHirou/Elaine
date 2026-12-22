@@ -497,7 +497,7 @@ void Game::tick_gateways() {
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;
         Gateway& g = gateways_[i];
         const bool spawning = g.age < kGatewaySpawnTime, cooling = g.cooldown > 0;
-        g.age = static_cast<i64>(static_cast<u64>(g.age) + 1);  // (a tag may have said 2^63 - 1: Java's long wraps)
+        g.age = java_add(g.age, i64{1});  // (a tag may have said 2^63 - 1)
         if (cooling)
             --g.cooldown;
         else if (g.age % kGatewayAttentionInterval == 0)

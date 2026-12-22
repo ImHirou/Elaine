@@ -38,6 +38,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <span>
 #include <string>
@@ -709,6 +710,19 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
 }
 
 }  // namespace
+
+// Mth.sin(double): "SIN[(int) ((long) (d * 10430.378350470453) & 65535L)]" - of a way a tag turned something by as well, which
+// may be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
+TEST(Physics, TheSineOfAnyNumber) {
+    EXPECT_EQ(phys::mth_sin(0.0), 0.0f);
+    EXPECT_EQ(phys::mth_cos(0.0), 1.0f);
+    EXPECT_EQ(phys::mth_sin(1e30), phys::sin_table()[65535]);  // of the largest long all the low bits are ones
+    EXPECT_EQ(phys::mth_sin(-1e30), phys::sin_table()[0]);     // ...of the least noughts
+    EXPECT_EQ(phys::mth_cos(1e30), phys::sin_table()[65535]);
+    EXPECT_EQ(phys::mth_sin(std::numeric_limits<double>::quiet_NaN()), 0.0f);
+    // 2^50 steps of the table: a long holds them, and they are whole turns.
+    EXPECT_EQ(phys::mth_sin(0x1.0p50 / 10430.378350470453), phys::sin_table()[0]);
+}
 
 TEST(Physics, WhatLiesStillIsNotTickedAndComesOutTheSame) {
     Ticking ticking;

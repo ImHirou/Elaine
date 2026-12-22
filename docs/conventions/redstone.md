@@ -3,7 +3,9 @@
 **A signal is a table.** What a state gives - weakly and strongly, by direction - is a row of `state::kSignalRows`
 that the generator makes from the class's own `ownSignal` / `getSignal` / `getDirectSignal` (`SIGNALS` in gen_game.py:
 one rule a class tuple; a placeable block with signal hooks and no rule stops the generator). Three blocks ask the
-level and are code (`Game::dynamic_signal`): dust, a comparator, a trapped chest. What arrives at a block is
+level and are code (`Game::dynamic_signal`): dust, a comparator, a trapped chest. A signal is an int, nought to fifteen of all
+of them but a comparator, which gives what its block entity holds: what a tag said, or a command block's successes, as many as
+they are. Less than nought is no signal, and more than fifteen is fifteen to dust (`getBestNeighborSignal`). What arrives at a block is
 `SignalGetter`, method for method (`server/redstone/signals.cpp`): the sides in its order, stopping where it stops. Nothing
 else reads a signal - not "is there a block of redstone beside me". What dust joins is a bit a state
 (`state::kWireConnect`, `WIRE_CONNECTS`), what a diode stands on and what stops a hopper likewise (`state::kRedstone`).
