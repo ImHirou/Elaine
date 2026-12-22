@@ -255,7 +255,8 @@ changing that area:
 | `physics.md` | `src/phys`, what is at rest, recordings |
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |
-| `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, the build order (the Brain: designed, not built); the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
+| `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, a class's own code, the build order; the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
+| `mob-brains.md` | a mob whose class makes a `Brain`: the engine and its tables (`gen_brains.BRAINS`), what it remembers and sees, a long jump, entering one, what a test of one has to know |
 | `spawning.md` | mobs that come by themselves: what makes a type spawn (a mind, and its rules entered in `gen_spawning.RULES`), the order of a tick, the caps, a new chunk's herds, the probe |
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |

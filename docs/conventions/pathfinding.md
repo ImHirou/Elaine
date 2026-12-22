@@ -114,7 +114,8 @@ that cannot move a step gets the node it stands in.
   attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number - asked again after the
   target goals of a tick, `Game::max_fall_of`, so a target taken in that tick is in the paths its goals ask for), its malus for
   each path type (a row of `gen::mobs::kMalus` - what its classes' constructors set - or the mind's own, once a
-  goal has changed one), `canFloat` / `canOpenDoors` / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
+  goal has changed one, or what this search alone goes by: `Self::search_malus`, `Mob.onPathfindingStart`), `canFloat` /
+  `canOpenDoors` (a zombie that breaks doors: `Nav::can_open_doors`) / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
   (a strider's, of lava), and who it is to a shape that asks (`world::Who`).
 - **The blocks are the world as it is** when the search is asked for. A chunk that is not loaded is air to it, and
   so is what lies above and below the world (`PathNavigationRegion`: `EmptyLevelChunk`). No entity is in a path's

@@ -1,0 +1,202 @@
+# A mob's Brain
+
+What a mob thinks with whose class makes a `Brain`: the engine and its tables, what a brain remembers and sees, a long
+jump, how the next of these mobs is entered, and what has to be known to compare one with vanilla. `mob-ai.md` holds
+here too - the tick, mind and body, a class's own code, the probe: such a mob has a mind like any other, the same
+navigation, controls and body, with no goal rows and a brain behind it.
+
+21 entity types make one. Entered are the armadillo, the zoglin, the camel, the hoglin, the sniffer, the goat and the
+frog. Left are the allay, the axolotl and the tadpole (what walks and swims along one path is there, `pathfinding.md`;
+a navigation and controls of their own are not), the breeze, the camel husk (its body is a camel's, `mob_camel.cpp`: it
+lacks the mind), the copper golem, the creaking, the happy ghast, the two nautiluses, the piglin and the piglin brute
+(items, anger, and a hunt: `StartHuntingHoglin` asks `Hoglin.canBeHunted`, whose key is kept) - and the villager and
+the warden, which are areas of their own.
+
+## Where things are
+
+| Where | What |
+|---|---|
+| `src/ai/brain.hpp` | the engine, pure: `Brain.tick` over generated rows - memories and their times, sensors' turns, a behaviour's status and time, a gate's draw, activities |
+| `src/ai/long_jump.hpp` | the arithmetic of a long jump (`LongJumpUtil`), and which block of a box about a mob it tries next |
+| `src/server/mobs/brains.cpp` | the game's side: a brain made and ended with its mind, the engine's host, the sensors, position trackers, what `brains` tells an operator, what a brain saves |
+| `src/server/mobs/behaviors.hpp`, `behaviors_*.cpp` | a kind of behaviour as plain functions, by family: `core` (what moves and turns a mob, an animal's, and the table of every kind), `fight`, `away` (what a memory drives a mob from, what makes it passive, what makes it forget), `jump` (a long jump), `water` (what lives where land meets water) |
+| `src/server/mobs/mob_<name>.cpp` | what is one class's: its step behind its brain's tick, its states, the inner classes of its `Ai`, a sensor that is its alone |
+| `tools/mcgen/gen_brains.py` | a brain as tables, each entry held to the bytecode -> `mobs.hpp`: `MEMORIES`, `SENSORS`, `BEHAVIORS` (a kind), `BRAINS` (a mob class's activities, their rows in the order `Brain.tick` walks them) |
+
+## The engine and its tables
+
+- **The engine is `src/ai/brain.hpp`**, pure, a port of `Brain`, `Behavior`, `OneShot`, `GateBehavior`,
+  `ShufflingList` and `DoNothing` (`gen_brains.PORTED` holds each to its digest). `ai::brain_tick` is `Brain.tick`:
+  memories that have run out are forgotten, the sensors whose turn it is look, every behaviour of an active
+  activity that does not run tries to start, every one that runs ticks or stops. The game is its host
+  (`BrainHost`, brains.cpp): what a kind's functions are, the draws, the time. Then the class picks its activity
+  (`<Mob>Ai.updateActivity`: `ai::set_active_to_first_valid` over the generated list, `update`) and does what is its
+  own (`Game::armadillo_step`, `zoglin_step`, `camel_step`, `hoglin_step`, `sniffer_step`, `goat_step`, `frog_step`).
+  Where nothing of that list may be active it stays at what it was: a frog whose leap ends in water is at LONG_JUMP
+  until `LongJumpMidJump` is over.
+- **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
+  order (`Activity.hashCode` is its name's: `kActivityBucket`), within an activity as they were added.
+  `gen_brains.py` flattens that into one list of rows a brain (`kBehaviorRows`); a row runs when its activity's
+  bit is set. Nothing of a brain is worked out at run time - which memory types it registers neither.
+- **A behaviour is a row and a kind.** The row (`gen_brains.BRAINS`) is the expression that makes it, as the
+  bytecode has it - `generate` compares the line of every activity - and what the port reads of it. The kind
+  (`BEHAVIORS`, `kBehavior*`) is its class, by shape: `behavior` (a class of `Behavior`: `can_start`, `start`,
+  `can_still_use`, `tick`, `stop` in `kBehaviorOps`, a duration drawn between its two bounds, an end tick), `oneshot`
+  (`BehaviorBuilder.create`: its memory conditions as rows of `kConditions`, then one `trigger` - started and stopped
+  in a tick), `nothing` (`DoNothing`), `gate` (its children are the rows behind it: of a `RunOne` drawn as
+  `ShufflingList` draws - a float a child, kept sorted -, of a `GateBehavior` made in full, `gen_brains.gate`, in their
+  order and each of them tried).
+- **What a row says**, beside its numbers (`f`, `n`, `type`):
+  - `pre`: what `BehaviorBuilder.triggerIf` asks first (`PREDICATES`: is it grown, young, does it not refuse to move,
+    does it stand on the ground, is it in water), answered in `BrainHost::pre`. A `triggerIf` of no behaviour is a kind
+    too (`TriggerIf`): in a `RunOne`, a turn on which nothing else starts;
+  - `memory`: the memory type its kind is made with, which the kind's `requires` calls `OWN`;
+  - `finder`, `forgets`: whom a `StartAttacking` takes and what an `EraseMemoryIf` asks - a word of the port for the
+    method it names (`FINDERS`, `FORGETS`);
+  - `duration`: the two bounds, of a class whose constructor is given them (`new Digging(160, 180)`; the kind's is
+    `args`). A row that a method of the `Ai` class makes (`createIdleMovementBehaviors()`) is `of_method(name, row)`:
+    the call is held to the activity's line, the row to what the method returns.
+- **An inner class that does something before `super.start`** (`CamelAi$CamelPanic`, the anonymous `SnifferAi$1`) is a
+  kind of its own, with the functions of the class it extends and the digests of both. An operator is told a class's
+  simple name, and of an anonymous one none.
+- **What a behaviour keeps** between its ticks, and a one-shot between its turns, is in the brain's bytes, its size in the
+  row (`MoveToTargetState`, `BallUpState`, `FindLandState`: when it may look again). What a `stop` asks with `timedOut` it
+  reads off the `ai::RunState` that lies before its state.
+- **The steps of a brain to the engine are two behaviours**: `MoveToTargetSink` (the `WALK_TARGET` memory to the
+  navigation, `ai::nav_create_path` / `nav_move_to`) and `LookAtTargetSink` (the look control). A behaviour sets
+  memories; it does not steer.
+- **Draws** come from the game's one generator, in the form and the place vanilla has them (a gate's shuffle, a
+  duration, a sensor's first delay): what a draw decides is not the same number as on a vanilla server, and is
+  compared as "did it happen".
+- **Where it is kept**: the `ai::Brain` record lies in the mind's bytes, behind what its classes keep
+  (`own_offset(classes)`) and before the goal rows' states (there are none); `Mind::bits & kHasBrain` says so.
+  `Game::make_brain` / `end_brain` with the mind. A mob with a brain asks it where a goal mob asks its goals:
+  `target_of` (`Mob.getTargetFromBrain`: `ATTACK_TARGET`), `panicking` (`IS_PANICKING`), the ambient sound.
+
+## What it remembers
+
+- **Memories** are slots by a dense index a brain (at most 64: a word says which are present), a value and a time to
+  live that counts down (`Long.MAX_VALUE` for one that stays - and for one that is absent, which is why "more than 75
+  ticks left" holds of a memory that is not there). The value is of the kind its type has (`gen_brains.MEMORIES`,
+  `VALUE_KINDS`): a flag, a number, a time, an entity's handle, a position tracker, a walk target, a damage source, the
+  path's presence, a list of entities, a block (`pos`), a place (`place`: a `Vec3`), a list of blocks each in its
+  dimension (`places`), nothing at all (`unit`: that it is there is all it says), and a few entities by their UUIDs
+  (`uuids`, kept as handles in the memory itself: `ai::HandleList`, five of them). What a list needs of the heap is its
+  slot's, taken once and given back with the brain (`ai::free_lists`).
+- **An entity that is gone.** A handle that no longer resolves reads as vanilla's dead entity does to the behaviour that
+  asks. Where its *place* is asked for also then (`AVOID_TARGET`, `NEAREST_VISIBLE_ADULT_PIGLIN`) the memory is an
+  `ai::Remembered`: the handle, where every memory of an entity has it, and where that was when it was last asked for
+  (`Behaviors::remember`, `refresh`) - vanilla's memory is the object, which has a place for as long as it is held. The
+  row that walks from one refreshes it every tick it is asked, also while the mob is let walk, so somebody who goes is
+  remembered where they went.
+- **A list of places** holds `ai::kPlacesMost`, twenty-one: what `Sniffer.storeExploredPosition` leaves. Vanilla's codec
+  has no bound; of a tag's list the first twenty-one are taken that can be read and name a dimension there is. It is
+  written with `ai::remember_place` (the new one first) or `ai::set_places` and read with `ai::places_of`.
+- **What a brain saves** (`Brain.Packed`: the memories that have a codec - `kMemorySaved`) is the `Brain` compound
+  of its mob's tag: `write_brain_tag` / `read_brain_tag` / `load_brain`, in the three places a class's own keys
+  are written and read. A type without a codec is in no tag, neither written nor read, and is not set by one.
+- **What a brain begins with** (`<Mob>Ai.initMemories`) is `finalizeSpawn`'s: a mob a command makes with a tag has none of
+  it. A frog with no `long_jump_cooling_down` looks for a landing in its second tick.
+
+## What it sees
+
+- **Sensors** (`SENSORS`, `Behaviors::sense`) have a rate (20 ticks unless the class says another) and a first delay
+  drawn below it; the range their `TargetingConditions` look to is one for every mob in the game - the `FOLLOW_RANGE`
+  of whichever mob's sensor looked last (`Game::sensor_range_`), as vanilla's static conditions are.
+- **A sensor that looks for a block** asks the palettes of the sections it reaches into first, as
+  `LevelChunkSection.maybeHas` does (`nearest_repellent`, a hoglin's: eight sections at the most), walks the cells in the
+  order of `BlockPos.withinBoxByManhattanDistance`, and takes a chunk that is not loaded for one that holds none.
+- **What a sensor finds that no behaviour asks for and no tag keeps** is looked for only while an operator is told of
+  brains (`NEAREST_VISIBLE_WANTED_ITEM` of a goat: `Behaviors::sense_items`). Whoever enters a behaviour that asks for it
+  takes that condition out.
+- **What one mob does to another's brain** (`HoglinAi.broadcastAttackTarget`, `broadcastRetreat`) goes through
+  `Behaviors::brain_at(g, row, brain, def)`, over the list its own sensor left: no search.
+
+## What an operator is told
+
+`brains` (`DebugBrainDump`, `Game::brain_dump`, the layout `cb::DebugBrain`): the name a debug screen gives an entity
+(`DebugEntityNameGenerator`: two words of its UUID's hash), its health, the active activities, the behaviours that run by
+their class's simple name (a gate as `RunOne: [child]`), a line a memory, sorted - `-` for an empty one,
+` (ttl: <game time>)` for one that runs out, 255 characters at the most with its three dots among them
+(`StringUtil.truncateStringIfNecessary`). The dump is built for every brain mob somebody sees while somebody asks, and
+told when its hash changes. Left as they are: a subscriber who comes is told a dump made then (vanilla: the last one
+told), and a damage source that is no entity's reads `DamageSource` (vanilla prints an object's address).
+
+## A long jump
+
+`LongJumpToRandomPos` and `LongJumpMidJump` (`behaviors_jump.*`) are a goat's and, with a choice of its own, a frog's.
+
+- **It chooses in the tick it starts in.** Every block of a box about the mob (a goat's: five blocks each way) is a
+  candidate, drawn by how far it is, until one is found that it can land on, that one of four angles reaches by a way that
+  is clear, and that it has no path to within eight blocks. Level ground is the dear case: a goat finds about 120 landings
+  there, asks a path to each and jumps nowhere - and is asked again after half its wait.
+- **The jump is a velocity set once**, forty ticks later, and `phys::Body::discard_friction` until the mob is on the
+  ground. Its pose (`Pose.LONG_JUMPING`) makes a goat's body seven tenths of its size at once - another size than its
+  type's (`mob-ai.md`, "Mind and body") - and a frog's no other.
+- **A class that chooses otherwise** (`LongJumpToPreferredBlock`: a frog's, which one time in two asks about the lily
+  pads and the big dripleaves first) is a kind of its own with its own next candidate (`ai::PreferredJumps`) and landing
+  test: the head of `behaviors_jump.hpp` says how it is built.
+
+## Entering a mob with a Brain
+
+"Entering a mob" of `mob-ai.md` holds; in place of its step 3:
+
+1. **Read `makeBrain`, the provider and the `<Mob>Ai` class** (`mcgen.py pseudo`): the sensors in the provider's
+   order, every `init*Activity`, `updateActivity`, and each behaviour class a row names.
+2. **A memory type that is new**: `gen_brains.MEMORIES`, by the kind of its value; a kind of value that is new: a member
+   of `ai::MemoryValue`, and in brains.cpp how it is told, written and read. **A sensor that is new**: `SENSORS` with
+   its digest, its function in `Behaviors::sense`.
+3. **A kind of behaviour that is new**: its class's methods as functions (`behaviors_<family>.cpp`, or the mob's
+   own file for an inner class of its `Ai`), declared in `struct Behaviors` (behaviors.hpp), a row of
+   `kBehaviorOps` and the `static_assert` under it, entered in `gen_brains.BEHAVIORS` with its shape, its
+   `requires` in the order the class asks, its duration, and the digest `generate` names. A one-shot returns what
+   its trigger returns; a behaviour that may remove or make an entity reads its row again by slot.
+4. **The brain**: an entry of `gen_brains.BRAINS` - the rows as the bytecode has them, `update` - and the class
+   in `gen_mobs.PORTED_MOBS` with `brain`, every declared method with its word. An ambient sound that the `Ai` class
+   names is found there by the entry's `ambient_class`.
+5. **Its own step** after `brain_tick` (`Game::brain_tick` calls it by class), and the hooks a brain needs of the
+   rest of the game: what a hit sets (`HURT_BY` is the sensor's, an `ATTACK_TARGET` of who hurt it is the
+   class's `hurtServer`), what its body may not do while it is in a state (`turn_body`, `self_of`), how large it is in
+   one, what `finalizeSpawn` and a birth give its brain.
+6. **Compared** in the probe's `brain` part or in one of its own: the dump after each thing done to it - activities, the
+   behaviours that run, the memories a step names, with names put as who they are to the step - and a walk tick by tick
+   where a behaviour sets the walk target.
+
+## What a step or a scenario has to know
+
+- **All its sensors have to have looked.** The first turn of each is drawn within its rate (ticks 1 to 19:
+  `Sensor.randomlyDelayStart`). One that reads what another makes (`HOGLIN_SPECIFIC_SENSOR`, `NEAREST_ADULT`: the list
+  of `NEAREST_LIVING_ENTITIES`) may have its turn before that one's first, and then knows nothing for twenty ticks more.
+  Forty ticks settle every pair of turns (`SETTLED` in run.py), twenty-five three of four. So a test waits forty before
+  it asks what a mob makes of who stands by it, and a step says *whether* something came, never in which tick.
+- **Whatever begins with a sensor's turn begins in a tick that is drawn**: a path is made then, and 101 ticks later the
+  navigation asks whether the mob has come far enough (`doStuckDetection`). A way that is compared tick by tick is that of
+  a mob that stood - `MOVEMENT_SPEED` nought - until it wanted to go, and is given its speed back when that question is
+  answered the same whichever tick it was. It is the same way on both servers then, to the bit.
+- **A mob that strolls is not where it was put.** Give it no speed (`NO_SPEED`), or put it back every tick.
+- **A stroll's speed stays**, whatever a new walk target asks for, while that is within two blocks of the last one:
+  `MoveToTargetSink.tick` makes a new path, and takes a new speed, for a target further off alone. It ends when that
+  walk is given up (150 to 250 ticks). What counts the ticks of a walk puts the mob over twelve blocks from its target
+  (a stroll goes ten, and the two), or lets it stand until no walk of before is left.
+- **A memory with n ticks to live is gone in the (n + 1)th**: two blows of `MeleeAttack.create(40)` are 41 ticks apart, of
+  `create(15)` 16.
+- **A blow throws**, and who has no speed does not come back: a piglin 1.3 blocks from such a hoglin is out of its reach
+  after one blow, one 1.1 blocks off is not. Blows on a mob are counted by its entity event (4), not by its health: a
+  player of the probe mends by itself, one of a scenario does not.
+- **No tag brings a mob to where a memory without a codec is what it goes by** - a sniffer that digs. It has to come to
+  it by itself: several at once in pens of their own, and the first that does is taken (`_sniffers_in_pens` in run.py,
+  `pens` and `digging` in the probe). Nothing of the wait is compared.
+- **A frog or a goat that is not to jump** says so in its tag
+  (`Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}`).
+- **A dump names entities**: a step puts the names it knows as who they are to it (`A`, `B`, `the cow` - the name
+  `debug_name` makes of the UUID the client was shown) and says apart whether the mob's own name is the one its UUID
+  makes. A memory that runs out is told with the game time it runs out at: left out. Which of two parents has the young
+  one is drawn too (the other is a tick younger as a parent, or not).
+
+## In the probe
+
+`mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
+`sniffer`, `goat` and `frog`; its head says what each asks. One step of the hoglin's differs from vanilla: what its blow
+takes of a player. `goat` and `frog` are not compared yet. A camel is led over six of the fixtures of `walk`, on stone -
+on grass it would graze, and stand; `walk_test.cpp` plays `FollowTemptation` and `MoveToTargetSink` for whoever is led
+by a Brain. Those walks are not recorded yet, nor are the seventeen paths of a frog (`pathfinding.md`).

@@ -754,17 +754,13 @@ lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), opt
   with the client's first packet instead of right after the join, and no motion packet on a jump.
 - Movement checks: vanilla refuses a 12-block step, we pass it on.
 
-For mobs the table and the tracker are ready (velocity, update intervals, plain paths for
-non-living things are ported and tested); nothing spawns them, and their type-specific data
-(health, variants) has no storage yet.
+### Mobs and AI
 
-### Mobs and AI (designed; the path search is built)
-
-The design is `docs/conventions/mob-ai.md` and `docs/conventions/pathfinding.md`, written from the
-jar on 2026-12-13; of its build order the probe's eyes and the path search (`src/ai`) are there. What stands of the sketch that was here before the jar was read: a mob is a
-row after the players, what it thinks with is beside the table by slot, a type without an entry
-is inert, and everything a client can observe of a mob comes from the jar, per type. What does
-not:
+The design, and by now the rules of what is built, are `docs/conventions/mob-ai.md`, `mob-brains.md` and
+`pathfinding.md`, written from the jar; `docs/status.md` says which mobs think. What stands of the sketch that
+was here before the jar was read: a mob is a row after the players, what it thinks with is beside the table by
+slot, a type without an entry is inert, and everything a client can observe of a mob comes from the jar, per
+type. What does not:
 
 - **No pass over "all minds of a kind".** Vanilla ticks a mob whole - its goals, its move, its
   push - before the next one, and what one mob does to another within a tick depends on that
@@ -1331,7 +1327,8 @@ set the explosion off as the entity that broke it (stone: cobblestone; glass: no
 glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining"). TNT in the blast goes off on a short fuse instead of dropping;
 players get their push in the `explode` packet, which is where a client takes it from; items,
 primed TNT and mobs get theirs as velocity (`Entity.push`), an item its damage first (five
-points of health), and an armor stand in reach breaks.
+points of health), and an armor stand in reach is broken, what it wears left where it stood
+(`Game::hurt_armor_stand`) - one that nobody sees is passed by (`ArmorStand.ignoreExplosion`).
 
 ### What it costs
 
@@ -2490,20 +2487,21 @@ latter, and one cache miss an item was two thirds of the pass.
 
 ### Compared with vanilla, and what is not there
 
-- In a fluid: a mob sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
-  jump as chance has it, so a brain - and here they walk on the bottom. The strider, which walks on lava, and the turtle, whose `MoveControl`
+- In a fluid: a mob without a mind sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
+  jump as chance has it, so a mind - and here they walk on the bottom. The strider, which walks on lava, and the turtle, whose `MoveControl`
   gives it a speed of its own in water and out of it (a turtle cannot be made to stand still
   on a vanilla server, so there is nothing to record), are among those that are not moved.
   What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`) - but not a player's splash, which is as loud as a velocity the
-  server does not know, nor anything swimming. Particles: none anywhere.
+  server does not know, nor its strokes and its footsteps (a mob's are: `docs/conventions/physics.md`). Particles: none
+  anywhere.
 - A fall that is faster than a block a tick looks ahead for what breaks it, and water does
   (`ClipContext.Fluid.WATER`). Vanilla keeps the shape of each fluid state as it was first
   asked for (`FlowingFluid.getShape`, a map by state): whether a cell under more water counts
   as full there depends on what an earlier fall happened to ask. Here it is what the cell is.
-- A brain. `living_tick` is `LivingEntity.travel` with no input: a mob falls, slides, steps
-  where it is pushed, and stands. The classes that move in a way of their own - what flies,
+- A mind for most types (`docs/status.md`, Mobs). `living_tick` is `LivingEntity.travel` with no input: a mob without
+  one falls, slides, steps where it is pushed, and stands. The classes that move in a way of their own - what flies,
   swims, hangs, climbs or flops (`gen_physics.OWN_MOVEMENT`) - are not moved at all.
 - What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
   game's, by what `phys` says of the tick: "Health and damage".
@@ -3171,7 +3169,7 @@ ticks, three tenths of a block from the eighth), and takes the nearest of what `
 lets through: alive, `isPickable` (a generated table: `Entity.isPickable` is overridden by a dozen
 classes), and not its owner until it has left the owner's box once (`checkLeftOwner`). The
 candidates come from the indexes there are - the living by cell, primed TNT, falling blocks - and
-one that was missing: what no tick moves (a chicken stands in `OWN_MOVEMENT`) was in no index at
+one that was missing: what no tick moves (what flies or swims in a way of its own: `OWN_MOVEMENT`) was in no index at
 all, and is in `still_grid_` now, entered and left where such an entity is made, moved by a
 command, and removed.
 

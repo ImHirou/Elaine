@@ -15,4 +15,6 @@ scale, a player's `max_health`), never stored and ignored. Who is told what is `
 joins it when a client comes to read it of an entity it merely sees - read the client's jar for that
 (`mcgen.py find --client`), and name the reader in the comment. A new writer of vanilla's (an effect, equipment,
 a mob's own draw) is a function in `server/entities/attributes.cpp`, with its cases in the section `attribute` of
-`command_probe.py` before it is called done.
+`command_probe.py` before it is called done. What a class sets by something that is not kept here - a slime, a magma cube
+and a sulfur cube by their size (`AbstractCubeMob.setSize`) - is entered as of the one there is
+(`gen_attributes.SMALLEST_CUBE`, held to the classes): it goes with the port that keeps the `Size`.

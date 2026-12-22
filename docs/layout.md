@@ -37,16 +37,20 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), mth.hpp (Mth.sin's table)
-src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md): path.* (the path
+src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
               search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
               cell, by table and - `slow::` - the long way; the blocks a search reads), walk_nodes.cpp (WalkNodeEvaluator: where
-              a search begins, the neighbours of a node, the type of a mob's box at a cell), mind.hpp (Mind: what a Mob
+              a search begins, the neighbours of a node, the type of a mob's box at a cell; by a flag AmphibiousNodeEvaluator,
+              of what walks and swims), mind.hpp (Mind: what a Mob
               keeps that its AI reads and writes - plain data by entity slot; Self: what it reads of its body), selector.hpp
-              (GoalSelector over rows), control.* (MoveControl, LookControl, JumpControl, BodyRotationControl),
-              navigation.* (PathNavigation and GroundPathNavigation: asking for a path, taking one, following it),
+              (GoalSelector over rows), control.* (MoveControl, LookControl, JumpControl, BodyRotationControl; and
+              SmoothSwimmingMoveControl), navigation.* (PathNavigation - asking for a path, taking one, following it - and
+              what is GroundPathNavigation's, WallClimberNavigation's and AmphibiousPathNavigation's of it, a frog's too),
               random_pos.* (a place to go: RandomPos, DefaultRandomPos, LandRandomPos), brain.hpp (Brain.tick over
-              generated rows: memories and their times, sensors' turns, a behaviour's status, a gate's draw, activities)
+              generated rows: memories and their times, sensors' turns, a behaviour's status, a gate's draw, activities),
+              long_jump.hpp (LongJumpUtil: the velocity of a jump by an angle and whether its arc is clear; which block about
+              a mob it tries next)
 src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++, the 48-bit one, positional factories,
               WorldgenRandom; how a seed is read and what a client is told of it), noise.* (Perlin and smeared Perlin
               noise, stacks of them, every noise of a world made from its seed - sampled as a value and added to a
@@ -106,9 +110,9 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
               transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*), mobs/
-              (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, interact.cpp, spawning.*,
-              spawn_rules.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp),
+              mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
+              reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
               chat.cpp, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt. No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
@@ -127,14 +131,19 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               writes on them, what is shown of them), spawning.* and spawn_rules.cpp (natural spawning - docs/conventions/spawning.md: the chunks about the players and the caps, a tick of NaturalSpawner, the animals a chunk is generated with; where a type may spawn - SpawnPlacements and what a mob's classes say of a place - by the tables of gen_spawning.py), spawners.cpp (the spawner: BaseSpawner, its tag, an egg used on it), transformers.cpp (a block made another by the item used on it: wax, the axe), spawn_eggs.cpp (an egg on a block: what it makes, where, with
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
-              what a tick said of fire), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
+              what a tick said of fire), steps.cpp (what is heard of an entity as it walks and swims, by its type's row, and of
+              its fire as it goes out), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
-              its slots in a tag), goals.hpp
+              its slots in a tag), pickup.* (what a mob takes of what lies by it, and what a dispenser puts on whom; which of
+              two weapons or two helmets is the better one, as pure functions), reinforcements.cpp (the zombie a hurt zombie
+              calls: where it may stand, what both pay), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
-              table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_target.cpp (TargetGoal,
+              table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_blocks.cpp (a mob that
+              wants a block: MoveToBlockGoal, and RemoveBlockGoal, a zombie on a turtle's eggs), goals_doors.cpp
+              (BreakDoorGoal, and when a zombie has it), goals_target.cpp (TargetGoal,
               NearestAttackableTargetGoal, HurtByTargetGoal, a spider's) and goals_attack.cpp (MeleeAttackGoal and the
               classes of it, SwellGoal, AvoidEntityGoal, LeapAtTargetGoal, RangedBowAttackGoal, RestrictSunGoal,
               FleeSunGoal), mob_monsters.cpp (what a monster is beside its goals: the light and the sun, a zombie's
@@ -142,10 +151,19 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               wall, the goal of what a skeleton holds), behaviors.hpp (a kind of behaviour as plain functions; what a behaviour
               keeps), behaviors_core.cpp (Swim, the two sinks, the cooldown counters, looking and strolling, an animal's
               panic, love, temptation and following; the table of kinds), behaviors_fight.cpp (StartAttacking, the walk
-              to a target, MeleeAttack, StopAttackingIfTargetInvalid), brains.cpp (a brain made and ended with its mind,
+              to a target, MeleeAttack, StopAttackingIfTargetInvalid), behaviors_away.cpp (SetWalkTargetAwayFrom,
+              BecomePassiveIfMemoryPresent, EraseMemoryIf), behaviors_jump.* (a long jump: LongJumpToRandomPos,
+              LongJumpMidJump; what a class that chooses its landing otherwise is built on), behaviors_water.cpp (what lives
+              where land meets water: swimming about, finding land, laying spawn on water, IsInWaterSensor), brains.cpp (a brain made and ended with its mind,
               the engine's host, the sensors, position trackers, what `brains` tells an operator, a brain in a tag),
               mob_armadillo.cpp (Armadillo and the behaviours of ArmadilloAi: rolling up, the scute, the brush),
-              mob_hoglins.cpp (Zoglin, and HoglinBase's blow and throw), mob_enderman.cpp (Enderman - its stare, its
+              mob_hoglins.cpp (Zoglin; Hoglin - its step, its sensor, whom it is after and flees from, becoming a zoglin;
+              HoglinBase's blow and throw), mob_camel.cpp (Camel, and what it is for being an AbstractHorse: lying down and
+              getting up, the size of its pose, CamelAi's panic and sitting, a hand, its step, its fall, its tag; the body
+              of a camel husk), mob_sniffer.cpp (Sniffer - its seven states and two sizes, where it can dig, the seed, the
+              egg it leaves - and SnifferAi's own behaviours), mob_goat.cpp (Goat - its horns, its voice, what a hand and a
+              tag say of it -, the ram: PrepareRamNearestTarget and RamTarget, NearestItemSensor), mob_frog.cpp (Frog: what
+              it is at, its croak, its tongue, whom it could catch, where it leaps), mob_enderman.cpp (Enderman - its stare, its
               teleports, the block it carries, its four goals - and NeutralMob's anger), mob_mites.cpp (Endermite: its
               body's turn, its life of two minutes; Silverfish: the friends it wakes, the stone it goes into, and
               InfestedBlock's pairs), mob_blaze.cpp (Blaze - the height it keeps, its charge,
@@ -157,6 +175,8 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               mob_polar_bear.cpp (PolarBear - standing up and growling before its blow, its three goals, its tick, its
               anger in its tag),
               mob_iron_golem.cpp (IronGolem - its blow, its cracks, an ingot, whom it pushes, who built it; OfferFlowerGoal),
+              mob_vindicator.cpp (Vindicator, and what AbstractIllager, Raider and PatrollingMonster are without raids and
+              patrols: the axe, the banner of one that leads, Johnny, its tag),
               mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
@@ -232,9 +252,13 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
+              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
+              wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
+              and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; frog_test.cpp: a frog as tables
+              and arithmetic);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
-              fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
+              fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_steps.py: what is heard of an entity as it goes - every class of the jar that has a step, a swim sound, a stride or an emission of its own, as a row a type; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,
@@ -254,8 +278,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server
               what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures, the
-              walks they take, which of their goals run when, how often a herd does what, and what comes of feeding,
-              shearing and milking the farm animals - and writes the paths and
+              walks they take, which of their goals run when, how often a herd does what, what comes of a hand, and what each
+              kind of mob does of its own, a part at a time (docs/conventions/mob-ai.md, "Tests and probes") - and writes the paths and
               the walks as the vectors of tests/unit/path_test.cpp and walk_test.cpp (container_probe.py, likewise, the offers
               of an enchanting table for the seeds a vanilla server drew: tests/unit/enchanting_test.cpp); site_numbers.py, which times both servers starting,
               and generating a player's view in new land, and weighs them (the numbers of site/index.html);
