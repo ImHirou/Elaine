@@ -99,6 +99,11 @@ ALWAYS_INLINE u64 pack_section_pos(i32 x, i32 y, i32 z) {
 // surrogate pair, a code point there is not.
 i32 utf16_units(std::string_view s);
 
+// Bytes that are not, as Java's String reads them, in UTF-8. The thread keeps the last kMendedKept of these: a view of a packet's
+// string is good until the next packet, and none that is read here has more than nine (chat_command_signed).
+inline constexpr u32 kMendedKept = 16;
+std::string_view mend_utf8(std::string_view s);
+
 struct Reader {
     const u8* p;
     const u8* end;
@@ -181,13 +186,19 @@ struct Reader {
     // Utf8String.read(input, maxLength), by which every string of every packet is read (FriendlyByteBuf.readUtf,
     // ByteBufCodecs.stringUtf8): three bytes at the most for each character there may be, and then no more characters
     // than that, as Java counts them. By the bytes alone a line of ASCII could be three times as long as it may.
-    // What is not UTF-8 vanilla takes, with a U+FFFD for every fault. Here the packet is malformed: no client writes such
-    // bytes (ByteBufUtil.writeUtf8 puts a '?' for half of a pair), and put as they came into a tag - the name an anvil
-    // gives - they would close the connection of everyone who is shown it (DataInput.readUTF throws).
+    // What is not UTF-8 is read as Java reads it, with a U+FFFD for each fault. An honest client writes such bytes: where a text
+    // has the first half of a surrogate pair without its second, netty's ByteBufUtil.writeUtf8 puts a '?' and then the character
+    // that follows as one byte, whatever it is - and a text field cuts what it is given at so many chars, through a pair too
+    // (EditBox.setValue, of an anvil: "value.substring(0, maxLength)"). Passed on as they came, in a name an
+    // anvil gives, they would close the connection of everyone who is shown it (DataInput.readUTF throws).
     std::string_view utf(u32 max_chars) {
-        const std::string_view s = str(max_chars * 3);
-        const i32 units = utf16_units(s);
-        if (LIKELY(units >= 0 && static_cast<u32>(units) <= max_chars)) return s;
+        std::string_view s = str(max_chars * 3);
+        i32 units = utf16_units(s);
+        if (UNLIKELY(units < 0)) {
+            s = mend_utf8(s);
+            units = utf16_units(s);
+        }
+        if (LIKELY(static_cast<u32>(units) <= max_chars)) return s;
         ok = false;
         p = end;
         return {};

@@ -5,6 +5,37 @@
 
 namespace proto {
 
+namespace {
+
+// The bytes of the character that begins at p[0], of n there are; 0 where none does.
+usize char_at(const u8* p, usize n) {
+    const u8 c = p[0];
+    if (c < 0x80) return 1;
+    const u32 more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+    if (more == 0 || n <= more) return 0;
+    u32 cp = c & (0x3Fu >> more);
+    for (u32 k = 1; k <= more; ++k) {
+        if ((p[k] & 0xC0) != 0x80) return 0;
+        cp = cp << 6 | (p[k] & 0x3Fu);
+    }
+    constexpr u32 kSmallest[4] = {0, 0x80, 0x800, 0x10000};
+    if (cp < kSmallest[more] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+    return more + 1;
+}
+
+// ...and where none does, how many bytes are one fault to Java's decoder (String.decodeUTF8_UTF16 with malformed3 and
+// malformed4, the same in Java 21 and 25): as many as could have begun a character - and all three of one that says half of a
+// surrogate pair, which everybody else counts as three.
+usize fault_at(const u8* p, usize n) {
+    const auto follows = [&](usize i) { return i < n && (p[i] & 0xC0) == 0x80; };
+    const u8 c = p[0];
+    if (c < 0xE0 || c > 0xF4 || !follows(1)) return 1;
+    if ((c == 0xE0 && p[1] < 0xA0) || (c == 0xF0 && p[1] < 0x90) || (c == 0xF4 && p[1] > 0x8F)) return 1;
+    return follows(2) ? 3 : 2;
+}
+
+}  // namespace
+
 i32 utf16_units(std::string_view s) {
     const u8* const p = reinterpret_cast<const u8*>(s.data());
     const usize n = s.size();
@@ -12,25 +43,30 @@ i32 utf16_units(std::string_view s) {
     while (i + 8 <= n && !(load_le<u64>(p + i) & 0x8080808080808080ull)) i += 8;  // most are ASCII from end to end
     u32 units = static_cast<u32>(i);
     while (i < n) {
-        const u8 c = p[i];
-        if (c < 0x80) {
-            ++i;
-            ++units;
-            continue;
-        }
-        const u32 more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
-        if (more == 0 || n - i <= more) return -1;
-        u32 cp = c & (0x3Fu >> more);
-        for (u32 k = 1; k <= more; ++k) {
-            if ((p[i + k] & 0xC0) != 0x80) return -1;
-            cp = cp << 6 | (p[i + k] & 0x3Fu);
-        }
-        constexpr u32 kSmallest[4] = {0, 0x80, 0x800, 0x10000};
-        if (cp < kSmallest[more] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return -1;
-        units += cp >= 0x10000 ? 2 : 1;
-        i += more + 1;
+        const usize len = char_at(p + i, n - i);
+        if (UNLIKELY(len == 0)) return -1;
+        units += len == 4 ? 2 : 1;
+        i += len;
     }
     return static_cast<i32>(units);
+}
+
+std::string_view mend_utf8(std::string_view s) {
+    thread_local std::string kept[kMendedKept];
+    thread_local u32 next = 0;
+    std::string& out = kept[next++ % kMendedKept];
+    out.clear();
+    const u8* const p = reinterpret_cast<const u8*>(s.data());
+    for (usize i = 0; i < s.size();) {
+        if (const usize len = char_at(p + i, s.size() - i)) {
+            out.append(s, i, len);
+            i += len;
+        } else {
+            out += "\xEF\xBF\xBD";  // U+FFFD
+            i += fault_at(p + i, s.size() - i);
+        }
+    }
+    return out;
 }
 
 u8* put_mutf8(u8* p, std::string_view s) {

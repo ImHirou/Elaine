@@ -69,6 +69,14 @@ TEST(Reader, AStringOfAClientHoldsSoManyCharacters) {
         EXPECT_EQ(got, r.ok ? s : std::string_view());
         return r.done();
     };
+    // ...and what it is read as, where that is not what came.
+    const auto as = [](std::string_view s, u32 most = 100) {
+        std::vector<u8> buf(s.size() + 64);
+        const u8* end = put_str(buf.data(), s);
+        Reader r(buf.data(), static_cast<usize>(end - buf.data()));
+        const std::string got(r.utf(most));
+        return r.done() ? got : "(refused)";
+    };
     const auto times = [](std::string_view one, u32 n) {
         std::string s;
         while (n--) s += one;
@@ -85,15 +93,38 @@ TEST(Reader, AStringOfAClientHoldsSoManyCharacters) {
     EXPECT_FALSE(read(times(euro, 200) + times("a", 185), 384));
     EXPECT_TRUE(read(times(cow, 192), 384));
     EXPECT_FALSE(read(times(cow, 192) + "a", 384));
-    // What is not UTF-8: a byte that begins nothing, one that is missing, a character in more bytes than it takes, half of a
-    // surrogate pair, a code point there is not - alone, and behind what is read eight bytes at a time.
-    for (const std::string_view bad : {"\x80", "\xC3", "\xC3(", "\xC0\x80", "\xE0\x9F\xBF", "\xE2\x82", "\xED\xA0\x80",
-                                       "\xF0\x8F\xBF\xBF", "\xF4\x90\x80\x80", "\xF8\x88\x80\x80\x80", "\xFF"}) {
-        EXPECT_FALSE(read(bad, 100));
-        EXPECT_FALSE(read("abcdefghi" + std::string(bad), 100));
-        EXPECT_FALSE(read(std::string(bad) + "abcdefghi", 100));
+    // What is not UTF-8 has a U+FFFD for every fault, as Java 25's String has it (each of these was given to one): a byte
+    // that begins nothing, one that is missing, a character in more bytes than it takes, half of a surrogate pair, a code
+    // point there is not - alone, and behind what is read eight bytes at a time.
+    const std::string_view fault = "\xEF\xBF\xBD";
+    const std::pair<std::string_view, u32> kFaults[] = {{"\x80", 1},
+                                                        {"\xC3", 1},
+                                                        {"\xC0\x80", 2},
+                                                        {"\xE0\x9F\xBF", 3},
+                                                        {"\xE2\x82", 1},
+                                                        {"\xED\xA0\x80", 1},
+                                                        {"\xED\xA0\xBD\xED\xB0\x84", 2},
+                                                        {"\xF0\x8F\xBF\xBF", 4},
+                                                        {"\xF0\x9F\x90", 1},
+                                                        {"\xF4\x90\x80\x80", 4},
+                                                        {"\xF8\x88\x80\x80\x80", 5},
+                                                        {"\xFF", 1}};
+    for (const auto& [bad, faults] : kFaults) {
+        EXPECT_EQ(as(bad), times(fault, faults));
+        EXPECT_EQ(as("abcdefghi" + std::string(bad)), "abcdefghi" + times(fault, faults));
+        EXPECT_EQ(as(std::string(bad) + "abcdefghi"), times(fault, faults) + "abcdefghi");
     }
     EXPECT_TRUE(read("\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBD\xF4\x8F\xBF\xBF", 5));  // (what stands beside those)
+    // A client's own way there (netty's writeUtf8): the first half of a cow whose second a text field cut off, in front of an e
+    // with an accent - '?', and that character as one byte. It is the characters they are read as that count.
+    EXPECT_EQ(as("\?\xE9tait"), "?\xEF\xBF\xBDtait");
+    EXPECT_EQ(as("\?\xE9\xC3\xA9"), "?\xEF\xBF\xBD\xC3\xA9");
+    EXPECT_EQ(as("\x80\x80\x80", 3), times(fault, 3));
+    EXPECT_EQ(as("\x80\x80\x80\x80", 3), "(refused)");
+    // The strings of one packet are good side by side.
+    const std::string_view two[] = {mend_utf8("a\xFF"), mend_utf8("b\xFF")};
+    EXPECT_EQ(two[0], "a\xEF\xBF\xBD");
+    EXPECT_EQ(two[1], "b\xEF\xBF\xBD");
 }
 
 TEST(Wire, BlockPosPacking) {
