@@ -1125,6 +1125,14 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
     return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
 }
 
+Verdict skip_value(u32 type, Reader& in) {
+    if (type >= component::kCount) return Verdict::kMalformed;
+    base::ByteBuf skipped;
+    Out to{skipped, Known::kAll};
+    const Verdict v = transcode(type, in, to);
+    return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
+}
+
 PatchBuilder::PatchBuilder(PatchId base) {
     if (!base) return;
     for (const Patches::Entry& e : patches().entries(base)) {
@@ -1188,6 +1196,8 @@ PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) 
     if (UNLIKELY(!p)) std::abort();
     *p = {1, hash, static_cast<u32>(wire.size()), static_cast<u32>(index.size())};
     std::copy(index.begin(), index.end(), p->index());
+    p->tracks = std::any_of(index.begin(), index.end(), [](const Entry& e) { return e.type == component::kLodestoneTracker; });
+    trackers_ += p->tracks;
     copy_bytes(p->wire(), wire.data(), wire.size());
     PatchId id;
     if (!free_.empty()) {
@@ -1220,6 +1230,7 @@ void Patches::drop(PatchId id) {
         }
     }
     table_[hole] = 0;
+    trackers_ -= p->tracks;
     std::free(p);
     slots_[id] = nullptr;
     free_.push_back(id);

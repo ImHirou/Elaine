@@ -18,7 +18,7 @@
 // What is NOT here:
 //   * a head's profile is not looked up (26.x: neither does a vanilla server - the client resolves it);
 //   * a dragon's and a piglin's head move by the client's own count of ticks while `powered`;
-//   * a banner on a map (MapItem.useOn), on a shield or copied at a crafting table, the loom.
+//   * a banner on a map (MapItem.useOn: server/items/maps.cpp), on a shield or copied at a crafting table, the loom.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"

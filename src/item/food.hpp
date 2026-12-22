@@ -122,6 +122,14 @@ struct Song {
 };
 bool song_of(const ItemStack& stack, Song& out);
 Song song_by_id(u32 id);  // (of an id song_of gave)
+// ItemStack.get(DataComponents.INSTRUMENT): what a goat's horn sounds like, how far, and how long it is held up for it - and may
+// not be played again. Null: the stack has none. (Its durability_damage is none: gen_food.py holds every instrument to that.)
+struct Instrument {
+    u32 sound = 0;  // a sound_event id
+    u32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
+    float range = 0.0f;
+};
+const Instrument* instrument_of(const ItemStack& stack);
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
 // a shulker box takes through no face.
 bool is_shulker_box(u32 item);

@@ -1160,6 +1160,7 @@ struct MapItemData {
     struct Decoration {
         u8 type;
         i8 x, y, rot;
+        std::span<const u8> name = {};  // a network NBT tag; empty: none
     };
     u32 map;  // MapId
     u8 scale;
@@ -1168,7 +1169,11 @@ struct MapItemData {
     std::span<const Decoration> decorations;
     u8 width, height, start_x, start_y;  // the patch; width 0: no patch
     std::span<const u8> colors;          // width * height of them
-    usize bound() const { return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + 4 + 5 + colors.size(); }
+    usize bound() const {
+        usize names = 0;
+        for (const Decoration& d : decorations) names += d.name.size();
+        return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + names + 4 + 5 + colors.size();
+    }
     u8* encode(u8* p) const {
         p = put_varint(p, map);
         *p++ = scale;
@@ -1179,7 +1184,8 @@ struct MapItemData {
             for (const Decoration& d : decorations) {
                 p = put_varint(p, d.type);
                 *p++ = static_cast<u8>(d.x), *p++ = static_cast<u8>(d.y), *p++ = static_cast<u8>(d.rot);
-                p = put_bool(p, false);  // Optional<Component>
+                p = put_bool(p, !d.name.empty());  // Optional<Component>
+                p = put_bytes(p, d.name.data(), d.name.size());
             }
         }
         *p++ = width;
@@ -1617,6 +1623,13 @@ struct OpenSignEditor {
     usize bound() const { return 8 + 5; }
     u8* encode(u8* p) const { return put_varint(put_be64(p, pack_block_pos(x, y, z)), front ? 1u : 0u); }
 };
+// The written book in a hand opens (ServerPlayer.openItemGui): InteractionHand, 0 the main one, 1 the other.
+struct OpenBook {
+    static constexpr u32 kId = ids::play::cb::kOpenBook;
+    u32 hand;
+    usize bound() const { return 5; }
+    u8* encode(u8* p) const { return put_varint(p, hand); }
+};
 // What a falling block sends to those who see it when it lands (26.x): the block it became,
 // ahead of the chunk's own block update. The layout of block_update.
 struct AddTransientBlock {
@@ -2023,6 +2036,27 @@ struct RenameItem {
     }
 };
 
+// ServerboundEditBookPacket: the slot of the inventory the book is in (a VarInt), its pages - at most 100, of at most 1024
+// characters - and a title of at most 32, if it was signed (Optional: a bool before it).
+struct EditBook {
+    static constexpr u32 kMaxPages = 100, kPageChars = 1024, kTitleChars = 32;
+    i32 slot = 0;
+    u32 pages = 0;
+    std::string_view page[kMaxPages];
+    bool has_title = false;
+    std::string_view title;
+    static EditBook decode(Reader& r) {
+        EditBook p;
+        p.slot = static_cast<i32>(r.varint());
+        const u32 n = r.varint();
+        if (n > kMaxPages) r.ok = false;  // ("ByteBufCodecs.list(100)": more, or fewer than none, and it does not decode)
+        for (; r.ok && p.pages < n; ++p.pages) p.page[p.pages] = r.utf(kPageChars);
+        p.has_title = r.boolean();
+        if (p.has_title) p.title = r.utf(kTitleChars);
+        return p;
+    }
+};
+
 // ServerboundContainerButtonClickPacket: a button of the open menu - a stonecutter's recipe, a loom's pattern
 // (ByteBufCodecs.CONTAINER_ID, VAR_INT).
 struct ContainerButtonClick {
@@ -2032,6 +2066,18 @@ struct ContainerButtonClick {
         ContainerButtonClick p;
         p.container_id = r.varint();
         p.button = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
+// ServerboundSelectBundleItemPacket: the slot of the open menu a bundle is in, and which of its stacks the wheel has picked
+// (-1: none) - two VarInts, each any int.
+struct BundleItemSelected {
+    i32 slot, index;
+    static BundleItemSelected decode(Reader& r) {
+        BundleItemSelected p;
+        p.slot = static_cast<i32>(r.varint());
+        p.index = static_cast<i32>(r.varint());
         return p;
     }
 };

@@ -144,6 +144,7 @@ void Game::run_notes() {
             case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;
             case Note::kMapWatch: map_watched(note, tail); break;
             case Note::kMapPart: map_part(note, tail); break;
+            case Note::kMapBanner: map_banner(note, tail); break;
             default: break;
         }
     }
@@ -539,6 +540,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.menu_told_tick);
     move(p.maps_made.as_of);
     move(p.maps_carried.as_of);
+    p.lodestones_sought.clear();  // (by numbers of the other game's store)
+    move(p.lodestone_sought_at);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
     move(p.loud_tick);

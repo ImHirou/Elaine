@@ -501,7 +501,7 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     // Nothing on it: where it lies, and no more.
     std::vector<u8> file;
     server::write_map(map, server::kNetherDimension, file);
-    EXPECT_EQ(file, (std::vector<u8>{3, 0xFF, 0xFF, 0xFF, 0x40, 0, 0, 0, 64, 1, 1, 1}));
+    EXPECT_EQ(file, (std::vector<u8>{4, 0xFF, 0xFF, 0xFF, 0x40, 0, 0, 0, 64, 1, 1, 1}));
     EXPECT_EQ(server::map_dimension(file), server::kNetherDimension);
     MapData back;
     ASSERT_TRUE(server::read_map(file, back));
@@ -516,7 +516,7 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     map.update_color(3, 2, 99);
     server::write_map(map, server::kEndDimension, file);
     ASSERT_EQ(file.size(), 12u + 128 * 128);
-    EXPECT_EQ(file[10], 1 | 4);
+    EXPECT_EQ(file[10], 1 | 4 | 8);
     EXPECT_EQ(file[12 + 3 + 2 * 128], 99);
     EXPECT_EQ(std::count(file.begin() + 12, file.end(), 0), 128 * 128 - 1);
     MapData drawn;
@@ -524,7 +524,18 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     EXPECT_TRUE(drawn.locked);
     EXPECT_EQ(drawn.colors[3 + 2 * 128], 99);
 
-    // What earlier versions wrote. 2: always all the colours; 1: the same without the dimension, which was the overworld.
+    // What earlier versions wrote. 3: the same, but for the flag that says there are colours; 2: always all the colours; 1: the
+    // same without the dimension, which was the overworld.
+    std::vector<u8> third = file;
+    third[0] = 3, third[10] = 1 | 4;
+    MapData old;
+    ASSERT_TRUE(server::read_map(third, old));
+    EXPECT_TRUE(old.locked);
+    EXPECT_EQ(old.colors[3 + 2 * 128], 99);
+    third.resize(12);
+    MapData old_blank;
+    ASSERT_TRUE(server::read_map(third, old_blank));
+    EXPECT_TRUE(old_blank.colors.none());
     std::vector<u8> second{2, 0, 0, 0, 128, 0, 0, 1, 0, 0, 3, 1}, first{1, 0, 0, 0, 128, 0, 0, 1, 0, 0, 3};
     second.resize(12 + 128 * 128), first.resize(11 + 128 * 128);
     MapData blank;
@@ -549,7 +560,7 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     };
     EXPECT_TRUE(refused(file, [](auto& f) { f.pop_back(); }));
     EXPECT_TRUE(refused(file, [](auto& f) { f.push_back(0); }));
-    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 4; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 5; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 0; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[9] = 5; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[11] = server::kDimensionCount; }));
@@ -654,3 +665,190 @@ TEST(Maps, AMapOfAPlaceNobodyHasBeenToShowsItsWaters) {
 }
 
 }  // namespace
+
+namespace {
+
+MapData::Banner banner(i32 x, i32 y, i32 z, u8 color = 0, std::string_view name = {}) {
+    MapData::Banner b;
+    b.x = x, b.y = y, b.z = z, b.color = color;
+    if (!name.empty()) {
+        b.name = {8, 0, static_cast<u8>(name.size())};  // (a string tag without a name)
+        b.name.insert(b.name.end(), name.begin(), name.end());
+        b.named = MapData::key_of(name);
+    }
+    return b;
+}
+std::string name_of(const MapData& map, usize i) {
+    u32 near = static_cast<u32>(i);
+    const std::span<const u8> name = map.name_of(map.decorations[i], near);
+    return name.empty() ? std::string() : std::string(name.begin() + 3, name.end());
+}
+
+}  // namespace
+
+// MapItemSavedData.toggleBanner: on with the first use, off with the second; another colour or another name at the same place is
+// another banner, which takes the place of the first.
+TEST(Maps, ABannerIsAMarkOnTheMap) {
+    const u32 white = server::map_decoration_type("minecraft:banner_white"),
+              red = server::map_decoration_type("minecraft:banner_red");
+    MapData map;  // (its middle at 0, 0: a block a point)
+    map.unsaved = false;
+    ASSERT_TRUE(map.toggle_banner(banner(10, 64, -5, 0, "Home"), 8));
+    EXPECT_TRUE(map.unsaved);
+    ASSERT_EQ(map.decorations.size(), 1u);
+    // "xPos = pos.getX() + 0.5": (10.5, -4.5), in half points, rounded as clampMapCoordinate does
+    EXPECT_EQ(map.decorations[0].shown, (MapData::Mark{static_cast<u8>(white), 21, -8, 8}));
+    EXPECT_EQ(map.decorations[0].key, MapData::key_of("banner-10,64,-5"));
+    EXPECT_EQ(name_of(map, 0), "Home");
+    // The same place, with another name, then another colour: one mark, and each time there is something to tell.
+    u64 marks = map.marks;
+    ASSERT_TRUE(map.toggle_banner(banner(10, 64, -5, 0, "Away"), 8));
+    EXPECT_NE(map.marks, marks);
+    EXPECT_EQ(name_of(map, 0), "Away");
+    ASSERT_TRUE(map.toggle_banner(banner(10, 64, -5, 14), 8));
+    ASSERT_EQ(map.decorations.size(), 1u);
+    EXPECT_EQ(map.decorations[0].shown.type, red);
+    EXPECT_EQ(name_of(map, 0), "");
+    // Another place, then the first one off.
+    ASSERT_TRUE(map.toggle_banner(banner(10, 65, -5, 14), 8));
+    EXPECT_EQ(map.decorations.size(), 2u);
+    marks = map.marks;
+    ASSERT_TRUE(map.toggle_banner(banner(10, 64, -5, 14), 8));
+    EXPECT_NE(map.marks, marks);
+    ASSERT_EQ(map.decorations.size(), 1u);
+    EXPECT_EQ(map.decorations[0].key, MapData::banner_key(10, 65, -5));
+    map.remove_banner(0);
+    EXPECT_TRUE(map.banners.empty() && map.decorations.empty());
+}
+
+// "xd >= -63.0 && yd >= -63.0 && xd <= 63.0 && yd <= 63.0", of the middle of the block, whatever the map tracks without limit.
+TEST(Maps, ABannerHasToBeOnTheMap) {
+    MapData map;
+    EXPECT_TRUE(map.toggle_banner(banner(62, 0, -63), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(63, 0, 0), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(0, 0, -64), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(INT32_MAX, 0, INT32_MIN), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(0, 0, 0, 16), 8));  // (no colour there is)
+    map.scale = 4, map.center_x = 960, map.center_z = -1088;
+    EXPECT_TRUE(map.toggle_banner(banner(960 + 1007, 0, -1088 - 1008), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(960 + 1008, 0, -1088), 8));
+    EXPECT_EQ(map.banners.size(), 2u);
+}
+
+// isTrackedCountOverLimit(256): more than so many marks of the kinds that count, and no other is put on - one that is there still
+// goes.
+TEST(Maps, SoManyBannersAreOnAMap) {
+    MapData map;
+    map.bring_decoration(server::map_decoration_type("minecraft:red_x"), 1, 0, 0, 8);  // (does not count)
+    map.add_decoration(server::map_decoration_type("minecraft:player"), 2, 0, 0, 0);   // (does)
+    for (i32 i = 0; i < 256; ++i) ASSERT_TRUE(map.toggle_banner(banner(i % 50, i, 0, static_cast<u8>(i % 16), "a name"), 8)) << i;
+    EXPECT_FALSE(map.toggle_banner(banner(0, 300, 0), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(0, 0, 0, 5), 8)) << "of another colour it is another";
+    ASSERT_TRUE(map.toggle_banner(banner(0, 0, 0, 0, "a name"), 8));
+    EXPECT_TRUE(map.toggle_banner(banner(0, 300, 0), 8));
+    EXPECT_FALSE(map.toggle_banner(banner(0, 301, 0), 8));
+    map.remove_decoration(2);
+    EXPECT_TRUE(map.toggle_banner(banner(0, 301, 0), 8));
+    u32 counted = 0;
+    for (u32 i = 0; i < 256; ++i) counted += server::map_mark_counts(i);
+    EXPECT_EQ(counted, 6u + 16u);
+    EXPECT_FALSE(server::map_mark_counts(server::map_decoration_type("minecraft:target_x")));
+}
+
+// The names of a map's banners are so many bytes at the most: a banner beyond that is on it without one, and is known by it
+// still.
+TEST(Maps, TheNamesOnAMapHaveABound) {
+    MapData map;
+    MapData::Banner loud = banner(1, 0, 0, 3, "x"), louder = banner(2, 0, 0, 3, "y");
+    loud.name.resize(MapData::kMostNames - 10), louder.name.resize(11);
+    ASSERT_TRUE(map.toggle_banner(loud, 8) && map.toggle_banner(louder, 8));
+    EXPECT_EQ(map.banners[0].name.size(), MapData::kMostNames - 10);
+    EXPECT_TRUE(map.banners[1].name.empty());
+    ASSERT_TRUE(map.toggle_banner(louder, 8));
+    EXPECT_EQ(map.banners.size(), 1u) << "the same one again: off";
+    louder.name.resize(10);
+    ASSERT_TRUE(map.toggle_banner(louder, 8));
+    EXPECT_EQ(map.banners[1].name.size(), 10u);
+}
+
+// What a stack brought by the name of a banner's place is there again when the banner is off; and a thousand marks that look like
+// banners have no names.
+TEST(Maps, AStacksMarkBesideABanners) {
+    const u32 white = server::map_decoration_type("minecraft:banner_white");
+    MapData map;
+    ASSERT_TRUE(map.bring_decoration(white, MapData::key_of("banner-1,2,3"), 40, 40, 8));
+    ASSERT_TRUE(map.bring_decoration(white, 77, 41, 41, 8));
+    ASSERT_TRUE(map.toggle_banner(banner(1, 2, 3, 0, "Mine"), 8));
+    ASSERT_EQ(map.decorations.size(), 2u);
+    EXPECT_EQ(name_of(map, 0), "Mine");
+    EXPECT_EQ(name_of(map, 1), "");
+    ASSERT_TRUE(map.toggle_banner(banner(1, 2, 3, 0, "Mine"), 8));
+    ASSERT_EQ(map.decorations.size(), 2u);
+    EXPECT_EQ(map.decorations[1].shown.x, 80);
+    EXPECT_EQ(name_of(map, 1), "");
+}
+
+TEST(Maps, AMapsFileHoldsItsBanners) {
+    const u32 white = server::map_decoration_type("minecraft:banner_white");
+    MapData map;
+    ASSERT_TRUE(map.toggle_banner(banner(-3, 70, 4, 2, "Hi"), 8));
+    ASSERT_TRUE(map.toggle_banner(banner(5, -60, 6, 15), 8));
+    const u64 named = map.banners[0].named;
+    std::vector<u8> file;
+    server::write_map(map, server::kOverworldDimension, file);
+    std::vector<u8> want{4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2, 0xFF, 0xFF, 0xFF, 0xFD, 0, 0, 0, 70, 0, 0, 0, 4, 2};
+    for (i32 i = 7; i >= 0; --i) want.push_back(static_cast<u8>(named >> (8 * i)));
+    want.insert(want.end(), {0, 0, 0, 5, 8, 0, 2, 'H', 'i'});
+    want.insert(want.end(), {0, 0, 0, 5, 0xFF, 0xFF, 0xFF, 0xC4, 0, 0, 0, 6, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    EXPECT_EQ(file, want);
+    MapData back;
+    ASSERT_TRUE(server::read_map(file, back));
+    EXPECT_FALSE(back.unsaved);
+    ASSERT_EQ(back.banners.size(), 2u);
+    EXPECT_TRUE(back.banners[0].same_as(map.banners[0]) && back.banners[1].same_as(map.banners[1]));
+    EXPECT_EQ(name_of(back, 0), "Hi");
+    // (MapItemSavedData's constructor: at the corner of the block, where it was put on in its middle - half a block, a half
+    // point)
+    ASSERT_EQ(back.decorations.size(), 2u);
+    EXPECT_EQ(back.decorations[0].shown, (MapData::Mark{static_cast<u8>(white + 2), -5, 8, 8}));
+    EXPECT_EQ(map.decorations[0].shown, (MapData::Mark{static_cast<u8>(white + 2), -4, 9, 8}));
+    // ...and behind its colours.
+    map.update_color(3, 2, 99);
+    server::write_map(map, server::kOverworldDimension, file);
+    EXPECT_EQ(file.size(), want.size() + 128 * 128);
+    MapData drawn;
+    ASSERT_TRUE(server::read_map(file, drawn));
+    EXPECT_EQ(drawn.colors[3 + 2 * 128], 99);
+    EXPECT_EQ(drawn.banners.size(), 2u);
+    const auto refused = [&](auto&& spoil) {
+        std::vector<u8> bytes = want;
+        spoil(bytes);
+        MapData none;
+        return !server::read_map(bytes, none);
+    };
+    EXPECT_FALSE(refused([](auto&) {}));
+    for (usize n = 13; n < want.size(); ++n) EXPECT_TRUE(refused([&](auto& f) { f.resize(n); })) << n;
+    EXPECT_TRUE(refused([](auto& f) { f.push_back(0); }));
+    EXPECT_TRUE(refused([](auto& f) { f[15] = 3; }));
+    EXPECT_TRUE(refused([](auto& f) { f[12] = 0x80; }));
+    EXPECT_TRUE(refused([](auto& f) { f[16] = 0x40; }));  // (a banner that is nowhere on the map)
+    EXPECT_TRUE(refused([](auto& f) { f[28] = 16; }));    // (a colour there is not)
+    EXPECT_TRUE(refused([](auto& f) { f[37] = 0x7F; }));  // (a name of two thousand million bytes)
+    EXPECT_TRUE(refused([](auto& f) { f[43] = 9; }));     // (a name that is no whole tag)
+}
+
+// AbstractBannerBlock's colours: two blocks each, in the order of DyeColor - which Game::banner_at counts on.
+TEST(Maps, ABannersColourIsItsBlocks) {
+    static constexpr std::string_view kColors[] = {"white", "orange", "magenta",    "light_blue", "yellow", "lime",
+                                                   "pink",  "gray",   "light_gray", "cyan",       "purple", "blue",
+                                                   "brown", "green",  "red",        "black"};
+    const u32 standing = world::find_block("minecraft:white_banner"), wall = world::find_block("minecraft:white_wall_banner");
+    const u32 mark = server::map_decoration_type("minecraft:banner_white");
+    ASSERT_LT(standing, wall);
+    for (u32 c = 0; c < 16; ++c) {
+        const std::string color(kColors[c]);
+        EXPECT_EQ(world::find_block("minecraft:" + color + "_banner"), standing + c);
+        EXPECT_EQ(world::find_block("minecraft:" + color + "_wall_banner"), wall + c);
+        EXPECT_EQ(server::map_decoration_type("minecraft:banner_" + color), mark + c);
+    }
+}

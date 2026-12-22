@@ -312,6 +312,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
                 used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
+            } else if (held.info().kind == gen::item_kind::kDebugStick) {
+                used = use_debug_stick(pi, u.hand, pos, true) ? Used::kSuccess : Used::kFail;  // server/items/debug_stick.cpp
+            } else if (held.info().kind == gen::item_kind::kMap) {
+                used = use_map(held, pos);  // server/items/maps.cpp
+            } else if (held.info().kind == gen::item_kind::kCompass) {
+                used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -421,6 +427,26 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     if (kind == gen::item_kind::kBow) {
         if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
         return;
+    }
+    // BundleItem.use: "player.startUsingItem(hand); return SUCCESS" - held up, for its contents to fall out - and the arm swings.
+    if (kind == gen::item_kind::kBundle) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        start_using(pi, u.hand, kBundleTicks);
+        swing(pi, u.hand, {}, false);
+        return;
+    }
+    // WritableBookItem.use, WrittenBookItem.use: "player.openItemGui(itemStack, hand); return SUCCESS".
+    if (kind == gen::item_kind::kBook) {
+        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        open_book(pi, u.hand);
+        swing(pi, u.hand, {}, false);
+        return;
+    }
+    // InstrumentItem.use, SpyglassItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
+    if (kind == gen::item_kind::kInstrument || kind == gen::item_kind::kSpyglass) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
+        return play_instrument(pi, held, u.hand);
     }
     // What is thrown - a snowball, an egg, a pearl, a bottle - by anybody who is no spectator: a throw is no building.
     if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||

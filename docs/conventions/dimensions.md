@@ -729,6 +729,9 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
   meanwhile.
 - Who hides and had the last turn in the map's own dimension is on it, for itself: what is mailed at the loop's end
   leaves that mark out (`MapData::left_out`).
+- **A map is marked with a banner of any dimension** (`toggleBanner` asks nothing of the level but what stands at the place): the game
+  the banner is in reads it and says it to the map's own (`Note::kMapBanner`), which puts the mark on or takes it off - and to all the
+  others while it does not know whose the map is. That the map has no room for another is known there alone: the arm swings.
 - Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later. And of
   two players who lay the same map down in two dimensions, within as many loops of each other, the second may not have
   seen that the first did.

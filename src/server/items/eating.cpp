@@ -142,15 +142,24 @@ void Game::tick_use(u32 pi) {
                     const i32 left = p.use.remaining;
                     const u32 hand = p.use.hand;
                     kinetic_tick(pi, stack, hand, left);
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
+                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
                 } else if (stack.info().kind == gen::item_kind::kBrush) {
                     // BrushItem.onUseTick: a stroke now and then, for ten seconds or until nothing is before it.
                     brush_tick(pi, p.use.hand, p.use.remaining);
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
-                } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow) {
+                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
+                } else if (is_bundle(stack)) {
+                    bundle_tick(pi, p.use.hand, p.use.remaining);  // BundleItem.onUseTick: what is in it falls out
+                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
+                } else if (stack.info().kind == gen::item_kind::kSpyglass) {
+                    if (--p.use.remaining == 0) {  // SpyglassItem.finishUsingItem: "stopUsing(entity)"
+                        spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);
+                        complete_using(pi);
+                    }
+                } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow ||
+                           stack.info().kind == gen::item_kind::kInstrument) {
                     // What is held up - and a bow that is drawn (BowItem.getUseDuration) - is so for as long as
                     // the button is down (an hour of ticks at most).
-                    if (--p.use.remaining == 0) stop_using(pi);
+                    if (--p.use.remaining == 0) complete_using(pi);
                 } else {
                     stop_using(pi);  // (its components are others now: nothing to go on with)
                 }
@@ -179,6 +188,13 @@ void Game::tick_cooldowns(u32 pi) {
         }
     }
     p.cooldowns.resize(kept);
+}
+
+// ServerPlayer.completeUsingItem, of what is not eaten: its time is up - its client is told - and nothing comes of it
+// (Item.finishUsingItem: "return itemStack").
+void Game::complete_using(u32 pi) {
+    send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
+    stop_using(pi);
 }
 
 // ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: it is eaten.

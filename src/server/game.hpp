@@ -291,8 +291,12 @@ class Game {
         // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
-        MapThrottle maps_made;        // the maps it made of late
-        MapThrottle maps_carried;     // ...and those it began to carry (MapThrottle::kCarry)
+        MapThrottle maps_made;     // the maps it made of late
+        MapThrottle maps_carried;  // ...and those it began to carry (MapThrottle::kCarry)
+        // The compasses it carries whose lodestone's chunk was not there and has been asked for (look_for_lodestone), and when
+        // last.
+        std::vector<item::PatchId> lodestones_sought;
+        u64 lodestone_sought_at = 0;
         u16 map_at[inv::kSize] = {};  // where among the holders of the map in each slot it was found last: looked at first
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
@@ -666,6 +670,7 @@ class Game {
     void owner_died(Uuid who);
     void map_watched(const Note& note, std::span<const u8> tail);
     void map_part(const Note& note, std::span<const u8> tail);
+    void map_banner(const Note& note, std::span<const u8> tail);
     std::vector<std::vector<u8>> notes_in_;
     void take_out(u32 pi, Departure& d);
     Departure* departure_of(u32 pi);
@@ -1957,6 +1962,7 @@ class Game {
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
+    void complete_using(u32 pi);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
@@ -2559,6 +2565,27 @@ class Game {
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
+    // ---- bundles (server/items/bundles.cpp; in a menu: Menu::bundle_click)
+    static constexpr u32 kBundleTicks = 200;  // BundleItem.getUseDuration
+    void on_bundle_item_selected(u32 pi, const proto::sb::BundleItemSelected& b);
+    void bundle_sound(u32 pi, u32 sound);
+    void bundle_tick(u32 pi, u32 hand, i32 remaining);
+    void spill_destroyed(const ItemStack& stack, double x, double y, double z);
+    // ---- books in a hand (server/items/books.cpp)
+    void open_book(u32 pi, u32 hand);
+    void on_edit_book(u32 pi, const proto::sb::EditBook& e);
+    // ---- what is held up and only seen and heard: a horn, a spyglass (server/items/held_up.cpp)
+    static constexpr u32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
+    void play_instrument(u32 pi, const ItemStack& held, u32 hand);
+    void raise_spyglass(u32 pi, u32 hand);
+    void spyglass_sound(u32 pi, u32 sound);
+    // ---- a compass on a lodestone (server/items/compasses.cpp)
+    Used use_compass(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void tick_compass(u32 pi, ItemStack& stack);
+    void look_for_lodestone(u32 pi, item::PatchId compass, proto::BlockPos pos);
+    static void forget_lodestones(Player& p);
+    // ---- the debug stick (server/items/debug_stick.cpp)
+    bool use_debug_stick(u32 pi, u32 hand, proto::BlockPos pos, bool cycle);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
@@ -3573,6 +3600,11 @@ class Game {
     bool is_removed(u32 pi);
     void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id, bool hides);
     void bring_marks(MapData& map, const ItemStack& stack);
+    // ...marked with a banner it is used on (MapItem.useOn), for as long as that stands there.
+    Used use_map(const ItemStack& held, proto::BlockPos pos);
+    bool banner_at(proto::BlockPos pos, MapData::Banner& out) const;
+    bool banner_stands(MapData::Banner& banner) const;
+    void draw_map(u32 pi, MapData& map, MapData::Holder& holder);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3941,6 +3973,7 @@ class Game {
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
     std::deque<u32> loot_waits_;                                 // containers that are to be filled when those have room
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
+    std::vector<u32> map_passed_;                                // draw_map: the banners that were passed
     bool copies_changed_ = false;
     u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at

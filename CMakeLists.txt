@@ -254,6 +254,11 @@ set(MC_GAME_SOURCES
   src/server/save/particle_tags.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
+  src/server/items/bundles.cpp
+  src/server/items/books.cpp
+  src/server/items/held_up.cpp
+  src/server/items/compasses.cpp
+  src/server/items/debug_stick.cpp
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp
@@ -390,6 +395,7 @@ add_library(core STATIC
   src/ai/control.cpp
   src/ai/random_pos.cpp
   src/item/components.cpp
+  src/item/bundle.cpp
   src/item/codec.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
@@ -538,6 +544,7 @@ if(MC_TESTS)
       tests/unit/pickup_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
+      tests/unit/bundle_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

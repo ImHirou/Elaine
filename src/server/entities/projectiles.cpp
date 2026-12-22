@@ -280,6 +280,8 @@ void Game::release_using(u32 pi) {
         // "if (!useItem.isEmpty() && ItemStack.isSameItem(itemInUsedHand, useItem))"
         if (!stack.empty() && stack.item() == p.use.item && stack.info().kind == gen::item_kind::kBow)
             release_bow(pi, hand, 72000 - p.use.remaining);  // "getUseDuration(stack, entity) - remainingTime"
+        else if (!stack.empty() && stack.item() == p.use.item && stack.info().kind == gen::item_kind::kSpyglass)
+            spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.releaseUsing
     }
     stop_using(pi);
 }

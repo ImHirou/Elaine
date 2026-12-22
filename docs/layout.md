@@ -29,6 +29,7 @@ src/text/     component.* (text components: ComponentSerialization.CODEC both wa
               `/data get` shows it)
 src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store - one a thread, installed by ThreadPatches - and the decoder of
               every component a client may send), recipes.* (crafting, smelting, fuel: the jar's recipes as tables),
+              bundle.* (what a bundle holds: BundleContents and its Mutable, the weight of a thing as an exact fraction),
               stations.hpp (what a stonecutter, a loom, a grindstone and a smithing table make of their stacks; the code is recipes.cpp's),
               food.* (what eating asks of a stack: its consumable, food, use_remainder and use_cooldown, the effects it gives - by
               its own rows and by what the stack holds: a potion's contents, a stew's effects - and death_protection: tables of gen_food.py),
@@ -115,7 +116,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
-              transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
+              bundles.cpp, books.cpp, held_up.cpp, compasses.cpp,
+              debug_stick.cpp, transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
               end/ (the end's own: end.hpp, dragon.cpp, crystals.cpp, fight.cpp; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
@@ -198,7 +200,9 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               cloud, a bottle o' enchanting's points), bottles.cpp (a glass bottle filled with breath or water, water that makes mud
               of dirt - by hand and by a dispenser), particle_tags.* (a particle with its options, as a tag and as a packet has it),
               food.hpp (hunger: FoodData as pure functions), eating.cpp (an item that is used over time: begun, shown, eaten;
-              the random teleport of a chorus fruit),
+              the random teleport of a chorus fruit), bundles.cpp (a bundle: a click with one or on one in any menu, the wheel,
+              what falls out of it in a hand and where it burns), books.cpp (written, signed, opened),
+              held_up.cpp (a horn that is blown, a spyglass that is raised), compasses.cpp (bound to a lodestone, and lost with it), debug_stick.cpp (a block's properties, by hand),
               experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),
               experience.cpp (who is told of a player's experience; the orbs - awarded, merged, drawn to a player, taken,
               mending - and where experience comes from: a block, a mob, a furnace),

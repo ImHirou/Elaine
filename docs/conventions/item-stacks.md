@@ -24,3 +24,27 @@ would take; `world::block_transform` reads the table, `Game::transform_block` ru
 A use that copies what a stack holds into something that keeps it - a block entity, a mob - asks `Game::may_use`
 before it does, and does nothing where that says no: a stack may be a megabyte, and a click is twenty bytes
 (architecture.md, "A heavy stack").
+
+**A bundle's contents** are changed by `item::Bundle` and nothing else (`item/bundle.hpp`: open, put in, take out, `write`), which weighs
+them as vanilla does and keeps them within what a patch may be; that costs all of what is in it, every time, so whoever does it for a
+packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first. Which stack the wheel has picked is in `ItemStack` beside the count
+(`bundle_pick`), not in the component: no codec has it, and two bundles that differ in it alone are the same. What an item held when it is
+destroyed - hurt until nothing is left of it, not taken away - lies there: `Game::spill_destroyed`, called where an item entity's health ends.
+
+**A book** opens for what is in it, not for which item it is (`written_book_content`: `Game::open_book`), and is resolved first
+(`server::resolve_book`, the lectern's too: there is no text here that resolving changes, so it only says so). What a player wrote comes with
+`edit_book`, for a slot of the hotbar or the off hand that has `writable_book_content`, and is paid for as a creative client's stack is
+(`admit_heavy`): a hundred pages are three hundred kilobytes. Its steps, and those of the other things used in a hand, are
+`compare.py swing_probe -k book` (`horn`, `spyglass`, `compass`, `stick`, `map`).
+
+**What is held up and only seen and heard** - a horn, a spyglass - is `server/items/held_up.cpp`: begun by `Game::start_using`, counted down in
+`Game::tick_use`, which every such item has a branch in, and ended by `Game::complete_using`. What an instrument sounds like, how far
+and how long is generated (`gen_food.py`: `item::instrument_of`), by its id in `minecraft:instrument`.
+
+**What a stack does with every tick it is carried** (`inventoryTick`: a map, a compass on a lodestone) is asked in one walk over what a player
+has, `Game::tick_maps`, which passes over every stack without a patch first; another such item is a case there, and no walk of its own.
+A compass (`server/items/compasses.cpp`) reads the one block it points at and nothing else; where no chunk is, one is asked for, once a
+second and once for each compass, for as long as it is carried.
+
+**The debug stick** (`server/items/debug_stick.cpp`) sets a block to a state its neighbours were not asked about, through `Game::set_block` with
+vanilla's flags (18), and only a block that `/setblock` would set; what it has chosen of each block is its own component.

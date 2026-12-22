@@ -209,10 +209,14 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     wake(slot);
     // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
     const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
-    if (left <= 0)
+    if (left <= 0) {
+        const ItemStack gone = stack;  // "getItem().onDestroyed(this); discard();"
+        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
         remove_item(slot);
-    else
+        spill_destroyed(gone, x, y, z);
+    } else {
         item_health_[item_of_slot_[slot]] = static_cast<i16>(left);  // (no more than it had, which was a short)
+    }
     return true;
 }
 

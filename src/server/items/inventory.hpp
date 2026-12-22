@@ -37,9 +37,9 @@
 //     brewing (41)    0..2 the bottles, 3 the reagent, 4 the fuel, 5..31 inventory, 32..40 hotbar
 //     lectern (1)     0 the book
 //
-// Not here yet: what items do when clicked onto each other (bundles) - such a click is handled
-// like any other, and the slot packets that follow put the client right; the recipe book
-// (place_recipe).
+// What a click with a bundle does, or on one, is server/items/bundles.cpp's (Menu::bundle_click).
+//
+// Not here yet: the recipe book (place_recipe).
 #pragma once
 
 #include <algorithm>
@@ -89,12 +89,14 @@ struct Effect {
         // GrindstoneMenu's result slot, onTake: experience for what was ground off (`value`: what the enchantments
         // cost - half of it and up to as much again lies at the block), and level event 1042
         kGrindstoneTaken,
+        // BundleItem.playInsertSound, playInsertFailSound, playRemoveOneSound: `value` is which (Game::bundle_sound)
+        kBundleSound,
     };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
     bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
     u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id
-    // kEquipSound, kTakeSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
+    // kEquipSound, kTakeSound, kBundleSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
     // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
     u16 value = 0;
     ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
@@ -110,6 +112,7 @@ struct Effect {
     static Effect anvil_taken(i32 cost) {
         return {kAnvilTaken, false, false, 0, static_cast<u16>(std::clamp(cost, 0, 0xFFFF)), {}};
     }
+    static Effect bundle_sound(u32 sound_event) { return {kBundleSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
     static Effect station(Kind kind, u32 value) { return {kind, false, false, 0, static_cast<u16>(value), {}}; }
     static Effect set_slot(u32 container, u32 state, ItemStack now) {
         return {kSetSlot, false, false, static_cast<u8>(container), static_cast<u16>(state), std::move(now)};
@@ -136,6 +139,12 @@ struct Inventory {
     void pick_slot(i32 slot);        // pickSlot
     void add_and_pick(ItemStack s);  // addAndPickItem
 };
+
+// "stack.getItem() instanceof BundleItem"
+inline bool is_bundle(const ItemStack& s) { return !s.empty() && s.info().kind == proto::gen::item_kind::kBundle; }
+
+// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now.
+bool resolve_book(ItemStack& book);
 
 // The containers behind the menu that is open - resolved by the caller for each operation,
 // never kept: a chest's stacks live in a store that grows.
@@ -262,6 +271,8 @@ class Menu {
     // AbstractContainerMenu.clickMenuButton: a recipe of the stonecutter, a pattern of the loom. True if the menu
     // took it (and is to say what changed).
     bool button(i32 id, const Ctx& cx);
+    // AbstractContainerMenu.setSelectedBundleItemIndex: which of the stacks in the bundle in `slot` its holder has picked.
+    void pick_in_bundle(i32 slot, i32 index, const Containers& c);
     // handleSetCreativeModeSlot: Slot.setByPlayer on a slot of the player's own menu, whichever
     // menu is open; the client has the stack already.
     void set_creative(i32 slot, ItemStack stack, const Ctx& cx);
@@ -313,7 +324,7 @@ class Menu {
     // What a crafting grid, an anvil, a station or a crafter's screen makes is made anew with every change of what lies in it,
     // and has the components of that copied into it. How many bytes of them a click on `slot` (a button, a name: -1) may find
     // there, or lay there from the cursor; and how many were copied so since this was last asked.
-    u32 at_work(i32 slot, const Containers& c = {}) const;
+    u32 at_work(i32 slot, const Containers& c = {});
     u32 own_at_work(i32 slot) const;  // ...of the player's own menu, whichever is open
     u64 worked() { return std::exchange(worked_, 0); }
     // A click that is not done ends the drag it is of: what is left of that would swallow the next one (click: resetQuickCraft).
@@ -397,6 +408,12 @@ class Menu {
     void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
     void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/blocks/anvil.cpp)
     void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake
+    // A click with a bundle on the cursor, or on one (server/items/bundles.cpp). True: that was the click.
+    bool bundle_click(i32 slot, bool primary, const Ctx& cx);
+    bool bundle_onto(i32 slot, bool primary, const Ctx& cx);
+    bool onto_bundle(i32 slot, bool primary, const Ctx& cx);
+    void bundle_changed(i32 slot, const Ctx& cx);
+    u32 at_bundle(i32 slot) const;  // of such a click: how many bytes of components the two stacks have
     // The slotsChanged of a station: what its inputs make now.
     void station_changed(const Ctx& cx);
     void loom_changed();
@@ -411,8 +428,11 @@ class Menu {
         sync().quickcraft_slots[0] = sync().quickcraft_slots[1] = 0;
     }
     u32 next_state_id() { return sync().state_id = (sync().state_id + 1) & 32767; }  // incrementStateId
-    void works(const ItemStack* in, u32 n) {                                         // something is made of these
-        for (u32 k = 0; k < n; ++k) worked_ += item::patch_bytes(in[k]);
+    // Something is made of these. (What is more than copied - a bundle, of which every stack is read, weighed and
+    // written - is `times` as much.)
+    static constexpr u32 kBundleShare = 8;
+    void works(const ItemStack* in, u32 n, u32 times = 1) {
+        for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;
     }
     void show_made(const Containers& c);  // CrafterMenu.refreshRecipeResult
 

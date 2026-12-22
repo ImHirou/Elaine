@@ -245,6 +245,75 @@ TEST(Packets, RenameItemLayout) {
     EXPECT_FALSE(r1.ok);
 }
 
+// ServerboundSelectBundleItemPacket: "readVarInt(), readVarInt()" - the slot, and which of the bundle's stacks; -1 is five bytes.
+TEST(Packets, BundleItemSelectedLayout) {
+    const u8 bytes[] = {0x24, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x80, 0x80, 0x80, 0x80, 0x08};
+    Reader r(bytes, sizeof bytes);
+    const auto picked = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(picked.slot, 36);
+    EXPECT_EQ(picked.index, 2);
+    const auto none = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(none.slot, -1);
+    EXPECT_EQ(none.index, INT32_MIN);
+    EXPECT_TRUE(r.done());
+    sb::BundleItemSelected::decode(r);
+    EXPECT_FALSE(r.ok);
+}
+
+// ServerboundEditBookPacket: a VarInt, at most a hundred strings of at most 1024 characters, an optional string of at most 32.
+TEST(Packets, EditBookLayout) {
+    const u8 bytes[] = {0x28, 0x02, 0x02, 'h', 'i', 0x00, 0x01, 0x03, 'O', 0xC3, 0xA9};
+    Reader r(bytes, sizeof bytes);
+    const auto book = sb::EditBook::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(book.slot, 40);
+    ASSERT_EQ(book.pages, 2u);
+    EXPECT_EQ(book.page[0], "hi");
+    EXPECT_EQ(book.page[1], "");
+    EXPECT_TRUE(book.has_title);
+    EXPECT_EQ(book.title, "O\xC3\xA9");
+    const u8 plain[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00, 0x00};
+    Reader r0(plain, sizeof plain);
+    const auto none = sb::EditBook::decode(r0);
+    EXPECT_TRUE(r0.done());
+    EXPECT_EQ(none.slot, -1);
+    EXPECT_EQ(none.pages, 0u);
+    EXPECT_FALSE(none.has_title);
+    // A page and a title too long by one character, a page too many, fewer pages than none: they do not decode.
+    const auto reads = [](u32 pages, u32 page_chars, u32 title_chars) {
+        std::vector<u8> b = {0x00};
+        const auto text = [&](u32 chars) {
+            u8 n[8];
+            b.insert(b.end(), n, put_varint(n, chars));
+            b.insert(b.end(), chars, 'a');
+        };
+        u8 n[8];
+        b.insert(b.end(), n, put_varint(n, pages));
+        for (u32 i = 0; i < std::min(pages, 101u); ++i) text(page_chars);
+        b.push_back(1);
+        text(title_chars);
+        Reader in(b.data(), b.size());
+        sb::EditBook::decode(in);
+        return in.done();
+    };
+    EXPECT_TRUE(reads(100, 1024, 32));
+    EXPECT_FALSE(reads(1, 1025, 32));
+    EXPECT_FALSE(reads(1, 1024, 33));
+    EXPECT_FALSE(reads(101, 1, 1));
+    EXPECT_FALSE(reads(~0u, 1, 1));
+}
+
+// ClientboundOpenBookPacket: InteractionHand.STREAM_CODEC, an id.
+TEST(Packets, OpenBookLayout) {
+    u8 buf[32];
+    const cb::OpenBook book{1};
+    const usize n = static_cast<usize>(book.encode(buf) - buf);
+    EXPECT_LE(n, book.bound());
+    Reader r(buf, n);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_TRUE(r.done());
+}
+
 // A block position as BlockPos.STREAM_CODEC writes it (x:26 | z:26 | y:12), big-endian, into `p`.
 static u8* pos_bytes(u8* p, i32 x, i32 y, i32 z) {
     const u64 v = (static_cast<u64>(x & 0x3FFFFFF) << 38) | (static_cast<u64>(z & 0x3FFFFFF) << 12) | static_cast<u64>(y & 0xFFF);
@@ -586,6 +655,23 @@ TEST(Packets, MapItemDataLayoutIsTheJars) {
         EXPECT_EQ(r.u8v(), 126u);  // startY
         EXPECT_EQ(r.varint(), 6u);
         for (const u8 c : colors) EXPECT_EQ(r.u8v(), c);
+        EXPECT_TRUE(r.done());
+    }
+    {  // a mark with a name (Optional<Component>: a tag without one of its own)
+        const u8 name[] = {8, 0, 2, 'H', 'i'};
+        const cb::MapItemData::Decoration named[2] = {{10, 1, 2, 8, name}, {11, 3, 4, 8, {}}};
+        Reader r = encoded({7, 0, false, true, named, 0, 0, 0, 0, {}});
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 10u);
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        for (const u8 b : name) EXPECT_EQ(r.u8v(), b);
+        EXPECT_EQ(r.varint(), 11u);
+        r.bytes(3);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.u8v(), 0u);
         EXPECT_TRUE(r.done());
     }
     {  // neither: "no marks" is a false, "no colours" a width of 0
@@ -1856,6 +1942,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     };
     check(id::kAcceptTeleportation, Widest().var(7).raw(32), sb::AcceptTeleportation::decode);
     check(id::kAttack, Widest().var(7), sb::Attack::decode);
+    check(id::kBundleItemSelected, Widest().var(7).var(1), sb::BundleItemSelected::decode);
     check(id::kChangeGameMode, Widest().var(1), sb::ChangeGameMode::decode);
     check(id::kChatAck, Widest().var(1), sb::ChatAck::decode);
     check(id::kChatCommand, Widest().text(32767), sb::ChatCommand::decode);
@@ -1883,6 +1970,10 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);
     check(id::kDebugSubscriptionRequest, debug, [](Reader& r) { r.ok &= sb::DebugSubscriptionRequest::decode(r, 32).ok; });
+    Widest book;
+    book.var(40).var(100);
+    for (u32 i = 0; i < 100; ++i) book.text(1024);
+    check(id::kEditBook, book.raw(1).text(32), sb::EditBook::decode);
     check(id::kInteract, Widest().var(1).var(1).raw(6, 0x05).var(1).raw(1), sb::Interact::decode);  // (bit 2: a long scale)
     check(id::kKeepAlive, Widest().raw(8), [](Reader& r) { r.be64(); });
     check(id::kMovePlayerPos, Widest().raw(25), sb::MovePlayer::decode_pos);

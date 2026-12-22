@@ -474,8 +474,8 @@ void Game::tick_players() {
             show_equipment(pi);
         }
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
-        // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
-        if (UNLIKELY(!maps_.empty() || maps_elsewhere_)) tick_maps(pi);
+        // Inventory.tick, of what ticks there: a map, a compass on a lodestone (and nothing, in a world that has neither).
+        if (UNLIKELY(!maps_.empty() || maps_elsewhere_ || item::patches().trackers() != 0)) tick_maps(pi);
         // (Asked here, for what this tick did with it: who is hit out of its bed by another's stays where that put it.)
         const std::array<double, 3>& began = players_[pi].first_good;
         players_[pi].goes_back = ents_.x[pi] != began[0] || ents_.y[pi] != began[1] || ents_.z[pi] != began[2];

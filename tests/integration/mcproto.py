@@ -587,6 +587,7 @@ class Client:
         self.cracks: dict[int, tuple] = {}
         self.crack_log: list[tuple] = []       # (entity id, (x, y, z), stage as it came: 255 = none)
         self.block_entity_data: list[tuple] = []   # ((x, y, z), block entity type, its update tag)
+        self.books_opened: list[int] = []      # every open_book: the hand, 0 the main one
         self.sign_editor = None                # ((x, y, z), front): the sign whose editor the server opened last
         self.transient_blocks: list[tuple] = []  # add_transient_block: ((x, y, z), state)
         self.explosions: list[dict] = []
@@ -1450,7 +1451,7 @@ SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
-                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
+                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
                 "block_destruction", "test_instance_block_status"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
@@ -1749,6 +1750,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "open_sign_editor":    # ClientboundOpenSignEditorPacket: BlockPos, SignTextSlot (0 back, 1 front)
         pos = unpack_block_pos(r.u64())
         self.sign_editor = (pos, r.varint() == 1)
+    elif name == "open_book":           # ClientboundOpenBookPacket: InteractionHand
+        self.books_opened.append(r.varint())
     elif name == "add_transient_block":   # ClientboundAddTransientBlockPacket: BlockPos, the state's id
         pos = unpack_block_pos(r.u64())
         self.transient_blocks.append((pos, r.varint()))

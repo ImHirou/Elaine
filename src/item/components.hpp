@@ -117,6 +117,9 @@ class Patches {
     }
 
     u32 live() const { return live_; }  // distinct patches held by at least one stack
+    // ...and how many of them have a lodestone_tracker: while there is none, nobody's stacks are looked through for a compass
+    // that points at one (Game::tick_compass).
+    u32 trackers() const { return trackers_; }
 
     // The results of the recipes that carry components (item/recipes.cpp), interned in this store
     // the first time a recipe's result is made here, and held as long as it is: an id is this
@@ -139,6 +142,7 @@ class Patches {
         u32 wire_len;
         u32 entries;
         bool looked_at = false;  // first_look
+        bool tracks = false;     // has a lodestone_tracker (trackers)
         const Entry* index() const { return reinterpret_cast<const Entry*>(this + 1); }
         Entry* index() { return reinterpret_cast<Entry*>(this + 1); }
         const u8* wire() const { return reinterpret_cast<const u8*>(index() + entries); }
@@ -155,6 +159,7 @@ class Patches {
     std::vector<PatchId> table_;  // open addressing by Patch::hash, 0 = empty; a power of two, at most half full
     u64 key_[2];                  // what hash_of goes by: drawn with the store, told to nobody
     u32 live_ = 0;
+    u32 trackers_ = 0;
     base::ByteBuf values_;  // read_untrusted: the re-encoded values of the patch being read
     base::ByteBuf wire_;    // ...and the patch being assembled from them
     std::vector<PatchId> recipe_results_;
@@ -194,12 +199,16 @@ enum class Known : u8 {
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
 // one place that knows what a value may be. kUnsupported: a component, or a value, that is not read.
 Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing);
+// ...and one that has been read before (Known::kAll), where it lies in another's bytes: `in` is behind it then. It has no
+// length: a value in a value is as long as reading it takes.
+Verdict skip_value(u32 type, proto::Reader& in);
 
 // A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long as the packet
-// lasts; a patch that lies in more than this many others is not read. They are counted in one place for both forms
-// of a component (the wire's in components.cpp, the tag's in codec.cpp), each of which reads values by way of the other:
-// what a client may send can be read again from the file it was saved in.
-inline constexpr u32 kMaxPatchDepth = 8;
+// lasts; a patch that lies in more than this many others is not read. (Bundles alone make it sixteen, each of which weighs
+// a sixteenth more than what it holds; what lies in the last may have a patch, and all of them in a shulker box.) They are
+// counted in one place for both forms of a component (the wire's in components.cpp, the tag's in codec.cpp), each of which reads
+// values by way of the other: what a client may send can be read again from the file it was saved in.
+inline constexpr u32 kMaxPatchDepth = 18;
 inline constinit thread_local u32 patch_depth = 0;  // patches around the one that is being read
 struct InPatch {
     InPatch() { ++patch_depth; }
