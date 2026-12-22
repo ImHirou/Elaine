@@ -368,7 +368,7 @@ def stop_held() -> int:
 # Probes that start the two servers themselves - `vanilla <out> <names>`, `ours <exe> <out> <names>` - in
 # worlds of their own and with rules of their own: run here both at once, before the shared servers are up
 # (vanilla's port is the same).
-SELF_STARTING = {"block_probe", "terrain_probe"}
+SELF_STARTING = {"block_probe", "terrain_probe", "end_probe"}
 # ...and one whose second recording is made from the first: `vanilla <out> --ported=<exe>`, then
 # `ours <exe> <out> <vanilla's recording>` - vanilla's world, and the order it was made in.
 IN_TURN = {"feature_probe", "structure_probe"}
