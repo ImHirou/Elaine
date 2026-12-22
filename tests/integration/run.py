@@ -21202,7 +21202,7 @@ def spawn_eggs(srv: Server):
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
     # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]'):
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:fox",Age:-100}]'):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
