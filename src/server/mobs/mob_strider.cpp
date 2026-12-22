@@ -93,8 +93,10 @@ void Game::strider_before(u32 slot, u32 row, const ai::Mind& m) {
 }
 
 // Strider.tick's last word, "floatStrider()": lava bears it (phys::float_on_lava). True: it rises, and does not rest.
+// One at rest stands as its last tick left it, this in it: what holds it up is known, and what may change that wakes it.
 bool Game::strider_after(u32 slot, u32 row) {
     phys::Body& body = movers_[slot].body;
+    if (movers_[slot].asleep && body.on_ground && body.has_support) return false;
     if (body.first_tick || !(body.lava_height > 0)) return false;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
@@ -111,16 +113,16 @@ bool Game::strider_after(u32 slot, u32 row) {
 // strider has a saddle on that it always drops, the piglin what steers it in its hand; "else if (random.nextInt(10) == 0)" a
 // young strider sits on it; and else "groupData = new AgeableMobGroupData(0.5f)". In all three what the one before it left is put
 // aside for a new group, of which it is the first ("spawnJockey ... return new AgeableMobGroupData(0.0f)"): AgeableMob's asks its
-// chance of the second and on, so no strider is young for being one of a herd, whatever the chance says.
+// chance of the second and on, so no strider is young for being one of a herd, whatever the chance says. But a rider that is not
+// made ("if (jockey != null)": in peace no piglin is - EntityType.create asks canSpawn) leaves the group as it was, and nothing
+// more is drawn.
 void Game::finalize_strider(u32& row, SpawnGroup& group) {
     if (age_of(row) < 0) return;
     const u32 slot = ents_.slot[row];
     SpawnGroup made;
     made.kind = SpawnGroup::kAgeable;
-    made.baby_chance = 0.5f;
     const auto jockey = [&](u32 type, SpawnGroup* theirs, auto&& before) {
-        made.baby_chance = 0.0f;
-        if (ents_.full()) return kNone;  // ("type.create(level, JOCKEY) == null")
+        if (!can_spawn(type) || ents_.full()) return kNone;  // "type.create(level, JOCKEY)" is null
         const u32 its = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
         u32 rider = ents_.by_slot(its);
         row = ents_.by_slot(slot);
@@ -133,20 +135,25 @@ void Game::finalize_strider(u32& row, SpawnGroup& group) {
         row = ents_.by_slot(slot);
         return ents_.by_slot(its);
     };
-    if (random_int(30) == 0 && spawning_monsters() && difficulty_ != Difficulty::kPeaceful) {
+    if (random_int(30) == 0 && spawning_monsters()) {
+        if (!can_spawn(entity_type::kZombifiedPiglin)) return;
         SpawnGroup theirs;  // "new Zombie.ZombieGroupData(Zombie.getSpawnAsBabyOdds(random), false)"
         theirs.kind = SpawnGroup::kZombie;
         theirs.baby = random_float() < 0.05f;
         theirs.can_spawn_jockey = false;
         const u32 piglin = jockey(entity_type::kZombifiedPiglin, &theirs, [](u32) {});
-        if (piglin != kNone) set_mob_item(piglin, item::equip::kMainhand, ItemStack(gen::item::kWarpedFungusOnAStick, 1));
+        if (piglin == kNone) return;
+        set_mob_item(piglin, item::equip::kMainhand, ItemStack(gen::item::kWarpedFungusOnAStick, 1));
         if ((row = ents_.by_slot(slot)) == kNone) return;
         set_mob_item(row, item::equip::kSaddle, ItemStack(gen::item::kSaddle, 1));
         if ((row = ents_.by_slot(slot)) == kNone) return;
         ents_.make_cold(row).drop_chance[item::equip::kSaddle] = 2.0f;  // setGuaranteedDrop
+        made.baby_chance = 0.0f;
     } else if (random_int(10) == 0) {
-        jockey(entity_type::kStrider, nullptr, [&](u32 young) { set_age(young, -24000); });
-        if (row == kNone) return;
+        if (jockey(entity_type::kStrider, nullptr, [&](u32 young) { set_age(young, -24000); }) == kNone) return;
+        made.baby_chance = 0.0f;
+    } else {
+        made.baby_chance = 0.5f;
     }
     group = made;
 }

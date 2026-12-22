@@ -141,13 +141,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # ---- what is there
     ids: dict[str, int] = {}        # tag -> its number
 
-    def mount(what: str, x: float, y: float, z: float, more: str = "") -> str:
-        """Something that is ridden: its name here."""
+    def mount(what: str, x: float, y: float, z: float, more: str = "", kept: bool = True) -> str:
+        """Something that is ridden: its name here. `kept`: PersistenceRequired."""
         made[0] += 1
         tag = f"mt{made[0]}"
         mark = len(a.log)
         uuids[tag] = f"[I;{ours},{made[0]},1,{made[0]}]", f"{ours:08x}-{made[0] >> 16:04x}-{made[0] & 0xFFFF:04x}-0000-0001{made[0]:08x}"
-        cmd(f'summon minecraft:{what} {x!r} {y!r} {z!r} {{Tags:["mt","{tag}"],UUID:{uuids[tag][0]},PersistenceRequired:1b{"," + more if more else ""}}}')
+        cmd(f'summon minecraft:{what} {x!r} {y!r} {z!r} {{Tags:["mt","{tag}"],UUID:{uuids[tag][0]},PersistenceRequired:{int(kept)}b{"," + more if more else ""}}}')
         lock.sync()
         kind = "k" + "".join(w.capitalize() for w in what.split("_"))
         for eid, etype in shown(mark):
@@ -278,16 +278,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         falls("in lava that flows", 16.5, -60.0, 16.5, "", 60, "14 -61 14 18 -59 18 minecraft:stone", "15 -60 15 17 -59 17 minecraft:lava[level=3]")
         falls("on stone: it shivers", 16.5, -60.0, 16.5, "", 5)
         # With a speed of its own: what that is, on stone and in lava.
-        clear()
-        tag = mount("strider", 16.5, -60.0, 16.5, "NoAI:1b")
-        rows = [f"without a mind {speed(tag)}"]
-        lock.run(2)
-        rows.append(f"...two ticks on {speed(tag)}")
-        cmd(f"data merge entity {uuids[tag][1]} {{NoAI:0b}}")
-        lock.sync()
-        lock.run(1)
-        rows.append(f"with one {speed(tag)}")
-        say("how fast it could go", *rows)
+        for name, more in (("without a mind", "NoAI:1b"), ("with one", "")):
+            clear()
+            tag = mount("strider", 16.5, -60.0, 16.5, more)
+            rows = [f"as it is made {speed(tag)}"]
+            for tick in range(1, 3):
+                lock.run(1)
+                rows.append(f"tick {tick}: {speed(tag)}")
+            say(f"how fast it could go, {name}", *rows)
 
     # ------------------------------------------------------------------ jockeys
     if wanted("jockeys"):
@@ -528,10 +526,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             bot.select(0)
         lock.sync()
 
-    def camel(more: str = "", lies: int | None = None, kind: str = "camel") -> str:
+    def camel(more: str = "", lies: int | None = None, kind: str = "camel", kept: bool = True) -> str:
         """One that has stood for sixty ticks, or has lain for so many."""
         last = now() - 60 if lies is None else lies - now()
-        return mount(kind, 16.5, -60.0, 16.5, f"LastPoseTick:{last}L,OnGround:1b,Rotation:[0f,0f]" + ("," + more if more else ""))
+        return mount(kind, 16.5, -60.0, 16.5, f"LastPoseTick:{last}L,OnGround:1b,Rotation:[0f,0f]" + ("," + more if more else ""), kept)
 
     if wanted("camel"):
         clear()
@@ -645,8 +643,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                   ("a cactus", "kCactus", SADDLED), ("a saddle", "kSaddle", "")):
             clear()
             beside(b)
-            tag = camel("NoAI:1b" + ("," + more if more else ""), kind="camel_husk")
-            cmd(f"data merge entity {uuids[tag][1]} {{PersistenceRequired:0b}}")
+            tag = camel("NoAI:1b" + ("," + more if more else ""), kind="camel_husk", kept=False)
             b.give(36, holds)
             lock.sync()
             mark = len(a.log)

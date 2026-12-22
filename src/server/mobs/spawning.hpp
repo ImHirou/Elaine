@@ -12,8 +12,9 @@ namespace proto::gen::spawning {
 struct List;
 }
 namespace world {
+class Dimension;
 struct StructureBox;
-}
+}  // namespace world
 
 namespace server {
 
@@ -31,6 +32,10 @@ enum class SpawnReason : u8 {
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
+
+// NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
+// no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.
+i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 
 // NaturalSpawner.mobsAt, as far as it asks the structures: of the boxes a chunk has of them, the list that one has for the
 // category instead of the biome's, at a block of the chunk (x and z within it) - an empty one, and nothing spawns there. Null:
