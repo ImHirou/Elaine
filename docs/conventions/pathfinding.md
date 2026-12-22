@@ -214,8 +214,12 @@ kind, a kind is a byte:
   wall walks on into it, and the physics takes it up (`phys::Body::climbs`). That tick counts nothing: a
   navigation with no path has no stuck check and no delayed recomputation. (Its `moveTo(entity, speed)`, which
   goes for an entity it has no path to, is not ported: no goal of a spider asks it.) A class with a navigation of its own (the bee's, the warden's,
-  the strider's, the turtle's, the creaking's) overrides a method or two: an option of its kind, entered
+  the strider's, the turtle's) overrides a method or two: an option of its kind, entered
   in `gen_mobs.NAVIGATIONS` - a navigation class nobody entered stops the generator.
+- **A creaking's** (`kNavCreaking`) is the ground's with a node evaluator of its own, `HomeNodeEvaluator`: to one that is bound to a
+  heart a cell more than thirty-two blocks from that is `BLOCKED`, unless it is nearer than the mob is itself (`Walker::bound`,
+  `ai::bind_to_home`; asked before anything else of a cell, `own_type`). That it does not tick while the mob may not move is
+  `Game::think`'s.
 - **`tick`** in vanilla's order: the delayed recomputation, `followThePath` when `canUpdatePath` (on the ground, in
   a liquid, riding), else the step past a node it is falling by; then the wanted position goes to the move control:
   the next node's `getEntityPosAtNode` (the node plus half of `(int)(width + 1)`), at `getGroundY`.
