@@ -198,7 +198,7 @@ marks it updated (`world_.block_changed`) or changes its block.
 - **What an ominous one drops** is rolled once, from a seed of the world and of the thirty blocks it stands in (`dispensing_seed`), and is
   hung over somebody as an entity (`OminousItemSpawner`: a row, a tick, no move - as a cloud). When it lets go, `Game::shoot_stack` says
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
-  here too. A fire charge is shot from here by itself; a wind charge and a rocket come down as items until they fly.
+  here too. A fire charge is shot from here by itself.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
   one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
   beaten.

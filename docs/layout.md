@@ -290,7 +290,12 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
               ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
-              which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
+              which block, and the rows; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
+              bundle_test.cpp: what goes into a bundle and what a click makes of one; clouds_test.cpp: what a cloud, a thrown
+              potion and a dispenser go by; creaking_test.cpp: how far a creaking goes from its heart, what hides it;
+              end_test.cpp: the end's fight as tables and arithmetic; ender_eye_test.cpp: how an eye flies and where to;
+              listeners_test.cpp: who listens, and the rows of the game events; trial_test.cpp: a trial spawner's configs, its
+              tag, how many mobs and when; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
               them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
@@ -340,8 +345,8 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               beside it); roadmap.html's lists and README.md's Roadmap table are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              blocks.html, items.html and commands.html are lists drawn by app.js from data.js, which
-              tools/mcgen/roadmap.py generates (every block, item that is no block and vanilla command, done or not;
+              items.html and commands.html are lists drawn by app.js from data.js, which
+              tools/mcgen/roadmap.py generates (every item that is no block and every vanilla command, done or not;
               the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
               jsDelivr (the npm package minecraft-textures: Mojang's art stays out of the repository); area.html is the
               page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py
