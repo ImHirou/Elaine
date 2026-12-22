@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World clocks: how one ticks, what `/time set <marker>` moves it to, what a timeline makes of
-// it, how dark the sky is by it - and the packets that carry time and suggestions, field by
-// field. The numbers are worked out by hand from the 26.3 jar (ServerClockInstance.tick,
-// ClockTimeMarker, KeyframeTrackSampler, data/minecraft/timeline/day.json), not by the code
-// under test.
+// it, how dark the sky is by it - and where there is no day - and the packets that carry time and
+// suggestions, field by field. The numbers are worked out by hand from the 26.3 jar
+// (ServerClockInstance.tick, ClockTimeMarker, KeyframeTrackSampler, data/minecraft/timeline/day.json,
+// data/minecraft/dimension_type/*.json), not by the code under test.
 #include <gtest/gtest.h>
 
 #include <string>
@@ -14,6 +14,7 @@
 #include "server/commands/command.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
+#include PROTO_GEN_DIMENSION_TYPES_HPP
 
 using namespace server;
 using namespace proto;
@@ -51,6 +52,7 @@ Bytes encoded(const P& p) {
 
 constexpr u32 kOverworld = reg::world_clock::kOverworld, kTheEnd = reg::world_clock::kTheEnd;
 constexpr u32 kDay = reg::timeline::kDay, kMoon = reg::timeline::kMoon, kEarlyGame = reg::timeline::kEarlyGame;
+constexpr u32 kOverworldType = reg::dimension_type::kOverworld;
 
 i32 nothing(cmd::Invocation&) { return 1; }
 
@@ -152,42 +154,73 @@ TEST(Clock, MovesOnToATimeMarker) {
 TEST(Clock, ATurtlesEggHatchesBeforeDawn) {
     // The day's turtle_egg_hatch_chance track: 1 from tick 21062, 0.002 from 21905 - each held to the next
     // keyframe (ease "constant") - and never less than the attribute's default, which is 0.002 too.
-    for (const i64 t : {0ll, 6000ll, 18000ll, 21061ll, 21905ll, 23999ll}) EXPECT_EQ(turtle_egg_hatch_chance(t), 0.002f) << t;
-    for (const i64 t : {21062ll, 21500ll, 21904ll}) EXPECT_EQ(turtle_egg_hatch_chance(t), 1.0f) << t;
-    EXPECT_EQ(turtle_egg_hatch_chance(24000 * 7 + 21100), 1.0f);  // every day is the same day
-    EXPECT_EQ(turtle_egg_hatch_chance(-1), 0.002f);
+    const auto chance = [](i64 t) { return turtle_egg_hatch_chance(kOverworldType, t); };
+    for (const i64 t : {0ll, 6000ll, 18000ll, 21061ll, 21905ll, 23999ll}) EXPECT_EQ(chance(t), 0.002f) << t;
+    for (const i64 t : {21062ll, 21500ll, 21904ll}) EXPECT_EQ(chance(t), 1.0f) << t;
+    EXPECT_EQ(chance(24000 * 7 + 21100), 1.0f);  // every day is the same day
+    EXPECT_EQ(chance(-1), 0.002f);
 }
 
 TEST(Clock, TheSkyDarkensByTheTimeOfDay) {
     // The day's sky_light_level track is a factor on 15: 1 from tick 133 to 11867, down to
     // 0.26666668 (4 / 15) by 13670, there until 22330, and up again to 1 at 133 of the next day.
     // Level.skyDarken is (int)(15.0f - level): 0 by day, 11 at night.
-    for (const i64 t : {0ll, 133ll, 1000ll, 6000ll, 11867ll}) EXPECT_EQ(sky_darken(t), 0) << t;
-    for (const i64 t : {13670ll, 18000ll, 22330ll}) EXPECT_EQ(sky_darken(t), 11) << t;
+    const auto darken = [](i64 t) { return sky_darken(kOverworldType, t); };
+    for (const i64 t : {0ll, 133ll, 1000ll, 6000ll, 11867ll}) EXPECT_EQ(darken(t), 0) << t;
+    for (const i64 t : {13670ll, 18000ll, 22330ll}) EXPECT_EQ(darken(t), 11) << t;
     // Dusk: 1803 ticks from 1 to 4 / 15, linear. A level is lost for every 15 / 11 of a 15th of
     // the way: by hand, darken = (int)(11 * (t - 11867) / 1803).
     const auto dusk = [](i64 t) {
         return static_cast<i32>(15.0f - 15.0f * (1.0f + static_cast<float>(t - 11867) / 1803.0f * (0.26666668f - 1.0f)));
     };
-    EXPECT_EQ(sky_darken(11868), 0);
-    EXPECT_EQ(sky_darken(12031), dusk(12031));
-    EXPECT_EQ(sky_darken(12031), 1);
-    EXPECT_EQ(sky_darken(12030), 0);
-    EXPECT_EQ(sky_darken(13000), 6);  // "night": grass still spreads under an open sky (15 - 6 = 9)
-    EXPECT_EQ(sky_darken(13015), 7);  // ...and a little later no longer
-    EXPECT_EQ(sky_darken(13669), 10);
+    EXPECT_EQ(darken(11868), 0);
+    EXPECT_EQ(darken(12031), dusk(12031));
+    EXPECT_EQ(darken(12031), 1);
+    EXPECT_EQ(darken(12030), 0);
+    EXPECT_EQ(darken(13000), 6);  // "night": grass still spreads under an open sky (15 - 6 = 9)
+    EXPECT_EQ(darken(13015), 7);  // ...and a little later no longer
+    EXPECT_EQ(darken(13669), 10);
     for (i64 t = 11867; t <= 13670; ++t) {
-        EXPECT_EQ(sky_darken(t), dusk(t)) << t;
-        EXPECT_LE(sky_darken(t), sky_darken(t + 1)) << t;
+        EXPECT_EQ(darken(t), dusk(t)) << t;
+        EXPECT_LE(darken(t), darken(t + 1)) << t;
     }
     // Dawn runs through midnight of the clock: from 22330 to 24133.
-    EXPECT_EQ(sky_darken(22331), 10);
-    EXPECT_EQ(sky_darken(23999), sky_darken(-1));
-    EXPECT_EQ(sky_darken(24000), sky_darken(0));
-    EXPECT_EQ(sky_darken(132), 0);
-    EXPECT_EQ(sky_darken(23000), static_cast<i32>(15.0f - 15.0f * (0.26666668f + 670.0f / 1803.0f * (1.0f - 0.26666668f))));
+    EXPECT_EQ(darken(22331), 10);
+    EXPECT_EQ(darken(23999), darken(-1));
+    EXPECT_EQ(darken(24000), darken(0));
+    EXPECT_EQ(darken(132), 0);
+    EXPECT_EQ(darken(23000), static_cast<i32>(15.0f - 15.0f * (0.26666668f + 670.0f / 1803.0f * (1.0f - 0.26666668f))));
     // Every day is the same day.
-    for (const i64 t : {5ll, 12500ll, 13000ll, 20000ll, 23500ll}) EXPECT_EQ(sky_darken(t + 24000 * 1000), sky_darken(t)) << t;
+    for (const i64 t : {5ll, 12500ll, 13000ll, 20000ll, 23500ll}) EXPECT_EQ(darken(t + 24000 * 1000), darken(t)) << t;
+}
+
+TEST(Clock, TheNetherAndTheEndKnowNoDay) {
+    // The timelines of the two are #in_nether and #in_end, and those are the villagers' schedule alone: at no hour of the
+    // overworld's clock is anything of the day's or the moon's other than its attribute's default. The light of
+    // the end's sky is that of SKY_LIGHT_LEVEL, 15, and nothing is missing of it; of the nether's its type says
+    // 4.0 (dimension_type/the_nether.json), and eleven levels are.
+    namespace dimension = proto::gen::dimension;
+    constexpr u32 kNetherType = reg::dimension_type::kTheNether, kEndType = reg::dimension_type::kTheEnd;
+    for (const i64 t : {0ll, 6000ll, 12500ll, 13670ll, 18000ll, 21100ll, 23999ll}) {
+        EXPECT_EQ(sky_darken(kEndType, t), 0) << t;
+        EXPECT_EQ(sky_darken(kNetherType, t), 11) << t;
+        for (const u32 type : {kNetherType, kEndType}) {
+            EXPECT_EQ(sun_angle(type, t), 0.0f) << t;
+            EXPECT_EQ(turtle_egg_hatch_chance(type, t), 0.002f) << t;
+        }
+    }
+    // (...and in the overworld it is noon at noon alone.)
+    EXPECT_EQ(sun_angle(kOverworldType, 6000), 0.0f);
+    EXPECT_NEAR(sun_angle(kOverworldType, 18000), 180.0f, 1.0e-3f);
+    // Whose timelines name `day` and `moon`, and how bright a place without light is (ambient_light): said by each type.
+    for (const u32 type : {kOverworldType, u32{reg::dimension_type::kOverworldCaves}}) {
+        EXPECT_TRUE(dimension::kTypes[type].has_day && dimension::kTypes[type].has_moon);
+        EXPECT_EQ(dimension::kTypes[type].ambient_light, 0.0f);
+    }
+    for (const u32 type : {kNetherType, kEndType})
+        EXPECT_FALSE(dimension::kTypes[type].has_day || dimension::kTypes[type].has_moon);
+    EXPECT_EQ(dimension::kTypes[kNetherType].ambient_light, 0.1f);
+    EXPECT_EQ(dimension::kTypes[kEndType].ambient_light, 0.25f);
 }
 
 TEST(TimePackets, SetTime) {

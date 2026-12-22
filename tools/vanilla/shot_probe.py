@@ -4,7 +4,7 @@
 on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
-    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, throw, bow, dispense, blocks
+    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, dispense, blocks
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -14,6 +14,8 @@ on ours, and diff.
   fly       the console summons projectiles with an exact velocity - nothing of them is drawn - and the game
             takes ticks: an arrow falls and stays in the ground, one flies and is critical, one burns, one hits
             a pig; a snowball breaks; a pearl nobody threw is gone.
+  whose     arrows with an `Owner`: of nobody who is here, of a pig that comes when its arrow is in the air, of
+            one that is there, of B; one that bounces; and a pearl of the pig's, which takes the pig along.
   throw     B throws: a snowball, a pearl - which takes it along, for five points, and is not thrown again for
             a second - eggs; as a creative player, a survivor, an adventurer, a spectator.
   bow       B shoots: a bow drawn for so many ticks, with and without arrows, with enchantments; the arrow
@@ -44,6 +46,7 @@ from __future__ import annotations
 
 import json
 import math
+import struct
 import sys
 from pathlib import Path
 
@@ -192,6 +195,33 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         summon("small_fireball", 0, 0.4, 2, "Motion:[0.0d,0.0d,0.3d]")), run=6)
     step("...and both are taken away", clear)
 
+    # ---- whose it is (EntityReference): whoever has the UUID that its tag says, at the time it is asked. (A UUID that no
+    # vanilla server has seen: a second entity of one is refused.)
+    section[0] = "whose"
+
+    def uuid(name: str) -> str:
+        return "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name)))
+
+    SOW, HIS = uuid("a pig of " + name_a), uuid(name_b)
+    still = 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'
+
+    def arrow_of(owner: str, dy: float = 0.5, more: str = "Motion:[0.0d,0.0d,1.5d]") -> None:
+        summon("arrow", 0, dy, 3, f"{more},Owner:{owner},LeftOwner:1b")
+
+    step("nothing is about", clear, run=24)
+    step("an arrow of nobody who is here, at a pig: its own", lambda: (summon("pig", 0, 0, 5, still), arrow_of(SOW)), run=4)
+    step("the pig's flinch is over", run=20)
+    step("a pig that has the UUID comes when the arrow is in the air: the hit is that one's", lambda: (
+        arrow_of(SOW), summon("pig", 3, 0, 3, f"{still},UUID:{SOW}")), run=4)
+    step("one of a pig that is there, and one of B's", lambda: (
+        arrow_of(SOW, 2.0, "NoGravity:1b"), arrow_of(HIS, 2.5, "NoGravity:1b")), run=1)
+    step("one of a pig's bounces off another that nothing hurts", lambda: (
+        lock.console("kill @e[type=arrow]"), summon("pig", -3, 0, 5, f"{still},Invulnerable:1b"),
+        summon("arrow", -3, 0.5, 3, f"Motion:[0.0d,0.0d,1.5d],Owner:{SOW},LeftOwner:1b")), run=30, drawn=True)
+    step("a pearl of the pig's lands: the pig is there, and none the worse", lambda: (
+        lock.console("kill @e[type=arrow]"), summon("ender_pearl", 3, 1, 6, f"Motion:[0.0d,-0.5d,0.0d],Owner:{SOW},LeftOwner:1b")), run=6)
+    step("nothing is left of it", clear, run=24)
+
     # ---- thrown by B: a creative player first.
     section[0] = "throw"
     # (Thrown level, a snowball comes down a dozen blocks off: well within what both bots are shown - a view of two
@@ -263,6 +293,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dispense("a dispenser shoots an arrow", "arrow")
     dispense("a spectral arrow", "spectral_arrow")
     dispense("an arrow of slowness", 'tipped_arrow["minecraft:potion_contents":{potion:"minecraft:slowness"}]')
+    dispense("an arrow with a name: it goes by it", 'arrow["minecraft:custom_name":"Sting"]')
     dispense("a snowball", "snowball")
     dispense("an egg", "egg")
     dispense("a pearl: dropped", "ender_pearl")
@@ -407,7 +438,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if name == "set_entity_data" and (eid == own or names.get(eid, "").startswith(("player", "item"))):
                     continue        # (who throws: its flags are swing_probe's business)
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
-                if eid != own:
+                # (Where a pig stands that has not moved is told again every sixty loops, in a game that stands too: in which step
+                # that falls is each server's own.)
+                if eid != own and not (name.startswith("move_entity") and names[eid].startswith("pig")):
                     touched.add(eid)
                 if name == "entity_event":
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))

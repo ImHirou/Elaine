@@ -1009,6 +1009,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 2, 1)])
         step("the console takes it away", ticks=4, loose=True,
              action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
+        # (A dispenser's: DispenseItemBehavior.bootStrap. That it puts them on somebody else is mob_probe's, part pickup.)
+        gun = lambda pos, item: setblock(pos, f'minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        step("a dispenser with a carved pumpkin before air, and a signal: a click", ticks=6,
+             action=lambda: (gun(at(-3, 3, 2), "carved_pumpkin"), lock.sync(), setblock(at(-3, 3, 1), "minecraft:redstone_block")))
+        step("...over two blocks of snow: a snow golem", ticks=5, about=[at(-2, 3, 2), at(-2, 2, 2)],
+             action=lambda: (setblock(at(-3, 3, 1), "minecraft:air"), setblock(at(-2, 0, 2), "minecraft:stone"),
+                             setblock(at(-2, 1, 2), "minecraft:snow_block"), setblock(at(-2, 2, 2), "minecraft:snow_block"), lock.sync(),
+                             setblock(at(-3, 3, 1), "minecraft:redstone_block")))
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
+        step("one with a wither skeleton's skull before a T of soul sand, in a peaceful world: a click", ticks=6,
+             action=lambda: (gun(at(-3, 3, 5), "wither_skeleton_skull"), setblock(at(-2, 1, 5), "minecraft:soul_sand"),
+                             fill(at(-2, 2, 4), at(-2, 2, 6), "minecraft:soul_sand"), lock.sync(),
+                             setblock(at(-3, 3, 4), "minecraft:redstone_block")))
+        step("...and in another: the skull is on it, and looks away from the dispenser", ticks=6,
+             action=lambda: (console("difficulty easy"), setblock(at(-3, 3, 4), "minecraft:air"), lock.sync(),
+                             setblock(at(-3, 3, 4), "minecraft:redstone_block")))
+        step("the console clears that away", ticks=4, loose=True,
+             action=lambda: (console("difficulty peaceful"), fill(at(-3, 1, 1), at(-2, 3, 6), "minecraft:air"),
+                             setblock(at(-2, 0, 2), "minecraft:grass_block")))
         console("kill @e[type=minecraft:item]")
         idle(2)
 
@@ -2055,6 +2074,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              sets((at(2, 2, 4), "air"))))
         step("an item on the slime, and its piston gets a signal: thrown up", ticks=200, follow="ends",
              action=lambda: (item_at(corner[0] + 2.5, corner[1] + 3, corner[2] + 7.5), lock.sync(), sets((at(3, 1, 7), "redstone_block"))))
+        # (A cobweb slows whatever moves in it but what a piston moves: Entity.move, MoverType.PISTON.)
+        step("an armor stand in a cobweb, before the arm of a piston", ticks=10, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"),
+                             sets((at(-3, 1, 9), "piston[facing=east]"), (at(-1, 1, 9), "cobweb")), lock.sync(),
+                             console(f"summon minecraft:armor_stand {corner[0] - 1.15} {corner[1] + 1} {corner[2] + 9.5}"), lock.step(3),
+                             sets((at(-4, 1, 9), "redstone_block"))))
+        step("...and one before the lid of a shulker box", ticks=14, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"),
+                             sets((at(1, 1, 1), "shulker_box[facing=east]"), (at(2, 1, 1), "cobweb")), lock.sync(),
+                             console(f"summon minecraft:armor_stand {corner[0] + 2.4} {corner[1] + 1} {corner[2] + 1.5}"), lock.step(3),
+                             b.use(at(1, 1, 1), face=1)))
+        step("B closes it", b.close, ticks=14, follow=True)
         step("the console takes B before the face of a piston", ticks=4,
              action=lambda: (console("kill @e[type=minecraft:item]"), console("kill @e[type=minecraft:armor_stand]"),
                              fill(at(-5, 1, 1), at(5, 4, 9), "minecraft:air"),

@@ -192,6 +192,7 @@ void Game::take_out(u32 pi, Departure& d) {
     const u32 before = out(pi).len;
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    forget_near();
     close_menus_to_leave(pi);
     d.before.append(out(pi).data + before, out(pi).len - before);
     out(pi).len = before;
@@ -259,6 +260,7 @@ void Game::leave_marked() {
                 end_death(row);
             } else if (!comes_back) {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
+                forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
             }
             // ...and what it sent behind the mark is read here after all.
@@ -388,9 +390,13 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         const Mover& mv = movers_[seat];
         c->vitals = mv.vitals;
         c->age = entity_tick_ - mv.born;
+        c->move_dist = mv.body.move_dist, c->next_step = mv.body.next_step;
+        c->in_water = mv.body.in_water;
+        c->chimed = mv.chimed, c->chime = mv.chime;
     }
-    // (Who hurt it is an entity of this world: a handle that names nobody where it goes.)
-    c->vitals.by_player = 0, c->vitals.by_player_time = 0, c->vitals.last_damage_by = 0, c->vitals.by_mob = 0;
+    // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
+    // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
+    c->vitals.by_player.at = 0, c->vitals.by_mob.at = 0, c->vitals.last_damage_by = 0;
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
@@ -506,11 +512,11 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.swing_tick);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
+    move(p.maps_made.as_of);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
-    move(p.woke_tick);
     move(p.last_damage_tick);
     move(p.combat_start_tick);
     move(p.combat_end_tick);
@@ -573,6 +579,11 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     }
     mv.vitals = c.vitals;
     mv.born = entity_tick_ - c.age;
+    // How it walks: on from where it was. And it is no new entity, whose first look at the water it is in makes no splash
+    // (Entity.firstTick).
+    mv.body.move_dist = c.move_dist, mv.body.next_step = c.next_step;
+    mv.body.in_water = c.in_water, mv.body.first_tick = false;
+    mv.chimed = c.chimed, mv.chime = c.chime;
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
     ents_.skin_parts[pi] = c.skin_parts;
@@ -582,11 +593,13 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
     update_player_attributes(pi);
     if (exact) {
-        ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
+        put_down(pi, a.vx, a.vy, a.vz);
+        p.own.on_ground = on_ground;
         ents_.head_yaw[pi] = a.yaw;
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
                                            (on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
         tracker_.created_on_ground(pi);
+        tracker_.created_with_velocity(pi);  // (a new ServerEntity: whoever sees it come is told how it moves)
     }
     // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
     // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level
@@ -706,11 +719,7 @@ void Game::arrive(Traveller& t) {
             const double at[3] = {a.x, a.y, a.z};
             if (const u32 row = ents_.resolve(who); row != kNone) pearl_lands_with(row, at);
         } else if (UNLIKELY(a.has_camera)) {
-            for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-                if (!(ents_.uuid[row] == a.camera) || row == pi) continue;
-                set_camera(pi, row, false);
-                break;
-            }
+            if (const u32 row = entity_with(a.camera); row != kNone && row != pi) set_camera(pi, row, false);
         } else if (UNLIKELY(a.own_eyes)) {
             teleport(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, ents_.yaw[pi], ents_.pitch[pi], false);
             send(pi, cb::SetCamera{ents_.net_id(pi)});

@@ -56,10 +56,7 @@ static_assert(entity_type::kInfo[entity_type::kCamelHusk].width == entity_type::
               entity_type::kInfo[entity_type::kCamelHusk].eye_height == entity_type::kInfo[entity_type::kCamel].eye_height);
 
 // "gameTime - Math.abs(LAST_POSE_CHANGE_TICK)", in Java's longs: a tag may say any, and Math.abs(Long.MIN_VALUE) is that.
-constexpr i64 pose_time(i64 now, i64 last) {
-    const u64 since = last < 0 ? 0 - static_cast<u64>(last) : static_cast<u64>(last);
-    return static_cast<i64>(static_cast<u64>(now) - since);
-}
+constexpr i64 pose_time(i64 now, i64 last) { return java_sub(now, last < 0 ? java_sub(i64{0}, last) : last); }
 static_assert(pose_time(100, 60) == 40 && pose_time(100, -60) == 40 && pose_time(100, 0) == 100 && pose_time(5, 9) == -4);
 static_assert(pose_time(0, INT64_MIN) == INT64_MIN && pose_time(1, INT64_MIN) == INT64_MIN + 1);
 
@@ -72,6 +69,7 @@ PoseSize Game::camel_size(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
     return size_in(ents_.pose[row] == pose::kSitting, c && is_small(row, *c));
 }
+PoseSize Game::camel_size_in(bool lies, bool young) { return size_in(lies, young); }
 
 // Camel.getPoseTime
 i64 Game::camel_pose_time(u32 row) const { return pose_time(static_cast<i64>(time_), ents_.last_pose_tick(row)); }

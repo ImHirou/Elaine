@@ -26,8 +26,8 @@
 //                    stacks without components, no name, lock or loot table - becomes one of ours.
 //                    Every other block entity is kept as its tag (canonical: nbt::Doc::write): a
 //                    client is told that it is there, and it does nothing.
-//   entities         kept as their tags, with the chunk they were saved in. None is in the world:
-//                    there is no reader for an entity's saved form yet.
+//   entities         kept as their tags, with the chunk they were saved in. None is in the world: they are
+//                    not made. (Those our own generator's structures come with are: Chunk::made_entities.)
 //   fluid ticks      `fluid_ticks`, the scheduled ticks of water and lava: read, and due when
 //                    the chunk next ticks - what vanilla saved in the middle of its flow flows on.
 //   the rest         every other entry of the chunk's tag (structures, the scheduled ticks of

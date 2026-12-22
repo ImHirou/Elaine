@@ -149,7 +149,8 @@ void Game::tick_campfire(u32 chest) {
         for (u32 slot = 0; slot < kCampfireSlots; ++slot) {
             if (LIKELY(c.items[slot].empty())) continue;
             changed = true;
-            if (++c.num[Chest::kCookProgress + slot] < c.num[Chest::kCookTotal + slot]) continue;
+            i32& progress = c.num[Chest::kCookProgress + slot];  // (it and its total: any two ints a tag gave them)
+            if ((progress = java_add(progress, 1)) < c.num[Chest::kCookTotal + slot]) continue;
             // "recipeCache.getRecipeFor(input, level).map(r -> r.value().assemble(input)).orElse(itemStack)"
             const item::Smelting recipe = item::cooking(item::Cooker::kCampfire, c.items[slot].item());
             ItemStack result = recipe.result != 0 ? ItemStack(recipe.result, recipe.count) : c.items[slot].take();
@@ -163,7 +164,8 @@ void Game::tick_campfire(u32 chest) {
             i32& progress = c.num[Chest::kCookProgress + slot];
             if (LIKELY(progress <= 0)) continue;
             changed = true;
-            progress = std::clamp(progress - 2, 0, c.num[Chest::kCookTotal + slot]);  // BURN_COOL_SPEED
+            // "Mth.clamp(cookingProgress - 2, 0, cookingTime)" (BURN_COOL_SPEED), of a time that may be below nought
+            progress = std::min(std::max(progress - 2, 0), c.num[Chest::kCookTotal + slot]);
         }
     }
     if (changed) world_.mark_dirty(pos.x, pos.z);

@@ -401,6 +401,9 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->horse) mask |= bit_of(ed::abstract_horse::kIdFlags);
                 if (c->last_pose_tick) mask |= bit_of(ed::camel::kLastPoseChangeTick);
             }
+            if (UNLIKELY(c->villager_level) && villager_data_of(s_.type[e]) != kNoData)
+                mask |= bit_of(villager_data_of(s_.type[e]));
+            if (UNLIKELY(c->horse_variant) && s_.type[e] == entity_type::kHorse) mask |= bit_of(ed::horse::kIdTypeVariant);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -583,6 +586,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::camel::kLastPoseChangeTick))
                     p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
             }
+            // What a villager and a zombie villager are, where a tag said it. (DATA_VILLAGER_DATA_FINALIZED, which vanilla sets
+            // with it, is read by no client.)
+            if (const u8 at = villager_data_of(s_.type[e]); UNLIKELY(at != kNoData) && (mask & bit_of(at)))
+                p = cb::put_entity_villager_data(p, at, c->villager_type, c->villager_profession, std::max(c->villager_level, 1));
+            if ((mask & bit_of(ed::horse::kIdTypeVariant)) && s_.type[e] == entity_type::kHorse)
+                p = cb::put_entity_varint(p, ed::horse::kIdTypeVariant, ed::serializer::kInt, static_cast<u32>(c->horse_variant));
             // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
             if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
                 p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);
@@ -835,7 +844,8 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
             data = s_.block_state[e];
         } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
                             s_.type[e] == entity_type::kSmallFireball)) {
-            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
+            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
+                data = static_cast<u32>(s_.net_id(owner));
         }
         write_packet(bundles_, threshold_,
                      cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw,

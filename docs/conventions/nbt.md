@@ -22,3 +22,19 @@ getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with thos
 a byte that is not nought (256 is false). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
 component, is read with `Tag::as_int` and its like: `java.lang.Number`'s, of which a fraction goes toward zero, and whose
 boolean (`Codec.BOOL`, `Tag::as_bool`) is any number but nought (256 is true). Look which of the two the class calls.
+
+What an entity's or a block entity's codec complains of is not thrown away: `TagValueInput.read` takes what the codec made of it
+(`error.partialValue()`). Four ints that are a UUID and three that are a place (`Codec.INT_STREAM` behind `Util.fixedSize`) are an
+array or a list of numbers of any kind, and of more than so many the first: `uuid_of`, `three_ints`, `ints_of`. Three doubles
+that are a place or a motion and two that are a turn (`Vec3.CODEC`, `Vec2.CODEC`) are the first so many numbers of a list,
+whatever else is in it: `doubles_of`. Nothing reads any of these by a loop of its own. A list loses the elements that are none and
+what is past its limit, and keeps the rest; a record whose optional number is out of its range has the default there; one
+without a field it must have is none. The exception is a field that is `lenientOptionalFieldOf`: it is its default as soon as its
+codec complains of anything, so that a vault's `rewarded_players` are none if one of them is not four ints exactly (`read_uuid`
+in `vaults.cpp`).
+
+A number that was read is any of its type, and what a tick then does with it is Java's arithmetic: `java_add`, `java_sub`,
+`java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Mth.clamp` as "the smaller of the upper end and
+what is not below the lower" where the ends come from a tag as well - `std::clamp` wants them in order
+(`docs/for-opus.md`, section 2). The scenarios `a_blocks_counters_are_any_int` and `an_entitys_counters_are_any_int` give each
+its extremes: a new counter gets its line there.

@@ -864,8 +864,8 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     made.tags.assign(std::begin(tag), std::end(tag));
     made.block_entities.push_back({0x1234, 0, 0});
     made.block_entities.push_back({0x0421, 0, sizeof tag});
-    // (...and two entities, as a structure leaves them: each the tag it is to be made of. They go with what
-    // the chunk keeps unread - behind the one an import had left there.)
+    // (...and two entities, as a structure leaves them: each the tag it is to be made of. They are the chunk's to make
+    // when it first ticks - and what an import had left there to keep stays as it was.)
     const u8 witch[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'w', 0}, cat[] = {10, 0};
     for (const std::span<const u8> entity : {std::span<const u8>(witch), std::span<const u8>(cat)}) {
         const u32 len = static_cast<u32>(entity.size());
@@ -882,12 +882,11 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     out.chunk.keep = {sizeof imported, imported};
     world::finish_chunk(made, out);
     {
-        const world::KeptData held = out.chunk.keep;
-        ASSERT_EQ(held.len, sizeof imported + made.entities.size());
-        EXPECT_EQ(std::memcmp(held.bytes, imported, 8), 0);  // the version, and the other entries as they were
-        EXPECT_EQ(load_le<u32>(held.bytes + 8), 3u);         // three entities now
-        EXPECT_EQ(std::memcmp(held.bytes + 12, imported + 12, 6), 0);
-        EXPECT_EQ(std::memcmp(held.bytes + 18, made.entities.data(), made.entities.size()), 0);
+        const world::KeptData to_make = out.chunk.made_entities;
+        ASSERT_EQ(to_make.len, made.entities.size());
+        EXPECT_EQ(std::memcmp(to_make.bytes, made.entities.data(), to_make.len), 0);
+        ASSERT_EQ(out.chunk.keep.len, sizeof imported);
+        EXPECT_EQ(out.chunk.keep.bytes, imported);
         out.chunk.keep = {};  // (the test's own bytes, not the arena's)
     }
     const std::span<const u8> handed_on = out.parts.made_block_entities;

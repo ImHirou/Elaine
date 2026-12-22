@@ -38,6 +38,7 @@
 #include "base/types.hpp"
 #include "entity/attributes.hpp"
 #include "entity/effects.hpp"
+#include "entity/identity.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -61,6 +62,7 @@ inline constexpr u32 kDimensions = 3;                       // what the two bits
 inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of a handle's slot
 inline constexpr u32 kGenMask = (1u << kGenBits) - 1;
 static_assert(kSlotBits + kGenBits + kDimensionBits <= 53 && kDimensions <= 1u << kDimensionBits);
+static_assert(UuidIndex::kSlotBits == kSlotBits && UuidIndex::kNoSlot == kNone);
 
 // The dimension a handle names (its store's dimension()).
 inline constexpr u32 handle_dimension(Handle h) {
@@ -184,8 +186,9 @@ constexpr bool is_camel(u32 type) {
 namespace goat {
 inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
 }  // namespace goat
-// Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
-inline constexpr i32 kFullAir = INT32_MIN;
+// Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply). No int: a tag's `Air`
+// may be any of those.
+inline constexpr i64 kFullAir = INT64_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
 inline constexpr float kDefaultDropChance = 0.085f;  // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE: Cold::drop_chance as it is made
 static_assert(item::equip::kCount == 8, "Cold::drop_chance is made with eight");
@@ -211,7 +214,9 @@ struct Cold {
     // AgeableMob: its age as a tag said it - of one that is growing up (grows_at is a tick) below nought, and how
     // far below is counted from that tick (Game::age_of).
     i32 age = 0, forced_age = 0;
-    u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
+    // The pass over the entities in which a baby is grown - later by those that went by where its chunk did not tick
+    // (Game::passed_by); kNotGrowing: it does not age.
+    u64 grows_at = kNotGrowing;
     // What a farm animal is one of, as its id and one - 0: what its kind is made as. `variant`: a cow's, a pig's, a
     // chicken's of their registries (DATA_VARIANT_ID), a mooshroom's (MushroomCow.Variant: DATA_TYPE); `sound`: the
     // sound variant of the three (DATA_SOUND_VARIANT_ID). `wool`: Sheep.DATA_WOOL_ID as it is - a DyeColor in the
@@ -230,20 +235,32 @@ struct Cold {
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
-    // which what a tag said of it is over.
+    // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits).
     u64 love_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
-    i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
+    i64 air = kFullAir;  // Entity.DATA_AIR_SUPPLY_ID, an int
+    i32 portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
     i16 fire = 0;
     u16 bits = 0;
     u8 posed = 0;  // which of the six poses a tag set (bit = index)
+    // ItemEntity.target (`Owner`): who alone may pick the item up - and it lies with none that is another's.
+    bool has_taker = false;
+    Uuid taker{};
     // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
     // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
     double power = 0.1;
+    // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
+    // (villager_profession), and how far in it. Level 0: nothing was said, and it is as its kind is made.
+    u8 villager_type = 0, villager_profession = 0;
+    i32 villager_level = 0;
+    i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
+    // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
+    std::vector<u8> unread;
 };
 
 class Store {
@@ -309,6 +326,13 @@ class Store {
     u32 by_slot(u32 s) const { return s < slot_dense_.size() ? slot_dense_[s] : kNone; }
     // Slots ever handed out, the seats among them: seats() at the least.
     u32 slot_count() const { return static_cast<u32>(slot_dense_.size()); }
+    // The row of the entity that has this UUID (EntityLookup.getEntity), kNone if none here has: a hash and a look or
+    // two, whatever it is of - and from the first that is asked, a little for every entity that is made (identity.hpp).
+    // A player that is out of the level for now (flag::kGone) is found.
+    u32 find(const Uuid& id);
+    bool keeps_uuids() const { return by_uuid_.kept(); }  // whether an entity that is made is entered for find() just now
+    // Entity.setUUID, of one that was made a moment ago and that nobody has been shown.
+    void set_uuid(u32 ei, const Uuid& id);
 
     // ---- synchronized data (SynchedEntityData): a write that changes the value marks it dirty,
     // and the tracker sends dirty values to everyone who sees the entity.
@@ -381,7 +405,7 @@ class Store {
     i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
-        return c && c->air != kFullAir ? c->air : max_air(ei);
+        return c && c->air != kFullAir ? static_cast<i32>(c->air) : max_air(ei);
     }
     void set_air(u32 ei, i32 v) {
         if (v == air(ei)) return;
@@ -587,7 +611,8 @@ class Store {
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
-    Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone
+    Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
+                                                         // for (find); written by create and set_uuid alone
 
   private:
     template <class F>
@@ -600,6 +625,7 @@ class Store {
     void grow(u32 cap);
     void move_row(u32 from, u32 to, Moves& moved);
     void clear_row(u32 i);
+    void enter_uuid(const Uuid& id, u32 s);
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
     u32 seats_;
@@ -609,6 +635,7 @@ class Store {
     std::vector<u32> free_slots_;  // freed slots from seats_ up: a seat is never on it
     std::vector<Cold> cold_;
     std::vector<u32> cold_of_slot_, cold_free_;  // slot -> index into cold_ + 1, 0 for none
+    UuidIndex by_uuid_;                          // what find() asks, kept while somebody does
 };
 
 }  // namespace entity

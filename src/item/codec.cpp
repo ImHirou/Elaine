@@ -10,6 +10,7 @@
 
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
 #include "proto/static_data.hpp"
 #include "text/component.hpp"
@@ -942,7 +943,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             for (const Tag part : t.elements()) {
                 float f;
                 if (!as_float(part, f)) return kBad;
-                rgb = rgb << 8 | (static_cast<u32>(static_cast<i32>(std::floor(f * 255.0f))) & 0xFF);
+                rgb = rgb << 8 | (static_cast<u32>(proto::floor_int(static_cast<double>(f * 255.0f))) & 0xFF);
             }
             out.be32(rgb);
             return kOk;

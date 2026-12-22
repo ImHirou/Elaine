@@ -256,6 +256,33 @@ TEST(Patches, ManyDistinctPatchesSurviveGrowthAndReuse) {
     EXPECT_EQ(item::patches().live(), live);
 }
 
+// What is to be read of a patch once is read once, however many stacks have it and however often they take turns - and
+// a patch that is made where another was is a new one.
+TEST(Patches, APatchIsLookedAtForTheFirstTimeOnce) {
+    ItemStack a = with_patch(it::kDiamondSword, 1, untrusted_patch({{comp::kDamage, vi(901)}}));
+    const ItemStack b = with_patch(it::kDiamondSword, 1, untrusted_patch({{comp::kDamage, vi(902)}}));
+    EXPECT_TRUE(item::patches().first_look(a.patch()));
+    EXPECT_TRUE(item::patches().first_look(b.patch()));
+    for (u32 i = 0; i < 3; ++i) {
+        EXPECT_FALSE(item::patches().first_look(a.patch()));
+        EXPECT_FALSE(item::patches().first_look(b.patch()));
+    }
+    const ItemStack again = with_patch(it::kDiamondPickaxe, 1, untrusted_patch({{comp::kDamage, vi(901)}}));
+    EXPECT_EQ(again.patch(), a.patch());  // the same patch on another stack
+    EXPECT_FALSE(item::patches().first_look(again.patch()));
+    const item::PatchId was = b.patch();
+    a = {};
+    EXPECT_FALSE(item::patches().first_look(again.patch()));  // (one stack fewer has it)
+    ItemStack c = with_patch(it::kDiamondSword, 1, untrusted_patch({{comp::kDamage, vi(903)}}));
+    EXPECT_TRUE(item::patches().first_look(c.patch()));
+    const item::PatchId gone = c.patch();
+    c = {};
+    const ItemStack next = with_patch(it::kDiamondSword, 1, untrusted_patch({{comp::kDamage, vi(904)}}));
+    EXPECT_EQ(next.patch(), gone);  // its number is given out again...
+    EXPECT_TRUE(item::patches().first_look(next.patch()));
+    EXPECT_FALSE(item::patches().first_look(was));
+}
+
 TEST(Patches, LaterEntryWinsAndRemovalBeatsValue) {
     // Vanilla reads the entries into a map: values first, removals after.
     Read r = read_patch(untrusted_patch({{comp::kDamage, vi(1)}, {comp::kDamage, vi(2)}}));

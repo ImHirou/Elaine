@@ -2,13 +2,18 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old. Ids in them
-are this data version's (`world.json` says which). Anything that is read back goes through a reader that
+are this data version's (`world.json` says which). Whom something names is kept as a UUID, and is looked for when
+it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
+`docs/architecture.md`, "Who an entity is"). An entity whose UUID is in the level already is passed over, and the
+log says so. Anything that is read back goes through a reader that
 refuses what it does not know - a stack through `item::read_untrusted`, a section through `Section::load` - and
 a chunk that cannot be read is generated anew and said so in the log, never half taken. New state that should
 survive a restart is written there, marked (`Dimension::mark_dirty`) when it changes, and gets a line in
 `the_world_is_kept` (run.py) - or, when it needs time to pass, a scenario of its own that stops the server and
 starts it again (`falling_block_survives_a_restart`, `a_tick_waits_for_its_chunk`). What an import cannot make
-ours it keeps as a tag (`import.hpp`), never drops. What a player keeps is `server/save/player_data.*`'s, under the
+ours it keeps as a tag (`import.hpp`: `Chunk::keep`), never drops. The entities our own generator put into a chunk and that are not
+made yet are another part of its bytes (`Chunk::made_entities`, version 5): a chunk of a version before has them among an import's, and
+they are told apart as it is read by the `UUID` that every entity which was ever saved has. What a player keeps is `server/save/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
 

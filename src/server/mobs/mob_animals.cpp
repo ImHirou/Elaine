@@ -17,9 +17,10 @@
 //
 // What an animal keeps of its own - Animal.inLove, Chicken.eggTime - is behind its mind (goals.hpp: AnimalOwn,
 // ChickenOwn), and a count that goes down a tick at a time is kept as the pass over the entities in which it
-// is over: nothing is counted for an animal that only stands. (Vanilla counts where an entity ticks; here one in
-// a chunk that is loaded and does not tick is counted all the same, as a baby that grows up is.) What is shown
-// of it - a variant, a sheep's wool - is the entity's (entity::Cold), and goes with it to whoever sees it.
+// is over: nothing is counted for an animal that only stands. (Vanilla counts where an entity ticks: in a chunk
+// that is loaded and does not tick that pass goes along by one with each that goes by - passed_by -, as a baby's
+// does.) What is shown of it - a variant, a sheep's wool - is the entity's (entity::Cold), and goes with it to
+// whoever sees it.
 //
 // What is NOT here:
 //   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
@@ -55,8 +56,6 @@ namespace {
 constexpr i32 kParentAge = 6000;                  // Animal.PARENT_AGE_AFTER_BREEDING
 constexpr i32 kLoveTime = 600;                    // Animal.setInLove
 constexpr u8 kWoolColor = 15, kWoolSheared = 16;  // Sheep.DATA_WOOL_ID
-// DyeColor, of what SheepColorSpawnRules names.
-constexpr u8 kWhite = 0, kPink = 6, kGray = 7, kLightGray = 8, kBrown = 12, kBlack = 15;
 
 const mobs::Mob* mob_of(u32 type) {
     const u8 mi = mobs::kMobOf[type];
@@ -119,25 +118,9 @@ const mobs::SoundSet* Game::sound_set(u32 row) const {
     return &mobs::kSoundSets[mob->sounds + variant * per + (mob->young_sounds && c && c->age < 0 ? 1 : 0)];
 }
 
-// SheepColorSpawnRules.getSheepColor: by the biome - four colours in eighteen of a hundred, and else the common
-// one of its climate, but pink one time in five hundred (two draws of a WeightedList: nextInt of its weights).
+// SheepColorSpawnRules.getSheepColor, by the level's random (a structure's sheep have theirs of the chunk's: worldgen/mobs.cpp).
 u8 Game::random_sheep_color(u32 climate) {
-    struct Colors {
-        u8 rare[4];  // weights 5, 5, 5, 3
-        u8 common;   // 82 - of which pink is one part in five hundred
-    };
-    static constexpr Colors kColors[3] = {
-        /* temperate */ {{kBlack, kGray, kLightGray, kBrown}, kWhite},
-        /* warm */ {{kGray, kLightGray, kWhite, kBlack}, kBrown},
-        /* cold */ {{kLightGray, kGray, kWhite, kBrown}, kBlack},
-    };
-    const Colors& c = kColors[climate];
-    const u32 drawn = random_int(100);
-    if (drawn < 5) return c.rare[0];
-    if (drawn < 10) return c.rare[1];
-    if (drawn < 15) return c.rare[2];
-    if (drawn < 18) return c.rare[3];
-    return random_int(500) < 499 ? c.common : kPink;
+    return entity::sheep_color(climate, [this](u32 bound) { return static_cast<i32>(random_int(bound)); });
 }
 
 // The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a
@@ -361,7 +344,7 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     c.egg_time = ticks;
     c.egg_at = kNever;
     if (cold && cold->age < 0) return;  // (a young one: counted from the tick it is grown - age_changed)
-    c.egg_at = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
+    c.egg_at = c.entered = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
     laying_.push_back({c.egg_at, ents_.handle(row)});
     std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
 }
@@ -404,8 +387,17 @@ void Game::lay_eggs_due() {
         u32 row = ents_.resolve(due.who);
         if (row == kNone) continue;
         ai::Mind* m = mind_of(ents_.slot[row]);
-        if (!m || !is_a(*m, mobs::kClassChicken) || own<ChickenOwn>(*m, mobs::kClassChicken).egg_at != due.at) continue;
-        if (dead_or_dying(row)) continue;  // "isAlive()"
+        if (!m || !is_a(*m, mobs::kClassChicken)) continue;
+        ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
+        if (c.egg_at == kNever || c.entered != due.at) continue;  // (young again, or counted anew since)
+        if (dead_or_dying(row)) continue;                         // "isAlive()"
+        // It has waited where its chunk did not tick, or waits there now (passed_by): not yet.
+        if (c.egg_at > entity_tick_ || !ticks_where_it_is(row)) {
+            c.entered = std::max(c.egg_at, entity_tick_ + 1);
+            laying_.push_back({c.entered, due.who});
+            std::push_heap(laying_.begin(), laying_.end(), later);
+            continue;
+        }
         const u32 slot = ents_.slot[row];
         const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
         loot::Drop drops[loot::kMaxDrops];
@@ -428,6 +420,40 @@ void Game::lay_eggs_due() {
         }
         set_egg_time(row, static_cast<i32>(random_int(6000)) + 6000);
     }
+}
+
+// ---------------------------------------------------------------------------- where a chunk does not tick
+
+// "chunkSource.chunkMap.getDistanceManager().inEntityTickingRange(entity.chunkPosition().pack())", as the pass over the
+// entities asks it (tick_entities) - for what is counted apart from its turn in that pass.
+bool Game::ticks_where_it_is(u32 row) const {
+    const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
+    return chunk != nullptr && chunk->ticking;
+}
+
+// What is passed by where its chunk does not tick: ServerLevel.tick leaves it before commonTick, and nothing of it counts -
+// not its ticks, nor what its classes' aiStep counts down (AgeableMob.age, Animal.inLove, Chicken.eggTime). What is kept as
+// the pass it comes to something in is a pass further off for it. (Whatever is a count goes down in a tick, and waits by
+// itself; a time of the world's - an anger's end, a camel's pose - goes on, as in vanilla.)
+void Game::passed_by(u32 slot, u32 row) {
+    ++movers_[slot].born;
+    cold_waits(row);
+    ai::Mind* m = mind_of(slot);
+    if (!m) return;
+    // (Not of a love that is over and that nobody has asked about since: it would have a tick again.)
+    if (m->bits & ai::kInLove)
+        if (AnimalOwn& a = own<AnimalOwn>(*m, mobs::kClassAnimal); a.love_until > entity_tick_) ++a.love_until;
+    if (is_a(*m, mobs::kClassChicken))
+        if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
+}
+
+// ...of what is kept with the entity and not with a mind: its age, and a camel husk's love.
+void Game::cold_waits(u32 row) {
+    const entity::Cold* had = ents_.cold(row);
+    if (!had || (had->grows_at == entity::kNotGrowing && LIKELY(had->love_until <= entity_tick_))) return;
+    entity::Cold& c = ents_.make_cold(row);
+    if (c.grows_at != entity::kNotGrowing) ++c.grows_at;
+    if (c.love_until > entity_tick_) ++c.love_until;
 }
 
 // AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is
@@ -556,6 +582,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
         // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
         to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        if (to.portal_cooldown > 0) watch_portal(made);
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
@@ -766,7 +793,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if (can_age_up(row)) {
             consume(pi, hand);
             // "ageUp(getSpeedUpSecondsWhenFeeding(-age), true)": "(int) ((float) (ticksUntilAdult / 20) * 0.1f)"
-            age_up(row, static_cast<i32>(static_cast<float>(-age / 20) * 0.1f), true);
+            age_up(row, static_cast<i32>(static_cast<float>(java_sub(0, age) / 20) * 0.1f), true);
             if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
             eats(row);
             return Used::kSuccess;

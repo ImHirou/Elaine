@@ -22,9 +22,6 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * a player's own velocity: this server moves no player, so one that is thrown back is thrown
-//     from rest (Game::rest_velocity), and an attacker has nothing to lose "0.6 of" (see
-//     docs/architecture.md, "Combat");
 //   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
@@ -54,8 +51,6 @@ namespace equip = item::equip;
 
 namespace {
 
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
 // "yRot * ((float) Math.PI / 180.0f)", as every knockback of a player's has it.
@@ -63,7 +58,7 @@ ALWAYS_INLINE double radians(float degrees) { return static_cast<double>(degrees
 
 }  // namespace
 
-// Entity.getBoundingBox: a player's is its pose's, anything else's its type's.
+// Entity.getBoundingBox: a player's is its pose's, anything else's its type's - or its own, where it has one (size_of).
 world::Aabb Game::box_of(u32 row) const {
     if (row < players_.size()) {
         const PoseSize size = pose_size(ents_.pose[row]);
@@ -87,12 +82,12 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
 void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                          u32 item) {
+                          u32 item, u32 block) {
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item});
+                                    static_cast<float>(dz), s, s, s, count, 0, item, block});
     for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
@@ -341,8 +336,7 @@ void Game::attack(u32 pi, u32 row) {
 
 // Player.causeExtraKnockback: what is hit is thrown the way its attacker looks - what lives by
 // LivingEntity.knockback, anything else by a push - and the attacker stops sprinting. A player
-// that was hit is told its velocity at once, and has what it had before again (the server moves
-// no player by it; its client does).
+// that was hit is told its velocity at once, and has what it had before again: its client goes by it, its body here does not.
 void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
     if (amount > 0.0f) {
         const double yaw = radians(ents_.yaw[pi]);
@@ -809,11 +803,11 @@ void Game::post_piercing_attack(u32 pi) {
         const double ry = e.direction[1] * cx - e.direction[2] * sx, rz = e.direction[1] * sx + e.direction[2] * cx;
         const double thrown[3] = {e.direction[0] * cy + rz * sy, ry, -e.direction[0] * sy + rz * cy};
         const double magnitude = static_cast<double>(item::level_value(e.magnitude, level));
-        rest_velocity(pi);
         ents_.vx[pi] += thrown[0] * e.scale[0] * magnitude;
         ents_.vy[pi] += thrown[1] * e.scale[1] * magnitude;
         ents_.vz[pi] += thrown[2] * e.scale[2] * magnitude;
         send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
+        ents_.flags[pi] &= static_cast<u16>(~flag::kSyncVelocity);  // "entity.syncVelocity = false": it has been told
         players_[pi].impulse_grace = std::max<u8>(players_[pi].impulse_grace, 10);
         // PlaySoundEffect: the sound of its level, where it stands, to everyone.
         play_sound(e.sounds[std::clamp(level - 1, 0, 2)], cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi],

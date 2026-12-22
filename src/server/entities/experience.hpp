@@ -15,6 +15,7 @@
 #include <limits>
 
 #include "base/types.hpp"
+#include "proto/entity_codec.hpp"
 
 namespace server {
 
@@ -63,7 +64,7 @@ inline void xp_give_levels(Experience& e, i32 amount, i32 tick_count, LevelUp& h
 inline void xp_give_points(Experience& e, i32 points, i32 tick_count, LevelUp& heard) {
     e.progress += static_cast<float>(points) / static_cast<float>(xp_needed(e.level));
     // "Mth.clamp(totalExperience + i, 0, Integer.MAX_VALUE)": the sum is an int's, and wraps before it is held.
-    const i32 sum = static_cast<i32>(static_cast<u32>(e.total) + static_cast<u32>(points));
+    const i32 sum = java_add(e.total, points);
     e.total = sum < 0 ? 0 : sum;
     while (e.progress < 0.0f) {
         const float remaining = e.progress * static_cast<float>(xp_needed(e.level));
@@ -102,16 +103,15 @@ inline bool xp_set_levels(Experience& e, i32 amount) {
 }
 
 // What `/experience query ... points` answers: "Mth.floor(experienceProgress * (float) getXpNeededForNextLevel())".
+// (Of the levels a command may give there is one that needs nothing for the next, 477218606: what is then given is no number.)
 inline i32 xp_points(const Experience& e) {
-    const float v = e.progress * static_cast<float>(xp_needed(e.level));
-    const i32 i = static_cast<i32>(v);
-    return v < static_cast<float>(i) ? i - 1 : i;
+    return proto::floor_int(static_cast<double>(e.progress * static_cast<float>(xp_needed(e.level))));
 }
 
 // Player.getBaseExperienceReward: what one that dies leaves - seven points a level, a hundred at most.
 // (Not where the rule keep_inventory holds, nor of a spectator: the caller's to say.)
 constexpr i32 xp_death_reward(i32 level) {
-    const i32 reward = static_cast<i32>(static_cast<u32>(level) * 7u);  // (an int's product)
+    const i32 reward = java_mul(level, 7);
     return reward < 100 ? reward : 100;
 }
 

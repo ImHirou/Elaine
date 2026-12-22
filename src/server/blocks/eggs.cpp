@@ -121,11 +121,11 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
     }
 }
 
-// TurtleEggBlock.randomTick: where the hour has it (shouldUpdateHatchLevel: the overworld's
-// turtle_egg_hatch_chance - certain for a while before dawn, one in five hundred else) an egg on sand cracks,
-// twice - and then each egg of the block is a small turtle.
+// TurtleEggBlock.randomTick: where the hour has it (shouldUpdateHatchLevel: the dimension's
+// turtle_egg_hatch_chance - in the overworld certain for a while before dawn, one in five hundred else) an egg on
+// sand cracks, twice - and then each egg of the block is a small turtle.
 void Game::tick_turtle_egg(BlockState state, BlockPos pos) {
-    const float chance = turtle_egg_hatch_chance(clocks_[reg::world_clock::kOverworld].total_ticks);
+    const float chance = turtle_egg_hatch_chance(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks);
     if (!(chance > 0.0f && random_float() < chance)) return;
     if (!one_of(gen::attached::kSand, state_for_client({pos.x, pos.y - 1, pos.z}))) return;
     const BlockInfo& info = world::block_info_of(state);

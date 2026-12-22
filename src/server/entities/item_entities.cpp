@@ -18,6 +18,7 @@
 //
 // What is NOT here: water and lava (an item floats in one and burns in the other), hoppers.
 #include "server/game.hpp"
+#include "server/save/persist.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -28,15 +29,14 @@ using namespace proto;
 
 namespace {
 
-constexpr u64 kLifetime = 6000;        // ItemEntity.LIFETIME: age at which it is discarded
+constexpr i64 kLifetime = 6000;        // ItemEntity.LIFETIME: age at which it is discarded
+constexpr i32 kAgeless = -32768;       // ItemEntity.INFINITE_LIFETIME: the age that does not count
 constexpr i8 kHealth = 5;              // ItemEntity.health: what an explosion has to take before it is gone
 constexpr u32 kMergePeriod = 40;       // ItemEntity.tick: an item that did not change block looks for neighbours this often,
 constexpr u32 kMovingMergePeriod = 2;  // ...and one that did, this often
 constexpr i32 kMergeLimit = 64;        // ItemEntity.merge(to, from): never beyond 64, whatever the stack allows
 // EntityTypes.ITEM: 0.25 x 0.25. (Exact in float and double alike.)
 constexpr double kItemHalfWidth = 0.125, kItemHeight = 0.25;
-// Avatar.POSES: 0.6 wide; the heights a player on foot has.
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
 
 struct Box {
     double min[3], max[3];
@@ -63,13 +63,13 @@ void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and
 // `pickup_delay` ticks before it can be picked up - 40 for what a player drops
 // (createItemStackToDrop), 10 for what a block drops (setDefaultPickUpDelay), none for what
-// falls out of a chest.
-void Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age) {
-    if (stack.empty() || ents_.full()) return;
+// falls out of a chest. Its slot, kNone where none was made.
+u32 Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age) {
+    if (stack.empty() || ents_.full()) return kNone;
     // Mth.createInsecureUUID, and the yaw the ItemEntity constructor draws: random.nextFloat() * 360.
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const float yaw = static_cast<float>(random() >> 40) / static_cast<float>(1 << 24) * 360.0f;
-    add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, pickup_delay, age, kHealth);
+    return add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, pickup_delay, age, kHealth);
 }
 
 // An item entity with everything about it said: a new one (spawn_item), or one that comes back
@@ -91,14 +91,39 @@ u32 Game::add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, do
     // one (what an explosion or a broken chest leaves while they tick is ticked from the next on).
     const u64 first = entity_tick_ + (entities_ticked_ ? 1 : 0);
     item_born_.push_back(first);
-    item_age_from_.push_back(first - age);  // (modulo 2^64, as every difference taken from it is)
+    item_age_from_.push_back(static_cast<i64>(first - age));
     // The delay counts down in the item's own tick, which runs before the players': after its
     // 40th tick an item with a delay of 40 can be taken - entity_tick_, outside a pass, being the
     // passes there have been. kNever: ItemEntity.setNeverPickUp.
-    item_pickup_.push_back(pickup_delay == kNever ? kNever : first + pickup_delay);
+    item_pickup_.push_back(pickup_delay == kNever ? kItemNever : static_cast<i64>(first + pickup_delay));
     item_health_.push_back(health);
     start_ticking(slot, proto::gen::physics::kMoverItem);
     return slot;
+}
+
+// ItemEntity.readAdditionalSaveData, of an item that add_item has just made. Its delay goes down while it is above nought and
+// not the 32767 that has no end ("if (pickupDelay > 0 && pickupDelay != 32767) --pickupDelay"). So one below nought stays:
+// no player takes the item, who wants "pickupDelay == 0", and a mob does, which asks "hasPickUpDelay()", above nought. Its age
+// goes up to six thousand from wherever it is - but from -32768, where it stays ("if (age != -32768) ++age").
+void Game::set_item_state(u32 slot, i32 pickup_delay, i32 age, i32 health) {
+    const u32 k = item_of_slot_[slot];
+    const i64 first = static_cast<i64>(item_born_[k]);
+    item_pickup_[k] = pickup_delay == record::kNeverPickUp ? kItemNever : pickup_delay < 0 ? pickup_delay : first + pickup_delay;
+    item_age_from_[k] = age == kAgeless ? kItemNever : first - age;
+    item_health_[k] = static_cast<i16>(health);
+}
+i32 Game::item_pickup_delay(u32 k) const {
+    const i64 from = item_pickup_[k];
+    if (from == kItemNever) return record::kNeverPickUp;
+    return static_cast<i32>(from < 0 ? from : std::max<i64>(from - static_cast<i64>(entity_tick_), 0));
+}
+i32 Game::item_age(u32 k) const {
+    return item_age_from_[k] == kItemNever ? kAgeless : static_cast<i32>(static_cast<i64>(entity_tick_) - item_age_from_[k]);
+}
+// ItemSleep::expires: the pass its age ends it in. One without an age is looked at again after as long, and has another.
+u32 Game::item_expires(u32 k) const {
+    const i64 from = item_age_from_[k] == kItemNever ? static_cast<i64>(entity_tick_) : item_age_from_[k];
+    return static_cast<u32>(from + kLifetime - 1);
 }
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
@@ -159,9 +184,11 @@ void Game::tick_item(u32 slot, u32 row) {
     // its five (Entity.baseTick), each cell of lava it was in four (Entity.lavaHurt) - and with
     // none left it is gone, as it would be in the middle of vanilla's tick, the rest of which
     // does not reach it. Lava that hurts is heard (ItemEntity.shouldPlayLavaHurtSound: as it
-    // burns up, and every tenth tick of its life).
+    // burns up, and every tenth tick of its life). An invulnerable one all of that does nothing to
+    // (isInvulnerableToBase, of any of the three: they are fire alike).
     const double began[3] = {ox, oy, oz};
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) {
+    if (const Burnt burnt = took_fire(row, body, began, false);
+        UNLIKELY(burnt.any()) && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
         // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire - of
         // what burns at all ("health = (int) (health - damage)").
@@ -174,7 +201,7 @@ void Game::tick_item(u32 slot, u32 row) {
                 play_sound(gen::sound::kEntityGenericBurn, proto::gen::physics::kEntity[entity_type::kItem].sound_source,
                            m.pos[0], m.pos[1], m.pos[2], 0.4f, 2.0f + random_float() * 0.4f);
         }
-        item_health_[k] = static_cast<i8>(std::max(health, -100));
+        item_health_[k] = static_cast<i16>(std::max(health, 0));
         ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
         if (health <= 0) return remove_item(slot);
     }
@@ -200,7 +227,7 @@ void Game::tick_item(u32 slot, u32 row) {
         }
     }
     // age++, then "age >= 6000 -> discard": the item has had `age` ticks, this one included.
-    if (UNLIKELY(entity_tick_ - item_age_from_[k] + 1 >= kLifetime)) return remove_item(slot);
+    if (UNLIKELY(static_cast<i64>(entity_tick_) - item_age_from_[k] + 1 >= kLifetime)) return remove_item(slot);
 
     // At rest? Asked when a tick in which it tried the ground left it where it was, and - of an
     // item that then was not (one on a slime block never is) - less and less often.
@@ -212,7 +239,7 @@ void Game::tick_item(u32 slot, u32 row) {
         if (phys::item_rests(w, m, mv.body, tick_count, id, rest.rest)) {
             rest.phase = static_cast<u8>((1 - item_born_[k] + static_cast<u64>(id)) & 3);
             rest.merge_at = static_cast<u32>(entity_tick_ + (kMergePeriod - tick_count % kMergePeriod));
-            rest.expires = static_cast<u32>(item_age_from_[k] + kLifetime - 1);
+            rest.expires = item_expires(k);
             sleep(slot);
         } else {
             mv.patience = static_cast<u8>(std::min<u32>(mv.patience + 1u, 6u));
@@ -238,8 +265,11 @@ void Game::rest_item(u32 slot) {
             if (item_of_slot_[slot] == kNone) return;
         }
     }
-    if (UNLIKELY(static_cast<i32>(now - rest.expires) >= 0))
-        remove_item(slot);  // (32 bits of the clock: good for years of difference)
+    if (UNLIKELY(static_cast<i32>(now - rest.expires) >= 0)) {  // (32 bits of the clock: good for years of difference)
+        const u32 k = item_of_slot_[slot];
+        if (item_age_from_[k] != kItemNever) return remove_item(slot);
+        rest.expires = item_expires(k);
+    }
 }
 
 // An item in a chunk that does not tick is not ticked: its age, and what is left of the delay
@@ -247,17 +277,17 @@ void Game::rest_item(u32 slot) {
 void Game::freeze_item(u32 slot) {
     const u32 k = item_of_slot_[slot];
     ++item_born_[k];
-    ++item_age_from_[k];
-    if (item_pickup_[k] != kNever) ++item_pickup_[k];
+    if (item_age_from_[k] != kItemNever) ++item_age_from_[k];
+    if (item_pickup_[k] >= 0 && item_pickup_[k] != kItemNever) ++item_pickup_[k];
 }
 
 // ItemEntity.mergeWithNeighbours: other mergable items within half a block sideways.
 void Game::merge_item(u32 k) {
-    // isMergable: alive, not at its end, and with room in its stack.
+    // isMergable: alive, may be picked up some time, ages, is not at its end, and with room in its stack.
     const auto mergable = [&](u32 i, u32 row) {
         const ItemStack& s = ents_.item[row];
-        return !s.empty() && item_pickup_[i] != kNever && entity_tick_ - item_age_from_[i] < kLifetime &&
-               s.count() < s.max_stack();
+        return !s.empty() && item_pickup_[i] != kItemNever && item_age_from_[i] != kItemNever &&
+               static_cast<i64>(entity_tick_) - item_age_from_[i] < kLifetime && s.count() < s.max_stack();
     };
     const u32 row = ents_.by_slot(item_slot_[k]);
     if (!mergable(k, row)) return;
@@ -270,11 +300,17 @@ void Game::merge_item(u32 k) {
                             const u32 other = ents_.by_slot(slot);
                             if (other != row && box.intersects(item_box(ents_, other))) item_scratch_.push_back(other);
                         });
+    // "Objects.equals(this.target, other.target)": what lies there for one alone goes with nothing that does not.
+    const auto one_taker = [&](u32 other) {
+        const entity::Cold *a = ents_.cold(row), *b = ents_.cold(other);
+        const bool mine = a && a->has_taker, theirs = b && b->has_taker;
+        return mine == theirs && (!mine || a->taker == b->taker);
+    };
     // Vanilla walks its entity sections here; which neighbour comes first when there are
     // several is the one thing not reproduced.
     for (const u32 other : item_scratch_) {  // rows stay put: nothing is removed before the pass ends
         const u32 j = item_of_slot_[ents_.slot[other]];
-        if (!mergable(j, other)) continue;
+        if (!mergable(j, other) || !one_taker(other)) continue;
         // tryToMerge: both must fit one stack (areMergable), then the smaller goes into the larger.
         const ItemStack& mine = ents_.item[row];
         const ItemStack& theirs = ents_.item[other];
@@ -291,8 +327,7 @@ void Game::merge_item(u32 k) {
             static_cast<u32>(from_count - delta));  // changed in place: viewers are not told, as in vanilla
         item_pickup_[to_k] = std::max(item_pickup_[to_k], item_pickup_[from_k]);
         item_age_from_[to_k] = std::max(item_age_from_[to_k], item_age_from_[from_k]);
-        item_sleep_[ents_.slot[to]].expires =
-            static_cast<u32>(item_age_from_[to_k] + kLifetime - 1);  // (if it is at rest: when it ends)
+        item_sleep_[ents_.slot[to]].expires = item_expires(to_k);  // (if it is at rest: when it ends)
         if (ents_.item[from].empty()) item_dead_.push_back(ents_.slot[from]);
         if (ents_.item[row].empty()) return;  // this item is the one that went
     }
@@ -312,13 +347,15 @@ void Game::pick_up_items(u32 pi) {
     item_grid_.for_each(item_cell_of(area.min[0] - kItemHalfWidth), item_cell_of(area.min[2] - kItemHalfWidth),
                         item_cell_of(area.max[0] + kItemHalfWidth), item_cell_of(area.max[2] + kItemHalfWidth), [&](u32 slot) {
                             if (!area.intersects(item_box(ents_, ents_.by_slot(slot)))) return;
-                            if (entity_tick_ >= item_pickup_[item_of_slot_[slot]])
-                                item_scratch_.push_back(slot);  // pickupDelay == 0
+                            if (entity_tick_ >= static_cast<u64>(item_pickup_[item_of_slot_[slot]]))
+                                item_scratch_.push_back(slot);  // pickupDelay == 0 (one below nought is far off as this)
                         });
     if (LIKELY(item_scratch_.empty())) return;
     Player& p = players_[pi];
     for (const u32 slot : item_scratch_) {  // by slot: a removal below moves rows
         const u32 row = ents_.by_slot(slot);
+        // "target == null || target.equals(player.getUUID())"
+        if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold && cold->has_taker) && !(cold->taker == p.uuid)) continue;
         ItemStack& stack = ents_.item[row];
         const u32 count = stack.count();
         if (!may_carry(p, stack)) continue;  // a heavy stack too many: it stays where it lies

@@ -45,8 +45,9 @@
 //   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
 //     (Body::heard), and its keeper plays it (Game::play_step). The vibrations of the same are not told to
 //     anybody, nor are the honey block's slide sound and particles;
-//   * entity colliders (boats, shulkers), the world border, pistons, climbing a ladder or a vine (LivingEntity.onClimbable
-//     by the block it is in - a spider's own, by what it ran into, is here);
+//   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
+//   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
+//     player's is here, and a spider's own, by what it ran into);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
 //     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
 //     climbs or flops) are not moved.
@@ -93,10 +94,16 @@ struct Kind {
     // ---- what a tick asks about its head and its skin (a living entity's)
     float eye_height = 0.0f;        // EntityDimensions.eyeHeight: where its eyes are over its feet
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
-    bool carefully = false;         // Entity.isSteppingCarefully / isSuppressingBounce: it sneaks (a player's alone)
+    // Entity.isSteppingCarefully / isSuppressingBounce / isDiscrete / isDescending: it sneaks (a player's alone)
+    bool carefully = false;
     // A ServerPlayer: a fire has to count its twenty ticks of immunity up before it lights it
     // (Player.getFireImmuneTicks), and adds to one that burns already (BaseFireBlock.fireIgnite).
     bool player = false;
+    // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does. (Game::player_kind)
+    bool sprints = false;   // Entity.isSprinting()
+    bool crouches = false;  // Entity.isCrouching(): its pose, which follows the key by a tick
+    bool swims = false;     // Player.isSwimming(): it has strokes, and no steps
+    bool flies = false;     // Abilities.flying
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
@@ -104,7 +111,7 @@ struct Kind {
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
-    bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted
+    bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted (nor of who sneaks)
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
 };
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
@@ -196,6 +203,7 @@ struct Motion {
 
 inline constexpr u8 kSplashedBefore = 1, kSplashedAfter = 2;  // Body::splashed
 inline constexpr u8 kHeardStep = 1, kHeardSwim = 2;           // Body::heard
+inline constexpr u8 kHeardWade = 3;                           // ...and a player's step in water, which is a stroke as well
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -262,9 +270,11 @@ struct Body {
     u8 fire_hurts = 0;
     u16 soul_fire = 0;
     // ---- what else a tick does to what has health (a living entity's), said likewise.
-    u8 hurts = 0;                     // kHurt*
-    bool eyes_in_water = false;       // EntityFluidInteraction: its eyes were in water when it last looked
-    bool climbs = false;              // Spider.isClimbing: it ran into something as its last tick moved it (the game's to set)
+    u8 hurts = 0;                // kHurt*
+    bool eyes_in_water = false;  // EntityFluidInteraction: its eyes were in water when it last looked
+    // (The game's to set.) Spider.isClimbing: it ran into something as its last tick moved it; a player's: LivingEntity.
+    // onClimbable, by the block it is in.
+    bool climbs = false;
     bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
     bool discard_friction = false;    // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
@@ -307,6 +317,7 @@ struct Body {
 
 struct Scratch {  // reused between calls: no allocation once it has grown
     world::CollideScratch collide;
+    std::vector<world::Aabb> walls;  // what World::walls_in found
     std::vector<u64> along, told;  // block positions: seen on one leg of a movement, told this tick that an entity is in them
 };
 struct World {
@@ -333,6 +344,14 @@ struct World {
     bool (*rains_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     u32 (*random_int)(void* level, u32 bound) = nullptr;
     void* level = nullptr;
+    // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
+    // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
+    // the dimension: then a move asks no more than that. `mover` (the game's word for who moves) is no wall to itself.
+    void (*walls_in)(void* level, const world::Aabb& area, u32 mover, std::vector<world::Aabb>& out) = nullptr;
+    u32 mover = ~0u;
+    // ...and whether anything this tick asked found one. What stands on such a wall, or beside it, is not at rest by a tick
+    // that left it as it was: nobody would wake it when the wall goes.
+    bool walled = false;
 };
 
 // Entity.move(MoverType.SELF, delta).
@@ -350,27 +369,72 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 // A player is moved by its client: the server takes every position it is sent (no movement is
 // checked here), and what is left for it to do is ask what that did to the body - where it
 // landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
-// Vanilla does more: every tick it lets the body travel by itself (LivingEntity.travel, with no
-// input) and then puts it back where the client had it (ServerGamePacketListenerImpl.tickPlayer:
-// absSnapTo(firstGood...)). What is left of that is a velocity of the server's own - which this
-// server does not keep: `m.vel` is not changed by either function. What vanilla takes from that
-// travel, and is done by rule here: see Game::tick_player_body.
+//
+// Vanilla does more, and it is seen and heard. Every tick it lets the body travel by itself (LivingEntity.travel,
+// with no input) and then puts it back where the client had it (ServerGamePacketListenerImpl.tickPlayer:
+// absSnapTo(firstGood...)). So a player on a vanilla server is moved twice a tick, by its client's word and by this
+// travel; both ways count towards its next step (Entity.moveDist), and either may be the one that takes it. That
+// travel is made here too - for what it leaves behind: its velocity, OwnWay, the count and a step. Of nearly everybody,
+// nearly always, it is a tick of gravity against the ground, and costs a few comparisons.
+
+// What a vanilla server has of a player by letting it travel, kept from tick to tick - beside its velocity, which is in
+// Motion like anybody's: Entity.deltaMovement, what gravity, its jumps, hits, currents and what it climbs have made of
+// it on the server, which has no input of it. (One that walks has nothing sideways, however fast it goes.) It moves
+// nobody: it is what a client is told to go by when something has hit it, half of it is kept by the next blow, and it
+// decides when a step is heard, and how loud a stroke and a splash are.
+struct OwnWay {
+    bool on_ground = false;  // Entity.onGround(), as its last travel, or its client's word since, left it
+    bool stands = false;     // there is a block right under its feet where its client last put it: its travel ends on that
+    bool said = false;       // it was its client that said it is on the ground there, and not a teleport that put it on it
+    bool held = false;       // no block is there, and its client stands there all the same: on what has no collision here
+    // Where its last travel ended, before it was put back: there it pushes what it touches (LivingEntity.pushEntities).
+    double at[3] = {0, 0, 0};
+    // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
+    // travel - it is somewhere else by the time that is played.
+    double heard_at[3] = {0, 0, 0};
+    // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
+    // (handleFallFlyingCollisions) and what wears of its wings are not here.
+    bool glides = false;
+};
+
+// As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
+// glides. No way is refused here, but one that is longer counts towards no step and is nobody's velocity (a teleport's,
+// that leaves its client's last move: Game::put_down): what a client says is any number, and a travel looks at every block
+// on its way.
+inline constexpr double kFarthestSquared = 300.0;
+
+// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way, and there is
+// no other end to what a client makes of its own velocity (each jump of one that sprints is 0.2 more, and nothing comes
+// off between two packets). A blast may well throw it further than a packet may take it.
+inline constexpr double kFastest = 63.0;
 
 // The legs a body is asked about in one tick: more packets than this in a tick are one leg.
 inline constexpr u32 kPlayerLegs = 4;
 
 // ServerGamePacketListenerImpl.handleMovePlayer, what of it is the body's: the player was at
-// `from`, and its client says it is at m.pos now, on the ground or not. Entity.move's look ahead
-// of a fast fall, the leg (Entity.movementThisTick: `leg`), setOnGroundWithMovement, and
-// doCheckFallDamage - a fall that ended is in Body::landed - and no fall is left to one that
-// went up.
-void player_moved(World& w, const Kind& k, const Motion& m, Body& b, const double from[3], bool on_ground, Movement& leg);
+// `from`, and its client says it is at m.pos now, on the ground or not (`yaw`: how it was turned before that
+// packet). The jump that is read from it, Entity.move - the way that counts and the step it may take (Body::heard),
+// its look ahead of a fast fall, the leg (Entity.movementThisTick: `leg`) -, setOnGroundWithMovement, and
+// doCheckFallDamage - the splash as it comes into water, a fall that ended (Body::landed) - and no fall is left to
+// one that went up. m.vel: its velocity on the server (OwnWay), before and after; m.pos is not changed.
+// True: it was a jump (ServerPlayer.jumpFromGround), which costs something - and gave it a velocity its viewers are to
+// hear of (Body::needs_sync), if it is not too weak for one.
+bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
+                  Movement& leg);
 
-// ServerPlayer.doTick -> LivingEntity.tick, what of it is not its movement: Entity.baseTick and
-// LivingEntity's (Body::hurts, burned), and of aiStep applyEffectsFromBlocks over the legs its
-// packets made since the last tick (lava_hurts, hurts). `known`: ServerPlayer.getKnownMovement,
-// the last of them - what a berry bush asks.
-void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* legs, u32 count, const double known[3]);
+// ServerPlayer.doTick -> LivingEntity.tick: Entity.baseTick and LivingEntity's (Body::hurts, burned), and of
+// aiStep its own travel - which leaves it where it is, and may take a step (Body::heard) - and applyEffectsFromBlocks
+// over the legs its packets made since the last tick (lava_hurts, hurts). `known`: ServerPlayer.getKnownMovement,
+// the last of them - what a berry bush asks. `yaw`, `pitch`: where one that glides, or swims, is headed. m.vel is its
+// velocity on the server, by which it travels, before and after; m.pos is where its client has it, and stays that.
+void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
+                 float yaw, float pitch);
+// The two halves of it, of a player that is using something: what comes of that (LivingEntity.updatingUsingItem) - a draught
+// of harming throws who drinks it, a fruit takes its eater elsewhere - comes behind the base tick and before aiStep. The second
+// is handed a World of its own, and what the player is by then.
+void player_base_tick(World& w, const Kind& k, Motion& m, Body& b);
+void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
+                   const double known[3], float yaw, float pitch);
 
 // ItemEntity.tick: gravity - or the way up, in a fluid - the way out of a block it is stuck in,
 // the move, friction. Not the stack's business (merging, age, pickup, what lava does to it). `tick_count`: Entity.tickCount, 1 in
@@ -536,7 +600,8 @@ struct ItemRest {
 };
 // Is this item at rest? `tick_count`: of the tick it had last. Takes its next four ticks on a
 // copy and compares each with item_rest_tick(): true if they are the same to the bit and leave
-// position and Body as they are - then so are all ticks after them.
+// position and Body as they are - then so are all ticks after them. (Not of one that a wall that lives has to do with:
+// World::walled.)
 bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id, ItemRest& rest);
 // item_tick() for an item at rest, on its velocity alone (nothing else of it changes, and no
 // block is read). `phase`: (tickCount + id) & 3 of this tick. True: Entity.needsSync.

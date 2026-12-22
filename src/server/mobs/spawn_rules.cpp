@@ -36,6 +36,8 @@ ALWAYS_INLINE bool listed(u32 first, u32 count, world::BlockState s) {
     return false;
 }
 
+}  // namespace
+
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given.
 bool valid_spawn(world::BlockState s, u32 type) {
     const u32 set = sp::kState[s] & sp::kSpawnSet;
@@ -46,6 +48,8 @@ bool valid_spawn(world::BlockState s, u32 type) {
         if (sp::kSetTypes[i] == type) return true;
     return false;
 }
+
+namespace {
 
 // NaturalSpawner.isValidEmptySpawnBlock: no whole block, no signal source, no fluid, nothing of
 // #prevent_mob_spawning_inside - and nothing that hurts the type (EntityType.isBlockDangerous: what burns one
@@ -255,19 +259,22 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     }
 }
 
-// EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE in the overworld: the timeline `moon`'s, by the day of its period.
+// EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE: the timeline `moon`'s, by the day of its period - and nought, its
+// default, where that does not run.
 float Game::slime_surface_chance() const {
+    if (!type_of(kDimensions[dimension_]).has_moon) return 0.0f;
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     const i64 at = ((total % sp::kMoonPeriod) + sp::kMoonPeriod) % sp::kMoonPeriod;
     return sp::kSurfaceSlimeChance[at / sp::kMoonDay];
 }
 
-// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks for a box of the type's size.
+// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks - and beside a shulker or a boat - for a box of the
+// type's size.
 bool Game::spawn_box_free(u32 type, double x, double y, double z) const {
     const sp::Type& t = sp::kTypes[type];
     const float half = t.scale * t.width / 2.0f, height = t.scale * t.height;
     const double w = static_cast<double>(half);
-    return world::no_collision(world_, world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
+    return no_collision(world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
 }
 
 // PathfinderMob.getWalkTargetValue(pos) of a new mob of the type, by the class that says it.
@@ -292,24 +299,11 @@ float Game::spawn_walk_value(u32 type, BlockPos at) const {
     }
 }
 
-// EntityGetter.isUnobstructed(mob): nobody in its box that blocksBuilding - a player that is no spectator,
-// whatever lives. (A boat, a minecart: there are none. Primed TNT and a block that falls are not asked.)
-bool Game::spawn_unobstructed(const world::Aabb& box) {
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone)) continue;
-        if (world::intersects(box, box_of(pi))) return false;
-    }
-    bool free = true;
-    const auto look = [&](u32 slot) {
-        const u32 row = ents_.by_slot(slot);
-        if (row != kNone && free && living(row) && world::intersects(box, box_of(row))) free = false;
-    };
-    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
-    const i32 x0 = push_cell_of(box.min[0] - reach), z0 = push_cell_of(box.min[2] - reach);
-    const i32 x1 = push_cell_of(box.max[0] + reach), z1 = push_cell_of(box.max[2] + reach);
-    push_grid_.for_each(x0, z0, x1, z1, look);
-    still_grid_.for_each(x0, z0, x1, z1, look);
-    return free;
+// EntityGetter.isUnobstructed(mob): nobody in its box whom no block could be placed into (Game::anybody_in).
+bool Game::spawn_unobstructed(const world::Aabb& box) const {
+    const world::Box whole{{box.min[0], box.min[1], box.min[2]}, {box.max[0], box.max[1], box.max[2]}};
+    constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
+    return !anybody_in({&whole, 1}, kWhereItIs);
 }
 
 // What the mob itself says of the place it was put, before it is finished and added - asked of its type, and
@@ -352,7 +346,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
             return unobstructed();
         }
         case sp::kObstructWarden:  // Mob's, and "level.noCollision(this, dimensions.makeBoundingBox(position))"
-            return !liquid() && unobstructed() && world::no_collision(world_, box);
+            return !liquid() && unobstructed() && no_collision(box);
         default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
     }
 }

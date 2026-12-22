@@ -6,6 +6,7 @@
 // (EnchantmentHelper.processBlockExperience, modifyDurabilityToRepairFromXp, getRandomItemWith).
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 
 #include "item/components.hpp"
@@ -131,6 +132,20 @@ TEST(Experience, SetPointsStaysWithinTheLevel) {
     // What `/experience query ... points` answers: "Mth.floor(progress * needed)".
     EXPECT_TRUE(server::xp_set_points(e, 30));  // level 12 takes 31
     EXPECT_EQ(server::xp_points(e), 30);
+}
+
+// `/experience set ... 477218606 levels`: "112 + (level - 30) * 9" is 2^32 there, which is nought to an int. Points by nought
+// are without end, and how far into the next level that is no number - Mth.floor of which is nought.
+TEST(Experience, ALevelThatTakesNothing) {
+    EXPECT_EQ(server::xp_needed(477218606), 0);
+    Experience e{477218606, 0.0f, 0, 0};
+    LevelUp heard;
+    EXPECT_EQ(server::xp_points(e), 0);
+    server::xp_give_points(e, 5, 500, heard);
+    EXPECT_EQ(e.level, 477218607);
+    EXPECT_EQ(e.total, 5);
+    EXPECT_TRUE(std::isnan(e.progress));
+    EXPECT_EQ(server::xp_points(e), 0);
 }
 
 TEST(Experience, ADeadPlayerLeavesSevenPointsALevelUpToAHundred) {

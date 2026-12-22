@@ -108,6 +108,11 @@ SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
+COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
+CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
+VILLAGER_DATA = _constants("entities.hpp", "villager")    # ...of a villager: VILLAGER_DATA["kVillagerData"] (its kind, its trade, its level)
+ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the same of a zombie villager
+ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
@@ -118,6 +123,8 @@ AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.e
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
+VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
+VILLAGER_PROFESSION = _constants("static_ids.hpp", "villager_profession")   # ...and minecraft:villager_profession's: ["kNitwit"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
@@ -451,6 +458,11 @@ def offline_uuid(name: str) -> str:
 
 # ----------------------------------------------------------------------------- connection
 
+# What says where a player is: a server cuts off whoever does it twice in one tick of its own
+# (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
+PLACES = {"move_player_pos", "move_player_pos_rot"}
+
+
 class Client:
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
@@ -464,6 +476,11 @@ class Client:
         self.threshold = -1
         self.enc = self.dec = None
         self.state = "handshake"
+        # A vanilla client says where it is once a tick, and says when that tick is over. This one has no
+        # ticks: each place it is sent to is the last word of one - `client_tick_end` goes out behind it, in the
+        # same write -, so a scenario may have it walk as fast as it likes. (Not so of a probe's, which
+        # says itself when a tick is over, nor of a scenario that is about just this.)
+        self.ends_ticks = True
         self.stored = self.deflated = 0  # frame statistics, for assertions about compression
         # What a client knows about the entities around it, kept up to date by recv(): tests that
         # are not about entities never see an entity packet, tests that are look here.
@@ -504,6 +521,7 @@ class Client:
         self.animations: list[tuple] = []
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
+        self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -603,13 +621,18 @@ class Client:
                 body = b"\x00" + body
         return varint(len(body)) + body
 
+    def _said(self, name: str, payload: bytes = b"") -> bytes:
+        """A packet as it goes out - and behind a place the end of the tick it was said in."""
+        data = self.frame(name, payload)
+        return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
+
     def send(self, name: str, payload: bytes = b"") -> None:
-        self.send_raw(self.frame(name, payload))
+        self.send_raw(self._said(name, payload))
 
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
-        self.send_raw(b"".join(self.frame(*p) for p in packets))
+        self.send_raw(b"".join(self._said(*p) for p in packets))
 
     def _fill(self) -> None:
         chunk = self.sock.recv(65536)
@@ -1516,10 +1539,13 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself.)
+        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
+        # of the state.)
         particle = r.varint()
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
+        if particle == PARTICLE["kBlock"]:
+            self.particle_blocks.append(r.varint())
         r.bool(), r.bool()
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
@@ -1601,7 +1627,8 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
 
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
-                                               "kChickenSoundVariant", "kFrogVariant")}
+                                               "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
+                                               "kZombieNautilusVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1625,8 +1652,10 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
                      SERIALIZER["kSnifferState"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
-        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's: a registry id (holderRegistry)
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
+            value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
         elif ser == SERIALIZER["kOptionalComponent"]:   # whether there is one, then the text component as a tag

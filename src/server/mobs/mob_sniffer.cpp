@@ -87,7 +87,7 @@ void Game::sniffer_to(u32 row, u8 state) {
         const entity::Cold* cold = ents_.cold(row);
         mob_play_sound(row, gen::sound::kEntitySnifferScenting, 1.0f, cold && is_small(row, *cold) ? 1.3f : 1.0f);
     } else if (state == sniffer::kDigging) {  // onDiggingStart
-        const i32 at = static_cast<i32>(static_cast<u32>(tick_count(row)) + static_cast<u32>(kSeedAfter));
+        const i32 at = java_add(tick_count(row), kSeedAfter);
         if (entity::Cold& cold = ents_.make_cold(row); cold.drop_seed_at != at) {
             cold.drop_seed_at = at;
             ents_.dirty[row] |= 1u << ed::sniffer::kDropSeedAtTick;

@@ -80,12 +80,6 @@ Uuid insecure_uuid(u64 hi, u64 lo) {  // Mth.createInsecureUUID
     return {(hi & ~0xF000ull) | 0x4000ull, (lo & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
 }
 
-// Mth.floor of a float, and Mth.frac: "value - (float) Mth.floor(value)".
-i32 floor_of(float v) {
-    const i32 i = static_cast<i32>(v);
-    return v < static_cast<float>(i) ? i - 1 : i;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- a player's
@@ -101,7 +95,7 @@ void Game::level_up_sound(u32 pi, const LevelUp& heard) {
 void Game::give_experience_points(u32 pi, i32 points) {
     if (points == 0) return;
     Player& p = players_[pi];
-    ents_.set_score(pi, static_cast<i32>(static_cast<u32>(ents_.score(pi)) + static_cast<u32>(points)));
+    ents_.set_score(pi, java_add(ents_.score(pi), points));
     LevelUp heard;
     xp_give_points(p.xp, points, static_cast<i32>(p.ticks), heard);
     p.sent_xp = Player::kXpUnsent;
@@ -182,7 +176,7 @@ void Game::spawn_orb(double x, double y, double z, i32 value, i32 alike) {
     const double vz = (random_double() * 0.2 - 0.1) * 2.0;
     const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, alike, 0, kOrbHealth);
     const u32 row = ents_.by_slot(slot);
-    if (!world::no_collision(world_, orb_box(ents_, row))) unstuck_orb(slot);
+    if (!no_collision(orb_box(ents_, row))) unstuck_orb(slot);
 }
 
 // An orb with everything about it said: a new one (spawn_orb), one out of a tag, or one that
@@ -417,7 +411,9 @@ void Game::touch_orb(u32 pi, u32 slot) {
     p.menu.send_changes(out(pi), p.threshold, containers(p));
     const i32 remaining = repair_player_items(pi, ents_.fuse[row]);
     if (remaining > 0) give_experience_points(pi, remaining);
-    if (--orbs_[slot].count == 0) remove_orb(slot);
+    // "count = count - 1; if (count == 0) discard()" (a tag's Count is any above nought, and two of them merged may be below)
+    Orb& o = orbs_[slot];
+    if ((o.count = java_sub(o.count, 1)) == 0) remove_orb(slot);
 }
 
 // ExperienceOrb.repairPlayerItems: one of the damaged things the player holds or wears that mend
@@ -445,7 +441,7 @@ i32 Game::repair_player_items(u32 pi, i32 amount) {
         set_damage(pi, slot, damage - repair);
         if (repair <= 0) return 0;
         // "remaining = amount - repair * amount / toRepairFromXpAmount" (an int's product)
-        const i32 remaining = amount - static_cast<i32>(static_cast<u32>(repair) * static_cast<u32>(amount)) / to_repair;
+        const i32 remaining = amount - java_mul(repair, amount) / to_repair;
         if (remaining <= 0) return 0;
         amount = remaining;
     }
@@ -535,7 +531,7 @@ void Game::furnace_used_recipe(Furnace& f, u32 recipe) {
         for (const nbt::Tag e : used.entries()) {
             if (e.name() == name) {
                 // Reference2IntOpenHashMap.addTo: an int's sum
-                if (e.numeric()) count = static_cast<i32>(static_cast<u32>(e.as_int()) + 1u);
+                if (e.numeric()) count = java_add(e.as_int(), 1);
             } else {
                 w.put_raw(e.name(), e.type, e.bytes());
             }
@@ -605,9 +601,9 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
     }
     for (const Owed& o : owed) {
         const float worth = static_cast<float>(o.count) * o.experience;
-        i32 reward = floor_of(worth);
-        const float fraction = worth - static_cast<float>(reward);  // Mth.frac
-        if (fraction != 0.0f && random_float() < fraction) ++reward;
+        i32 reward = floor_int(static_cast<double>(worth));
+        const float fraction = worth - static_cast<float>(reward);  // Mth.frac: "num - (float) floor(num)"
+        if (fraction != 0.0f && random_float() < fraction) reward = java_add(reward, 1);
         award_experience(x, y, z, reward);
     }
 }

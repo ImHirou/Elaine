@@ -562,8 +562,8 @@ void Game::move_collided_entities(u32 data, float new_progress) {
     for (usize e = 0; e < piston_entities_.size(); ++e) {
         u32 row = ents_.resolve(piston_entities_[e]);
         if (row == kNone) continue;
-        // (A player's velocity is its client's: the same block throws it there.)
-        if (bounce && row >= players_.size()) {  // a block of slime throws what it pushes: its speed along the way is one
+        // (A player too - "entity.canSimulateMovement()": its velocity on the server, as its client's by the same block.)
+        if (bounce) {  // a block of slime throws what it pushes: its speed along the way is one
             if (movement == world::kWest || movement == world::kEast)
                 ents_.vx[row] = world::kStepX[movement];
             else if (movement < world::kNorth)
@@ -687,16 +687,19 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];
     double d[3] = {delta * world::kStepX[movement], delta * world::kStepY[movement], delta * world::kStepZ[movement]};
-    // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51.
-    if (mv.piston_tick != time_) mv.piston_tick = time_, mv.piston_delta[0] = mv.piston_delta[1] = mv.piston_delta[2] = 0;
-    for (u32 a = 0; a < 3; ++a) {
-        if (d[a] == 0) continue;
-        const double total = std::clamp(d[a] + mv.piston_delta[a], -0.51, 0.51);
-        d[a] = total - mv.piston_delta[a];
-        mv.piston_delta[a] = total;
-        if (std::fabs(d[a]) <= 9.999999747378752e-6) d[a] = 0;
+    // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51. (Not of what goes
+    // through blocks, as an item that is in one: "if (noPhysics)" stands before it in Entity.move, and returns.)
+    if (LIKELY(!mv.body.no_physics)) {
+        if (mv.piston_tick != time_) mv.piston_tick = time_, mv.piston_delta[0] = mv.piston_delta[1] = mv.piston_delta[2] = 0;
+        for (u32 a = 0; a < 3; ++a) {
+            if (d[a] == 0) continue;
+            const double total = std::clamp(d[a] + mv.piston_delta[a], -0.51, 0.51);
+            d[a] = total - mv.piston_delta[a];
+            mv.piston_delta[a] = total;
+            if (std::fabs(d[a]) <= 9.999999747378752e-6) d[a] = 0;
+        }
+        if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
     }
-    if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
     piston_noclip_ = noclip;
     move_entity(row, d[0], d[1], d[2], true);
     piston_noclip_ = kNone;
@@ -707,18 +710,30 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
 //
 // A player's body is moved the same way: where it is, is the server's to say between two of its client's reports,
 // and the client - which moves itself by the same block - reports the same place next. Nothing else of the body
-// is touched: what it stands on and how far it fell is asked when that report comes (phys::player_moved).
+// is touched: what it stands on and how far it fell is asked when that report comes (phys::player_moved). But the way
+// counts towards its next step, which may be due with it.
 void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];
     namespace gp = proto::gen::physics;
     if (row < players_.size()) {
+        phys::OwnWay& own = players_[row].own;
         phys::Body body = mv.body;
         body.no_physics = players_[row].spectator();
+        body.on_ground = own.on_ground;
         phys::Motion m = motion_of(row);
+        // "if (moverType != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)": a cobweb does not hold a piston
+        // back - and lets go, as of any move.
+        if (UNLIKELY(body.stuck[0] != 0) && effects)
+            for (u32 a = 0; a < 3; ++a) body.stuck[a] = m.vel[a] = 0;
         phys::World w = phys_world();
         phys::move(w, player_kind(row), m, body, dx, dy, dz);
+        keep_velocity(row, m);
+        for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a], mv.body.stuck[a] = body.stuck[a];
+        own.on_ground = body.on_ground;
+        own.stands = own.said = own.held = false;  // (its next travel finds what is under it there)
+        mv.body.move_dist = body.move_dist, mv.body.next_step = body.next_step;
         ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
         ents_.flags[row] |= entity::flag::kMoved;
         // "if (movedVertically || isLocalInstanceAuthoritative()) setOnGroundWithMovement(verticalCollisionBelow, ...)":
@@ -733,6 +748,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         const i32 cx = chunk_of(m.pos[0]), cz = chunk_of(m.pos[2]);
         if (UNLIKELY(cx != pcx_[row] || cz != pcz_[row])) apply_view(row, cx, cz, pview_[row]);
+        if (UNLIKELY(body.heard)) play_step(row, body);
         return;
     }
     if (mv.kind == gp::kMoverNone) return;
@@ -750,16 +766,27 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
-    phys::World w = phys_world();
+    phys::World w = phys_world(slot);
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // Entity.move: "if (moverType != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)", and whoever the mover is,
+    // it is stuck no longer and has no velocity: a cobweb takes its part of what a lid pushes - a shulker box's, a shulker's -
+    // and does not hold a piston back.
+    if (double* const stuck = mv.body.stuck; UNLIKELY(stuck[0] != 0) && !mv.body.no_physics) {
+        if (!effects) dx = dx * stuck[0], dy = dy * stuck[1], dz = dz * stuck[2];
+        for (u32 a = 0; a < 3; ++a) stuck[a] = m.vel[a] = 0;
+    }
     // (A shulker that is open at a wall or a ceiling is no upright body: what stops the box it has - getBoundingBox - stops it.
     // The body that is moved then is as much of that box as stands upright where it is.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
         const world::Aabb box = box_of(row);
         const double push[3] = {dx, dy, dz};
         double left[3];
+        std::vector<world::Aabb>& walls = phys_scratch_.walls;
+        walls.clear();
+        walls_in(world::expand_towards(world::expand_towards(box, dx, dy, dz), 0.0, static_cast<double>(kind.max_up_step), 0.0),
+                 slot, &walls);
         world::collide(world_, box, push, kind.max_up_step, mv.body.on_ground, left, phys_scratch_.collide, world::kAskSections,
-                       {world::Who::kSnowNone, m.pos[1], true});
+                       {world::Who::kSnowNone, m.pos[1], true}, walls);
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }
