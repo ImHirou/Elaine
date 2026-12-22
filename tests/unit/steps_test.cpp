@@ -216,10 +216,14 @@ TEST(Steps, TheRowsOfTheTypes) {
     EXPECT_EQ(row(entity_type::kHoglin).swim, row(entity_type::kZombie).swim);
     EXPECT_NE(row(entity_type::kCow).swim, row(entity_type::kZombie).swim);
     EXPECT_NE(row(entity_type::kDrowned).swim, row(entity_type::kZombie).swim);
-    // EVENTS, NONE, and a player, whose steps are not played here.
-    for (const u32 type :
-         {entity_type::kSilverfish, entity_type::kEndermite, entity_type::kShulker, entity_type::kPlayer, entity_type::kItem})
+    // EVENTS and NONE.
+    for (const u32 type : {entity_type::kSilverfish, entity_type::kEndermite, entity_type::kShulker, entity_type::kItem})
         EXPECT_FALSE(row(type).heard) << type;
+    // A player's are played in a way of their own (Game::play_player_step), with its own stroke.
+    EXPECT_TRUE(row(entity_type::kPlayer).heard);
+    EXPECT_EQ(row(entity_type::kPlayer).how, steps::kPlayer);
+    EXPECT_EQ(row(entity_type::kPlayer).volume, 0.15f);
+    EXPECT_EQ(row(entity_type::kPlayer).swim, steps::sound::kEntityPlayerSwim);
 }
 
 TEST(Steps, TheBlocksAStepAsksAbout) {
@@ -233,6 +237,16 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
     EXPECT_FALSE(in(steps::kCamelSand, "minecraft:sandstone"));
     EXPECT_TRUE(in(steps::kCrystal, "minecraft:amethyst_block"));
     EXPECT_FALSE(in(steps::kCrystal, "minecraft:amethyst_cluster[facing=up]"));
+    // What a player's step sounds like where it lies on the block: in its place, or with it.
+    for (const char* name : {"minecraft:lily_pad", "minecraft:powder_snow", "minecraft:small_amethyst_bud[facing=up]"}) {
+        EXPECT_TRUE(in(steps::kInsideStep, name)) << name;
+        EXPECT_FALSE(in(steps::kCombinationStep, name)) << name;
+    }
+    for (const char* name :
+         {"minecraft:white_carpet", "minecraft:black_carpet", "minecraft:moss_carpet", "minecraft:snow[layers=1]"}) {
+        EXPECT_TRUE(in(steps::kCombinationStep, name)) << name;
+        EXPECT_FALSE(in(steps::kInsideStep, name)) << name;
+    }
     // SoundType: a step of its own beside the sounds of being placed, broken and landed on.
     const BlockInfo& grass = block_info_of(state_of("minecraft:grass_block"));
     EXPECT_NE(grass.step_sound, grass.break_sound);
@@ -251,4 +265,371 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
         EXPECT_FALSE(wood(name)) << name;
     EXPECT_EQ(block_info_of(state_of("minecraft:melon_stem")).step_sound,
               block_info_of(state_of("minecraft:oak_planks")).step_sound);
+}
+
+// ---------------------------------------------------------------------------- a player
+
+namespace {
+
+// A player as the game has one: a packet of its client's (Game::on_move: phys::player_moved) and the tick of its own that
+// comes behind it (Game::tick_player_body: phys::player_tick), one each a tick.
+struct Goer : Walk {
+    phys::Kind kind = phys::living_kind(0.6f, 1.8f, 0.6f, 0.08);
+    phys::OwnWay own;
+    phys::Movement leg{};
+    u32 legs = 0;
+    double known[3] = {0, 0, 0};
+    float yaw = 0, pitch = 0;
+    bool climbs = false;
+    struct Heard {
+        u32 tick;
+        bool by_itself;  // in its own travel - else in the move its packet told of
+        u8 what;
+        BlockState on;
+        double x, y;
+    };
+    std::vector<Heard> heard;
+    u32 ticks = 0;
+
+    Goer() {
+        kind.player = kind.steps = true;
+        kind.jump_threshold = 0.4;
+    }
+    void take(bool by_itself) {
+        if (b.heard) heard.push_back({ticks, by_itself, b.heard, b.step_on, own.heard_at[0], own.heard_at[1]});
+        b.heard = 0;
+    }
+    void packet(double dx, double dy, double dz, bool on_ground) {
+        const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
+        m.pos[0] += dx, m.pos[1] += dy, m.pos[2] += dz;
+        phys::World world{dim, scratch};
+        phys::player_moved(world, kind, m, b, own, from, on_ground, yaw, leg);
+        for (u32 a = 0; a < 3; ++a) known[a] = leg.to[a] - leg.from[a];
+        legs = 1;
+        take(false);
+    }
+    void tick() {
+        const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
+        phys::World world{dim, scratch};
+        b.climbs = climbs;
+        phys::player_tick(world, kind, m, b, own, &leg, legs, known, pitch);
+        legs = 0;
+        for (u32 a = 0; a < 3; ++a) EXPECT_EQ(m.pos[a], before[a]) << "tick " << ticks;  // where its client has it, all the same
+        take(true);
+    }
+    // `n` ticks of a client that goes by so much in each.
+    void go(double dx, double dy, double dz, u32 n = 1, bool on_ground = true) {
+        for (; n; --n) ++ticks, packet(dx, dy, dz, on_ground), tick();
+    }
+    // Game::put_down: what a teleport leaves of it, wherever that takes it.
+    void put_down() {
+        m.vel[0] = m.vel[1] = m.vel[2] = 0;
+        own.stands = b.has_support = false;
+    }
+    // A player that has done nothing yet.
+    void put(double x, double y, double z) {
+        at(x, y, z);
+        own = {};
+        known[0] = known[1] = known[2] = 0;
+        heard.clear();
+        ticks = 0;
+    }
+    // Where it has stood for a while.
+    void stand(double x, double y, double z) {
+        put(x, y, z);
+        go(0, 0, 0, 3);
+        EXPECT_TRUE(own.on_ground && own.stands);
+        ticks = 0;
+    }
+    // Down to `floor`, from a velocity of `vy` on, going on ahead by `dx` a tick: LivingEntity.travelInAir, on its client.
+    void fall(double dx, double vy, double floor) {
+        for (bool down = false; !down; vy = (vy - 0.08) * static_cast<double>(0.98f)) {
+            down = m.pos[1] + vy <= floor;
+            go(dx, down ? floor - m.pos[1] : vy, 0, 1, down);
+        }
+    }
+    Ticks when() const {
+        Ticks all;
+        for (const Heard& h : heard) all.push_back(h.tick);
+        return all;
+    }
+};
+
+constexpr double kJump = 0.41999998688697815;  // LivingEntity.getJumpPower: 0.42f
+
+}  // namespace
+
+TEST(PlayerSteps, OnTheFlatItsPacketTakesThem) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.22, 0, 0, 40);
+    EXPECT_EQ(w.when(), (Ticks{8, 16, 23, 31, 38}));  // (the same 0.132 a tick as a mob's)
+    for (const Goer::Heard& h : w.heard) {
+        EXPECT_FALSE(h.by_itself) << h.tick;
+        EXPECT_EQ(h.what, phys::kHeardStep) << h.tick;
+        EXPECT_EQ(h.on, state_of("minecraft:grass_block")) << h.tick;
+        EXPECT_NEAR(h.x, 2.5 + 0.22 * h.tick, 1e-9) << h.tick;
+        EXPECT_EQ(h.y, -60.0) << h.tick;
+    }
+    // One that stands does nothing, and has a tick of gravity for all its velocity.
+    const float dist = w.b.move_dist;
+    w.go(0, 0, 0, 20);
+    for (u32 i = 0; i < 20; ++i) w.tick();  // (nor does one whose client has nothing to say)
+    EXPECT_EQ(w.b.move_dist, dist);
+    EXPECT_EQ(w.heard.size(), 5u);
+    EXPECT_EQ(w.m.vel[1], kFalls);
+}
+
+// Its packet's move has no height, so the server does not look for the ground again (Entity.move: "movedVertically ||
+// isLocalInstanceAuthoritative()"): what is heard is the block that held it up where it came from.
+TEST(PlayerSteps, TheBlockItComesFromIsHeard) {
+    Goer w;
+    w.dim.set_block(3, -61, 5, state_of("minecraft:stone"));
+    w.stand(2.3, -60.0, 5.5);
+    w.go(0.22, 0, 0, 8);  // the 7th leaves it at 3.84, the 8th at 4.06
+    ASSERT_EQ(w.when(), Ticks{8});
+    EXPECT_NEAR(w.heard[0].x, 4.06, 1e-9);
+    EXPECT_EQ(w.heard[0].on, state_of("minecraft:stone"));
+}
+
+// Up a step the packet takes it off the ground, and nothing is heard of that; its own travel, in the same tick, comes down
+// on what it has stepped on to.
+TEST(PlayerSteps, UpAStepItIsHeardInItsOwnTick) {
+    Goer w;
+    const BlockState slab = state_of("minecraft:stone_slab[type=bottom]");
+    for (i32 x = 4; x < 15; ++x) w.dim.set_block(x, -60, 5, slab);
+    w.stand(2.1, -60.0, 5.5);
+    w.go(0.22, 0, 0, 7);  // to 3.64: its box ends at 3.94
+    w.go(0.22, 0.5, 0);
+    w.go(0.22, 0, 0, 8);
+    ASSERT_EQ(w.when(), (Ticks{8, 16}));
+    EXPECT_TRUE(w.heard[0].by_itself);
+    EXPECT_FALSE(w.heard[1].by_itself);
+    for (const Goer::Heard& h : w.heard) {
+        EXPECT_EQ(h.on, slab) << h.tick;
+        EXPECT_EQ(h.y, -59.5) << h.tick;
+    }
+}
+
+TEST(PlayerSteps, OnACarpetItIsOnWhatThatLiesOn) {
+    Goer w;
+    for (i32 x = 1; x < 15; ++x) w.dim.set_block(x, -60, 5, state_of("minecraft:white_carpet"));
+    w.stand(2.5, -60.0 + 0.0625, 5.5);
+    w.go(0.22, 0, 0, 8);
+    ASSERT_EQ(w.when(), Ticks{8});
+    EXPECT_EQ(w.heard[0].on, state_of("minecraft:grass_block"));
+    // ...and the block over that is the one its keeper asks (Entity.getPrimaryStepSoundBlockPos).
+    EXPECT_EQ(w.dim.block(w.b.step_at[0], w.b.step_at[1] + 1, w.b.step_at[2]), state_of("minecraft:white_carpet"));
+}
+
+// In the air a step waits for the ground - which its own travel reaches a tick before its client does: that travel is made
+// with the velocity its client has used, from where that has brought it.
+TEST(PlayerSteps, AJumpEndsATickEarlier) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.fall(0.22, kJump, -60.0);
+    EXPECT_EQ(w.ticks, 12u);  // 0.42, 0.7532, ... 1.2522 at the most, 0.4952, 0.1213: its client is down with the twelfth
+    ASSERT_EQ(w.when(), Ticks{11});
+    EXPECT_TRUE(w.heard[0].by_itself);
+    EXPECT_EQ(w.heard[0].on, state_of("minecraft:grass_block"));
+    EXPECT_NEAR(w.heard[0].x, 2.5 + 0.22 * 11, 1e-9);
+    EXPECT_NEAR(w.heard[0].y, -60.0, 1e-9);  // on the ground, where its client is 0.12 above it
+    EXPECT_NEAR(w.b.move_dist, 12 * 0.132, 1e-5);
+    // LivingEntity.jumpFromGround, of who sprints: 0.2 ahead - to the east here - which its travel has at once, beside the
+    // way of the packet: (0.22 + 0.2) * 0.6.
+    Goer s;
+    s.kind.sprints = true;
+    s.yaw = -90.0f;
+    s.stand(2.5, -60.0, 5.5);
+    s.go(0.22, kJump, 0, 1, false);
+    EXPECT_NEAR(s.b.move_dist, 0.252, 1e-6);
+    EXPECT_NEAR(s.m.vel[0], 0.2 * 0.91, 1e-7);
+    EXPECT_NEAR(s.m.vel[1], (kJump - 0.08) * 0.98, 1e-7);
+}
+
+TEST(PlayerSteps, OffAnEdgeToo) {
+    Goer w;
+    for (i32 x = 1; x < 5; ++x) w.dim.set_block(x, -60, 5, state_of("minecraft:stone"));
+    w.stand(2.5, -59.0, 5.5);
+    w.go(0.22, 0, 0, 13);  // the 13th takes it to 5.36, past the edge, and on the ground for the last time
+    EXPECT_TRUE(w.b.on_ground);
+    EXPECT_FALSE(w.own.on_ground);  // (its travel has found nothing there)
+    w.fall(0.22, kFalls, -60.0);
+    EXPECT_EQ(w.ticks, 18u);  // 0.0784, 0.2336, 0.4642, 0.7683, and down
+    // The second step is due at the 16th, 0.46 down; its travel falls from there by 0.3043, and from the 17th by 0.3766.
+    ASSERT_EQ(w.when(), (Ticks{8, 17}));
+    EXPECT_EQ(w.heard[0].on, state_of("minecraft:stone"));
+    EXPECT_TRUE(w.heard[1].by_itself);
+    EXPECT_EQ(w.heard[1].on, state_of("minecraft:grass_block"));
+    EXPECT_NEAR(w.heard[1].y, -60.0, 1e-9);
+}
+
+// Player.getMovementEmission: "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE".
+TEST(PlayerSteps, WhoSneaksOrFliesTakesNone) {
+    Goer w;
+    w.kind.carefully = w.kind.crouches = true;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.22, 0, 0, 20);
+    EXPECT_EQ(w.b.move_dist, 0.0f);
+    w.kind.carefully = w.kind.crouches = false;
+    w.go(0.22, 0, 0, 8);
+    EXPECT_EQ(w.when(), Ticks{28});  // (nothing of the sneaking is made up for)
+    // The way through the air counts, sneaking or not.
+    w.kind.carefully = true;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.22, kJump, 0, 1, false);
+    EXPECT_NEAR(w.b.move_dist, 0.132, 1e-6);
+    w.kind.carefully = false;
+    w.kind.flies = true, w.kind.steps = false;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.22, 0, 0, 20);
+    EXPECT_EQ(w.b.move_dist, 0.0f);
+    EXPECT_TRUE(w.heard.empty());
+}
+
+TEST(PlayerSteps, InWaterItWadesAndStrokes) {
+    Goer w;
+    for (i32 x = 0; x < 16; ++x)
+        for (i32 z = 4; z < 8; ++z)
+            for (i32 y = -60; y < -57; ++y) w.dim.set_block(x, y, z, state_of("minecraft:water"));
+    // On the bottom: a step, and a stroke with it - as loud as the 0.005 that is left of gravity in water, times 0.35.
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.1, 0, 0, 17);  // 0.06 a tick
+    ASSERT_EQ(w.when(), Ticks{17});
+    EXPECT_FALSE(w.heard[0].by_itself);
+    EXPECT_EQ(w.heard[0].what, phys::kHeardWade);
+    EXPECT_EQ(w.heard[0].on, state_of("minecraft:grass_block"));
+    EXPECT_NEAR(w.b.swim_volume, 0.005 * 0.35, 1e-7);
+    // Off it: a stroke alone. (0.12 a tick.)
+    w.put(2.5, -58.5, 5.5);
+    w.go(0.2, 0, 0, 9, false);
+    ASSERT_EQ(w.when(), Ticks{9});
+    EXPECT_EQ(w.heard[0].what, phys::kHeardSwim);
+    // Who swims is taken by its travel where it looks (Player.travel): 0.085 of the way from its velocity to straight down,
+    // a tick, of which the water leaves eight tenths - and no gravity, of who sprints.
+    w.kind.swims = w.kind.sprints = true;
+    w.kind.water_slow_down = 0.9f;
+    w.put(2.5, -58.5, 5.5);
+    w.pitch = 90.0f;
+    w.go(0.2, 0, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], -0.085 * 0.8, 1e-7);
+    w.go(0.2, 0, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[1], (-0.068 + (-1.0 + 0.068) * 0.085) * 0.8, 1e-7);
+    // ...and has strokes where another would walk (Entity.vibrationAndSoundEffectsFromBlock: "!isSwimming()").
+    w.pitch = 0.0f;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.1, 0, 0, 17);
+    ASSERT_EQ(w.when(), Ticks{17});
+    EXPECT_EQ(w.heard[0].what, phys::kHeardSwim);
+}
+
+// Up a ladder the height counts - and of a player twice over: its own travel slides down by 0.15 every tick, and that is a
+// way as well. Its client takes a step in fourteen ticks; the others hear one in six.
+TEST(PlayerSteps, UpALadderTheOthersHearMore) {
+    Goer w;
+    const BlockState ladder = state_of("minecraft:ladder[facing=west]");
+    for (i32 y = -60; y < -50; ++y) {
+        w.dim.set_block(8, y, 5, state_of("minecraft:stone"));
+        w.dim.set_block(7, y, 5, ladder);
+    }
+    w.climbs = true;
+    w.put(7.3, -58.9, 5.5);
+    w.m.vel[1] = kFalls;
+    w.go(0, 0.1176, 0, 13, false);
+    // 0.07056 and 0.04704 with the first, 0.07056 and 0.09 with any other: 1.08096 with the 7th, 2.04432 with the 13th.
+    ASSERT_EQ(w.when(), (Ticks{7, 13}));
+    for (const Goer::Heard& h : w.heard) {
+        EXPECT_TRUE(h.by_itself) << h.tick;
+        EXPECT_EQ(h.on, ladder) << h.tick;
+        EXPECT_NEAR(h.y, -58.9 + 0.1176 * h.tick - 0.15, 1e-6) << h.tick;
+    }
+    // Sneaking it holds on (LivingEntity.handleOnClimbable: "isSuppressingSlidingDownLadder()"), and only its packets count.
+    w.kind.carefully = w.kind.crouches = true;
+    w.put(7.3, -58.9, 5.5);
+    w.m.vel[1] = kFalls;
+    w.go(0, 0.05, 0, 10, false);
+    EXPECT_NEAR(w.b.move_dist, 10 * 0.05 * 0.6, 1e-6);
+}
+
+// Entity.makeStuckInBlock holds the next move, whoever makes it: the server's repeats its client's, which was held already.
+TEST(PlayerSteps, InACobwebTheWayIsHeldTwice) {
+    Goer w;
+    for (i32 x = 1; x < 15; ++x) w.dim.set_block(x, -60, 5, state_of("minecraft:cobweb"));
+    w.stand(2.5, -60.0, 5.5);
+    w.go(0.05, 0, 0, 4);
+    EXPECT_NEAR(w.b.move_dist, 4 * 0.05 * 0.25 * 0.6, 1e-7);
+}
+
+// Put somewhere, it has no velocity, and its travel finds what is under it before its client says a word.
+TEST(PlayerSteps, WhereItIsPutItFindsTheGround) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.fall(0.0, kJump, -60.0);
+    w.dim.set_block(8, -51, 5, state_of("minecraft:stone"));
+    w.m.pos[0] = 8.5, w.m.pos[1] = -50.0;
+    w.put_down();
+    w.tick();
+    EXPECT_EQ(w.m.vel[1], kFalls);
+    w.tick();
+    EXPECT_TRUE(w.own.on_ground && w.own.stands && w.b.has_support);
+    EXPECT_EQ(w.b.support[0], 8);
+    EXPECT_EQ(w.b.support[1], -51);
+    EXPECT_EQ(w.m.vel[1], kFalls);
+    // In the air it falls, faster every tick, until its client says something of it.
+    w.m.pos[0] = 3.5;
+    w.put_down();
+    w.tick(), w.tick();
+    EXPECT_FALSE(w.own.on_ground);
+    EXPECT_NEAR(w.m.vel[1], (kFalls - 0.08) * 0.98, 1e-7);
+}
+
+// A hit is a velocity, which goes through one tick of that travel before anybody is told of it: half of what it had and 0.4
+// away and up (LivingEntity.knockback), then the ground's friction and a tick of gravity. And it is a way: it counts.
+TEST(PlayerSteps, WhatThrowsItIsTravelled) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.m.vel[0] = 0.4, w.m.vel[1] = w.m.vel[1] / 2.0 + 0.4;  // 0.3608
+    w.tick();
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.6 * 0.91, 1e-7);
+    EXPECT_NEAR(w.m.vel[1], (0.3608 - 0.08) * 0.98, 1e-7);
+    EXPECT_FALSE(w.own.on_ground);
+    EXPECT_NEAR(w.b.move_dist, 0.4 * 0.6, 1e-6);
+    // Its client is told, and is off the ground with its next packet - which is no jump: it was not on it here either.
+    w.go(0.2184, 0.2752, 0, 1, false);
+    EXPECT_NEAR(w.m.vel[0], 0.4 * 0.6 * 0.91 * 0.91, 1e-6);
+    EXPECT_NEAR(w.m.vel[1], (0.275184 - 0.08) * 0.98, 1e-6);
+}
+
+// What a client says is any number, and a travel looks at every block on its way: further than vanilla lets a packet take
+// anybody, a way is no step and gives a glider no velocity.
+TEST(PlayerSteps, AWayWithoutEndIsNone) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.go(17.0, 0, 0);
+    EXPECT_NEAR(w.b.move_dist, 17.0 * 0.6, 1e-5);
+    const float dist = w.b.move_dist;
+    w.go(2.0e7, 0, 0);
+    EXPECT_EQ(w.b.move_dist, dist);
+    w.stand(2.5, -60.0, 5.5);
+    w.own.on_ground = false, w.own.glides = true;
+    w.go(1.5, -0.1, 0, 1, false);
+    EXPECT_EQ(w.m.vel[0], w.known[0]);
+    EXPECT_NEAR(w.m.vel[0], 1.5, 1e-12);
+    w.go(2.0e7, -0.1, 0, 1, false);
+    EXPECT_TRUE(w.own.glides);
+    for (const double v : w.m.vel) EXPECT_EQ(v, 0.0);
+}
+
+// Game::player_kind asks a player's attributes for its travel only where one of them is its own: the rest is a Kind's.
+TEST(PlayerSteps, WhatAKindHasByItselfIsAPlayers) {
+    const phys::AttributeValues player = phys::default_attributes(entity_type::kPlayer);
+    const phys::Kind kind = phys::living_kind(0.6f, 1.8f, 0.6f, 0.08);
+    EXPECT_EQ(kind.gravity, player.gravity);
+    EXPECT_EQ(kind.max_up_step, static_cast<float>(player.step_height));
+    EXPECT_EQ(kind.friction_modifier, player.friction_modifier);
+    EXPECT_EQ(kind.air_drag_modifier, player.air_drag_modifier);
+    EXPECT_EQ(kind.bounciness, player.bounciness);
+    EXPECT_EQ(kind.water_efficiency, player.water_movement_efficiency);
+    EXPECT_EQ(kind.movement_efficiency, player.movement_efficiency);
+    EXPECT_EQ(kind.jump_strength, static_cast<float>(player.jump_strength));
 }

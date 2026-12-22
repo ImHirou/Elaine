@@ -21499,6 +21499,262 @@ def a_step_is_heard_by_who_is_near_it_then(srv: Server):
     assert b.chunk_center == (0, 0) and heard == [(mc.STEP["kBlockGrassStep"], 5, f32(0.15), 1.0)] * THROWN_STEPS, (b.chunk_center, heard)
 
 
+# ---- players, as the others hear them. A client makes its own steps and nobody else's: the server owes each player's to
+# everybody near but that player (Player.playSound: "level().playSound(this, ...)").
+
+WALKS = 0.28125     # of a block a tick. Six tenths of it are 0.16875: every sixth is a step - 1.0125, 2.025 ... - up to the 78th
+PLAYERS = 7         # SoundSource.PLAYERS
+PASSED_BY = {"player_abilities", "game_event", "player_info_update", "block_update", "section_blocks_update"}
+
+
+def _walkers(srv: Server) -> tuple:
+    """Alice, an operator, and Bob, both where a newcomer stands."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore |= PASSED_BY
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    return a, b
+
+
+def _goes(who: Client, ear: Client, at: tuple, moves: int, by: tuple = (WALKS, 0.0, 0.0), ground: int = 1) -> tuple:
+    """`who` goes on from `at` by so much a tick, on the ground or not. Where that takes it, and what `ear` heard of each move -
+    [(sound, source, place, volume, pitch)] - in the tick that took it: the packet's move, or the player's own tick behind it."""
+    heard = []
+    for _ in range(moves):
+        at = tuple(p + q for p, q in zip(at, by))
+        mark = len(ear.step_sounds)
+        who.send("move_player_pos", struct.pack(">dddB", *at, ground))
+        settle(who, ear, ticks=2)
+        heard.append(ear.step_sounds[mark:])
+    return at, heard
+
+
+def _step(sound: str, at: tuple, volume: float = 0.15, pitch: float = 1.0) -> tuple:
+    """A step as it is heard: from where the player was as it took it, to an eighth of a block."""
+    return mc.STEP[sound], PLAYERS, tuple(math.trunc(v * 8) / 8 for v in at), f32(volume), f32(pitch)
+
+
+@test()
+def players_hear_one_another_walk(srv: Server):
+    """Bob hears Alice walk: the step of the block she walks on, at 0.15 of its volume, from where she is, in the ticks it is
+    due in - every whole number of six tenths of her way. She hears none of it, whose client has made it, nor does
+    Carol, seventeen blocks off. And nobody hears her sneak, fly or watch, or that such a way would count: she walks on
+    where she had walked to."""
+    a, b, c = srv.client(), srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    jc = join(c, "Carol")
+    skip_tab_updates(a, 2)
+    skip_tab_updates(b, 1)
+    for cl in (a, b, c):
+        cl.send("player_loaded")
+        cl.ignore |= PASSED_BY
+    settle(a, b, c)
+    make_op(srv, a, "Alice")
+    walk_to_chunk(c, jc, -14.5, SPAWN[2], view=2)
+    at = (2.5, SPAWN[1], SPAWN[2])
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b, c)
+
+    grass = "kBlockGrassStep"
+    at, heard = _goes(a, b, at, 18)
+    want = [[_step(grass, (2.5 + k * WALKS, SPAWN[1], SPAWN[2]))] if k % 6 == 0 else [] for k in range(1, 19)]
+    assert heard == want, heard
+
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    at, heard = _goes(a, b, at, 8)
+    a.send("player_input", bytes([0]))
+    assert not any(heard), ("she sneaks", heard)
+    a.send("player_abilities", b"\x02")
+    at, heard = _goes(a, b, at, 8, (-WALKS, 0.0, 0.0), ground=0)
+    a.send("player_abilities", b"\x00")
+    assert not any(heard), ("she flies", heard)
+    run_command(a, "gamemode spectator")
+    at, heard = _goes(a, b, at, 8)
+    run_command(a, "gamemode creative")
+    a.send("player_abilities", b"\x00")      # (GameType.updatePlayerAbilities: who watched flies still, and lands when it says so)
+    assert not any(heard), ("she watches", heard)
+    at, heard = _goes(a, b, at, 6)
+    assert heard == [[]] * 5 + [[_step(grass, at)]], heard
+
+    settle(a, b, c)
+    assert not a.step_sounds and not c.step_sounds, (a.step_sounds, c.step_sounds)
+    walk_to_chunk(c, jc, 2.5, SPAWN[2], view=2)     # (nine blocks from her)
+    settle(a, b, c)
+    at, heard = _goes(a, b, at, 6)
+    settle(c, ticks=2)
+    assert heard[-1] == c.step_sounds == [_step(grass, at)], (heard, c.step_sounds)
+
+
+@test()
+def what_a_player_walks_on_is_heard(srv: Server):
+    """What a player's step sounds like (Player.playStepSound): of a carpet itself, and muffled what it lies on - a twentieth
+    of its volume, at 0.8 of its pitch; of leaves on the ground they alone; else the block's, at its pitch. Up on to a
+    slab it is the slab. And over an edge of two blocks - of two chunks, here - it is the block it came from: a move with
+    no height does not look for the ground again (Entity.move)."""
+    a, b = _walkers(srv)
+    x0, y, z0 = 2.5, SPAWN[1], 4
+    for line in (f"fill 1 -61 {z0} 14 -61 {z0} stone", f"fill 1 -60 {z0} 14 -60 {z0} white_carpet",
+                 f"fill 1 -60 {z0 + 1} 14 -60 {z0 + 1} leaf_litter", f"fill 1 -61 {z0 + 2} 14 -61 {z0 + 2} gold_block",
+                 f"fill 5 -60 {z0 + 3} 14 -60 {z0 + 3} stone_slab", f"setblock 15 -61 {z0 + 5} gold_block"):
+        run_command(a, line)
+
+    def six(lane: int, up: float = 0.0) -> tuple:
+        """Six moves along a lane, the last of which is a step."""
+        at = (x0, y + up, z0 + lane + 0.5)
+        run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+        at, heard = _goes(a, b, at, 6)
+        assert not any(heard[:5]), (lane, heard)
+        return at, heard[5]
+
+    at, heard = six(0, up=0.0625)
+    assert heard == [_step("kBlockWoolStep", at), _step("kBlockStoneStep", at, 0.05, 0.8)], heard
+    at, heard = six(1)
+    assert heard == [_step("kBlockLeafLitterStep", at)], heard
+    at, heard = six(2)
+    assert heard == [_step("kBlockMetalStep", at, pitch=1.5)], heard
+
+    # Her box ends at 4.956 with the fifth move, and goes up with the sixth, which her client tells of as one: off the
+    # ground, as far as the server's own move of it goes. Her body comes down on the slab in the tick behind it.
+    at = (3.25, y, z0 + 3.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    at, heard = _goes(a, b, at, 5)
+    assert not any(heard), heard
+    at, heard = _goes(a, b, at, 1, (WALKS, 0.5, 0.0))
+    assert heard == [[_step("kBlockStoneStep", at)]] and at[1] == y + 0.5, heard
+    at, heard = _goes(a, b, at, 6)
+    assert heard == [[]] * 5 + [[_step("kBlockStoneStep", at)]], heard
+
+    # Over the edge of the chunk with the sixth: 15.906, 16.188. The next is the grass's.
+    at = (14.5, y, z0 + 5.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    at, heard = _goes(a, b, at, 6)
+    assert heard == [[]] * 5 + [[_step("kBlockMetalStep", at, pitch=1.5)]] and at[0] > 16, heard
+    a.sync_chunks(2, (1, 0))
+    at, heard = _goes(a, b, at, 6)
+    assert heard == [[]] * 5 + [[_step("kBlockGrassStep", at)]], heard
+    assert not a.step_sounds and not a.sounds, (a.step_sounds, a.sounds)
+
+
+@test()
+def amethyst_rings_under_a_player(srv: Server):
+    """Entity.playAmethystStepSound: a player's step on amethyst rings behind the step, once in twenty of its ticks, and louder
+    for having rung not long ago - to the others, not to who walks."""
+    a, b = _walkers(srv)
+    run_command(a, "fill 1 -61 4 14 -61 4 amethyst_block")
+    at = (2.5, SPAWN[1], 4.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    chime = mc.SOUND["kBlockAmethystBlockChime"]
+    louder = []
+    for _ in range(2):
+        a.ticks(24)
+        mark = len(b.heard)
+        at, _ = _goes(a, b, at, 6)
+        step, rung = b.heard[mark:]
+        assert step == _step("kBlockAmethystBlockStep", at) and rung[:3] == (chime, PLAYERS, step[2]), (step, rung)
+        louder.append((rung[3] - 0.1) / 1.2)
+        assert 0.5 <= rung[4] <= 0.5 + louder[-1] * 1.2 + 1e-6, rung
+    # 0.07 a chime, of which 0.997 a tick are left with the next - twenty-four ticks of that and more here.
+    assert abs(louder[0] - 0.07) < 1e-6 and 0.07 < louder[1] < 0.07 + 0.07 * 0.997 ** 24 + 1e-6, louder
+    assert not a.heard, a.heard
+
+
+@test()
+def a_player_is_heard_in_the_water(srv: Server):
+    """A player that goes into water splashes (Entity.doWaterSplashEffect), by how hard it comes in; walking on the bottom it is
+    heard to stroke and, muffled, to step; off the bottom to stroke alone (Player.playStepSound, Entity.waterSwimSound) -
+    each as loud as the velocity that the server has of it, which its client is told nothing of: standing, a tick of
+    gravity; falling, all it has fallen."""
+    a, b = _walkers(srv)
+    y = SPAWN[1]
+    run_command(a, "tick freeze")       # (the water stands where it is put; who plays ticks all the same)
+    run_command(a, "fill 5 -60 3 14 -60 5 water")
+    run_command(a, "fill 4 -63 9 12 -61 11 water")
+    at = (3.5, y, 4.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b)
+    splashes = lambda since: [s for s in b.sounds[since:] if s[0] in (mc.SOUND["kEntityPlayerSplash"], mc.SOUND["kEntityPlayerSplashHighSpeed"])]
+    place = lambda at: tuple(math.trunc(v * 8) / 8 for v in at)
+
+    # Her side is 0.3 ahead of her: in the water with the fifth move, at 5.206. A fifth of the 0.0784 a tick that press her
+    # to the ground is how hard.
+    at, heard = _goes(a, b, at, 4)
+    assert not any(heard) and not splashes(0), (heard, b.sounds)
+    at, heard = _goes(a, b, at, 1)
+    (splash,) = splashes(0)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplash"], PLAYERS, place(at)) and splash[3] == f32(f32(0.0784000015258789) * f32(0.2)), splash
+    assert 0.6 <= splash[4] <= 1.4 and heard == [[]], (splash, heard)
+    # A step with the sixth, and with the twelfth: a stroke, by the 0.005 that the water leaves of gravity, and the grass.
+    at, heard = _goes(a, b, at, 7)
+    assert [k for k, got in enumerate(heard, 6) if got] == [6, 12], heard
+    for got in (heard[0], heard[6]):
+        stroke, step = got
+        assert stroke[:2] == (mc.STEP["kEntityPlayerSwim"], PLAYERS) and stroke[3] == f32(f32(0.005) * f32(0.35)) and 0.6 <= stroke[4] <= 1.4, stroke
+    assert step == _step("kBlockGrassStep", at, 0.05, 0.8) and stroke[2] == place(at), heard[6]
+    assert len(splashes(0)) == 1, "it is in the water: there is no other splash"
+
+    # Off the bottom, sinking at 0.025 a tick at the most: the third step, with the eighteenth move.
+    at = (4.5, y - 2.0, 10.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    settle(a, b)
+    at, heard = _goes(a, b, at, 6, ground=0)
+    assert not any(heard[:5]), heard
+    (stroke,) = heard[5]
+    assert stroke[:3] == (mc.STEP["kEntityPlayerSwim"], PLAYERS, place(at)) and 0.0 < stroke[3] <= 0.025 * 0.35 + 1e-6, stroke
+
+    # Forty ticks in the air are 2.2 blocks a tick: hard. (Her client says that she is in the air: on the ground she would not fall.)
+    at = (4.5, y + 6.0, 10.5)
+    run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
+    at, _ = _goes(a, b, at, 1, (0.0, 0.0, 0.0), ground=0)
+    settle(a, b, ticks=40)
+    mark = len(b.sounds)
+    at, _ = _goes(a, b, at, 1, (0.0, -8.0, 0.0), ground=0)
+    (splash,) = splashes(mark)
+    assert splash[:3] == (mc.SOUND["kEntityPlayerSplashHighSpeed"], PLAYERS, place(at)) and 0.4 < splash[3] < 0.785, splash
+    assert not a.step_sounds and not a.sounds, (a.step_sounds, a.sounds)
+
+
+@test()
+def a_player_walks_on_where_it_is_taken(srv: Server):
+    """How far it is to a player's next step (Entity.moveDist, nextStep) is the ServerPlayer's, which another dimension takes as
+    it is - and one that died and came back is a new one, and begins at nought."""
+    a, b = _walkers(srv)
+    run_command(a, f"tp Alice {SPAWN[0]} {SPAWN[1]} {SPAWN[2] + 4}")
+    # Three moves are 0.506. Bob dies, is back where a newcomer stands, and takes six to his first step.
+    at, heard = _goes(b, a, SPAWN, 3)
+    assert not any(heard), heard
+    run_command(a, "kill Bob")
+    settle(a, b, ticks=24)
+    b.ignore.clear()
+    at = come_back(b)["teleport"]["pos"]
+    b.ignore |= PASSED_BY
+    b.send("player_loaded")
+    settle(a, b, ticks=4)
+    at, heard = _goes(b, a, at, 6)
+    assert heard == [[]] * 5 + [[_step("kBlockGrassStep", at)]], heard
+
+    # Three more are 1.519. In the nether it takes him three to the second: 2.025.
+    at, heard = _goes(b, a, at, 3)
+    assert not any(heard), heard
+    for cl in (a, b):
+        cl.ignore.clear()
+    b.order, mark = [], len(a.chat)
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 2.5 70 8.5"))
+    crossed(b, said=False)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 12.5")
+    for cl in (a, b):
+        cl.ignore |= PASSED_BY
+    run_command(a, "fill 0 69 0 15 69 15 netherrack")
+    settle(a, b)
+    at, heard = _goes(b, a, (2.5, 70.0, 8.5), 3)
+    assert heard == [[], [], [_step("kBlockNetherrackStep", at)]], heard
+    assert not b.step_sounds, b.step_sounds
+
+
 def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:
     """The right button on an entity, with an item in the hand."""
     if item is not None:
