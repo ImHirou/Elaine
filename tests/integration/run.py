@@ -23282,11 +23282,17 @@ def a_player_is_heard_in_the_water(srv: Server):
     assert splash[:3] == (mc.SOUND["kEntityPlayerSplashHighSpeed"], PLAYERS, place(at)) and 0.4 < splash[3] < 0.785, splash
 
     # Who glides does not fall like that, and a command that moves who does not end it: "if (!living.isFallFlying())" is what
-    # TeleportCommand.performTeleport takes the fall and puts on the ground.
+    # TeleportCommand.performTeleport takes the fall and puts on the ground. (It takes wings: LivingEntity.canGlide. She hears
+    # herself put them on, as he does.)
+    assert not a.sounds, a.sounds
+    give(a, 6, I["kElytra"])
+    settle(a, b)
+    assert len(a.sounds) == 1, a.sounds
+    a.sounds.clear()
     at = (4.5, y + 6.0, 10.5)
     run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
     at, _ = _goes(a, b, at, 1, (0.0, 0.0, 0.0), ground=0)
-    a.send("player_command", varint(a.entity_id) + varint(6) + varint(0))       # START_FALL_FLYING
+    a.send("player_command", varint(a.entity_id) + varint(START_FALL_FLYING) + varint(0))
     run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
     settle(a, b, ticks=40)
     mark = len(b.sounds)
