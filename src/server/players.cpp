@@ -410,6 +410,9 @@ void Game::tick_players() {
             dirty_[pi] &= static_cast<u8>(~kAttrFresh);
             change_attribute(pi, entity::attr::kMovementSpeed,
                              [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
+            // Player.tick, of the same one: what it holds is another item than none, which lastItemInMainHand is as it is
+            // made - its arm begins to rest with this tick, and not with what came before it.
+            if (!players_[pi].menu.inv.selected_item().empty()) players_[pi].attack_reset = players_[pi].ticks;
         }
         // LivingEntity.tick: detectEquipmentUpdates, before aiStep. Only for those whose
         // inventory something touched since the last look.

@@ -1763,9 +1763,11 @@ class Game {
     // what the entity's data shows.
     bool can_be_affected(u32 row, u32 effect) const;
     bool add_effect(u32 row, entity::Effect e, u32 source_slot = kNone);
+    void effect_started(u32 row, const entity::Effect& e);
     bool remove_effect(u32 row, u32 effect);
     bool remove_all_effects(u32 row);
     void effects_of_the_dead(u32 row, bool killed);
+    void effects_come_along(u32 pi);
     void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
     bool tick_effects(u32 row);
     void queue_effects(u32 row);

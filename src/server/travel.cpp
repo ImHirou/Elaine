@@ -135,8 +135,8 @@ void Game::run_notes() {
 }
 
 // Another dimension's game asks for a player: a pearl of its landed there (ThrownEnderpearl.onHit). It goes, if
-// it lives ("owner.canUsePortal(true)": a passenger too) - there, still, turned as it is - and what the pearl does
-// to it is done when it stands (Arrival::pearl).
+// it lives and does not sleep ("owner.canUsePortal(true)": a passenger too, and LivingEntity's adds "&& !isSleeping()")
+// - there, still, turned as it is - and what the pearl does to it is done when it stands (Arrival::pearl).
 void Game::on_pull(Note note) {
     const Uuid who{note.who_hi, note.who_lo};
     u32 pi = kNone;
@@ -147,12 +147,10 @@ void Game::on_pull(Note note) {
         if (++note.hops < 4) send_note(note, {});
         return;
     }
-    if ((ents_.flags[pi] & entity::flag::kGone) || dead_or_dying(pi)) return;
+    if ((ents_.flags[pi] & entity::flag::kGone) || dead_or_dying(pi) || sleeping(pi)) return;
     const double to[3] = {note.x, note.y, note.z};
-    if (note.home == dimension_) {  // it came here in the meantime: as a pearl takes an owner of its own level
-        if (!sleeping(pi)) pearl_takes(pi, to, note.mite, note.cooldown);
-        return;
-    }
+    if (note.home == dimension_)  // it came here in the meantime: as a pearl takes an owner of its own level
+        return pearl_takes(pi, to, note.mite, note.cooldown);
     if (game_stands(note.home)) return;
     if (note.cooldown) set_portal_cooldown(pi);  // "if (this.isOnPortalCooldown()) owner.setPortalCooldown()"
     // "new TeleportTransition(level, teleportPos, Vec3.ZERO, 0.0F, 0.0F, Relative.ROTATION, DO_NOTHING)"
@@ -574,6 +572,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
         watch_portal(pi);
     }
     mv.vitals = c.vitals;
+    if (c.vitals.arrows != 0) ents_.make_cold(pi).arrows = c.vitals.arrows;  // (...what whoever sees it is shown of them)
     mv.born = entity_tick_ - c.age;
     // How it walks: on from where it was. And it is no new entity, whose first look at the water it is in makes no splash
     // (Entity.firstTick).

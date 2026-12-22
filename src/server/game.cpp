@@ -1270,12 +1270,14 @@ void Game::respawn(u32 pi) {
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
+    ents_.make_cold(pi).arrows = 0;         // (...which is what whoever sees it is shown of its vitals)
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
     set_health(pi, whole ? health_was : max_health(pi));
     // (A new entity's data: its health is told once more whatever it is - "setHealth(getMaxHealth())" of its
     // making, over the 1.0 the data begins with. Compared with a vanilla server: command_probe, section dimension.)
     if (whole) ents_.dirty[pi] |= 1u << proto::gen::entity_data::living_entity::kHealth;
+    if (whole) effects_come_along(pi);
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!whole && !p.spectator()) p.menu.inv.selected = 0;
     // (A new entity's flags, which nobody was told: its client has made a new player too, and

@@ -171,10 +171,14 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         on_effect_updated(row, have->now, true);
         changed = true;
     }
-    // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became.
-    if (fx::kInfo[e.effect].kind == fx::kKindAbsorption)  // AbsorptionMobEffect.onEffectStarted
-        set_absorption(row, std::max(ents_.absorption(row), static_cast<float>(4 * (1 + static_cast<i32>(e.amplifier)))));
+    effect_started(row, e);  // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became
     return changed;
+}
+
+// MobEffect.onEffectStarted: AbsorptionMobEffect's, which alone does something.
+void Game::effect_started(u32 row, const entity::Effect& e) {
+    if (fx::kInfo[e.effect].kind == fx::kKindAbsorption)
+        set_absorption(row, std::max(ents_.absorption(row), static_cast<float>(4 * (1 + static_cast<i32>(e.amplifier)))));
 }
 
 // LivingEntity.removeEffect.
@@ -207,6 +211,25 @@ void Game::effects_of_the_dead(u32 row, bool killed) {
     ents_.effects.destroy(slot);  // (what its data showed of them is nobody's to be told any more)
     if (killed)
         for (const Active& a : gone) on_mob_removed(row, a.now);
+}
+
+// ServerPlayer.restoreFrom(oldPlayer, true), of who comes back from the credits: "for (MobEffectInstance effect :
+// oldPlayer.getActiveEffects()) this.addEffect(new MobEffectInstance(effect))" - a copy, which holds nothing of what lay
+// under it, given to a new player: one of absorption fills that again (AbsorptionMobEffect.onEffectStarted), and what they
+// show is told anew. (What they do to its attributes came along: assignPermanentModifiers. The packet addEffect sends has a
+// number no client knows - "player.setId(serverPlayer.getId())" comes behind this - and says nothing to anybody; what an
+// omen is heard with is heard at 0 0 0, where the new player is until snapTo: neither is here.)
+void Game::effects_come_along(u32 pi) {
+    const u32 slot = ents_.slot[pi];
+    if (!ents_.effects.any(slot)) return;
+    std::vector<Active> had;
+    ents_.effects.take_all(slot, had);
+    ents_.effects.destroy(slot);  // (...what the old one's data showed of them)
+    for (const Active& a : had) {
+        ents_.effects.put(slot, a.now);
+        effect_started(pi, a.now);
+    }
+    effects_dirty(pi);
 }
 
 // LivingEntity.setAbsorptionAmount: "internalSetAbsorptionAmount(Mth.clamp(absorption, 0.0f, getMaxAbsorption()))".
