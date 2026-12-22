@@ -243,6 +243,7 @@ set(MC_GAME_SOURCES
   src/server/chat.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
+  src/server/commands/bossbar.cpp
   src/server/save/entity_tags.cpp
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp
@@ -420,6 +421,7 @@ add_library(core STATIC
   src/server/commands/command_args.cpp
   src/server/console.cpp
   src/server/hub.cpp
+  src/server/custom_bars.cpp
   src/server/mail.cpp
 )
 target_link_libraries(core
@@ -497,6 +499,7 @@ if(MC_TESTS)
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
       tests/unit/player_data_test.cpp

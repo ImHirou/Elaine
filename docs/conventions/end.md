@@ -26,4 +26,10 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   body. Nothing else takes health off a dragon.
 - **A crystal is destroyed one way**, whoever does it: it is taken out of the level, blows up unless a blast did it, and then the fight
   is told (`crystal_destroyed`), which counts what is left and tells its dragon (`dragon_lost_crystal`).
+- **A bar** is a `BossBar` its owner keeps where it stays (`Game::shown_bars_` has its address while anybody sees it) and changes
+  through `Game::bar_*` alone: each tells those who see it what is another than it was, encoded once, and nobody while it is hidden.
+  Who goes is taken off every bar by the game, not by the bar's owner: one that leaves the server (`drop_from_bars`), and one
+  that leaves the dimension, which is told so before it goes (`leave_bars`; vanilla finds it out with the fight's next look at
+  who is near). Who is marked to leave is added to none. Bars that are the server's and not a dimension's (`BossBar::everywhere`) are
+  `/bossbar`'s: `dimensions.md`, "What everyone hears".
 - **Order**: the fight ticks where `ServerLevel.tick` has `dragonFight.tick()`, ahead of the entities.

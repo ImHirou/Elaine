@@ -630,6 +630,10 @@ class Client:
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        # The boss bars on its screen, in the order they came (BossHealthOverlay.events): by UUID {name, progress, color,
+        # overlay, flags}; and every boss_event, as (operation, UUID, what it said). They outlive a respawn.
+        self.bars: dict = {}
+        self.bar_log: list[tuple] = []
         # Its experience as the server has said it (set_experience: handleSetExperience ->
         # LocalPlayer.setExperienceValues): (how far into its level, all of it, its level); every such packet.
         self.xp = None
@@ -809,6 +813,8 @@ class Client:
                 self.apply_tick_packet(name, r)
             elif name in HEALTH_PACKETS:
                 self.apply_health_packet(name, r)
+            elif name == "boss_event":
+                self.apply_boss_packet(r)
             elif name == "debug/entity_value":
                 eid, sub, value = read_debug_entity_value(r)
                 r.done()
@@ -923,6 +929,32 @@ class Client:
             self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
         r.done()
+
+    def apply_boss_packet(self, r: Reader) -> None:
+        """handleBossUpdate (ClientboundBossEventPacket): the bar's UUID, the operation, what that one says -
+        BossHealthOverlay's Handler, whose bars are a LinkedHashMap: one that is told to change a bar it does not have
+        throws, one that is told to remove such a bar does nothing. (A server here tells nobody either.)"""
+        bar, op = r.uuid(), r.varint()
+        said: dict = {}
+        if op in (0, 3):
+            said["name"] = r.nbt()
+        if op in (0, 2):
+            said["progress"] = r.f32()
+        if op in (0, 4):
+            said["color"], said["overlay"] = BAR_COLORS[r.varint()], BAR_OVERLAYS[r.varint()]
+        if op in (0, 5):
+            said["flags"] = r.u8()      # 1 darkens the screen, 2 plays music, 4 makes fog
+        r.done()
+        if op == 0:
+            assert bar not in self.bars, f"boss_event adds a bar that is there: {said}"
+            self.bars[bar] = said
+        else:
+            assert bar in self.bars, f"boss_event {BAR_OPERATIONS[op]} of a bar the client does not have"
+            if op == 1:
+                del self.bars[bar]
+            else:
+                self.bars[bar] = self.bars[bar] | said
+        self.bar_log.append((BAR_OPERATIONS[op], bar, said))
 
     def apply_tick_packet(self, name: str, r: Reader) -> None:
         """handleTickingState / handleTickingStep: what the client's own TickRateManager is told."""
@@ -1349,6 +1381,10 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+# ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
+BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
+BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")
+BAR_OVERLAYS = ("progress", "notched_6", "notched_10", "notched_12", "notched_20")
 # ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
 START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
 UPDATE_LATENCY = 1 << 4     # ClientboundPlayerInfoUpdatePacket.Action's, alone

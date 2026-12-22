@@ -222,6 +222,56 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
 }
 
+// A word of a bar goes to every game, the one that said it too, and is none of what is kept for who is on its way (Travel counts
+// what is told and set alone); and the hub's copy is in world.json.
+TEST(Hub, ABarGoesToEveryGameAndIsKept) {
+    Rig rig(true);
+    CustomBar bar;
+    bar.id = "a:b", bar.uuid = {1, 2}, bar.name = {8, 0, 1, 'x'};
+    SetHeader h{};
+    h.setting = Setting::kBossBar;
+    rig.one.send(kHub, MailKind::kBar, word_with(h, CustomBars::made(bar)));
+    rig.pass();
+    for (Mail::Box* game : {&rig.one, &rig.two}) {
+        const std::vector<Got> got = read_mail(*game);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0].kind, MailKind::kBar);
+        std::memcpy(&h, got[0].bytes.data(), sizeof h);
+        EXPECT_EQ(h.from, 1u);
+    }
+    rig.one.send(kHub, MailKind::kWorld, {}, std::make_unique<WorldState>());
+    rig.one.send(kHub, MailKind::kStopped);
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.one.flush();
+    rig.two.flush();
+    const std::atomic<bool> stop{false};
+    rig.hub->run(stop);
+    EXPECT_NE(slurp(rig.tmp.path + "/world.json").find("\"a:b\": \"{"), std::string::npos);
+}
+
+// What cannot be written as text - here the id of a bar that is no id - is not written over what is there.
+TEST(Hub, AWorldThatCannotBeWrittenLeavesTheFileThatIsThere) {
+    Rig rig(true);
+    const std::string path = rig.tmp.path + "/world.json";
+    FILE* f = std::fopen(path.c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    std::fputs("what it was", f);
+    std::fclose(f);
+    CustomBar bar;
+    bar.id = "a:\xFF", bar.uuid = {1, 2}, bar.name = {8, 0, 1, 'x'};
+    SetHeader h{};
+    h.setting = Setting::kBossBar;
+    rig.one.send(kHub, MailKind::kBar, word_with(h, CustomBars::made(bar)));
+    rig.one.send(kHub, MailKind::kWorld, {}, std::make_unique<WorldState>());
+    rig.one.send(kHub, MailKind::kStopped);
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.one.flush();
+    rig.two.flush();
+    const std::atomic<bool> stop{false};
+    rig.hub->run(stop);
+    EXPECT_EQ(slurp(path), "what it was");
+}
+
 // ---------------------------------------------------------------------------- what everyone hears
 
 // What a game tells the whole server goes to every other game - not back to the one that said it -

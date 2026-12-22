@@ -215,6 +215,7 @@ constexpr TypeName kTypes[] = {
     {"damage_type", Type::kDamageType},
     {"mob_effect", Type::kMobEffect},
     {"attribute_modifier", Type::kAttributeModifier},
+    {"boss_bar", Type::kBossBar},
     {"structure", Type::kStructure},
     {"biome_or_tag", Type::kBiomeOrTag},
     {"poi_or_tag", Type::kPoiOrTag},
@@ -691,6 +692,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kAttributeModifier:
+        case Type::kBossBar:
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
         case Type::kAttribute: {  // ResourceArgument.parse over minecraft:attribute
             if (!read_identifier(r, out.text, err)) return false;
@@ -951,7 +953,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                                              // (A structure is asked for without the tree saying so: the
                                              // argument's own suggestions are a registry's the client lacks.)
                                              : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
-                                                     n.type == Type::kStorage || n.type == Type::kAttributeModifier
+                                                     n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
+                                                     n.type == Type::kBossBar
                                                  ? "minecraft:ask_server"  // (Registry::suggest answers)
                                                  : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
@@ -1022,6 +1025,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kClock: p = put_str(put_varint(p, argument::kResource), "minecraft:world_clock"); break;
                 case Type::kTimeline: p = put_str(put_varint(p, argument::kResource), "minecraft:timeline"); break;
                 case Type::kAttributeModifier:
+                case Type::kBossBar:
                 case Type::kTimeMarker: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kAttribute: p = put_str(put_varint(p, argument::kResource), "minecraft:attribute"); break;
                 case Type::kDamageType: p = put_str(put_varint(p, argument::kResource), "minecraft:damage_type"); break;
@@ -1097,6 +1101,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
+        } else if (n.type == Type::kBool) {  // BoolArgumentType.listSuggestions
+            for (const std::string_view word : {"true", "false"})
+                if (word.starts_with(typed)) offer(start, word);
         } else if (n.type == Type::kTime) {  // TimeArgument.listSuggestions: the units, behind a number
             Reader r{line, start};
             double value;
@@ -1106,7 +1113,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const std::string_view u : {"d", "s", "t", ""})
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
-                   n.type == Type::kStructure) {  // SharedSuggestionProvider.suggestResource
+                   n.type == Type::kStructure || n.type == Type::kBossBar) {  // SharedSuggestionProvider.suggestResource
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);

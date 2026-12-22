@@ -707,6 +707,14 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 info.kept.time.clocks[i] = c;
         }
     }
+    // The bars of /bossbar (data/minecraft/custom_boss_events.dat: CustomBossEvents' saved data, a CustomBossEvent.Packed by id).
+    std::vector<u8> bar_bytes;
+    nbt::Doc bar_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/custom_boss_events.dat", bar_bytes, bar_doc))
+        if (const nbt::Tag bars = bar_doc.root().get("data"); bars.type == nbt::kCompound)
+            for (const nbt::Tag bar : bars.entries())
+                if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
+                    LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
     // it was made there; for vanilla's terrain there is no generator here.
     info.flat = false;

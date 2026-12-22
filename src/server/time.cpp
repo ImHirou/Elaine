@@ -287,6 +287,7 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
         return;
     }
+    if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kAttributeModifier) {
         const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;

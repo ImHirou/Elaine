@@ -1344,6 +1344,60 @@ TEST(Packets, TickingLayoutsAreTheJars) {
     EXPECT_EQ(body_hex(cb::TickingStep{300}), "ac02");
 }
 
+TEST(Packets, BossEventLayoutsAreTheJars) {
+    using cb::BossEvent;
+    const Uuid id{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};
+    const std::vector<u8> name = {8, 0, 2, 'h', 'i'};  // a string tag without a name: "hi"
+    u8 buf[128];
+    // What every operation begins with: ClientboundBossEventPacket.write - writeUUID(id), writeEnum(operation.getType()).
+    const auto body = [&](const BossEvent& e, u32 type) {
+        u8* end = e.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), e.bound());
+        Reader r(buf, static_cast<usize>(end - buf));
+        EXPECT_EQ(r.uuid(), id);
+        EXPECT_EQ(r.varint(), type);
+        return r;
+    };
+    const auto named = [&](Reader& r) {
+        for (const u8 b : name) EXPECT_EQ(r.u8v(), b);
+    };
+    {  // AddOperation.write: the name, writeFloat(progress), writeEnum(color), writeEnum(overlay), writeByte(encodeProperties)
+        Reader r = body({id, BossEvent::kAdd, name, 0.25f, 6, 4, BossEvent::kDarken | BossEvent::kFog}, 0);
+        named(r);
+        EXPECT_EQ(r.f32(), 0.25f);
+        EXPECT_EQ(r.varint(), 6u);
+        EXPECT_EQ(r.varint(), 4u);
+        EXPECT_EQ(r.u8v(), 5);
+        EXPECT_TRUE(r.done());
+    }
+    // What the others do not say is not written, whatever stands in the struct.
+    const auto of = [&](BossEvent::Operation operation) {
+        return BossEvent{id, operation, name, 0.75f, 3, 2, BossEvent::kMusic};
+    };
+    EXPECT_TRUE(body(of(BossEvent::kRemove), 1).done());
+    {
+        Reader r = body(of(BossEvent::kProgress), 2);
+        EXPECT_EQ(r.f32(), 0.75f);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kName), 3);
+        named(r);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kStyle), 4);
+        EXPECT_EQ(r.varint(), 3u);
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kProperties), 5);
+        EXPECT_EQ(r.u8v(), 2);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 TEST(Packets, SignLayoutsAreTheJars) {
     // ClientboundOpenSignEditorPacket: BlockPos, SignTextSlot (ByteBufCodecs.idMapper: 0 the back, 1 the front).
     EXPECT_EQ(body_hex(cb::OpenSignEditor{4, -60, -13, true}),

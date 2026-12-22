@@ -113,6 +113,7 @@ enum class Type : u8 {
     // dimension: the name of a dimension (DimensionArgument: an identifier as it is read - whether there is such a
     // dimension is asked when the line runs). A client completes it from the dimensions its login named.
     kDimension,
+    kBossBar,  // boss_bar: an identifier; the server suggests the bars /bossbar has made
 };
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the

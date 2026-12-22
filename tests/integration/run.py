@@ -9351,7 +9351,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
@@ -18376,6 +18376,13 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {
             "minecraft:overworld": {"total_ticks": mc.Long(30000), "rate": mc.Float(2.0), "paused": mc.Byte(1)},
             "minecraft:the_end": {"total_ticks": mc.Long(77)}}})))
+    # CustomBossEvents' saved data: a CustomBossEvent.Packed by id - one of Alice's, and one that is none (there is no such colour).
+    alice = mc.IntArray(struct.unpack(">4i", bytes.fromhex(mc.offline_uuid("Alice"))))
+    with open(os.path.join(path, "data", "minecraft", "custom_boss_events.dat"), "wb") as f:
+        f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {
+            "a:kept": {"Name": {"text": "Kept", "color": "gold"}, "Visible": mc.Byte(1), "Value": 30, "Max": 40, "Color": "blue",
+                       "DarkenScreen": mc.Byte(1), "CreateWorldFog": mc.Byte(1), "Players": [alice]},
+            "a:none": {"Name": "None", "Visible": mc.Byte(1), "Color": "black", "Players": [alice]}}})))
     with open(os.path.join(path, "data", "minecraft", "world_gen_settings.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"seed": mc.Long(42), "dimensions": {
             "minecraft:overworld": {"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
@@ -18544,6 +18551,8 @@ def a_vanilla_world_is_imported():
         now, clocks = c.time_log[0]
         assert 123456 <= now <= 123456 + 400, now
         assert clocks == {OVERWORLD: (30000, 0.0, 0.0), THE_END: (77 + now - 123456, 0.0, 1.0)}, (now, clocks)
+        # ...and the bars of /bossbar, for whom they were shown to.
+        assert bars_of(c) == [bar({"text": "Kept", "color": "gold"}, 0.75, "blue") | {"flags": 5}], c.bars
         desert, jungle = (mc.load_registry("worldgen_biome").index(f"minecraft:{b}") for b in ("desert", "jungle"))
         sand = mc.BLOCK["kSandstone"]
         beyond = c.chunks[(-3, 1)]                       # never in the vanilla world: the generator's
@@ -18844,6 +18853,342 @@ def a_command_reaches_into_another_dimension(srv: Server):
     went = crossed(a)
     assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["teleport"]["pos"] == (8.5, 70.0, 8.5), went
     assert went["said"] == [tr("commands.teleport.success.entity.single", alice, bob)], went["said"]
+
+
+def bar_name(bar: str, name, color: str = "white") -> dict:
+    """CustomBossEvent.getDisplayName: the name in brackets, in the bar's colour (BossBarColor.getFormatting), its id beside it."""
+    return {"translate": "chat.square_brackets", "with": [name], "color": color, "insertion": bar,
+            "hover_event": {"action": "show_text", "value": bar}}
+
+
+def bar(name, progress: float, color: str = "white", overlay: str = "progress") -> dict:
+    """A bar as it is on a client's screen (Client.bars)."""
+    return {"name": name, "progress": f32(progress), "color": color, "overlay": overlay, "flags": 0}
+
+
+def bars_of(c: Client) -> list:
+    return list(c.bars.values())
+
+
+def bars_told(c: Client, mark: int) -> list:
+    return [(op, said) for op, _, said in c.bar_log[mark:]]
+
+
+@test()
+def a_boss_bar_is_shown_to_its_players(srv: Server):
+    """/bossbar (BossBarCommands, CustomBossEvent): whoever is a player of a bar is told what of it changed and nothing else,
+    nobody is told while it is hidden, and who leaves and comes back is shown it again (CustomBossEvents.onPlayerConnect)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+
+    def said(line: str) -> list:
+        got = run_command(a, "bossbar " + line)["said"]
+        settle(b, ticks=2)
+        return got
+    # ---- what is refused, and that it does nothing
+    assert said("list") == [tr("commands.bossbar.list.bars.none")]
+    assert said("set lights value 3") == [failure(tr("commands.bossbar.unknown", "minecraft:lights"))]
+    lights = bar_name("minecraft:lights", "Lights")
+    assert said('add lights "Lights"') == [tr("commands.bossbar.create.success", lights)]
+    assert said('add minecraft:lights "Others"') == [failure(tr("commands.bossbar.create.failed", "minecraft:lights"))]
+    assert said("set lights players") == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert said("set lights value 0") == [failure(tr("commands.bossbar.set.value.unchanged"))]
+    assert said("set lights max 100") == [failure(tr("commands.bossbar.set.max.unchanged"))]
+    assert said("set lights color white") == [failure(tr("commands.bossbar.set.color.unchanged"))]
+    assert said("set lights style progress") == [failure(tr("commands.bossbar.set.style.unchanged"))]
+    assert said("set lights visible true") == [failure(tr("commands.bossbar.set.visibility.unchanged.visible"))]
+    assert said('set lights name {text:"Lights"}') == [failure(tr("commands.bossbar.set.name.unchanged"))]
+    assert said(f'add wide ["{"é" * 200}",{",".join([chr(34) + "é" * 200 + chr(34)] * 100)}]') == \
+        [failure("That name is too large for this server")]
+    assert said("list") == [tr("commands.bossbar.list.bars.some", 1, lights)] and not a.bar_log and not b.bar_log
+    # ---- Bob's: a bar whole, then what changes of it
+    assert said("set lights players Bob") == [tr("commands.bossbar.set.players.success.some", lights, 1, player_name("Bob"))]
+    assert bars_of(b) == [bar("Lights", 0.0)] and not a.bar_log
+    (uuid,), mark = b.bars, len(b.bar_log)
+    assert said("set lights value 25") == [tr("commands.bossbar.set.value.success", lights, 25)]
+    assert said("set lights max 50") == [tr("commands.bossbar.set.max.success", lights, 50)]
+    assert said("set lights value 2000000000") == [tr("commands.bossbar.set.value.success", lights, 2000000000)]
+    said("set lights value 50")                       # as full as it was: nobody is told
+    lights = bar_name("minecraft:lights", "Lights", "dark_red")
+    assert said("set lights color red") == [tr("commands.bossbar.set.color.success", lights)]
+    said("set lights style notched_12")
+    said('set lights name {text:"Out",bold:true}')
+    out = {"text": "Out", "bold": mc.Byte(1)}
+    assert bars_told(b, mark) == [("progress", {"progress": 0.25}), ("progress", {"progress": 0.5}), ("progress", {"progress": 1.0}),
+                                  ("style", {"color": "red", "overlay": "progress"}),
+                                  ("style", {"color": "red", "overlay": "notched_12"}), ("name", {"name": out})], b.bar_log
+    # ---- hidden: off the screen, and what changes meanwhile is seen when it is shown again
+    mark = len(b.bar_log)
+    said("set lights visible false")
+    assert not b.bars
+    said("set lights value 10")
+    said("set lights players @a")
+    assert bars_told(b, mark) == [("remove", {})] and not a.bar_log, b.bar_log
+    said("set lights visible true")
+    assert bars_of(b) == bars_of(a) == [bar(out, 0.2, "red", "notched_12")] and list(b.bars) == [uuid], (a.bars, b.bars)
+    # ---- who leaves is a player of it still; who comes back is shown its bars in the order of a map by their ids:
+    # "minecraft:lights" in the bucket behind that of "a:b"
+    said('add a:b "Second"')
+    said("set a:b players @a")
+    assert [x["name"] for x in bars_of(b)] == [out, "Second"], b.bars
+    b.close()
+    pass_ticks((a,), lambda got: any(name == "player_info_remove" for _, name, _ in got))
+    a.mark_chat_read()
+    lights = bar_name("minecraft:lights", out, "dark_red")
+    assert said_one(a, "bossbar get lights players") == tr("commands.bossbar.get.players.some", lights, 1, player_name("Alice"))
+    run_command(a, "bossbar set lights value 20")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    assert bars_told(b, 0) == [("add", bar("Second", 0.0)), ("add", bar(out, 0.4, "red", "notched_12"))], b.bar_log
+    # ---- gone: off everybody's screen, and its id is another's to take
+    a.mark_chat_read()
+    assert said("remove lights") == [tr("commands.bossbar.remove.success", lights)]
+    assert [x["name"] for x in bars_of(a)] == [x["name"] for x in bars_of(b)] == ["Second"], (a.bars, b.bars)
+    said('add lights "Anew"')
+    said("set lights players @a")
+    assert bars_of(b)[1] == bar("Anew", 0.0) and uuid not in b.bars
+
+
+@test()
+def a_boss_bar_is_set_from_another_dimension(srv: Server):
+    """The bars of /bossbar are the server's: a line typed in one dimension is seen by the players of the others, its selectors
+    find them there, and every dimension reads what any of them wrote (server/custom_bars.hpp)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    far = bar_name("minecraft:far", "Far")
+    assert reaches(a, 'bossbar add far "Far"', (b,)) == [tr("commands.bossbar.create.success", far)]
+    # ---- whom a selector names, wherever they are: one sentence, their names in the order they joined in
+    both = {"text": "", "extra": [player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]}
+    assert reaches(a, "bossbar set far players @a", (b,)) == [tr("commands.bossbar.set.players.success.some", far, 2, both)]
+    pass_ticks((a, b), lambda got: bool(b.bars))
+    assert bars_of(a) == bars_of(b) == [bar("Far", 0.0)] and list(a.bars) == list(b.bars), (a.bars, b.bars)
+    assert reaches(a, "bossbar set far players @a", (b,)) == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert reaches(a, "bossbar get far players", (b,)) == [tr("commands.bossbar.get.players.some", far, 2, both)]
+    # ---- each thing it shows, over there
+    mark = len(b.bar_log)
+    for line in ("value 40", "max 80", "color blue", "style notched_20", 'name "Near"', "visible false", "visible true"):
+        reaches(a, "bossbar set far " + line, (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 7)
+    assert bars_told(b, mark) == [
+        ("progress", {"progress": f32(0.4)}), ("progress", {"progress": 0.5}), ("style", {"color": "blue", "overlay": "progress"}),
+        ("style", {"color": "blue", "overlay": "notched_20"}), ("name", {"name": "Near"}), ("remove", {}),
+        ("add", bar("Near", 0.5, "blue", "notched_20"))], b.bar_log
+    # ---- and the other way: read there, and written there
+    near = bar_name("minecraft:far", "Near", "blue")
+    there = "execute in minecraft:the_nether run bossbar "
+    assert reaches(a, there + 'add far "Another"', (b,)) == [failure(tr("commands.bossbar.create.failed", "minecraft:far"))]
+    assert reaches(a, there + "get far value", (b,)) == [tr("commands.bossbar.get.value", near, 40)]
+    assert reaches(a, there + "set far value 60", (b,)) == [tr("commands.bossbar.set.value.success", near, 60)]
+    pass_ticks((a, b), lambda got: bars_of(a)[0]["progress"] == bars_of(b)[0]["progress"] == 0.75)
+    assert reaches(a, "bossbar get far value", (b,)) == [tr("commands.bossbar.get.value", near, 60)]
+    assert reaches(a, there + "set far players @s", (b,)) == [tr("commands.bossbar.set.players.success.some", near, 1, player_name("Alice"))]
+    pass_ticks((a, b), lambda got: not b.bars)
+    assert reaches(a, there + "remove far", (b,)) == [tr("commands.bossbar.remove.success", near)]
+    pass_ticks((a, b), lambda got: not a.bars)
+    assert reaches(a, "bossbar list", (b,)) == [tr("commands.bossbar.list.bars.none")]
+
+
+@test()
+def a_boss_bar_goes_along_to_the_nether_and_back(srv: Server):
+    """A client keeps its bars when its level is made anew, and a server says nothing of them (ServerPlayer.teleport and
+    PlayerList.respawn do not): not to who changes its dimension, not to who comes back from death - who goes on hearing what
+    changes. What changes while a player is on its way it hears once, where it arrives."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for one in ("one", "two", "three"):
+        run_command(a, f'bossbar add {one} "{one}"')
+    run_command(a, "bossbar set one players @a")
+    run_command(a, "bossbar set two players @a")
+    settle(b)
+    assert [x["name"] for x in bars_of(b)] == ["one", "two"], b.bars
+    (one, two), mark = b.bars, len(b.bar_log)
+
+    def sent(place: str, *lines: str) -> None:
+        """Bob goes there, and the lines behind it are read by the game he leaves in the same loop."""
+        chat = len(a.chat)
+        b.order = []
+        a.send_together(*(("chat_command", mc.mc_str(line)) for line in (f"execute in minecraft:{place} run tp Bob 8.5 70 8.5", *lines)))
+        crossed(b, said=False)
+        b.send("player_loaded")
+        pass_ticks((a, b), lambda got: len(a.said(chat)) >= 1 + len(lines))
+        settle(b)
+    sent("the_nether")
+    assert len(b.bar_log) == mark, b.bar_log[mark:]
+    reaches(a, "bossbar set one value 50", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 1)
+    assert b.bar_log[mark:] == [("progress", one, {"progress": 0.5})], b.bar_log[mark:]
+    sent("overworld")
+    assert len(b.bar_log) == mark + 1, b.bar_log[mark:]
+    # ---- there again, and everything about them changes behind the line that sends it: once each, and not what it was between
+    mark = len(b.bar_log)
+    sent("the_nether", "bossbar set one value 60", "bossbar set one value 70", "bossbar set one color red", 'bossbar set one name "One"',
+         "bossbar remove two", "bossbar set three players Bob")
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 5)
+    settle(b)
+    assert len(b.bar_log) == mark + 5 and b.bar_log[mark] == ("remove", two, {}), b.bar_log[mark:]
+    assert [x for x in b.bar_log[mark + 1:] if x[1] == one] == [
+        ("progress", one, {"progress": f32(0.7)}), ("name", one, {"name": "One"}), ("style", one, {"color": "red", "overlay": "progress"})], \
+        b.bar_log[mark:]
+    assert bars_of(b) == [bar("One", 0.7, "red"), bar("three", 0.0)], b.bars
+    # ---- dead there, and back at the world's spawn: nothing of it, and it is the same player to its bars
+    mark = len(b.bar_log)
+    reaches(a, "kill Bob", (b,))
+    pass_ticks((a, b), lambda got: b.death_message is not None)
+    reaches(a, "bossbar set one value 80", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) > mark)
+    back = len(b.respawns)
+    b.send("client_command", mc.varint(0))
+    pass_ticks((a, b), lambda got: len(b.respawns) > back)
+    assert b.dimension == "minecraft:overworld"
+    reaches(a, "bossbar set one value 90", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) > mark + 1)
+    assert b.bar_log[mark:] == [("progress", one, {"progress": f32(0.8)}), ("progress", one, {"progress": f32(0.9)})], b.bar_log[mark:]
+
+
+@test()
+def a_bar_is_there_before_it_is_changed():
+    """Two are sent to the nether at once, are made players of a bar while they are on their way, and what one of them typed
+    behind the line that sent her changes the bar - or takes it away - where they arrive, before the other has been told all
+    of his arrival: each is shown the bar and then what becomes of it. (A client throws over a change of a bar it does not
+    have, and keeps for good one that is taken away before it comes: BossHealthOverlay.)"""
+    for line, left in (("value 50", [bar("X", 0.5)]), ("remove", [])):
+        # (Five ticks a second: what is sent together behind a ping's answer is read in one loop.)
+        srv = Server(EXE, tick_rate=5)
+        try:
+            a, b, c = srv.client(), srv.client(), srv.client()
+            join(a, "Alice"), join(b, "Bob"), join(c, "Carol")
+            for cl in (a, b, c):
+                cl.send("player_loaded")
+            pass_ticks((a, b, c), lambda got: True)
+            srv.console("op Alice")
+            srv.console("op Carol")
+            srv.console('bossbar add x "X"')
+            srv.wait_log("Created custom bossbar", clients=(a, b, c))
+            pass_ticks((a, b, c), lambda got: c.permission_level == 4)
+            typed = "bossbar remove x" if line == "remove" else "bossbar set x " + line
+            a.send_together(*(("chat_command", mc.mc_str(x)) for x in ("execute in minecraft:the_nether run tp @a[name=!Carol] 8.5 70 8.5", typed)))
+            c.send("chat_command", mc.mc_str("bossbar set x players @a"))
+            pass_ticks((a, b, c), lambda got: all(len(cl.respawns) == 1 and cl.bar_log for cl in (a, b)) and bars_of(b) == left)
+            pass_ticks((a, b, c), lambda got: bars_of(c) == left)
+            for cl in (a, b):
+                assert cl.bar_log[0][0] == "add" and bars_of(cl) == left, cl.bar_log
+        finally:
+            assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+
+@test(heavy=True, generate_nether_and_end="true", generate_structures="false")
+def who_waits_for_a_portals_other_side_is_online(srv: Server):
+    """A player that a portal takes is in PlayerList all the while; here it is nobody's until the other side is found, which waits for
+    the nether's terrain to be made (Game::admit_arrivals). `/bossbar set ... players @a` names it all the same - by the roster,
+    where the selector asks for nothing but what that knows - and it is shown the bar when it is there."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    assert run_command(a, 'bossbar add x "X"')["said"]
+    x, alice, bob = bar_name("minecraft:x", "X"), player_name("Alice"), player_name("Bob")
+    both = {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, bob]}
+    a.send("chat_command", mc.mc_str("tp Bob 20.5 -60 8.5"))
+    pass_ticks((a, b), lambda got: any(cl is b and name == "player_position" for cl, name, _ in got))
+    a.mark_chat_read()
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("setblock 20 -60 8 nether_portal"))
+    # (Bob is not asked for a ping's answer: nobody has him who would give it.)
+    pass_ticks((a,), lambda got: not of_type(a, "kPlayer") and a.said(mark))
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert reaches(a, "bossbar set x players @a[gamemode=survival]") == [tr("commands.bossbar.set.players.success.none", x)]
+    assert reaches(a, "bossbar set x players @a[gamemode=creative,name=Bob]") == [tr("commands.bossbar.set.players.success.some", x, 1, bob)]
+    assert reaches(a, "bossbar set x players Bob") == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert reaches(a, "bossbar set x players @a[limit=1]") == [tr("commands.bossbar.set.players.success.some", x, 1, alice)]
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert "Bob arrives" not in srv.read_log(), "the other side was there at once: this says nothing"
+    pass_ticks((a, b), lambda got: bool(b.bars), ticks=6000)
+    assert len(b.respawns) == 1 and bars_of(b) == bars_of(a) == [bar("X", 0.0)], (b.respawns, b.bar_log)
+
+
+@test()
+def boss_bars_are_kept():
+    """The bars of /bossbar are the world's (CustomBossEvents: SavedData; here in world.json): a server that is started again
+    has each with all it was - and with the players it was shown to, who are shown it as they join."""
+    world = tempfile.mkdtemp(prefix="world-bars-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        # (A name with half a letter of two halves in it, which no UTF-8 has: the world is written all the same.)
+        lines = ['add first {text:"\\ud83d\\ude00 \\ud800 é",color:"gold",extra:["\\n",{translate:"block.minecraft.stone"}]}', "set first max 7", "set first value 3",
+                 "set first color purple", "set first style notched_6", "set first players @a", 'add probe:hidden "Hidden"',
+                 "set probe:hidden players @a", "set probe:hidden visible false", 'add gone "Gone"', "set gone players @a", "remove gone",
+                 'add nobody "Nobody\'s"']
+        for line in lines:
+            got = run_command(a, "bossbar " + line)["said"]
+            assert len(got) == 1 and got[0].get("translate", "").startswith("commands.bossbar."), (line, got)
+        first = bars_of(a)
+        assert len(first) == 1 and first[0]["progress"] == f32(3 / 7) and first[0]["overlay"] == "notched_6", first
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            kept = json.load(f)
+        assert sorted(kept["boss_bars"]) == ["minecraft:first", "minecraft:nobody", "probe:hidden"]
+        # By hand: one whose name is no text (a colour alone) is shown by its id, and one that is no bar is gone.
+        players = "Players:[[I;" + ",".join(map(str, struct.unpack(">4i", bytes.fromhex(mc.offline_uuid("Alice"))))) + "]]"
+        kept["boss_bars"] |= {"a:odd": '{Name:{color:"red"},Visible:1b,' + players + "}", "a:none": "{Value:1," + players + "}"}
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(kept, f)
+
+        srv = Server(EXE, world=world)
+        a, b = srv.client(), srv.client()
+        join(a, "Alice"), join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        assert [x["name"] for x in bars_of(a)] == [first[0]["name"], "a:odd"] and bars_of(a)[0] == first[0] and not b.bar_log, (a.bars, b.bars)
+        log = srv.read_log()
+        assert "the boss bar a:odd has a name that is no text" in log and "the boss bar a:none cannot be read" in log, log
+        make_op(srv, a, "Alice")
+        assert run_command(a, "bossbar list")["said"][0]["with"][0] == 4
+        assert run_command(a, "bossbar get first max")["said"][0]["with"][1] == 7
+        run_command(a, "bossbar set probe:hidden visible true")
+        assert bars_of(a)[2] == bar("Hidden", 0.0)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
