@@ -146,6 +146,15 @@ nbt::Tag off_chicken(nbt::Tag last, const Chicken& c) {
     return rider;
 }
 
+// Who sits on it, of all that Zombie.finalizeSpawn does behind the chicken: nothing.
+void expect_as_saved_on_its_chicken(nbt::Tag rider) {
+    EXPECT_FALSE(rider.get("equipment"));
+    EXPECT_FALSE(rider.get("drop_chances"));
+    EXPECT_FALSE(attribute(rider, "minecraft:spawn_reinforcements"));
+    EXPECT_FALSE(attribute(rider, "minecraft:knockback_resistance"));
+    EXPECT_EQ(rider.get("attributes").size(), 1u);  // (Mob's: how far it follows)
+}
+
 // A tag written out by hand: its root, then the entries a test adds, then its end.
 struct Given {
     std::vector<u8> bytes{nbt::kCompound};
@@ -356,15 +365,22 @@ TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
         ASSERT_EQ(text(made.get("id")), "minecraft:zombie_villager");
         expect_mob(made, mob, 35.0);
         ASSERT_EQ(number(made.get("CanPickUpLoot")), 0);
-        ASSERT_EQ(number(made.get("CanBreakDoors")), 0);
         ASSERT_EQ(static_cast<bool>(made.get("IsBaby")), baby);
+        young += baby, armed += weapon != "(none)";
+        if (chicken.came) {
+            // "level.addFreshEntity(chicken)" in the middle of Zombie.finalizeSpawn: the two are saved as they are then, and what
+            // comes behind it - its doors, a weapon, its attributes - is in no record. (Its doors: as its template has it.)
+            expect_as_saved_on_its_chicken(made);
+            ASSERT_EQ(number(made.get("CanBreakDoors")), 1);
+            continue;
+        }
+        ASSERT_EQ(number(made.get("CanBreakDoors")), 0);
         ASSERT_EQ(text(made.get("equipment").get("mainhand").get("id")), weapon);
         // Zombie.handleAttributes, of a source of its own: within what nextDouble() of each comes to.
         const double calls = attribute(made, "minecraft:spawn_reinforcements").get("base").as_double();
         ASSERT_TRUE(calls >= 0.0 && calls < 0.10000000149011612) << calls;
         const double firm = modifier(attribute(made, "minecraft:knockback_resistance"), kBonus, "add_value");
         ASSERT_TRUE(firm >= 0.0 && firm < 0.05000000074505806) << firm;
-        young += baby, armed += weapon != "(none)";
     }
     EXPECT_EQ(n.region->random().next_long(), source.next_long());
     EXPECT_GT(young, 0u);
@@ -525,8 +541,8 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
     for (const u32 biome : {reg::worldgen_biome::kColdOcean, reg::worldgen_biome::kWarmOcean, reg::worldgen_biome::kRiver}) {
         Nine n(biome);
         WorldRandom source = n.region->random();
-        u32 ridden = 0, shells = 0, tridents = 0;
-        for (int i = 0; i < 1500; ++i) {
+        u32 ridden = 0, shells = 0, tridents = 0, jockeys = 0;
+        for (int i = 0; i < 3000; ++i) {
             add_mob(*n.region, et::kDrowned, {kX, kY, kZ});
             // Zombie's, with Drowned.populateDefaultEquipmentSlots in the middle of it: "(double) nextFloat() > 0.9", ten of
             // sixteen a trident; then Drowned's own: a shell on 0.03, and with a trident - grown, not in a river - a mount.
@@ -561,19 +577,24 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             }
             ASSERT_EQ(text(drowned.get("id")), "minecraft:drowned");
             expect_mob(drowned, mob, 35.0);
+            ridden += rides, shells += shell, tridents += trident, jockeys += chicken.came;
+            if (chicken.came) {
+                expect_as_saved_on_its_chicken(drowned);
+                continue;
+            }
             ASSERT_EQ(text(drowned.get("equipment").get("mainhand").get("id")), holds);
             ASSERT_EQ(text(drowned.get("equipment").get("offhand").get("id")), shell ? "minecraft:nautilus_shell" : "(none)");
             if (shell) {
                 ASSERT_EQ(drowned.get("drop_chances").get("offhand").as_double(), 2.0);
             }
-            ridden += rides, shells += shell, tridents += trident;
         }
         EXPECT_EQ(n.region->random().next_long(), source.next_long());
         EXPECT_EQ(n.region->counts().unported_shapes, 0u);
+        EXPECT_GT(jockeys, 0u);
         EXPECT_GT(shells, 0u);
         EXPECT_GT(tridents, 0u);
         EXPECT_EQ(ridden > 0, biome != reg::worldgen_biome::kRiver);
-        EXPECT_EQ(n.owned[4]->entity_count, 1500u);  // (a rider is in its mount's tag, and nowhere else)
+        EXPECT_EQ(n.owned[4]->entity_count, 3000u);  // (a rider is in its mount's tag, and nowhere else)
     }
 }
 

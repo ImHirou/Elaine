@@ -142,6 +142,7 @@ class Finalizing {
         nbt::Doc of_tag, of_over;
         const bool read = of_tag.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
         DCHECK(read);
+        if (chicken_) over_bytes_.len = saved_.over, changed_count_ = saved_.changed, worn_count_ = saved_.worn;
         if (read) write_attributes(of_tag.root().get("attributes"));
         if (worn_count_) {  // EntityEquipment.CODEC: the stacks by the names of their slots
             over_.begin_compound("equipment");
@@ -297,11 +298,15 @@ class Finalizing {
         if (baby_) {
             over_.put_byte("IsBaby", 1);
             // On a chicken that is near - none is, in a chunk in the making -, or on a new one, which is finalized here and now
-            // (and, "setChickenJockey(true)", no hen like others).
+            // (and, "setChickenJockey(true)", no hen like others) - and added: "level.addFreshEntity(chicken)", and the chunk
+            // saves it there and then with who sits on it (ProtoChunk.addEntity: entity.save), who is not given to it again.
+            // So whatever this makes of the zombie from here on - that it breaks no doors, what it holds, its attributes, a
+            // drowned's shell - is drawn, and is in nobody's record.
             if (!(static_cast<double>(source_.next_float()) < 0.05) && static_cast<double>(source_.next_float()) < 0.05) {
                 chicken_ = std::make_unique<Finalizing>(place_, et::kChicken, at_, SpawnedBy{});
                 chicken_->over_.put_byte("IsChickenJockey", 1);
                 chicken_->run();
+                saved_ = {over_bytes_.len, changed_count_, worn_count_};
             }
         }
         source_.next_float();
@@ -433,6 +438,10 @@ class Finalizing {
     u32 changed_count_ = 0, worn_count_ = 0;
     bool baby_ = false, trident_ = false, mounted_ = false;
     std::unique_ptr<Finalizing> chicken_;
+    struct {
+        usize over;  // of over_bytes_, between two entries of the root
+        u32 changed, worn;
+    } saved_{};  // with a chicken: how much of all this there was when the chunk saved the two of them
 };
 
 // Entity.save of one a piece has made and put in the middle of a block, looking nowhere: what it is, where, and that it
