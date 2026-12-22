@@ -13,7 +13,7 @@
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
 // loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens);
-// entities that collide like blocks (a boat, a shulker) in `noCollision`; the delay a client that comes later is
+// the delay a client that comes later is
 // shown, which is the one of the spawner's last update (vanilla writes the chunk's packet as it is sent).
 #include <algorithm>
 #include <cmath>
@@ -26,7 +26,6 @@
 #include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
-#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -35,7 +34,6 @@ namespace server {
 using namespace proto;
 namespace sp = proto::gen::spawning;
 namespace entity_type = proto::gen::entity_type;
-namespace mobs = proto::gen::mobs;
 using Data = SpawnerState::Data;
 
 namespace {
@@ -44,17 +42,6 @@ namespace {
 constexpr u32 kSpawnerSpawns = 2004;
 // Mob.spawnAnim: "level().broadcastEntityEvent(this, EntityEvent.POOF)" - the poof its clients show.
 constexpr u8 kPoof = 20;
-
-// Entity.getDimensions of what is about to be made of a tag and is no entity yet: as large as its type is - or, where the tag
-// says it is young (an AgeableMob's `Age`, a zombie's `IsBaby`), as its class says its young are. (Taken for grown: a young
-// one of what has no mind - what hatches, a villager -, for there is no row to say how large it is; and a camel that is to lie.)
-PoseSize size_to_be(u32 type, const entity::Cold& cold) {
-    const entity_type::Info& info = entity_type::kInfo[type];
-    const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
-    if (const u8 mob = mobs::kMobOf[type]; young && mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
-        return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    return {info.width, info.height, info.eye_height};
-}
 
 // InclusiveRange.INT (ExtraCodecs.intervalCodec): a number, a list of two, or {min_inclusive, max_inclusive} - and
 // then the least may be no more than the most. False: none of these.

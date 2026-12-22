@@ -820,6 +820,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         Mover& mv = movers_[slot];
         if (mv.in_grid) move_in_push_grid(slot, ents_.x[row], ents_.z[row]);
         if (mv.in_still_grid) move_in_still_grid(slot, ents_.x[row], ents_.z[row]);
+        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);
         if (mv.kind != proto::gen::physics::kMoverNone ||
             row < players_.size()) {  // (a player's body is its connection's to tick)
             phys::World w = phys_world();

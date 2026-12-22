@@ -1597,6 +1597,75 @@ def placement_rules(srv: Server):
     expect_quiet(a)
 
 
+@test()
+def no_block_goes_where_somebody_stands(srv: Server):
+    """A block is placed into nobody who blocks building (BlockItem.canPlace: EntityGetter.isUnobstructed, Entity.blocksBuilding) -
+    what lives, until it is gone, an armour stand, a boat, a minecart, an end crystal, primed TNT, sand that fell of itself -, and
+    who clicked is told what is there; a dispenser keeps its shulker box. What merely lies or spreads there (an item, a cloud) is
+    in nobody's way, nor is a cow in that of the block beside it, or a stand in a torch's, which has no collision shape. A slab on
+    another is asked for as the block the two make, of a door the lower half alone; and a command asks nobody."""
+    a, put, hit, hold = block_start(srv)
+    run_command(a, "tick freeze")
+    y, grass, stone = -60, mc.BLOCK["kGrassBlock"], mc.BLOCK["kStone"]
+    for line in ("cow 6.5 -60 11.5 {NoAI:1b}", "armor_stand 8.5 -60 11.5", "oak_boat 11.5 -60 11.5", "minecart 5.5 -60 8.5",
+                 "end_crystal 5.5 -60 5.5", "tnt 8.5 -60 5.5 {fuse:2000s,NoGravity:1b}", "area_effect_cloud 11.5 -60 8.5",
+                 'item 11.5 -60 6.5 {Item:{id:"minecraft:stick",count:1}}', 'pig 9.5 -59.5 13.5 {NoAI:1b}'):
+        assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+
+    def refused(x: int, z: int) -> bool:
+        """What was clicked and what is beside it, as they are (ServerGamePacketListenerImpl.handleUseItemOn) - and no more."""
+        got = hit((x, y - 1, z))
+        assert got == {(x, y - 1, z): grass, (x, y, z): AIR}, ((x, z), got)
+        return True
+
+    hold(0, "kStone")
+    # The cow, the stand, the edge of the boat (1.375 wide), the minecart, the edge of the crystal (two blocks), the TNT.
+    assert all(refused(x, z) for x, z in ((6, 11), (8, 11), (12, 11), (5, 8), (4, 5), (8, 5)))
+    # Between the cow and the stand; into the item; into the cloud, which is six blocks wide.
+    for x, z in ((7, 11), (11, 6), (11, 8)):
+        assert hit((x, y - 1, z)).get((x, y, z)) == stone, (x, z)
+    # One that is dying is in the way until it is gone: twenty ticks.
+    run_command(a, "kill @e[type=cow]")
+    assert refused(6, 11)
+    step_game(a, 21)
+    assert hit((6, y - 1, 11)).get((6, y, 11)) == stone
+
+    hold(1, "kTorch")
+    assert hit((8, y - 1, 11)).get((8, y, 11)) == mc.BLOCK["kTorch"]
+    assert put((8, y, 11), "stone").get((8, y, 11)) == stone
+
+    # A pig on a slab: its feet are half a block up, and in the way of the other half alone.
+    put((9, y, 13), "stone_slab")
+    hold(2, "kStoneSlab")
+    assert hit((9, y, 13), cursor=(0.5, 0.5, 0.5)) == {(9, y, 13): slab("kStoneSlab"), (9, y + 1, 13): AIR}
+    run_command(a, "tp @e[type=pig] 11.5 -58.8 13.5")
+    assert hit((9, y, 13), cursor=(0.5, 0.5, 0.5)).get((9, y, 13)) == slab("kStoneSlab", "double")
+    # ...and now it is where the upper half of a door goes.
+    hold(3, "kOakDoor")
+    got = hit((11, y - 1, 13))
+    assert got.get((11, y, 13), AIR) != AIR and got.get((11, y + 1, 13), AIR) != AIR, got
+
+    # Sand that falls, in the first of its ticks: still in the block it was.
+    put((9, -56, 6), "stone")
+    put((8, -56, 6), "sand")
+    step_game(a, 3)
+    (sand,) = of_type(a, "kFallingBlock").values()
+    assert -56.5 < sand.pos[1] <= -56.0, sand.pos
+    hold(0)
+    assert hit((9, -56, 6), face=4, cursor=(0.0, 0.5, 0.5)) == {(9, -56, 6): stone, (8, -56, 6): AIR}
+
+    # ShulkerBoxDispenseBehavior places as a hand does, for nobody.
+    gun, trigger, front = (7, y, 14), (7, y, 15), (8, y, 14)
+    run_command(a, "tp @e[type=pig] 8.5 -60 14.5")
+    put(gun, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:shulker_box",count:1}]}')
+    put(trigger, "redstone_block")
+    assert front not in step_game(a, 5) and "minecraft:shulker_box" in tag_of(a, gun, "Items[0].id")
+    run_command(a, "tp @e[type=pig] 8.5 -50 14.5")
+    put(trigger, "air")
+    put(trigger, "redstone_block")
+    assert shows(step_game(a, 5), {front: mc.BLOCK["kShulkerBox"]})     # (its lid up: there is something under it)
+
+
 # ----------------------------------------------------------------------------- entities
 
 BYTE, FLOAT, POSE_T, ARM = mc.SERIALIZER["kByte"], mc.SERIALIZER["kFloat"], mc.SERIALIZER["kPose"], mc.SERIALIZER["kHumanoidArm"]
@@ -7418,14 +7487,31 @@ def a_spawner_spawns(srv: Server):
     assert [p.faced[1:] for p in pigs.values()] == [(0, 64)], [p.faced for p in pigs.values()]
     # A calf comes where a hen hangs a block over the grass, and a cow does not: the hen is in the cow's way alone
     # (Mob.checkSpawnObstruction, once the tag is read: isUnobstructed by its getBoundingBox - 1.4 and 0.7 high).
+    # Neither does one where a minecart stands: whatever blocks building is in the way, not what lives alone.
     run_command(a, "summon chicken 16.5 -59 9.5 {NoAI:1b}")
+    run_command(a, "summon minecart 20.5 -60 9.5")
     put((15, -61, 6), tag('{id:"minecraft:cow",Pos:[16.5d,-60.0d,9.5d]}'))
+    put((19, -61, 6), tag('{id:"minecraft:cow",Pos:[20.5d,-60.0d,9.5d]}'))
     collect(a, ticks=6)
-    assert not of_type(a, "kCow") and block_data(srv, (15, -61, 6), "Delay") == "0s"
+    assert not of_type(a, "kCow") and [block_data(srv, (x, -61, 6), "Delay") for x in (15, 19)] == ["0s", "0s"]
     put((17, -61, 6), tag('{id:"minecraft:cow",Age:-24000,Pos:[16.5d,-60.0d,9.5d]}'))
     collect(a, ticks=5)
     (calf,) = of_type(a, "kCow").values()
     assert tuple(calf.spawned[0]) == (16.5, -60.0, 9.5), calf.spawned
+    # So it is with a turtle, 0.4 high, and a young one, 0.12, under a hen a quarter of a block up; and with a camel that stands,
+    # 2.375, and one that lies, 0.945 (LastPoseTick), under one that hangs a block over the grass. (Each spawner has rules of its
+    # own, that ask nothing: a turtle and a camel come by themselves on sand alone.)
+    for mob, kind, small, x, z, up in (("turtle", "kTurtle", "Age:-24000", 2.5, 5.5, 0.25), ("camel", "kCamel", "LastPoseTick:-1L", 2.5, 1.5, 1.0)):
+        run_command(a, f"summon chicken {x} {-60 + up} {z} {{NoAI:1b}}")
+        made = lambda more: (f'{{id:"minecraft:{mob}",{more}Pos:[{x}d,-60.0d,{z}d]}},custom_spawn_rules:{{}}')    # noqa: E731
+        beside = (0, -61, math.floor(z))
+        put(beside, tag(made("")))
+        collect(a, ticks=6)
+        assert not of_type(a, kind) and block_data(srv, beside, "Delay") == "0s", of_type(a, kind)
+        put((-1, -61, math.floor(z)), tag(made(small + ",")))
+        collect(a, ticks=5)
+        (one,) = of_type(a, kind).values()
+        assert tuple(one.spawned[0]) == (x, -60.0, z), one.spawned
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -12011,6 +12097,12 @@ def a_spectator_is_not_there(srv: Server):
     # He places and breaks nothing himself.
     dig(b, (12, -60, 8), seq=1)
     assert collect(b) == {(12, -60, 8): mc.BLOCK["kStone"]}
+    # Nor is he in the way of a mob (Mob.checkSpawnObstruction asks what a block does): a spawner makes a pig at his head.
+    run_command(a, "setblock 14 -60 12 spawner{Delay:0s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:{entity:"
+                   '{id:"minecraft:pig",NoAI:1b,Pos:[12.5d,-59.0d,8.5d]},custom_spawn_rules:{}}}')
+    collect(a, ticks=4)
+    assert [p.pos for p in of_type(a, "kPig").values()] == [(12.5, -59.0, 8.5)], of_type(a, "kPig")
+    run_command(a, "kill @e[type=pig]")     # (what it drops goes with the diamond)
 
     # A chest: it opens to him with what it holds, its lid does not move, and a click takes nothing.
     run_command(a, 'setblock 12 -60 10 chest{Items:[{Slot:0b,id:"stone",count:5}]}')
@@ -12955,7 +13047,8 @@ def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
 @test(gamemode="survival")
 def a_player_dies_and_comes_back(srv: Server):
     """A player dies (ServerPlayer.die): its client is shown the death screen with what it died
-    of, everybody reads that, what it carried lies where it fell, it is seen to fall over and -
+    of, everybody reads that, what it carried lies where it fell - but for what has the curse of
+    vanishing, which is gone (destroyVanishingCursedItems) -, it is seen to fall over and -
     twenty ticks on - is out of the level, seeing nobody. It comes back when its client asks
     (PlayerList.respawn): a new level for the client, all its health, empty hands, where a
     newcomer stands. The packets a vanilla server sends, in their order, are compared by
@@ -12964,8 +13057,10 @@ def a_player_dies_and_comes_back(srv: Server):
     bob = player_name("Bob")
     FLOAT = mc.SERIALIZER["kFloat"]
     srv.console("give Bob stone 3")
+    srv.console('give Bob iron_pickaxe[enchantments={"minecraft:vanishing_curse":1}]')
+    srv.console('give Bob iron_pickaxe[enchantments={"minecraft:binding_curse":1}]')
     settle(a, b)
-    assert b.slots[36] == plain("kStone", 3)
+    assert b.slots[36] == plain("kStone", 3) and [b.slots[slot][0] for slot in (37, 38)] == [I["kIronPickaxe"]] * 2, b.slots
     where = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
 
     died = tr("death.attack.genericKill", bob)
@@ -12979,6 +13074,10 @@ def a_player_dies_and_comes_back(srv: Server):
     assert a.sounds[-1][0] == mc.SOUND["kEntityPlayerDeath"]
     stones = [e for e in of_type(a, "kItem").values() if e.data[D_ITEM] == (STACK, plain("kStone", 3))]
     assert len(stones) == 1, "what it carried lies there"
+    (pickaxe,) = items_of(a, "kIronPickaxe")
+    assert pickaxe.data[D_ITEM][1][2] == {"kEnchantments": {ENCHANTMENT["minecraft:binding_curse"]: 1}}, pickaxe.data[D_ITEM]
+    assert len(of_type(a, "kItem")) == 2, "what vanishes lies there"
+    run_command(a, "kill @e[type=item]")        # (thrown any way: it might lie where he comes back)
     # Dead: nothing it sends moves it, nothing hurts it, and it is killed no more - though the command says so.
     b.send("move_player_pos", struct.pack(">dddB", where[0] + 1, where[1], where[2], 1))
     settle(a, b, ticks=24)
@@ -18658,6 +18757,17 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     a.level_events.clear()
     got = hit((4, -60, 30))
     assert got == {(4, -60, 30): first + 1, (4, -59, 30): AIR} and a.level_events == [], ("a frame with its eye takes none", got)
+    # Whatever is where the eye goes is put on top of it (Block.pushEntitiesUp): not what lives or lies there alone.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    run_command(a, "summon tnt 4.5 -59.1875 30.5 {fuse:2000}")
+    run_command(a, "summon minecart 4.5 -59.1875 30.5")
+    on_it = lambda: [e.pos[1] for kind in ("kTnt", "kMinecart") for e in of_type(a, kind).values()]   # noqa: E731
+    assert on_it() == [-59.1875, -59.1875], on_it()
+    hit((4, -60, 30))
+    collect(a, ticks=12)        # (whoever sees a primed TNT hears where it is every tenth tick)
+    assert on_it() == [-59.0, -59.0], on_it()
+    run_command(a, "kill @e[type=tnt]")
+    run_command(a, "kill @e[type=minecart]")
     # The twelve, each side's middle frame the last: the nine inside it are the end portal.
     for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
         x0, z0 = 8 + 12 * n, 4
@@ -24050,6 +24160,34 @@ def a_piston_pushes_what_there_is_of_a_mob(srv: Server):
 
 
 @test()
+def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
+    """A cobweb takes three quarters off any way of what is in it but the one that a piston pushes it (Entity.move: "if (moverType
+    != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)"): before an arm a cow goes as far as it would without the
+    web, before the lid of a shulker box a quarter as far."""
+    a = monster_start(srv)
+    y = -60
+    along = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[0]").rstrip("d"))     # noqa: E731
+    # The arm will end at 12, where the web begins: the cow, 0.9 wide, is in that by a fifth of a block. It ends a hundredth ahead
+    # of the arm, and half its width.
+    setblock(a, (10, y, 4), "piston[facing=east]")
+    setblock(a, (12, y, 4), "cobweb")
+    run_command(a, f'summon cow 11.75 {y} 4.5 {{{NO_SPEED},OnGround:1b,Tags:["arm"]}}')
+    # The lid goes west, through a tenth of a block a tick, ten ticks; in the first it does not reach the cow yet, whose side is at
+    # 5.85. In each of the nine others that is moved by a quarter of the tenth and a hundredth: 0.2475 in all.
+    setblock(a, (6, y, 9), "shulker_box[facing=west]")
+    setblock(a, (5, y, 9), "cobweb")
+    run_command(a, f'summon cow 5.4 {y} 9.5 {{{NO_SPEED},OnGround:1b,Tags:["lid"]}}')
+    step_game(a, 3)
+    setblock(a, (9, y, 4), "redstone_block")
+    click(a, (6, y, 9), 2, seq=1, cursor=(0.5, 0.5, 0.0))
+    collect(a)
+    assert a.window and a.window["type"] == "kShulkerBox", a.window
+    step_game(a, 12)
+    assert abs(along("arm") - 12.46) < 1e-3 and abs(along("lid") - 5.1525) < 1e-3, (along("arm"), along("lid"))
+    close_window(a)
+
+
+@test()
 def a_command_finds_what_there_is_of_a_mob(srv: Server):
     """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
     command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
@@ -24123,8 +24261,9 @@ def a_chick_floats_where_a_hen_stands(srv: Server):
 @test()
 def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what is in that out of it
-    (LivingEntity.pushEntities: getBoundingBox) - what was put there and what walked in by itself, though it was at rest; what
-    is as far from one that is shut is let be. And when the shulkers are gone those that are left are found as they were."""
+    (LivingEntity.pushEntities: getBoundingBox); what is as far from one that is shut is let be. Who walks does not get in: it
+    is a wall as long as it lives (Shulker.canBeCollidedWith), as far as it is open. And when the shulkers are gone those that
+    are left are found as they were."""
     a = monster_start(srv)
     x, y, z = SPAWN
     # The first two are for what is put before them, the others beside the line two cows will walk.
@@ -24141,10 +24280,9 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     # further than what the last push, of at most 0.11 a tick by then, still slides (0.11 / (1 - 0.546)) behind that.
     assert 13.45 <= pushed < 13.45 + 0.25 and left == 13.2, (pushed, left)
 
-    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat), one through the lid of the open one, which ends at 9, the
-    # other past the shut one, which ends at 8: a cow's side is at 8.05. (Vanilla's cow does not get in: a shulker is a wall to
-    # whoever moves, Shulker.canBeCollidedWith, and here nobody is one yet.) It is pushed south by 0.05 a tick for as long as it is
-    # in it, a dozen ticks and more at 0.14 a tick, while it walks on: by these numbers three quarters of a block off its line.
+    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat). The lid of the open one, from 12 to 13, is across that
+    # line as far as 9 (no path knows of it: a search asks the blocks), and the cow that comes from there stands before it, its side
+    # - half of 0.9 from it - at 13. The other goes past the shut one, which ends at 8: a cow's side is at 8.05.
     by_open, by_shut = (_mob(a, "kCow", f"summon cow {at} {y} {z}") for at in (x + 7, x - 7))
     give(a, 36, I["kWheat"])
     hold(a, 0)
@@ -24153,8 +24291,8 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     step_game(a, 60)
     off = lambda cow: max(abs(what[1][2] - z) for name, what in log_of(a, cow.id, mark)     # noqa: E731
                           if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync"))
-    assert by_open.pos[0] < 12.0 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)       # (they came by)
-    assert off(by_open) > 0.3 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
+    assert abs(by_open.pos[0] - 13.45) < 0.002 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)
+    assert off(by_open) < 0.05 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
 
     # A cow at rest, whose middle is in one four blocks and whose side in the next, and then no shulker any more: a hen that is put
     # at that side is pushed off it (it was at 12.56, and is out of the cow at 12.62).
@@ -24165,6 +24303,60 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     run_command(a, f'summon chicken 12.56 {y} 20.5 {{{NO_SPEED},OnGround:1b,Tags:["hen"]}}')
     step_game(a, 6)
     assert float(_entity_tag(a, "@e[tag=hen,limit=1]", "Pos[0]").rstrip("d")) >= 12.6, _entity_tag(a, "@e[tag=hen,limit=1]", "Pos")
+
+
+@test()
+def a_shulker_and_a_boat_are_walls(srv: Server):
+    """A shulker while it lives, and a boat, are to whatever moves what a block is (Entity.collide: getEntityCollisions, of who
+    canBeCollidedWith): what falls on one stays there, is lifted by a lid that opens, and falls when the one under it is gone or
+    elsewhere. A shulker box does not open against a shulker (ShulkerBoxBlock.canOpen: noCollision). And a player under a
+    lid that comes down has no room to stand or to crouch, and lies (Player.updatePlayerPose) - which its client is told - until
+    it is gone."""
+    a = monster_start(srv)
+    y = -60
+    height = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[1]").rstrip("d"))     # noqa: E731
+    stick = 'Item:{id:"minecraft:stick",count:1}'
+    for line in (f'shulker 12.5 {y} 8.5 {{NoAI:1b,AttachFace:0b,Peek:100b,Tags:["lifts"]}}',
+                 f'pig 12.5 {y + 1} 8.5 {{{NO_SPEED},Tags:["pig"]}}',
+                 f'shulker 12.5 {y} 11.5 {{NoAI:1b,AttachFace:0b,Tags:["shut"]}}', f'item 12.5 {y + 2} 11.5 {{{stick},Tags:["on_it"]}}',
+                 f'oak_boat 12.5 {y} 5.5 {{Tags:["boat"]}}', f'item 12.5 {y + 2} 5.5 {{{stick},Tags:["aboard"]}}'):
+        assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+    step_game(a, 45)
+    # Open it is two blocks high (it takes twenty ticks); shut, one; a boat is 0.5625.
+    assert abs(height("pig") - (y + 2)) < 1e-3, height("pig")
+    assert [height(tag) for tag in ("on_it", "aboard")] == [y + 1, y + 0.5625]
+    # Gone - one is dead and no wall any more while it is dying, the others are put elsewhere -, and nobody was told of it.
+    run_command(a, "kill @e[tag=lifts]")
+    run_command(a, f"tp @e[tag=shut] 20.5 {y} 11.5")
+    run_command(a, f"tp @e[tag=boat] 20.5 {y} 5.5")
+    step_game(a, 19)
+    assert [height(tag) for tag in ("pig", "on_it", "aboard")] == [y, y, y]
+
+    # On the lid of a shulker box.
+    box = (5, y, 8)
+    setblock(a, box, "shulker_box")
+    run_command(a, f'summon shulker 5.5 {y + 1} 8.5 {{NoAI:1b,AttachFace:0b,Tags:["over_it"]}}')
+    step_game(a, 2)
+    click(a, box, 5, seq=1, cursor=(1.0, 0.5, 0.5))
+    collect(a)
+    assert a.window is None, a.window
+    run_command(a, "kill @e[tag=over_it]")
+    click(a, box, 5, seq=2, cursor=(1.0, 0.5, 0.5))
+    collect(a)
+    assert a.window and a.window["type"] == "kShulkerBox", a.window
+    close_window(a)
+
+    # Over Alice, on the block above it (1): shut from two blocks up, open from one.
+    setblock(a, (8, y + 3, 8), "stone")
+    run_command(a, f'summon shulker 8.5 {y + 2} 8.5 {{NoAI:1b,AttachFace:1b,Peek:100b,Tags:["over_her"]}}')
+    settle(a)
+    assert a.own_data.get(D_POSE, (POSE_T, mc.POSE["kStanding"])) == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    step_game(a, 25)
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
+    run_command(a, "kill @e[tag=over_her]")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
 
 
 @test()
@@ -26514,6 +26706,72 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
 
 
 @test()
+def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
+    """The two heads a dispenser has a use of its own for (DispenseItemBehavior.bootStrap). Before the body of a golem a carved
+    pumpkin is put where its head belongs, and there is the golem; a wither skeleton's skull before the body of a wither - in no
+    peaceful world -, and if the two others are there, there is the wither. Else they are put on whoever stands there and may wear
+    them; and where there is nobody, the dispenser clicks and keeps them."""
+    a = monster_start(srv)
+    y, B = -60, mc.BLOCK
+    gun, trigger, front = (12, y + 2, 12), (12, y + 2, 13), (13, y + 2, 12)
+
+    def fire(item: str) -> dict | None:
+        """A dispenser that looks east with one of it, set off: the blocks that changed - or None, if it clicked and kept it."""
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        run_command(a, "kill @e[type=item]")        # (what the last one kept fell out of it)
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        events = len(a.level_events)
+        setblock(a, trigger, "redstone_block")
+        changes = step_game(a, 4)
+        settle(a)
+        told = [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
+        kept = "minecraft:" + item in tag_of(a, gun, "Items")
+        # SOUND_DISPENSER_FAIL or _DISPENSE, and the smoke to the east whatever came of it (OptionalDispenseItemBehavior)
+        assert told == [(1001 if kept else 1000, 0), (2000, 5)] and not of_type(a, "kItem"), (told, kept)
+        return None if kept else changes
+
+    # ---- nobody and nothing there; a zombie that may put it on; one that has a head on already
+    assert fire("carved_pumpkin") is None and fire("wither_skeleton_skull") is None
+    for item, worn in (("carved_pumpkin", "kCarvedPumpkin"), ("wither_skeleton_skull", "kWitherSkeletonSkull")):
+        zombie = _mob(a, "kZombie", f"summon zombie {front[0] + 0.5} {front[1]} {front[2] + 0.5} {{NoAI:1b,CanPickUpLoot:1b}}")
+        assert fire(item) is not None and zombie.equipment == {HEAD: plain(worn)}, zombie.equipment
+        assert fire(item) is None and zombie.equipment == {HEAD: plain(worn)}, zombie.equipment
+        run_command(a, "kill @e[type=zombie]")
+        step_game(a, 22)
+
+    # ---- on two blocks of snow
+    snow = [(13, y, 12), (13, y + 1, 12)]
+    for at in snow:
+        setblock(a, at, "snow_block")
+    changes = fire("carved_pumpkin")
+    (golem,) = of_type(a, "kSnowGolem").values()
+    assert golem.spawned[0] == (13.5, y + 0.05, 12.5) and changes and changes.get(snow[1]) == AIR, (golem.spawned, changes)
+    run_command(a, "kill @e[type=snow_golem]")
+    step_game(a, 22)
+
+    # ---- on a T of soul sand: in peace nothing; the skull alone, which looks the dispenser's way (twelve sixteenths from the
+    # south); and between two others
+    body = [(13, y, 12), (13, y + 1, 11), (13, y + 1, 12), (13, y + 1, 13)]
+    for z in (11, 12, 13):          # (the golem left a layer of snow where it stood; beside the foot there is to be nothing)
+        setblock(a, (13, y, z), "air")
+    for at in body:
+        setblock(a, at, "soul_sand")
+    run_command(a, "difficulty peaceful")
+    assert fire("wither_skeleton_skull") is None
+    run_command(a, "difficulty normal")
+    changes = fire("wither_skeleton_skull")
+    assert changes is not None and changes.get(front) == B["kWitherSkeletonSkull"] + 12 and not of_type(a, "kWither"), changes
+    setblock(a, front, "air")
+    for z in (11, 13):
+        setblock(a, (13, y + 2, z), "wither_skeleton_skull")
+    changes = fire("wither_skeleton_skull")
+    (wither,) = of_type(a, "kWither").values()
+    assert wither.spawned[0] == (13.5, y + 0.55, 12.5), wither.spawned
+    assert changes and all(changes.get(at) == AIR for at in body + [(13, y + 2, 11), (13, y + 2, 13)]), changes
+
+
+@test()
 def a_blast_undresses_an_armor_stand(srv: Server):
     """An explosion breaks an armour stand in its reach - heard, and no stand is left of it -, and what it wore, whoever had
     put it on, falls above where it stood (ArmorStand.hurtServer: brokenByAnything), but for a piece with the curse of
@@ -26551,6 +26809,54 @@ def a_blast_undresses_an_armor_stand(srv: Server):
     assert all(abs(at - middle) <= 0.25 for at, middle in zip(piece.spawned[0], (x, y + 1.375, z - 7))), piece.spawned
     assert not items_of(a, "kIronHelmet"), "a piece with the curse of vanishing was left"
     assert unseen.pos == where and unseen.equipment == {HEAD: plain("kGoldenHelmet")}, (unseen.pos, unseen.equipment)
+
+
+@test()
+def a_player_breaks_an_armor_stand(srv: Server):
+    """A blow makes an armour stand wobble; a second within five ticks breaks it (ArmorStand.hurtServer): it lies there as an item,
+    called what it was called (brokenByPlayer: CUSTOM_NAME), what it wore with it, and chips of oak planks fly
+    (showBreakingParticles). Who is creative breaks it at once, and nothing is left but the chips."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    BREAK, WOBBLE = mc.SOUND["kEntityArmorStandBreak"], 32
+    # Ten of them, two thirds of its height up, each as far off as a quarter of its size - 0.5 by 1.975 - and by 0.05 a tick.
+    height = f32(1.975)
+    CHIPS = (mc.PARTICLE["kBlock"], (x, y + height * 0.6666666666666666, z + 2), (0.125, f32(height / 4.0), 0.125), (f32(0.05),) * 3, 10)
+
+    def put_up(more: str = ""):
+        return _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z + 2} {{{more}}}")
+
+    def strike(stand) -> tuple:
+        """Alice's left button on it: does it wobble, is it heard to break, which particles are shown, is it gone?"""
+        marks = len(a.entity_log), len(a.sounds), len(a.particles)
+        a.send_together(("attack", varint(stand.id)), ("punch",))
+        settle(a)
+        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[marks[1]:]],
+                a.particles[marks[2]:], not of_type(a, "kArmorStand"))
+
+    change_mode(a, "gamemode survival")
+    stand = put_up('CustomName:"Stan",equipment:{head:{id:"minecraft:iron_helmet",count:1}}')
+    assert strike(stand) == (True, False, [], False)
+    step_game(a, 6)
+    assert strike(stand) == (True, False, [], False), "six ticks later a blow is the first again"
+    assert strike(stand) == (False, True, [CHIPS], True)
+    assert a.particle_blocks == [mc.BLOCK["kOakPlanks"]], a.particle_blocks
+    (item,), (helmet,) = items_of(a, "kArmorStand"), items_of(a, "kIronHelmet")
+    kind, count, components = item.data[D_ITEM][1]
+    assert (kind, count, list(components)) == (I["kArmorStand"], 1, ["kCustomName"]), item.data[D_ITEM]
+    assert plain_text(components["kCustomName"]) == "Stan" and helmet.data[D_ITEM][1] == plain("kIronHelmet"), components
+    # One that nobody named leaves an item like any other.
+    run_command(a, "kill @e[type=item]")
+    stand = put_up()
+    strike(stand)
+    assert strike(stand) == (False, True, [CHIPS], True)
+    (item,) = items_of(a, "kArmorStand")
+    assert item.data[D_ITEM][1] == plain("kArmorStand"), item.data[D_ITEM]
+    # A creative player's
+    run_command(a, "kill @e[type=item]")
+    change_mode(a, "gamemode creative")
+    assert strike(put_up('equipment:{head:{id:"minecraft:iron_helmet",count:1}}')) == (False, True, [CHIPS], True)
+    assert not of_type(a, "kItem"), "a creative player is left something"
 
 
 @test()
@@ -27678,6 +27984,7 @@ def a_shulker_and_its_bullet_are_kept():
         run_command(a, f"summon shulker {x} {y} {z} {{NoAI:1b,AttachFace:3b,Peek:100b,Color:7b}}")
         run_command(a, f"summon shulker_bullet {x + 4} {y + 4} {z} "
                        "{Target:[I;%d,%d,%d,%d],Dir:1b,Steps:1000,TXD:0.0d,TYD:0.0d,TZD:0.0d}" % ints)
+        run_command(a, f'summon item {x} {y + 1} {z} {{Item:{{id:"minecraft:stick",count:1}}}}')     # (it lies on the shulker)
         step_game(a, 2)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -27699,6 +28006,9 @@ def a_shulker_and_its_bullet_are_kept():
         assert _entity_tag(a, asked, "Target") == "[I; %d, %d, %d, %d]" % ints and _entity_tag(a, asked, "Dir") == "1b"
         assert 900 < int(_entity_tag(a, asked, "Steps")) < 1000
         assert [_entity_tag(a, asked, key) for key in ("TXD", "TYD", "TZD")] == ["0.0d"] * 3
+        # And it is a wall as it was (canBeCollidedWith): nothing else holds up what lies on it, three blocks over the ground.
+        step_game(a, 12)
+        assert float(_entity_tag(a, "@e[type=item,limit=1]", "Pos[1]").rstrip("d")) == y + 1
     finally:
         if srv is not None:
             srv.stop()

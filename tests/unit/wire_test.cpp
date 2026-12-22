@@ -1440,6 +1440,33 @@ TEST(Packets, ParticlesOfAnItemLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// BlockParticleOption.streamCodec: "ByteBufCodecs.idMapper(Block.BLOCK_STATE_REGISTRY)" - a VarInt - in the same place. (Of a
+// state of 0, air, as of any other: that there is an option is the particle's to say, not the number's.)
+TEST(Packets, ParticlesOfABlockLayout) {
+    for (const u32 state : {0u, 15u, 30000u}) {
+        cb::LevelParticles pkt{1, false, false, 8.5, -58.7, 10.5, 0.125f, 0.49375f, 0.125f, 0.05f, 0.05f, 0.05f, 10, 0};
+        pkt.block = state;
+        u8 buf[96];
+        const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+        EXPECT_LE(len, pkt.bound());
+        Reader r(buf, len);
+        EXPECT_EQ(r.varint(), 1u);
+        EXPECT_EQ(r.varint(), state);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.f64(), 8.5);
+        EXPECT_EQ(r.f64(), -58.7);
+        EXPECT_EQ(r.f64(), 10.5);
+        EXPECT_EQ(r.f32(), 0.125f);
+        EXPECT_EQ(r.f32(), 0.49375f);
+        EXPECT_EQ(r.f32(), 0.125f);
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(r.f32(), 0.05f);
+        EXPECT_EQ(r.varint(), 10u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 TEST(Packets, ChunkBatchReceivedLayout) {
     const u8 body[] = {0x41, 0x48, 0x00, 0x00};  // 12.5f
     Reader r(body, sizeof body);

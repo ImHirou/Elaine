@@ -72,6 +72,7 @@ PoseSize Game::camel_size(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
     return size_in(ents_.pose[row] == pose::kSitting, c && is_small(row, *c));
 }
+PoseSize Game::camel_size_in(bool lies, bool young) { return size_in(lies, young); }
 
 // Camel.getPoseTime
 i64 Game::camel_pose_time(u32 row) const { return pose_time(static_cast<i64>(time_), ents_.last_pose_tick(row)); }

@@ -83,18 +83,33 @@ PoseSize Game::size_by_age(u32 row) const {
         const float scale = is_small(row, *c) ? 0.5f : 1.0f;
         return {info.width * scale, (info.height - 0.4f) * scale, 0.81f * scale};
     }
-    if (c && is_small(row, *c)) {
-        // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
-        if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
-            return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-        // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
-        if (ents_.type[row] == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
-        // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
-        if (ents_.type[row] == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
-        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
-        const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
-        return {info.width * scale, info.height * scale, info.eye_height * scale};
-    }
+    if (c && is_small(row, *c)) return young_size(ents_.type[row]);
+    return {info.width, info.height, info.eye_height};
+}
+
+// ...and as large as a young one of a type is.
+PoseSize Game::young_size(u32 type) {
+    const entity_type::Info& info = entity_type::kInfo[type];
+    // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
+        return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
+    // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
+    if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
+    // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
+    if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
+    // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
+    const float scale = type == entity_type::kTurtle ? 0.3f : 0.5f;
+    return {info.width * scale, info.height * scale, info.eye_height * scale};
+}
+
+// Entity.getDimensions of what a tag describes and is no entity yet (a spawner looks whether there is room for it): as large as
+// its type is, or as a young one where the tag says it is one (an AgeableMob's `Age`, a zombie's `IsBaby`), and a camel whose
+// `LastPoseTick` is below nought lies.
+PoseSize Game::size_to_be(u32 type, const entity::Cold& cold) {
+    const entity_type::Info& info = entity_type::kInfo[type];
+    const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
+    if (entity::is_camel(type)) return camel_size_in(cold.last_pose_tick < 0, young);
+    if (young) return young_size(type);
     return {info.width, info.height, info.eye_height};
 }
 

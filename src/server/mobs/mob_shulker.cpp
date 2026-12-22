@@ -14,11 +14,10 @@
 // mob that stays where it is put (gen::physics::EntityPhysics::never_moves: Game::tick_living), in the middle of a
 // block (setPos). What it shows - the face it sits on, how far it is open, its colour - is the entity's
 // (entity::Cold::attach, state, variant); how far it is open by now (currentPeekAmount) is behind its mind, and its
-// box is by that (Game::box_of).
+// box is by that (Game::box_of). While it lives that box is a wall to whatever moves (canBeCollidedWith: Game::walls_in): it is
+// stood on, walked into and lain on, and its lid lifts who stands on it.
 //
 // What is NOT here:
-//   * a shulker as something to stand on or to walk into (canBeCollidedWith): nothing collides with an entity here -
-//     a player's client does that by itself; another shulker in the way of one is asked (CollisionGetter.noCollision);
 //   * Shulker.ShulkerDefenseAttackGoal: its canUse asks for the shulker's team, and there are no teams;
 //   * a world border to hold a teleport within; a shulker that rides (a boat, a minecart);
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
@@ -217,23 +216,6 @@ void Game::set_raw_peek(u32 row, i32 amount) {
 
 // ---------------------------------------------------------------------------- where it can be
 
-// CollisionGetter.getEntityCollisions(shulker, box), of what can be collided with here: another shulker that lives
-// ("canBeCollidedWith() { return isAlive(); }") whose box touches the box grown by 1.0E-7.
-bool Game::shulker_touches(const world::Aabb& box, u32 but) const {
-    if (type_count(entity_type::kShulker) <= (but == kNone ? 0u : 1u)) return false;
-    const world::Aabb wide = world::inflated(box, 1.0E-7, 1.0E-7, 1.0E-7);
-    // (A shulker's box is within a block and a half of where it is.)
-    constexpr double kReach = 1.5;
-    bool found = false;
-    push_grid_.for_each(push_cell_of(wide.min[0] - kReach), push_cell_of(wide.min[2] - kReach),
-                        push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
-                            const u32 row = ents_.by_slot(slot);
-                            if (row == kNone || row == but || ents_.type[row] != entity_type::kShulker || !alive(row)) return;
-                            found |= world::intersects(wide, shulker_box(row));
-                        });
-    return found;
-}
-
 // Shulker.canStayAt(target, face): the block it would be in is air (isPositionBlocked - or a block a piston is
 // moving, if that is the one it is in already); the block behind `face` is there and has a whole face to sit on
 // (Level.loadedAndEntityCanStandOnFace: its collision shape's); and nothing is in the way of it wide open
@@ -260,7 +242,7 @@ bool Game::shulker_can_stay(u32 row, BlockPos target, u32 face) const {
     const double at[3] = {static_cast<double>(target.x) + 0.5, static_cast<double>(target.y),
                           static_cast<double>(target.z) + 0.5};
     const world::Aabb open = world::inflated(shulker_progress_box(opposite, -1.0f, 1.0f, at), -1.0E-6, -1.0E-6, -1.0E-6);
-    return world::no_collision(world_, open) && !shulker_touches(open, row);
+    return no_collision(open, ents_.slot[row]);
 }
 
 // Shulker.findAttachableSurface: the first face, in Direction's order, it can sit on there; kNoFace: none.
@@ -302,7 +284,7 @@ bool Game::shulker_teleport(u32 row) {
         // "level.noCollision(this, new AABB(target).deflate(1.0E-6))"
         const world::Aabb cell{{target.x + 1.0E-6, target.y + 1.0E-6, target.z + 1.0E-6},
                                {target.x + 1.0 - 1.0E-6, target.y + 1.0 - 1.0E-6, target.z + 1.0 - 1.0E-6}};
-        if (!world::no_collision(world_, cell) || shulker_touches(cell, row)) continue;
+        if (!no_collision(cell, ents_.slot[row])) continue;
         const u32 face = shulker_surface(row, target);
         if (face == kNoFace) continue;
         const BlockPos base = step_of(target, face);
@@ -329,15 +311,17 @@ bool Game::shulker_teleport(u32 row) {
 // The tail of Shulker.tick, behind LivingEntity's: where it cannot stay it finds another face to sit on, or is
 // elsewhere; then it is a twentieth further open or shut, towards what it shows (updatePeekAmount), and what its
 // lid went through is pushed out of the way (onPeekAmountChange: Entity.move(MoverType.SHULKER, ...) of everything
-// but a shulker). True: it is not as far open as it shows - the next tick has more to do.
+// but a shulker and what goes through walls). True: it is not as far open as it shows - the next tick has more to do.
 bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
     const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (!shulker_can_stay(row, at, ents_.attach(row))) {
         // findNewAttachment
-        if (const u32 face = shulker_surface(row, at); face != kNoFace)
+        if (const u32 face = shulker_surface(row, at); face != kNoFace) {
             ents_.set_attach(row, face);
-        else
+            wake_at_wall(row);  // (one that is open reaches the other way now)
+        } else {
             shulker_teleport(row);
+        }
     }
     ShulkerOwn& o = own<ShulkerOwn>(m, mobs::kClassShulker);
     o.peek_o = o.peek;
@@ -361,6 +345,8 @@ bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
             for (const entity::Handle h : touched) {
                 const u32 other = ents_.resolve(h);
                 if (other == kNone || ents_.slot[other] == slot || ents_.type[other] == entity_type::kShulker) continue;
+                // "if (!entity.noPhysics)": an item that is in a block, or in this shulker, already finds its own way out.
+                if (movers_[ents_.slot[other]].body.no_physics) continue;
                 move_entity(other, d[0], d[1], d[2], false);
             }
         }
