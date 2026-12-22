@@ -22748,6 +22748,11 @@ def an_end_crystal_is_put_on_obsidian_and_bedrock(srv: Server):
     assert server_menu(a)[36][:2] == (CRYSTAL, 1), server_menu(a)[36]
     run_command(a, "gamemode creative")
     assert len(put("obsidian")) == 1 and server_menu(a)[36][:2] == (CRYSTAL, 1), server_menu(a)[36]
+    # ("getEntities(null, box)" has the parts of a dragon beside it: its head hangs a block under it, six and a half before it.)
+    run_command(a, "tick freeze")
+    run_command(a, "summon ender_dragon 8.5 -56.9 18.0 {DragonPhase:10,Silent:1b}")
+    step_game(a, 2)
+    assert put("obsidian") == {}, "the head of a dragon is in the second block over it"
 
 
 @test()
