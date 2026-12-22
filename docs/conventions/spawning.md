@@ -54,9 +54,11 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
 ```
 
 - **A dimension's own.** How dark a monster wants it is the dimension type's (`spawning::kMonsterLight`): in the nether up to
-  seven of a block's light, in the end any light of the sky's but none of a block's. The 24 blocks about the world's spawn
-  are kept free in the dimension it is in, and in no other. A column with nothing in it is tried at the bottom of the world,
-  which is no place: a nether of nothing (the tests') spawns nothing.
+  seven of a block's light, in the end any light there is but none of a block's. The draw of thirty-two against the sky's
+  light is no dimension's own and stays in all of them: under the end's open sky, which is fifteen, it refuses fifteen
+  places in thirty-two. The 24 blocks about the world's spawn are kept free in the dimension it is in, and in no other. A
+  column with nothing in it is tried at the bottom of the world, which is no place: a nether of nothing (the tests') spawns
+  nothing.
 - **The area** (`SpawnArea`) is `DistanceManager.naturalSpawnChunkCounter`: the chunks within eight of a player's,
   loaded or not - their number is what a cap is measured by. Counted when a player crosses into another chunk
   (`move_spawn_area`, called by `move_simulation`), never per tick.
@@ -112,12 +114,21 @@ vanilla (`SpawnerState::next`): an egg on it changes both. Its tag is written fr
 
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
-`Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard: fifty places drawn about it (nought, or seven to forty
-blocks off on each axis), each asked `spawn_position_ok`, `check_spawn_rules(type, kReinforcement)` - the light of a
-monster's place, and of a drowned's nothing more -, that no player who lives is within seven, and what
-`mob_may_spawn(..., rules = false)` asks of who and what stands there. It is made at the block's corner, not its middle. The
-rules `spawn_mobs` and `spawn_monsters` stop it as they stop a tick's. It is made **inside `Game::hurt`**: whoever hurts
-something holds no row, no record of a mover and no span over that call.
+`Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard, where it is after somebody or somebody hurt it and its
+chance (the attribute `spawn_reinforcements`) is drawn: fifty places about it, nought or seven to forty blocks off on each
+axis, and one more of its type at the first that passes. A place is asked, in this order:
+
+- whether its chunk ticks (vanilla asks no such thing: "Left out");
+- `spawn_position_ok`, and `check_spawn_rules(type, kReinforcement)`, which is the type's own rule: a zombie's place is judged
+  by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all (a drowned's, once it has
+  a mind, by that light and its water, and not by the draw and the depth a natural one is let by);
+- for a player who lives and is no spectator within seven blocks (`alive_player_within`): there is none;
+- for room: no block in the box it would have (`spawn_box_free`), nobody and no liquid (`mob_may_spawn(..., rules =
+  false)`). It is made at the block's corner, not in its middle: the box is in the three blocks west and north of it too.
+
+It is after whom the caller is after, or else after who hurt it. The rules `spawn_mobs` and `spawn_monsters` stop it as they
+stop a tick's. It is made **inside `Game::hurt`**: whoever hurts something holds no row, no record of a mover and no span
+over that call.
 
 ## What a mob is made as
 
@@ -137,6 +148,8 @@ Null for a mob that is made alone (`/summon`, an egg).
   (`server/mobs/equipment.cpp`); what a spawner's entry says it wears (`SpawnData.equipment`) is kept, not put on.
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
+- **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
+  loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.
 
 ## Tests and probes
 
@@ -145,6 +158,13 @@ Null for a mob that is made alone (`/summon`, an egg).
 - `mobs_spawn_by_themselves` (run.py, `@test(spawn_mobs="true")` - **scenarios and the probes' servers of ours run
   with the rule off**): the caps (seventy monsters and ten animals for one player, and the pack or two a tick may
   go over), the distance, day and night, the rules, peace.
+- `a_monster_spawns_by_the_light_of_its_dimension`: spawners in the nether and in the end, beside a torch and away from it -
+  the light each dimension lets a monster stand in, and the one it does not. `mobs_spawn_in_the_nether`: nothing where there
+  is nothing, and the wastes' own on a floor right about where the world's spawn is in the overworld.
+- `a_hurt_zombie_calls_another`: who calls and who does not, where the other may stand (its light, its room, no player near),
+  whom it is after and what both pay. A step about one kind of place builds the only ground there is, forty-five blocks
+  over the rest, and says how often a hit draws it; all its hits are in one standing tick, each harder than the last. On
+  both servers: `tools/vanilla/mob_probe.py`, part `fight`.
 - `a_new_chunk_has_its_animals`: seven cows recorded on a vanilla server, each where it is here - and a restart
   that makes none twice. `a_herd_of_polar_bears_has_its_cubs`: a herd of two of the same seed (found by asking
   ours), the second a cub - what a herd's group makes of each after the first.

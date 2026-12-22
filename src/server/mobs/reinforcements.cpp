@@ -10,7 +10,9 @@
 // What is NOT here:
 //   * a drowned and a zombie villager have no mind yet, and call nobody: what they called would stand where it was put
 //     for good. A drowned's question (Drowned.canSpawnInLiquids: true) is answered by its type's row all the same.
-//   * a place in a chunk that does not tick: vanilla loads it, there and then (Level.getBlockState); here it is no place.
+//   * a place in a chunk that does not tick. Vanilla asks a chunk that is loaded and does not tick as it is, and loads
+//     one that is not there, there and then (Level.getBlockState, by LevelReader.getChunk's loadOrGenerate); here neither
+//     is a place.
 #include "server/mobs/goals.hpp"
 
 namespace server {
@@ -34,8 +36,8 @@ constexpr double kNoPlayerWithin = 7.0;
 
 }  // namespace
 
-// Zombie.hurtServer, behind Monster's: what hurt it may bring another - also the hit that killed it. (Whoever calls
-// this holds no row over it: an entity may have been made.)
+// Zombie.hurtServer, behind LivingEntity's (Monster, PathfinderMob and Mob have none of their own): what hurt it may
+// bring another - also the hit that killed it. (Whoever calls this holds no row over it: an entity may have been made.)
 bool Game::zombie_hurt(u32 row, const DamageSource& source, float damage) {
     const entity::Handle self = ents_.handle(row);
     if (!hurt_living(row, source, damage)) return false;

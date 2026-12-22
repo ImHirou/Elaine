@@ -5,15 +5,15 @@
 //
 // What a class of MoveToBlockGoal says of itself is a BlockGoal (goals.hpp): which block - as a question of the state
 // alone, `wanted`, and of what is about it, `fits`: the two are isValidTarget -, how far it looks and how near is
-// there. It keeps a MoveToBlockState first in its own, and its functions end in the four here. What some classes
-// override besides (nextStartTick, getMoveToTarget, shouldRecalculatePath: a turtle, a strider, a fox) is nobody's
-// yet: it becomes a field of BlockGoal with the first of them.
+// there. It keeps a MoveToBlockState first in its own; its canUse is made of next_start_tick and find_nearest_block,
+// and its canContinueToUse, start and tick end in the three here. (MoveToBlockGoal's own canUse comes with the first
+// class that asks it: RemoveBlockGoal does not.) What a class overrides besides is nobody's yet, and becomes a field of
+// BlockGoal with the first of them: nextStartTick (CatLieOnBlockGoal), shouldRecalculatePath (Fox.FoxEatBerriesGoal,
+// Turtle.TurtleGoToWaterGoal, Strider.StriderGoToLavaGoal), getMoveToTarget (the strider's).
 //
 // The search is a box of blocks - of a zombie's 47 x 47 x 7, fifteen thousand - and vanilla asks each of them, once in
 // a hundred to two hundred looks of the selector. It is the nearest by rings, and draws nothing: so the palettes of the
 // sections it reaches into are asked first whether they hold such a block at all, and nearly always that is the answer.
-#include <cmath>
-
 #include "server/mobs/goals.hpp"
 
 #include "world/block.hpp"
@@ -27,8 +27,6 @@ namespace server {
 using namespace proto;
 
 namespace {
-
-ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 constexpr i32 kGiveUpTicks = 1200;        // GIVE_UP_TICKS: it was on its way for that long
 constexpr i32 kStayTicks = 1200;          // STAY_TICKS
@@ -75,7 +73,7 @@ i32 Goals::next_start_tick(T& t) {
 // has a home here.) `levels`: verticalSearchRange.
 bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal) {
     const world::Dimension& w = t.g.world_;
-    const BlockPos mob{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};  // blockPosition
+    const BlockPos mob{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};  // blockPosition
     const i32 reach = std::min(goal.range, kMostRange) - 1;
     const i32 cx0 = (mob.x - reach) >> 4, cz0 = (mob.z - reach) >> 4;
     const i32 cx1 = (mob.x + reach) >> 4, cz1 = (mob.z + reach) >> 4;
@@ -120,16 +118,6 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
         }
     }
     return false;
-}
-
-// canUse: it looks once in a hundred to two hundred of the selector's looks, and with the first of them.
-bool Goals::move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal) {
-    if (s.next_start > 0) {
-        --s.next_start;
-        return false;
-    }
-    s.next_start = next_start_tick(t);
-    return find_nearest_block(t, levels, s, goal);
 }
 
 // canContinueToUse: until it has stood there for as long as it stays, was on its way for a minute, or it is no such
@@ -220,7 +208,7 @@ void Goals::trample_tick(T& t, const Row& row, void* state) {
     if (!s.move.reached) return;
     // getPosWithBlock(blockPosition): the cell it is in, then "below, west, east, north, south, below.below"
     static constexpr i32 kAbout[7][3] = {{0, 0, 0}, {0, -1, 0}, {-1, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 0, 1}, {0, -2, 0}};
-    const BlockPos mob{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
+    const BlockPos mob{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};
     BlockPos eggs{};
     bool found = false;
     for (const auto& about : kAbout) {

@@ -409,7 +409,6 @@ struct Goals {
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
-    static bool move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
     static bool move_to_block_can_continue(T& t, const MoveToBlockState& s, const BlockGoal& goal);
     static void move_to_block_start(T& t, double speed, MoveToBlockState& s);
     static void move_to_block_tick(T& t, double speed, MoveToBlockState& s, const BlockGoal& goal);

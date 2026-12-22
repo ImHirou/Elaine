@@ -21601,11 +21601,11 @@ def animals_are_kept():
         shutil.rmtree(world, ignore_errors=True)
 
 
-def _hurt_by(name: str) -> str:
-    """The keys of a tag that make a mob one this player has just hurt (LivingEntity's `last_hurt_by_mob`): its
-    HurtByTargetGoal takes the player for its target with its first look, and draws nothing for it. `OnGround`: a mob
-    in the air - a summoned one's first tick - is asked for no path."""
-    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name)))
+def _hurt_by(who) -> str:
+    """The keys of a tag that make a mob one this player - by its name - or this mob has just hurt (LivingEntity's
+    `last_hurt_by_mob`): its HurtByTargetGoal takes who did for its target with its first look, and draws nothing for it.
+    `OnGround`: a mob in the air - a summoned one's first tick - is asked for no path."""
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(who) if isinstance(who, str) else who.uuid))
     return "OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
 
 
@@ -22494,10 +22494,12 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
 def a_hurt_zombie_calls_another(srv: Server):
     """Reinforcements (Zombie.hurtServer), where the game is hard: a zombie that is hurt by somebody calls one more of its
     type by its chance (`spawn_reinforcements`) to where the rules of spawning let it stand - in the dark, forty blocks
-    off at most on each axis and seven at least or none, seven from any player -, after whom the caller is after or who
-    hurt it. Both pay: the caller a twentieth of the chance with every call, the called one as much, for good. A husk
-    calls a husk, a zombified piglin its kind, and so does one the hit killed. Nobody comes on normal, without the rules
-    spawn_mobs and spawn_monsters, for a hit that is nobody's, for a chance of nought, or by day."""
+    off at most on each axis and seven at least or none -, where there is room for it among blocks and among bodies, and no
+    player within seven blocks but a spectator. It is after whom its caller is after - whoever hurt that, or nobody -, or, of
+    a caller that is after nobody, after who hurt it. Both pay: the caller a twentieth of the chance with every call, the
+    called one as much, for good. A husk calls a husk, but not by day; a zombified piglin calls its kind, by day too, and so
+    does one that the hit killed. Nobody comes on normal, without the rules spawn_mobs and spawn_monsters, for a hit that is
+    nobody's to one that is after nobody, and for a chance of nought."""
     a = srv.client()
     join(a, "Alice", view=6)     # (what comes is as far as fifty-seven blocks off over the flat ground: she is shown it)
     a.send("player_loaded")
@@ -22506,50 +22508,67 @@ def a_hurt_zombie_calls_another(srv: Server):
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     run_command(a, "difficulty hard")
     run_command(a, "time set 18000")
-    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors"))
     settle(a)
     step_game(a, 4)
     x, y, z = SPAWN
     spawning, monsters = "gamerule minecraft:spawn_mobs", "gamerule minecraft:spawn_monsters"
-    CHANCE = "minecraft:spawn_reinforcements"
-    # It stands, whatever hits it. (The base of its chance is five: what it pays never brings it under one, and every
-    # draw is under that.)
-    ROOTED = f'attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:knockback_resistance",base:1d}}]'
+    CHANCE, PATHS = "minecraft:spawn_reinforcements", mc.DEBUG_SUBSCRIPTION["kEntityPaths"]
+    blows = itertools.count(1)
 
-    def caller(kind: str, mob: str, tag: str, chance: float = 5.0):
-        e = _mob(a, kind, f'summon {mob} {x + 3} {y} {z} {{{ROOTED},Tags:["{tag}"]}}')
+    def rooted(health: int = 1000) -> str:
+        """The keys of a tag that keep a mob where it is, whatever hits it, and alive through as much."""
+        return (f'Health:{health}f,attributes:[{{id:"minecraft:max_health",base:{health}d}},{NO_SPEED_ATTRIBUTE},'
+                '{id:"minecraft:knockback_resistance",base:1d}]')
+
+    def caller(kind: str, mob: str, tag: str, *keys: str, at: tuple = (x + 3, y, z), chance: float = 5.0, health: int = 1000):
+        """One that calls, whatever is drawn: the base of its chance is five, and what it pays never brings that under one."""
+        made_as = ",".join((rooted(health), *keys, f'Tags:["{tag}"]'))
+        e = _mob(a, kind, f"summon {mob} {at[0]} {at[1]} {at[2]} {{{made_as}}}")
         said = said_one(a, f"attribute @e[tag={tag},limit=1] {CHANCE} base set {chance}")
         assert said["translate"] == "commands.attribute.base_value.set.success", said
         return e
 
-    def hit(kind: str, tag: str, by: str = "by @s", damage: int = 1, spawn: bool = True) -> list:
-        """The one with this tag is hurt, and who came of it. Mobs may spawn for no longer than the command takes: the
-        game stands still, and so nothing comes up by itself. Then its half second is over in which it is not hurt."""
-        before = set(of_type(a, kind))
+    def hurt(kind: str, tag: str, times: int = 3, by: str = "by @s", spawn: bool = True) -> list:
+        """The one with this tag is hurt that many times, or until somebody comes of it: who came. The game stands still
+        meanwhile: so each hit is harder than the last, as no other counts within its half second (LivingEntity.hurtServer:
+        damageCooldownTime, lastHurt), and mobs may spawn for no longer than that takes, as nothing comes up by itself."""
+        before, came = set(of_type(a, kind)), set()
         if spawn:
             assert run_command(a, spawning + " true")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "true")]
-        said = said_one(a, f"damage @e[tag={tag},limit=1] {damage} minecraft:player_attack {by}".rstrip())
-        assert said["translate"] == "commands.damage.success", said
+        for _ in range(times):
+            said = said_one(a, f"damage @e[tag={tag},limit=1] {next(blows)} minecraft:player_attack {by}".rstrip())
+            assert said["translate"] == "commands.damage.success", said
+            if came := set(of_type(a, kind)) - before:
+                break
         if spawn:
             assert run_command(a, spawning + " false")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "false")]
-        came = [a.entities[eid] for eid in set(of_type(a, kind)) - before]
-        step_game(a, 11)
-        return came
+        return [a.entities[eid] for eid in came]
 
-    def call(kind: str, tag: str, **how):
-        """Until one comes. A try finds a place where it is on the ground (one in three), the light of the sky allows it
-        (17 draws of 32) and the light of midnight, four, does (4 of 8): 0.089, and fifty of them 0.98 to a hit."""
-        for _ in range(8):
-            if came := hit(kind, tag, **how):
-                assert len(came) == 1, [e.spawned for e in came]
-                return came[0]
-        raise AssertionError("nobody came")
+    def call(kind: str, tag: str, times: int = 8, **how):
+        """...and one did. A try finds a place where it is on the ground (one in three), away from the caller and from Alice
+        (0.88), where the light of the sky lets it be (17 draws of 32) and the light of midnight, four, does (4 of 8): 0.078,
+        and fifty of them 0.98 to a hit."""
+        came = hurt(kind, tag, times, **how)
+        assert len(came) == 1, [e.spawned for e in came]
+        return came[0]
 
     def placed(e) -> bool:
         """...at whole blocks: nought, or seven to forty, off the caller's on each axis; and none by a player."""
         (ex, ey, ez), _ = e.spawned
         off = [ex - math.floor(x + 3), ey - math.floor(y), ez - math.floor(z)]
         return off[1] == 0 and all(d == 0 or d == int(d) and 7 <= abs(d) <= 40 for d in off) and math.dist((ex, ey, ez), (x, y, z)) >= 7.0
+
+    def after(*mobs) -> list:
+        """The block each of them is on its way to, to attack whom it is after; None of one that attacks nobody. As soon as all
+        of them do, within forty ticks. (An attack looks for its way as the mob is made - which stands on nothing yet, and has
+        none -, and again twenty ticks on.)"""
+        for _ in range(6):
+            to = [(a.debug_values.get((e.id, PATHS)) or {}).get("target") if "ZombieAttackGoal" in _running(a, e) else None for e in mobs]
+            if all(to):
+                break
+            step_game(a, 8)
+        return to
 
     def charge(selector: str, whose: str) -> float | None:
         said = said_one(a, f"attribute {selector} {CHANCE} modifier value get minecraft:reinforcement_{whose}_charge")
@@ -22562,29 +22581,22 @@ def a_hurt_zombie_calls_another(srv: Server):
         settle(a)
 
     # ---- nobody comes: the hit is nobody's and it is after nobody; without the rules; on normal; for a chance of nought.
-    first = caller("kZombie", "zombie", "c")
-    for _ in range(3):
-        assert hit("kZombie", "c", by="") == [], "called for a hit that is nobody's"
-    assert hit("kZombie", "c", spawn=False) == [], "called where no mobs spawn"
+    caller("kZombie", "zombie", "c")
+    assert not hurt("kZombie", "c", by=""), "called for a hit that is nobody's"
+    assert not hurt("kZombie", "c", spawn=False), "called where no mobs spawn"
     run_command(a, monsters + " false")
-    for _ in range(3):
-        assert hit("kZombie", "c") == [], "called where no monsters spawn"
+    assert not hurt("kZombie", "c"), "called where no monsters spawn"
     run_command(a, monsters + " true")
     run_command(a, "difficulty normal")
-    for _ in range(3):
-        assert hit("kZombie", "c") == [], "called on normal"
+    assert not hurt("kZombie", "c"), "called on normal"
     run_command(a, "difficulty hard")
     assert charge("@e[tag=c,limit=1]", "caller") is None
-    clear()
-    caller("kZombie", "zombie", "none", chance=0.0)
-    for _ in range(3):
-        assert hit("kZombie", "none") == [], "called by a chance of nought"
-    clear()
+    caller("kHusk", "husk", "none", chance=0.0)
+    assert not hurt("kHusk", "none"), "called by a chance of nought"
 
-    # ---- one comes: where it may, and both pay - the caller again for the next.
-    first = caller("kZombie", "zombie", "c")
+    # ---- one comes, to the same caller: where it may, and both pay - the caller again for the next.
     second = call("kZombie", "c")
-    assert placed(second), (second.spawned, first.pos)
+    assert placed(second), second.spawned
     assert charge("@e[tag=c,limit=1]", "caller") == -0.05 and charge("@e[tag=c,limit=1]", "callee") is None
     # (the one was written as a float, the other as a double)
     assert charge("@e[type=zombie,tag=!c,limit=1]", "callee") == -0.05000000074505806
@@ -22597,35 +22609,73 @@ def a_hurt_zombie_calls_another(srv: Server):
     assert "reinforcement_caller_charge" in kept and "-0.1d" in kept, kept
     clear()
 
-    # ---- it is after whom the caller is hurt by: a cow, whom nothing else would set a zombie on.
-    cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z + 4} {{NoAI:1b,Tags:["cow"]}}')
-    caller("kZombie", "zombie", "c")
-    other = call("kZombie", "c", by="by @e[tag=cow,limit=1]")
-    # (An attack that found no path - in the tick it is made it stands on nothing yet - looks again twenty ticks on.)
-    for _ in range(40):
-        if "ZombieAttackGoal" in _running(a, other):
-            break
-        step_game(a, 1)
-    assert "ZombieAttackGoal" in _running(a, other), (_running(a, other), cow.pos)
+    # ---- whom it is after. A cow stands by, which no zombie goes for by itself. But one that is hurt by it does, and as it
+    # begins to it sets those of its kind about it on the cow that are after nobody (HurtByTargetGoal.start: alertOthers): so
+    # the first caller is one that does not think, and never begins to.
+    cow = _mob(a, "kCow", f'summon cow {x + 6} {y} {z + 3} {{{rooted()},NoAI:1b,Tags:["cow"]}}')
+    there = (math.floor(x + 6), math.floor(y), math.floor(z + 3))
+    caller("kZombie", "zombie", "n", "NoAI:1b", at=(x + 3, y, z + 7))
+    assert after(call("kZombie", "n", by="by @e[tag=cow,limit=1]")) == [there]
+    # The second thinks, and the cow has hurt it (its tag says so): it is after the cow with its first look, and sets on the cow
+    # then whom it ever will. Now a hit that is nobody's brings one, and Alice's does, and both are after the cow: whom the
+    # caller is after is asked before who hit it (Alice, who is given everything, is no zombie's target). Neither hit has it
+    # begin again: to HurtByTargetGoal the one is none (getLastHurtByMobTimestamp stays), and the other finds it running.
+    hunter = caller("kZombie", "zombie", "c", _hurt_by(cow))
+    step_game(a, 2)
+    assert after(hunter) == [there]
+    assert after(call("kZombie", "c", by=""), call("kZombie", "c")) == [there, there]
     clear()
 
-    # ---- a husk calls a husk - not by day: fifteen is more light than any draw lets it stand in (at most seven).
+    # ---- by day no husk comes - fifteen is more light than any draw lets it stand in (at most seven) -, and a zombified piglin
+    # does, which asks for no dark; the hit that kills it calls one too. By night a husk calls a husk.
     run_command(a, "time set 6000")
     step_game(a, 1)
     caller("kHusk", "husk", "h")
-    for _ in range(3):
-        assert hit("kHusk", "h") == [], "came up by day"
+    assert not hurt("kHusk", "h"), "came up by day"
+    dies = caller("kZombifiedPiglin", "zombified_piglin", "p", health=1)
+    kin = call("kZombifiedPiglin", "p", times=1)
+    assert ("entity_event", dies.id, 3) in [e[:3] for e in a.entity_log], "it lives"
+    assert placed(kin), kin.spawned
+    assert charge("@e[type=zombified_piglin,tag=!p,limit=1]", "callee") == -0.05000000074505806
     run_command(a, "time set 18000")
     step_game(a, 1)
     husk = call("kHusk", "h")
     assert placed(husk) and not of_type(a, "kZombie"), husk.spawned
     clear()
 
-    # ---- a zombified piglin asks for no dark; the hit that kills it calls one too.
-    caller("kZombifiedPiglin", "zombified_piglin", "p")
-    kin = call("kZombifiedPiglin", "p", damage=100)
-    assert placed(kin), kin.spawned
-    assert charge("@e[type=zombified_piglin,tag=!p,limit=1]", "callee") == -0.05000000074505806
+    # ---- the room it takes. Forty-five blocks over the ground there is nothing to stand on but what is built here - forty is
+    # the most that is drawn -, and a zombified piglin asks for no more than that. A try draws nought on an axis one time in
+    # three and each number from 7 to 40, to either side, one time in 102: the caller's own block one time in 27, and as often a
+    # row of all the 34 to one side of it. A hit, of fifty tries, misses either 0.152 of the time: five hits 8e-5, eight 3e-7.
+    bx, up, bz = math.floor(x + 3), math.floor(y) + 45, math.floor(z)
+    run_command(a, f"setblock {bx} {up - 1} {bz} stone")
+    run_command(a, f"fill {bx + 7} {up - 1} {bz} {bx + 40} {up - 1} {bz} stone")
+    run_command(a, f"fill {bx + 7} {up} {bz - 1} {bx + 40} {up} {bz - 1} glass")    # (a wall: one at a block's corner is half in it)
+    caller("kZombifiedPiglin", "zombified_piglin", "r", at=(bx + 0.5, up, bz + 0.5))
+    came = hurt("kZombifiedPiglin", "r", times=5)
+    assert not came, ("into its caller, or into a wall", [e.spawned for e in came])
+    # The caller moves to the far corner of its block, and one comes to the near one; the wall goes, and one comes to the row.
+    said_one(a, f"tp @e[tag=r,limit=1] {bx + 0.75} {up} {bz + 0.75}")
+    assert call("kZombifiedPiglin", "r").spawned[0] == (bx, up, bz)
+    run_command(a, f"fill {bx + 7} {up} {bz - 1} {bx + 40} {up} {bz - 1} air")
+    ex, ey, ez = call("kZombifiedPiglin", "r").spawned[0]
+    assert bx + 7 <= ex <= bx + 40 and (ey, ez) == (up, bz), (ex, ey, ez)
+    clear()
+    run_command(a, f"fill {bx} {up - 1} {bz} {bx + 40} {up - 1} {bz} air")
+
+    # ---- no player within seven blocks. The first fourteen of such a row, seven to twenty blocks off, and Alice in the middle:
+    # the farthest is 6.52 from her. (If nobody asked, twelve would do, all but the two she stands in: a hit misses those 0.518
+    # of the time, ten hits 0.0014.) A spectator is no such player: a hit misses the fourteen 0.464 of the time, twenty 2e-7.
+    bx = math.floor(x) - 13
+    run_command(a, f"fill {bx + 7} {up - 1} {bz} {bx + 20} {up - 1} {bz} stone")
+    run_command(a, f"tp @s {x} {up} {z}")
+    caller("kZombifiedPiglin", "zombified_piglin", "s", at=(bx + 0.5, up, bz + 0.5))
+    came = hurt("kZombifiedPiglin", "s", times=10)
+    assert not came, ("beside a player", [e.spawned for e in came])
+    a.ignore |= {"player_abilities", "game_event"}
+    run_command(a, "gamemode spectator")
+    ex, ey, ez = call("kZombifiedPiglin", "s", times=20).spawned[0]
+    assert bx + 7 <= ex <= bx + 20 and (ey, ez) == (up, bz), (ex, ey, ez)
 
 
 @test()
@@ -22633,13 +22683,13 @@ def a_zombie_tramples_a_turtles_eggs(srv: Server):
     """A zombie goes for a turtle's eggs that are near (Zombie$ZombieAttackTurtleEggGoal: a RemoveBlockGoal, a
     MoveToBlockGoal) - the nearest by rings about it, and in a ring the ones along its z axis first -, steps on them and
     hops for sixty-two ticks: heard with every sixth, crumbs of egg flying with each but the first, and then the block is
-    gone, whatever eggs were in it, in twenty puffs, heard to break and with nothing left lying. Then it is after the next.
-    It lets be the ones that have something in the two cells over them, and the ones three above its feet; ones that
-    are gone it is after no more. A zombified piglin does it too."""
+    gone, whatever eggs were in it, in twenty puffs, heard to break and with nothing left lying. It is after none for twenty
+    ticks, and then after the next. It lets be the ones that have something in the two cells over them, and the ones
+    three above its feet; ones that are gone it is after no more. A zombified piglin does it too."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     EGGS, GOAL = mc.BLOCK["kTurtleEgg"], "ZombieAttackTurtleEggGoal"    # (`eggs` 1..4 by three states, `hatch` 0..2)
-    CRUMB, PUFF = mc.PARTICLE["kItem"], mc.PARTICLE["kPoof"]
+    CRUMB, PUFF, PATHS = mc.PARTICLE["kItem"], mc.PARTICLE["kPoof"], mc.DEBUG_SUBSCRIPTION["kEntityPaths"]
 
     def zombie(kind: str = "kZombie", mob: str = "zombie"):
         # (OnGround: in the air - a summoned mob's first tick - no path is asked for, and it asks again forty ticks on.)
@@ -22669,14 +22719,17 @@ def a_zombie_tramples_a_turtles_eggs(srv: Server):
     second = zombie()
     step_game(a, 4)
     assert GOAL in _running(a, second), _running(a, second)
-    path = a.debug_values[(second.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"])]
+    path = a.debug_values[(second.id, PATHS)]
     assert path["target"] == (south[0], y + 1, south[2]), path      # the cell above them (MoveToBlockGoal.moveMobToBlock)
     sounds, particles, crumbs, events = len(a.sounds), len(a.particles), len(a.particle_items), len(a.level_events)
-    left = EGGS + 9
+    left = four = EGGS + 9
     for _ in range(250):        # (four blocks at a tenth of a block a tick or so, and the sixty-two)
         left = step_game(a, 1).get(south, left)
         if left == AIR:
             break
+        if left != four:        # (one broke under its step: put back, or all four may be gone before it is done, one run in 2500)
+            eggs(south, 4)
+            left = four
     assert left == AIR, "the eggs are there still"
     middle = (south[0] + 0.5, y + 0.5, south[2] + 0.5)
     heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombieDestroyEgg"]]
@@ -22690,19 +22743,26 @@ def a_zombie_tramples_a_turtles_eggs(srv: Server):
     assert len(puffs) == 20 and all(p[1] == (south[0] + 0.5, float(y), south[2] + 0.5) and p[4] == 1 for p in puffs), puffs
     broke = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityTurtleEggBreak"]]
     assert broke and broke[-1][1] == 4 and broke[-1][2] == middle and abs(broke[-1][3] - 0.7) < 1e-6, broke
-    # (An egg of the four may have broken under its step before: one time in a hundred of those, TurtleEggBlock.stepOn -
-    # that is a level event; this is none, and drops nothing.)
+    # (An egg may have broken under its step before, one time in a hundred of those: TurtleEggBlock.stepOn. That is heard and is
+    # a level event; this is none, and drops nothing.)
     assert len([e for e in a.level_events[events:] if e[0] == 2001 and e[1] == south]) == len(broke) - 1, a.level_events[events:]
     assert not of_type(a, "kItem"), of_type(a, "kItem")
 
-    # ---- ...and then the other, ten of its looks after it was done with these. It is taken away: it is after nothing.
+    # ---- ...and then the other, but not at once: a search that finds eggs has ten of its selector's looks go by before there
+    # is another (RemoveBlockGoal.canUse: "nextStartTick = reducedTickDelay(20)"). The goal is not asked while it runs: the
+    # first of the ten is the look that ends it - the next there is once the block is gone, in a tick or two -, the eleventh
+    # searches, and it looks every other tick: twenty ticks in which it is after no eggs, no more and no less.
+    rest = 0
     for _ in range(40):
         step_game(a, 1)
-        if GOAL in _running(a, second) and (now := a.debug_values.get((second.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))):
-            if now["target"] == (east[0], y + 1, east[2]):
-                break
-    else:
-        raise AssertionError(f"it is not after the others: {_running(a, second)}")
+        if GOAL not in _running(a, second):
+            rest += 1
+        elif rest:
+            break
+    assert rest == 20, (rest, _running(a, second))
+    path = a.debug_values[(second.id, PATHS)]
+    assert path["target"] == (east[0], y + 1, east[2]), path
+    # It is taken away: it is after nothing.
     run_command(a, f"setblock {east[0]} {east[1]} {east[2]} air")
     step_game(a, 3)
     assert GOAL not in _running(a, second), _running(a, second)
