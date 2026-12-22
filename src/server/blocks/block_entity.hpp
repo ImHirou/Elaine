@@ -180,9 +180,11 @@ struct Gateway {
 };
 
 // A spawner (SpawnerBlockEntity and its BaseSpawner), beside its Gadget - whose `value` is its entry of Game::spawners_ and
-// one, and whose kept tag holds its components (server/blocks/spawners.cpp).
+// one, and whose kept tag holds its components (server/blocks/spawners.cpp). Or a cart's (MinecartSpawner): the same BaseSpawner,
+// kept with the cart (Cart::spawner), where that is by now.
 struct SpawnerState {
-    u32 gadget = ~0u;  // its Gadget; ~0: a free entry
+    u32 gadget = ~0u;  // its Gadget; ~0: a free entry, or a cart's
+    u32 cart = ~0u;    // the slot of the cart that carries it
     i32 delay = 20, min_delay = 200, max_delay = 800, count = 4, max_nearby = 6, player_range = 16, range = 4;
     std::vector<WeightedSpawn> potentials;  // spawnPotentials, in their order
     // nextSpawnData - which in vanilla may be one object with an entry of the potentials (the one drawn, or the one
@@ -298,6 +300,7 @@ std::span<const DecorEntry> decor_entries(bool banner);
 // A Container at a block, as a hopper sees it (HopperBlockEntity.getContainerAt): the stacks of its halves -
 // one, or the two of a pair of chests - `size` to a half; of a furnace its three, and the furnace.
 struct ContainerView {
+    u32 hold = ~0u;  // no block, but a cart or a boat that holds something (Game::holds_, by its slot): getEntityContainer
     ItemStack* part[2] = {nullptr, nullptr};
     u32 chest[2] = {~0u, ~0u};  // entries of Game::chests_
     proto::BlockPos pos[2] = {};

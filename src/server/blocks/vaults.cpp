@@ -50,10 +50,6 @@ BlockState with_vault_state(BlockState s, u32 v) {
     return static_cast<BlockState>(s - vault_state(s) * vault_props::kVault_stateStride + v * vault_props::kVault_stateStride);
 }
 
-double double_or(nbt::Tag in, std::string_view key, double fallback) {
-    const nbt::Tag t = in.get(key);
-    return t.numeric() ? t.as_double() : fallback;
-}
 bool same_stack(const ItemStack& a, const ItemStack& b) {  // ItemStack.matches
     return a.empty() ? b.empty() : !b.empty() && a.count() == b.count() && item::same_item_same_components(a, b);
 }

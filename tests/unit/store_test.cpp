@@ -1219,7 +1219,7 @@ TEST(Persistence, WhoAChunkCameWithIsAskedForAsItBeginsToTick) {
         Chunk& c = *dim.find(0, 0);
         ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
         EXPECT_TRUE(has(c, gen.people));
-        // The witch is made, and the minecart is not.
+        // The witch is made, and the other is not.
         dim.to_spawn().clear();
         c.dirty = false;
         dim.spawned(c, left);

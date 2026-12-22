@@ -114,6 +114,7 @@ bool is_washed_of_dye(u32 item);   // #cauldron_can_remove_dye
 bool is_bookshelf_book(u32 item);  // #bookshelf_books
 bool is_beacon_payment(u32 item);  // #beacon_payment_items
 bool is_lectern_book(u32 item);    // #lectern_books
+bool is_cart_fuel(u32 item);       // #furnace_minecart_fuel
 // ItemStack.get(DataComponents.BREWING_FUEL): the brews one of it is good for (BrewingFuel.uses), 0 for what is no
 // fuel to a brewing stand. (Its speed is one: mcgen holds every fuel to that.)
 u32 brewing_fuel(const ItemStack& stack);

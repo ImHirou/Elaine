@@ -135,6 +135,36 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   after a server that ended between: whoever is read second is passed over, for a UUID is here once.
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
 
+## A cart
+
+`AbstractMinecart` and the seven below it (`server/entities/minecarts.*`; how one runs: `src/phys/minecart.*`; what a rail is:
+`world/rail.hpp`). What it keeps beside its row is a `Cart` by its slot (`carts_`), what it holds a `Hold`, what it shows a `Hull`.
+
+**Its tick** (`tick_minecart`), in vanilla's order: the hit it forgets; `phys::cart_run` - along its rail (`moveAlongTrack`) or off it
+(`comeOffTrack`); what it came down on; an activator rail (`activate_cart`); `phys::cart_settle` - what the blocks it is in do, which way
+it is turned; whom it meets (`cart_takes_in`); the fluids; then what its class does. There is no `Entity.baseTick` in it: a cart that
+burns is not hurt for burning, only by each block of fire, lava and cactus it is in, and with no cooldown (`cart_took`).
+
+- **The run is vanilla's own expressions**, held to a recording to the bit (`minecart_test.cpp`; `physics_probe.py`, the lot `^cart_`). What
+  is not pure is asked before and handed in (`CartRun`): who sits in it and what that presses, how full it is, a furnace's push.
+- **It rests** when a tick left every bit of it as it was but a velocity too small to take it anywhere, with nobody in it and nothing of
+  its class to count (a fuse, a fire, a hopper that is open, a spawner). What it had left of that velocity it keeps, where vanilla's
+  goes on getting less: `Motion` alone says so. A cart that moved and has come near wakes it (`cart_takes_in`: it is the resting one's
+  to push, too), and so do a hit, whoever pushes it and a block that changes about it.
+- **What follows a run may remove it** - a rail that lights it, a command that kills it, a fall: ask by its handle (`here()`).
+- **A rail that asks** (`server/redstone/rails.cpp`): a detector rail looks at the carts in its box (`cart_on_rail`, by `CartKind`), when one
+  runs over it and twenty ticks later; a comparator reads a cart's command block, or else how full what stands there is.
+- **A hopper and a cart**: whatever asks for a container at a place asks `any_container_at`, which is the block's or, where there is none,
+  one of the entities' in that cell (`entity_container_at`: a cart or a boat that holds something), by a draw. A hopper's block and a
+  hopper's cart suck by one function (`hopper_suck`, a `Sucker`).
+- **A command block and a spawner are the block's own state** (`CommandBlockState`, `SpawnerState`), and one function runs either
+  (`perform_command`, `spawner_tick`). The source of a cart's command is `Source::cart`: `@s` is that cart (`entity_of`).
+- **TNT**: `lights_tnt` says which hits light one instead of breaking it, `tnt_cart_shot` and `tnt_cart_fell` are asked ahead of a hit and a
+  fall. Its blast spares rails and what is under them (`BlastRule::kSparesRails`), and it is out of the world's way while it goes off.
+
+Compared by `block_probe -k carts` (what a cart does to rails, hoppers and comparators), `cart_probe` (the seven, who gets in, what breaks
+one, a dispenser) and `physics_probe` (the run).
+
 ## A pig, a strider, a camel (`server/mobs/mounts.cpp`)
 
 - **`mount_interact`** answers for a pig and a strider only what is of getting on (saddled, nobody on it, not its food in the hand, not

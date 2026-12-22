@@ -413,6 +413,7 @@ add_library(core STATIC
   src/worldgen/template_pieces.cpp
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
+  src/phys/minecart.cpp
   src/phys/physics.cpp
   src/phys/boat.cpp
   src/phys/dragon.cpp
@@ -568,6 +569,7 @@ if(MC_TESTS)
       tests/unit/ticks_test.cpp
       tests/unit/fluid_test.cpp
       tests/unit/redstone_test.cpp
+      tests/unit/minecart_test.cpp
       tests/unit/physics_test.cpp
       tests/unit/boat_test.cpp
       tests/unit/steps_test.cpp

@@ -86,6 +86,8 @@ POSE = _constants("entities.hpp", "proto::gen::pose")
 DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "living_entity"),
         **_constants("entities.hpp", "avatar"), **_constants("entities.hpp", "player")}
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
+CART_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_minecart"),    # ...of a cart: its hits, the
+             **_constants("entities.hpp", "minecart_furnace"), **_constants("entities.hpp", "minecart_command_block")}  # block it shows, its fire, its command
 HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
 FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
 CUSHION_DATA = _constants("entities.hpp", "cushion")
@@ -1977,6 +1979,10 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
+        elif ser == SERIALIZER["kString"]:              # (EntityDataSerializers.STRING: ByteBufCodecs.STRING_UTF8)
+            value = r.str()
+        elif ser == SERIALIZER["kComponent"]:           # a text component as a tag
+            value = r.nbt()
         elif ser == SERIALIZER["kOptionalComponent"]:   # whether there is one, then the text component as a tag
             value = r.nbt() if r.bool() else None
         elif ser == SERIALIZER["kRotations"]:           # three floats: degrees about x, y, z

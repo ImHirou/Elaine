@@ -280,6 +280,7 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kLectern: return lectern_output_signal(state, pos);               // server/blocks/lecterns.cpp
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/blocks/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/blocks/cauldrons.cpp
+        case block_kind::kDetectorRail: return detector_rail_output(state, info, pos);     // server/redstone/rails.cpp
         case block_kind::kCreakingHeart: return heart_analog_signal(state, pos);           // server/blocks/creaking_hearts.cpp
         case block_kind::kSculkSensor: return sensor_output_signal(state, pos);            // server/blocks/sculk_sensors.cpp
         case block_kind::kBeehive: return off % 6;  // BeehiveBlock: its honey_level (server/blocks/hives.cpp)

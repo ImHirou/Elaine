@@ -9,6 +9,7 @@
 
 #include "world/block.hpp"
 #include "world/fluid.hpp"
+#include "world/rail.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 
@@ -1033,7 +1034,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 // ---------------------------------------------------------------------------- explosions
 
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out, bool wind) {
+                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule) {
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
@@ -1045,18 +1046,22 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
     // ray first comes by: the rays pass some 25 000 points, three to a block and many rays through
     // the same block near the centre. Asking the world at every point instead costs 227 us for a TNT
     // on flat ground, this 175 (bench "blast", release, i5-9300H).
-    // (Only a tag asks for more than a few blocks: a charged creeper's radius may be 254, whose cube
-    // is 300 million blocks. Beyond kMostKept the world is asked at every point, and the bits are not
-    // kept for the next blast.)
+    // (Only a tag asks for more than a few blocks: a charged creeper's radius may be 254, whose cube is 300 million blocks,
+    // and that of a cart of TNT a thousand and more. Beyond kMostKept the world is asked at every point, and what the rays
+    // took is a list of theirs, sorted: as long as the rays are, not as large as the cube.)
     constexpr usize kMostKept = usize{1} << 21;
     const i32 reach = static_cast<i32>(radius * 1.3f / kLoss * kStep) + 2;
     const i32 cx = floor_i(x) - reach, cy = std::max(floor_i(y) - reach, w.min_y()), cz = floor_i(z) - reach;
     const i32 top = std::min(floor_i(y) + reach, w.max_y());
     if (top < cy) return;  // (it is so far above or below the world that no ray begins in it)
     const usize side = 2 * static_cast<usize>(reach) + 1, high = static_cast<usize>(top - cy) + 1, cells = side * high * side;
-    constexpr float kUnknown = -2.0f, kNoResistance = -1.0f;  // air: Optional.empty()
-    DCHECK(cells <= 0xFFFFFFFFu);  // (a radius of a thousand; what a tag says is a byte, twice, or 128)
-    scratch.reached.assign((cells + 63) / 64, 0);
+    // Air: Optional.empty(). And what a blast that spares rails leaves where it is: air under a rail, and a block, which wears a
+    // ray down as if it resisted by nought.
+    constexpr float kUnknown = -2.0f, kNoResistance = -1.0f, kSparedAir = -3.0f, kSpared = -4.0f;
+    std::vector<usize> far;
+    const auto left_alone = [&](BlockState state, i32 bx, i32 by, i32 bz) {
+        return rail::is_rail(state) || rail::is_rail(w.block(bx, by + 1, bz));
+    };
     const auto trace = [&](auto keeps) {
         constexpr bool kept = decltype(keeps)::value;
         u32 ray = 0;
@@ -1089,16 +1094,27 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                             const BlockState state = w.block(bx, by, bz);
                             resistance =
                                 state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
-                            if (wind)  // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
+                            // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
+                            if (rule == BlastRule::kWind)
                                 resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
                             else if (flags_of(state) & state::kHasFluid)
                                 resistance = std::max(
                                     resistance,
                                     block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);
+                            if (UNLIKELY(rule == BlastRule::kSparesRails) && left_alone(state, bx, by, bz))
+                                resistance = resistance < 0 ? kSparedAir : kSpared;
                             if constexpr (kept) scratch.resistance[cell] = resistance;
                         }
-                        if (resistance >= 0) power -= (resistance + kStep) * kStep;
-                        if (power > 0) scratch.reached[cell >> 6] |= 1ull << (cell & 63);  // air too: it counts in the packet
+                        if (resistance >= 0)
+                            power -= (resistance + kStep) * kStep;
+                        else if (UNLIKELY(resistance == kSpared))
+                            power -= (0.0f + kStep) * kStep;
+                        if (power > 0 && LIKELY(resistance >= kNoResistance)) {  // air too: it counts in the packet
+                            if constexpr (kept)
+                                scratch.reached[cell >> 6] |= 1ull << (cell & 63);
+                            else if (far.empty() || far.back() != cell)
+                                far.push_back(cell);
+                        }
                         xp += xd * kStepD;
                         yp += yd * kStepD;
                         zp += zd * kStepD;
@@ -1109,9 +1125,19 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
     };
     if (LIKELY(cells <= kMostKept)) {
         scratch.resistance.assign(cells, kUnknown);
+        scratch.reached.assign((cells + 63) / 64, 0);
         trace(std::true_type{});
     } else {
         trace(std::false_type{});
+        std::sort(far.begin(), far.end());
+        far.erase(std::unique(far.begin(), far.end()), far.end());
+        out.reserve(far.size());
+        for (const usize cell : far) {
+            const usize row = cell / side;
+            out.push_back(
+                {cx + static_cast<i32>(row / high), cy + static_cast<i32>(row % high), cz + static_cast<i32>(cell % side)});
+        }
+        return;
     }
     for (usize word = 0; word < scratch.reached.size(); ++word) {
         for (u64 bits = scratch.reached[word]; bits; bits &= bits - 1) {
@@ -1122,7 +1148,6 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                            cz + static_cast<i32>(bit % static_cast<u32>(side))});
         }
     }
-    if (UNLIKELY(cells > kMostKept)) scratch.reached = {};
 }
 
 }  // namespace world

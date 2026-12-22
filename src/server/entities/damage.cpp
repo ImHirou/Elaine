@@ -385,9 +385,10 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
-        if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
-        if (UNLIKELY(hangs(row))) return hurt_hung(row, source);                            // (server/entities/hanging.cpp)
-        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
+        if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);        // ShulkerBullet.hurtServer
+        if (UNLIKELY(hangs(row))) return hurt_hung(row, source);                           // (server/entities/hanging.cpp)
+        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);  // (server/end/crystals.cpp)
+        if (UNLIKELY(type == entity_type::kTntMinecart) && tnt_cart_shot(row, source)) return true;  // (.../minecarts.cpp)
         if (entity::is_hull(type)) return hurt_vehicle(row, source, damage);                // (server/entities/vehicles.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
@@ -893,6 +894,7 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
+    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return;  // MinecartTNT.causeFallDamage
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
@@ -974,8 +976,10 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same: AbstractHorse.causeFallDamage.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, and a cart of TNT goes off:
+            // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
+            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row])) && !carefully)
+                cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone

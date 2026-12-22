@@ -3,7 +3,7 @@
 //   HopperBlock (getStateForPlacement, onPlace, neighborChanged, checkPoweredState, entityInside)
 //   HopperBlockEntity (pushItemsTick, tryMoveItems, inventoryFull, ejectItems, getSlots, isFullContainer,
 //   suckInItems, tryTakeInItemFromSlot, addItem (both), canPlaceItemInContainer, canTakeItemFromContainer,
-//   tryMoveInItem, getContainerAt, getBlockContainer, canMergeItems, entityInside)
+//   tryMoveInItem, getContainerAt, getBlockContainer, getEntityContainer, canMergeItems, entityInside)
 //   and of the containers it meets: BrewingStandBlockEntity (getSlotsForFace, canPlaceItem, canTakeItemThroughFace),
 //   ChestBlock.getContainer (both halves of a pair, blocked or not),
 //   AbstractFurnaceBlockEntity (getSlotsForFace, canPlaceItem, canPlaceItemThroughFace,
@@ -15,9 +15,11 @@
 // hoppers hands an item on by that order (HopperBlockEntity.tickedGameTime decides whether the
 // next one waits eight ticks or seven).
 //
+// A cart with a hopper sucks as a hopper does (Game::Sucker), and where no block is a container an entity may be one: a cart, a
+// boat that holds something (Game::holds_).
+//
 // What is NOT here:
-//   * the composter as a container (WorldlyContainerHolder);
-//   * minecarts and boats with a chest (HopperBlockEntity.getEntityContainer): a hopper looks for blocks alone.
+//   * the composter as a container (WorldlyContainerHolder).
 #include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
@@ -110,8 +112,49 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
     return true;
 }
 
+// HopperBlockEntity.getEntityContainer: of the entities in the block about (x, y, z) that hold something
+// (CONTAINER_ENTITY_SELECTOR: alive, and a Container - a cart, a boat; a horse is none), one that is drawn. It is filled first,
+// if it names a loot table (ContainerEntity: whoever asks for a stack unpacks it).
+bool Game::entity_container_at(double x, double y, double z, ContainerView& out) {
+    if (LIKELY(holds_.none())) return false;
+    const world::Aabb box{{x - 0.5, y - 0.5, z - 0.5}, {x + 0.5, y + 0.5, z + 0.5}};
+    std::vector<u32>& met = cart_scratch_;
+    met.clear();
+    const double reach = static_cast<double>(push_half_width_);
+    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                        push_cell_of(box.max[2] + reach), [&](u32 slot) {
+                            const u32 row = ents_.by_slot(slot);
+                            if (entity::is_hull(ents_.type[row]) && holds_.find(slot) && world::intersects(box, box_of(row)))
+                                met.push_back(slot);
+                        });
+    if (met.empty()) return false;
+    const u32 slot = met[random_int(static_cast<u32>(met.size()))];
+    unpack_hold(slot);
+    Hold* const hold = holds_.find(slot);
+    if (!hold) return false;
+    out = {};
+    out.hold = slot;
+    out.count = 1, out.size = hold->size;
+    out.part[0] = hold->items;
+    return true;
+}
+
+// HopperBlockEntity.getContainerAt: what the block at `pos` is, or else an entity about (x, y, z).
+bool Game::any_container_at(BlockPos pos, double x, double y, double z, ContainerView& out) {
+    if (container_at(pos, out)) return true;
+    // (A block that is a Container whose loot cannot be rolled here gives nothing, and hides who stands in it.)
+    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
+    const bool block = kind == block_kind::kFurnace || (chest_kind(kind) && kind != block_kind::kEnderChest &&
+                                                        kind != block_kind::kCampfire && kind != block_kind::kLectern);
+    return !block && entity_container_at(x, y, z, out);
+}
+bool Game::any_container_at(BlockPos pos, ContainerView& out) {
+    return any_container_at(pos, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, out);
+}
+
 // Container.setChanged: its chunk is to be saved, and what reads it looks again.
 void Game::container_view_changed(const ContainerView& c) {
+    if (c.hold != kNone) return hold_changed(c.hold);
     for (u32 i = 0; i < c.count; ++i) {
         world_.mark_dirty(c.pos[i].x, c.pos[i].z);
         container_changed(c.pos[i]);
@@ -261,7 +304,7 @@ void Game::add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& s
 // HopperBlockEntity.ejectItems: one item of its first stack that the container it points at takes.
 bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     ContainerView to;
-    if (!container_at(step(pos, facing), to)) return false;
+    if (!any_container_at(step(pos, facing), to)) return false;
     const u32 face = world::opposite(facing);
     // isFullContainer: every slot of that face is a full stack
     bool full = true;
@@ -288,23 +331,37 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     return false;
 }
 
+// Who sucks, as a container.
+bool Game::sucker_view(const Sucker& by, ContainerView& out) {
+    if (by.cart == kNone) return container_at(by.pos, out);
+    Hold* const hold = holds_.find(by.cart);
+    if (!hold) return false;
+    out = {};
+    out.hold = by.cart;
+    out.count = 1, out.size = hold->size;
+    out.part[0] = hold->items;
+    return true;
+}
+
 // HopperBlockEntity.suckInItems: one item out of the container over it - the first its bottom gives - or, with
-// nothing in the way, an item that lies in or over its bowl.
-bool Game::hopper_suck(u32 id, BlockPos pos) {
-    const BlockPos above{pos.x, pos.y + 1, pos.z};
+// nothing in the way, an item that lies in or over its bowl. (Nothing is in the way of a cart's: "isGridAligned()" is false.)
+bool Game::hopper_suck(const Sucker& by) {
+    const BlockPos above{floor_int(by.x), floor_int(by.y + 1.0), floor_int(by.z)};
     ContainerView from;
-    if (container_at(above, from)) {
+    if (any_container_at(above, by.x, by.y + 1.0, by.z, from)) {
         // (Itself as a container only once there is something to take: an empty one over it is the usual case,
         // and what a hopper that waits costs every tick.)
         ContainerView self;
         bool have_self = false;
         const auto take = [&](u32 slot) {
             ItemStack& stack = slot_of(from, slot);
-            if (stack.empty() || !can_take(from, slot, stack, world::kDown, chests_[id].items, kHopperSlots)) return false;
+            if (stack.empty()) return false;
             if (!have_self) {
-                if (!container_at(pos, self)) return false;
+                if (!sucker_view(by, self)) return false;
                 have_self = true;
             }
+            if (!can_take(from, slot, stack, world::kDown, self.part[0], self.size)) return false;
+            if (by.cart != kNone) unpack_hold(by.cart);  // (its own loot is rolled when one of its places is first asked for)
             ItemStack one = stack.with_count(1);
             add_item_to_container(kNone, self, one, kNoSide);
             if (!one.empty()) return false;
@@ -326,29 +383,34 @@ bool Game::hopper_suck(u32 id, BlockPos pos) {
             if (take(i)) return true;
         return false;
     }
-    if (st::kRedstone[world_.block(above.x, above.y, above.z)] & st::kBlocksHopper) return false;
-    // getItemsAtAndAbove: Hopper.SUCK_AABB - from eleven sixteenths up its own block to the top of the next.
-    const world::Aabb bowl{{static_cast<double>(pos.x), pos.y + 0.6875, static_cast<double>(pos.z)},
-                           {pos.x + 1.0, pos.y + 2.0, pos.z + 1.0}};
+    if (by.cart == kNone && (st::kRedstone[world_.block(above.x, above.y, above.z)] & st::kBlocksHopper)) return false;
+    // getItemsAtAndAbove: Hopper.SUCK_AABB, moved to where it is - from eleven sixteenths up its own block to the top of the
+    // next.
+    const double x = by.x - 0.5, y = by.y - 0.5, z = by.z - 0.5;
+    return hopper_suck_items(by, {{x, y + 0.6875, z}, {x + 1.0, y + 2.0, z + 1.0}});
+}
+
+// ...the items in a box: the first of them all of which it takes in.
+bool Game::hopper_suck_items(const Sucker& by, const world::Aabb& box) {
     const double half = static_cast<double>(entity_type::kInfo[entity_type::kItem].width / 2.0f);
     item_scratch_.clear();
-    item_grid_.for_each(item_cell_of(bowl.min[0] - half), item_cell_of(bowl.min[2] - half), item_cell_of(bowl.max[0] + half),
-                        item_cell_of(bowl.max[2] + half), [&](u32 slot) { item_scratch_.push_back(slot); });
+    item_grid_.for_each(item_cell_of(box.min[0] - half), item_cell_of(box.min[2] - half), item_cell_of(box.max[0] + half),
+                        item_cell_of(box.max[2] + half), [&](u32 slot) { item_scratch_.push_back(slot); });
     for (usize i = 0; i < item_scratch_.size(); ++i) {
         const u32 row = ents_.by_slot(item_scratch_[i]);
-        if (row == kNone || !world::intersects(box_of(row), bowl)) continue;
-        if (hopper_take_item_entity(id, pos, item_scratch_[i])) return true;
+        if (row == kNone || !world::intersects(box_of(row), box)) continue;
+        if (hopper_take_item_entity(by, item_scratch_[i])) return true;
     }
     return false;
 }
 
 // HopperBlockEntity.addItem(container, itemEntity): what fits of its stack; true only if all of it did.
-bool Game::hopper_take_item_entity(u32 id, BlockPos pos, u32 item_slot) {
-    (void)id;
+bool Game::hopper_take_item_entity(const Sucker& by, u32 item_slot) {
     const u32 row = ents_.by_slot(item_slot);
     if (row == kNone || ents_.item[row].empty()) return false;
     ContainerView self;
-    if (!container_at(pos, self)) return false;
+    if (by.cart != kNone) unpack_hold(by.cart);
+    if (!sucker_view(by, self)) return false;
     ItemStack rest = ents_.item[row];
     add_item_to_container(kNone, self, rest, kNoSide);
     if (rest.empty()) {
@@ -382,7 +444,10 @@ bool Game::hopper_try_move(u32 id, BlockPos pos, bool suck, u32 item_slot) {
         return true;
     };
     if (!empty()) changed = hopper_eject(id, pos, hopper_facing(state));
-    if (!full()) changed |= suck ? hopper_suck(id, pos) : hopper_take_item_entity(id, pos, item_slot);
+    if (!full()) {
+        const Sucker self{kNone, pos, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5};  // getLevelX, getLevelY, getLevelZ
+        changed |= suck ? hopper_suck(self) : hopper_take_item_entity(self, item_slot);
+    }
     if (!changed) return false;
     chests_[id].timer = kMoveItemSpeed;
     world_.mark_dirty(pos.x, pos.z);

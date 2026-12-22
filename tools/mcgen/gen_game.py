@@ -665,8 +665,8 @@ PORTED_BLOCKS = {
         "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "setPlacedBy", "tick",
         "triggerEvent", "useWithoutItem"}),
     # Rails (server/redstone/rails.cpp): a rail takes the shape that joins it to the rails around it (RailState); a powered one
-    # is on while a signal reaches it along at most eight of its kind; a detector is pressed by a minecart - and
-    # nothing rides here: it lies as it was laid.
+    # is on while a signal reaches it along at most eight of its kind; a detector is pressed by a minecart, and a comparator
+    # reads what that carries.
     "RailBlock": ("kRail", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
         "getStateForPlacement", "mirror", "neighborChanged", "onPlace", "rotate", "updateShape"}),

@@ -42,6 +42,11 @@ inline float float_or(nbt::Tag in, std::string_view key, float fallback) {
     const nbt::Tag t = in.get(key);
     return t.numeric() ? t.as_float() : fallback;
 }
+// getDoubleOr: NumericTag.doubleValue.
+inline double double_or(nbt::Tag in, std::string_view key, double fallback) {
+    const nbt::Tag t = in.get(key);
+    return t.numeric() ? t.as_double() : fallback;
+}
 // getBooleanOr: "NumericTag.byteValue() != 0" - of 256 false, and of a half; of -0.5 true.
 inline bool bool_or(nbt::Tag in, std::string_view key, bool fallback) {
     const nbt::Tag t = in.get(key);

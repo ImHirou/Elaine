@@ -133,7 +133,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2209,6 +2209,40 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-7, 1, 1), at(8, 4, 15), "minecraft:air"),
                              sets((at(5, 0, 14), "grass_block"))))
+
+        # What carts do to blocks, and what blocks do to carts: how one runs is physics_probe.py's, what is seen of one cart_probe.py's.
+        section("carts")
+        at = place(110)
+
+        def cart(what: str, pos: tuple, nbt: str = "") -> None:
+            console(f"summon {what} {pos[0] + 0.5} {pos[1] + 0.0625} {pos[2] + 0.5} {{Tags:[\"carts\"]{',' + nbt if nbt else ''}}}")
+
+        nine = "Items:[" + ",".join('{Slot:%db,id:"minecraft:stone",count:64}' % i for i in range(9)) + "]"
+        step("a detector rail, a lamp beside it, a comparator that reads it, and dust to a lamp from that", ticks=4,
+             action=lambda: sets((at(0, 1, 3), "detector_rail[shape=east_west]"), (at(-1, 1, 3), "redstone_lamp"),
+                                 (at(0, 1, 4), "comparator[facing=north]"), (at(0, 1, 5), "redstone_wire"), (at(0, 1, 6), "redstone_wire")))
+        step("a cart with a chest that is a third full stands on it", lambda: cart("chest_minecart", at(0, 1, 3), nine), ticks=30)
+        step("...goes: within twenty ticks the rail comes up", lambda: console("kill @e[tag=carts]"), ticks=30, loose=True)
+        step("a cart that has a command block with nothing done", lambda: cart("command_block_minecart", at(0, 1, 3), "SuccessCount:7"), ticks=26)
+        step("...goes", lambda: console("kill @e[tag=carts]"), ticks=30)
+        step("what lies there is gone; an activator rail with a signal", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             sets((at(-4, 0, 3), "redstone_block"), (at(-4, 1, 3), "activator_rail[shape=east_west]"))))
+        step("a cart whose command puts a stone over it, and takes it away", ticks=14,
+             action=lambda: cart("command_block_minecart", at(-4, 1, 3), 'Command:"setblock ~ ~3 ~ stone"'))
+        step("...goes", lambda: console("kill @e[tag=carts]"), ticks=4)
+        apples = 'Items:[{Slot:0b,id:"minecraft:apple",count:3}]'
+        step("a hopper with a comparator, a rail over it", ticks=4,
+             action=lambda: sets((at(3, 1, 3), "hopper[facing=down]"), (at(3, 1, 4), "comparator[facing=north]"),
+                                 (at(3, 1, 5), "redstone_wire"), (at(3, 2, 3), "rail[shape=east_west]")))
+        step("a cart with three apples over the hopper", lambda: cart("chest_minecart", at(3, 2, 3), apples), ticks=30)
+        step("...goes", lambda: console("kill @e[tag=carts]"), ticks=4)
+        step("a chest over a cart with a hopper, a comparator behind the chest", ticks=12,
+             action=lambda: (sets((at(3, 3, 3), "chest{" + apples + "}"), (at(3, 2, 4), "stone"), (at(3, 3, 4), "comparator[facing=north]")),
+                             cart("hopper_minecart", at(3, 2, 3))))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[tag=carts]"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(4, 5, 9), "minecraft:air"), sets((at(-4, 0, 3), "grass_block"))))
 
         section("crafter")
         at = place(61)

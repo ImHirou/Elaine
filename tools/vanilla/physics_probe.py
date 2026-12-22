@@ -27,7 +27,8 @@ file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid 
 no life in a block of fire (`--only '^block_fire_'` into physics_fire.bin), what
 has attributes of its own, experience orbs (`--only '^orb_'` into physics_orbs.bin: the bot stands
 where a recording's orbs are drawn to it, and one it takes is cut off the recording a little before
-that), boats with nobody in them (`--only '^boat_'` into physics_boats.bin), and - physics_hurt.bin - what a tick takes of something that has
+that), boats with nobody in them (`--only '^boat_'` into physics_boats.bin), carts
+on their rails (`--only '^cart_'` into physics_carts.bin), and - physics_hurt.bin - what a tick takes of something that has
 health: there every state has `Health`, `Air`, `HurtTime` and `DeathTime` too, the mobs are
 summoned so that nothing but the world hurts them, and one that dies is gone from the recording
 in that tick (no selector finds the dying). Where the world is peaceful the probe puts the
@@ -1169,6 +1170,139 @@ def scenarios() -> list[Sc]:
     bo("fluid_bubbles_inside_down", (0.5, 1.4, 0.5), blocks=pool(2, 4, down), floor=hot, ticks=140)
     bo("fluid_bubbles_one", (0.5, 2.9, 0.5), ticks=140,                                                # (one column under a part of it)
        blocks=tuple(b for b in calm if not (b[0] == 0 and b[2] == 0)) + ((0, 0, 0, up), (0, 1, 0, up), (0, -1, 0, sand)))
+
+    # ------------------------------------------------------------------ carts
+    # (`--only '^cart_'` into physics_carts.bin, which tests/unit/minecart_test.cpp replays - and which says there what a tag
+    # here says: what one carries, who sits in it, its fuel.) Every block is set as it is written ("strict": no rail turns to
+    # another, or goes off for want of a signal), so that what is recorded is the run and nothing of the redstone. A second cart
+    # in a plot is `extra`: the later one, of the same kind. Who sits in one is a pig without a mind.
+    def ca(name, pos, motion=(0.0, 0.0, 0.0), kind="minecart", blocks=(), **kw):
+        S.append(Sc("cart_" + name, kind, pos, motion, blocks=tuple((x, y, z, b.removesuffix(" strict") + " strict")
+                                                                    for x, y, z, b in blocks), **kw))
+
+    ew, ns = "minecraft:rail[shape=east_west]", "minecraft:rail[shape=north_south]"
+
+    def rails(*spots):
+        return tuple(spots)
+
+    def line(x0, x1, state=ew, y=0, z=0):
+        return rails(*((x, y, z, state) for x in range(x0, x1 + 1)))
+
+    def powered(on, shape="east_west", kind="powered_rail"):
+        return f"minecraft:{kind}[shape={shape},powered={'true' if on else 'false'}]"
+
+    pig = 'Passengers:[{id:"minecraft:pig",NoAI:1b,Silent:1b,Tags:["phys"]}]'
+    on_rail = 0.0625
+    end_e, end_w = ((3, 0, 0, stone), (3, 1, 0, stone)), ((-3, 0, 0, stone), (-3, 1, 0, stone))
+    track = line(-2, 2) + end_e + end_w
+    # ---- a straight
+    ca("straight", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, ticks=120)
+    ca("straight_negative", (1.7, on_rail, 0.5), (-0.17, 0.0, 0.0), blocks=track, ticks=120)
+    ca("straight_south", (0.5, on_rail, -1.5), (0.0, 0.0, 0.23), ticks=120,
+       blocks=rails(*((0, 0, z, ns) for z in range(-2, 3))) + ((0, 0, 3, stone), (0, 0, -3, stone)))
+    ca("straight_too_fast", (-1.5, on_rail, 0.5), (3.1, 0.0, 0.0), blocks=track, ticks=80)
+    ca("straight_across", (-0.3, on_rail, 0.5), (0.1, 0.0, 0.2), blocks=track, ticks=80)      # (what it has sideways turns along)
+    ca("straight_beside", (0.2, 0.3, 0.85), (0.05, 0.0, 0.0), blocks=track, ticks=80)          # (put on the middle of the rail)
+    ca("straight_ridden", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, nbt=pig, ticks=160)
+    ca("still", (0.5, on_rail, 0.5), blocks=track, ticks=30)
+    ca("still_at_an_edge", (1.0, on_rail, 0.5), blocks=track, ticks=30)
+    ca("turned", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, nbt="Rotation:[135f,20f]", ticks=60)
+    ca("turned_flipped", (1.5, on_rail, 0.5), (-0.2, 0.0, 0.0), blocks=track, nbt="FlippedRotation:1b", ticks=60)
+    ca("back_and_forth", (1.2, on_rail, 0.5), (0.3, 0.0, 0.0), ticks=120,                      # (off a slope, and back again)
+       blocks=line(-2, 1) + rails((2, 0, 0, "minecraft:rail[shape=ascending_east]"), (3, 1, 0, ew)) + ((3, 0, 0, stone),) + end_w)
+    ca("no_gravity", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, nbt="NoGravity:1b", ticks=60)
+    ca("no_gravity_air", (-1.5, 3.0, 0.5), (0.1, 0.02, 0.01), nbt="NoGravity:1b", ticks=40)
+    # ---- a curve, each of the four, and round a ring
+    for name, (cx, cz), start, motion in (
+            ("south_east", (0, 0), (1.9, 0.5), (-0.25, 0.0)), ("south_west", (0, 0), (-0.9, 0.5), (0.25, 0.0)),
+            ("north_west", (0, 0), (-0.9, 0.5), (0.25, 0.0)), ("north_east", (0, 0), (1.9, 0.5), (-0.25, 0.0))):
+        side = 1 if "east" in name else -1
+        down = 1 if "south" in name else -1
+        ca("curve_" + name, (start[0], on_rail, start[1]), (motion[0], 0.0, motion[1]), ticks=100,
+           blocks=rails((0, 0, 0, f"minecraft:rail[shape={name}]"), *((side * i, 0, 0, ew) for i in (1, 2)),
+                        *((0, 0, down * i, ns) for i in (1, 2))) + ((side * 3, 0, 0, stone), (0, 0, down * 3, stone)))
+    ring = rails((-1, 0, -1, "minecraft:rail[shape=south_east]"), (0, 0, -1, ew), (1, 0, -1, "minecraft:rail[shape=south_west]"),
+                 (1, 0, 0, ns), (1, 0, 1, "minecraft:rail[shape=north_west]"), (0, 0, 1, powered(True)),
+                 (-1, 0, 1, "minecraft:rail[shape=north_east]"), (-1, 0, 0, ns))
+    ca("ring", (0.5, on_rail, -0.5), (0.3, 0.0, 0.0), blocks=ring, ticks=200)
+    ca("ring_other_way", (0.5, on_rail, -0.5), (-0.3, 0.0, 0.0), blocks=ring, ticks=200)
+    ca("ring_ridden", (0.5, on_rail, -0.5), (0.3, 0.0, 0.0), blocks=ring, nbt=pig, ticks=200)
+    ca("ring_chest", (0.5, on_rail, -0.5), (0.3, 0.0, 0.0), "chest_minecart", blocks=ring, ticks=200)
+    # ---- slopes: each of the four, up and down
+    for name, dx, dz in (("east", 1, 0), ("west", -1, 0), ("north", 0, -1), ("south", 0, 1)):
+        flat = ew if dx else ns
+        hill = (rails((0, 0, 0, f"minecraft:rail[shape=ascending_{name}]"), *((-dx * i, 0, -dz * i, flat) for i in (1, 2)),
+                      *((dx * i, 1, dz * i, flat) for i in (1, 2))) +
+                tuple((dx * i, 0, dz * i, stone) for i in (1, 2, 3)) + ((dx * 3, 1, dz * 3, stone), (-dx * 3, 0, -dz * 3, stone)))
+        ca("slope_up_" + name, (0.5 - dx * 1.6, on_rail, 0.5 - dz * 1.6), (0.38 * dx, 0.0, 0.38 * dz), blocks=hill, ticks=120)
+        ca("slope_down_" + name, (0.5 + dx * 1.3, 1.0 + on_rail, 0.5 + dz * 1.3), (-0.1 * dx, 0.0, -0.1 * dz), blocks=hill, ticks=120)
+        ca("slope_back_" + name, (0.5 - dx * 1.6, on_rail, 0.5 - dz * 1.6), (0.1 * dx, 0.0, 0.1 * dz), blocks=hill, ticks=120)
+        ca("slope_still_" + name, (0.5, 0.5 + on_rail, 0.5), blocks=hill, ticks=120)
+    # ---- powered rails: on, off, from a standstill against a block on either side, on a slope
+    ca("powered", (-1.7, on_rail, 0.5), (0.05, 0.0, 0.0), blocks=line(-2, 2, powered(True)) + end_e + end_w, ticks=100)
+    ca("powered_one", (-1.7, on_rail, 0.5), (0.1, 0.0, 0.0), blocks=line(-2, 2) + rails((0, 0, 0, powered(True))) + end_e + end_w, ticks=120)
+    ca("powered_off", (-1.7, on_rail, 0.5), (0.3, 0.0, 0.0), blocks=line(-2, 2, powered(False)) + end_e + end_w, ticks=60)
+    ca("powered_off_ridden", (-1.7, on_rail, 0.5), (0.3, 0.0, 0.0), blocks=line(-2, 2, powered(False)) + end_e + end_w, nbt=pig, ticks=60)
+    ca("powered_from_west", (-1.5, on_rail, 0.5), blocks=line(-2, 2, powered(True)) + end_e + end_w, ticks=80)
+    ca("powered_from_east", (2.5, on_rail, 0.5), blocks=line(-2, 2, powered(True)) + end_e + end_w, ticks=80)
+    ca("powered_from_north", (0.5, on_rail, -1.5), ticks=80,
+       blocks=rails(*((0, 0, z, powered(True, "north_south")) for z in range(-2, 3))) + ((0, 0, 3, stone), (0, 0, -3, stone)))
+    ca("powered_from_south", (0.5, on_rail, 2.5), ticks=80,
+       blocks=rails(*((0, 0, z, powered(True, "north_south")) for z in range(-2, 3))) + ((0, 0, 3, stone), (0, 0, -3, stone)))
+    ca("powered_from_nothing", (0.5, on_rail, 0.5), blocks=line(-2, 2, powered(True)) + end_e + end_w, ticks=30)
+    ca("powered_slope", (-1.5, on_rail, 0.5), (0.1, 0.0, 0.0), ticks=120,
+       blocks=line(-2, -1, powered(True)) + rails((0, 0, 0, powered(True, "ascending_east")), (1, 1, 0, ew), (2, 1, 0, ew)) +
+       tuple((x, 0, 0, stone) for x in (1, 2, 3)) + ((3, 1, 0, stone),) + end_w)
+    ca("powered_slope_off", (0.5, 0.5 + on_rail, 0.5), ticks=60,
+       blocks=line(-2, -1) + rails((0, 0, 0, powered(False, "ascending_east")), (1, 1, 0, ew)) + ((1, 0, 0, stone), (2, 1, 0, stone)) + end_w)
+    ca("activator_off", (-1.7, on_rail, 0.5), (0.3, 0.0, 0.0), blocks=line(-2, 2, powered(False, kind="activator_rail")) + end_e + end_w, ticks=80)
+    # ---- off the rails, and onto them
+    ca("off_the_end", (-1.5, on_rail, 0.5), (0.35, 0.0, 0.0), blocks=line(-2, -1) + ((3, 0, 0, stone),) + end_w, ticks=60)
+    ca("off_the_end_ice", (-1.5, on_rail, 0.5), (0.35, 0.0, 0.0), blocks=line(-2, -1) + ((3, 0, 0, stone),) + end_w, floor=ice, ticks=60)
+    ca("drop", (0.3, 3.0, 0.6), (0.05, 0.0, -0.02), ticks=60)
+    ca("drop_on_rail", (0.3, 3.0, 0.6), (0.05, 0.0, -0.02), blocks=track, ticks=100)
+    ca("drop_slime", (0.5, 4.0, 0.5), (0.02, 0.0, 0.01), floor="minecraft:slime_block", ticks=120)
+    ca("drop_too_fast", (-1.5, 4.0, 0.5), (2.0, 0.0, 0.7), blocks=wall_e, ticks=60)
+    ca("ground", (-1.5, 0.0, 0.5), (0.4, 0.0, 0.1), ticks=40)
+    ca("ground_soul_sand", (-1.5, 0.0, 0.5), (0.4, 0.0, 0.1), floor="minecraft:soul_sand", ticks=40)
+    ca("rail_on_soul_sand", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, floor="minecraft:soul_sand", ticks=100)
+    ca("rail_on_honey", (-1.5, on_rail, 0.5), (0.2, 0.0, 0.0), blocks=track, floor="minecraft:honey_block", ticks=100)
+    ca("wall", (-0.5, 0.0, 0.5), (0.4, 0.0, 0.05), blocks=wall_e, ticks=30)
+    ca("cobweb", (0.5, 2.6, 0.5), (0.05, 0.0, 0.0), blocks=((0, 1, 0, "minecraft:cobweb"),), ticks=100)
+    ca("slab", (-1.5, 0.0, 0.5), (0.4, 0.0, 0.0), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=30)
+    # ---- in water
+    wet = "minecraft:rail[shape=east_west,waterlogged=true]"
+    ca("fluid_pool", (0.5, 3.6, 0.5), blocks=pool(1, 3), ticks=100)
+    ca("fluid_channel", (-1.5, 0.2, 0.5), blocks=channel(), ticks=120)
+    ca("fluid_rail", (-0.4, on_rail, 0.5), (0.3, 0.0, 0.0), ticks=80,
+       blocks=pool(1, 1) + rails((-1, 0, 0, wet), (0, 0, 0, wet), (1, 0, 0, wet)))
+    ca("fluid_rail_powered", (-0.4, on_rail, 0.5), (0.05, 0.0, 0.0), ticks=80,
+       blocks=pool(1, 1) + rails(*((x, 0, 0, "minecraft:powered_rail[shape=east_west,powered=true,waterlogged=true]") for x in (-1, 0, 1))))
+    ca("fluid_furnace", (-0.4, on_rail, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", nbt="Fuel:3000s,PushX:1.0d,PushZ:0.0d", ticks=80,
+       blocks=pool(1, 1) + rails((-1, 0, 0, wet), (0, 0, 0, wet), (1, 0, 0, wet)))
+    # ---- what it is, and what it carries
+    ca("chest", (-1.5, on_rail, 0.5), (0.25, 0.0, 0.0), "chest_minecart", blocks=track, ticks=160)
+    ca("chest_full", (-1.5, on_rail, 0.5), (0.25, 0.0, 0.0), "chest_minecart", blocks=track, ticks=160,
+       nbt="Items:[" + ",".join(f'{{Slot:{i}b,id:"minecraft:stone",count:64}}' for i in range(27)) + "]")
+    ca("chest_some", (-1.5, on_rail, 0.5), (0.25, 0.0, 0.0), "chest_minecart", blocks=track, ticks=160,
+       nbt="Items:[" + ",".join(f'{{Slot:{i}b,id:"minecraft:stone",count:64}}' for i in range(9)) + "]")
+    ca("chest_loot", (-1.5, on_rail, 0.5), (0.25, 0.0, 0.0), "chest_minecart", blocks=track, ticks=100,
+       nbt='LootTable:"minecraft:chests/simple_dungeon"')
+    ca("furnace", (-1.5, on_rail, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", blocks=track, nbt="Fuel:3000s,PushX:1.0d,PushZ:0.0d", ticks=100)
+    ca("furnace_curve", (-0.9, on_rail, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", ticks=100,
+       blocks=rails((0, 0, 0, "minecraft:rail[shape=south_west]"), (-1, 0, 0, ew), (-2, 0, 0, ew), (0, 0, 1, ns), (0, 0, 2, ns)) +
+       ((0, 0, 3, stone), (-3, 0, 0, stone)), nbt="Fuel:3000s,PushX:0.7d,PushZ:0.2d")
+    ca("furnace_burns_out", (-1.5, on_rail, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", blocks=track,
+       nbt="Fuel:4s,PushX:0.4d,PushZ:0.0d", ticks=80)
+    ca("furnace_cold", (-1.5, on_rail, 0.5), (0.3, 0.0, 0.0), "furnace_minecart", blocks=track, ticks=80)
+    ca("furnace_ground", (-1.5, 0.0, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", nbt="Fuel:3000s,PushX:1.0d,PushZ:0.0d", ticks=40)
+    # ---- one into another
+    ca("into_another", (-1.5, on_rail, 0.5), (0.35, 0.0, 0.0), blocks=track, extra=(((1.3, on_rail, 0.5), (0.0, 0.0, 0.0)),), ticks=120)
+    ca("into_another_later_first", (1.3, on_rail, 0.5), blocks=track, extra=(((-1.5, on_rail, 0.5), (0.35, 0.0, 0.0)),), ticks=120)
+    ca("head_on", (-1.4, on_rail, 0.5), (0.3, 0.0, 0.0), blocks=track, extra=(((2.1, on_rail, 0.5), (-0.25, 0.0, 0.0)),), ticks=120)
+    ca("side_by_side", (0.3, on_rail, 0.5), blocks=track + line(-2, 2, z=1), extra=(((0.4, on_rail, 1.5), (0.0, 0.0, 0.0)),), ticks=60)
+    ca("furnaces_meet", (-1.5, on_rail, 0.5), (0.1, 0.0, 0.0), "furnace_minecart", blocks=track, nbt="Fuel:3000s,PushX:1.0d,PushZ:0.0d",
+       extra=(((1.3, on_rail, 0.5), (0.0, 0.0, 0.0)),), ticks=80)
     return S
 
 
@@ -1322,6 +1456,19 @@ def type_of(kind: str) -> str:
     return "minecraft:" + kind
 
 
+def without_riders(nbt: str) -> str:
+    """The data of an entity less its Passengers, whose own places and velocities stand in front of its."""
+    at = nbt.find("Passengers: [")
+    if at < 0:
+        return nbt
+    depth = 0
+    for i in range(at + len("Passengers: "), len(nbt)):
+        depth += {"[": 1, "{": 1, "]": -1, "}": -1}.get(nbt[i], 0)
+        if depth == 0:
+            return nbt[:at] + nbt[i + 1:]
+    return nbt
+
+
 RUN = int(time.time()) & 0x7FFFFFFF      # in every UUID: vanilla refuses one it has seen, even on a dead entity
 
 
@@ -1397,7 +1544,7 @@ def record(out_path: str, only: str | None) -> None:
         # the bot is told of every change.
         steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_", "shot_arrow_fluid_", "shot_ball_fluid_",
                                                           "shot_pearl_fluid_", "shot_splash_fluid_", "shot_bottle_fluid_",
-                                                          "rocket_fluid_", "rocket_shot_fluid_", "boat_fluid_"))]
+                                                          "rocket_fluid_", "rocket_shot_fluid_", "boat_fluid_", "cart_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
@@ -1484,7 +1631,7 @@ def record(out_path: str, only: str | None) -> None:
                     continue
                 m = DUMP.match(line)
                 if m:
-                    got[m.group(1)] = m.group(2)
+                    got[m.group(1)] = without_riders(m.group(2))
                 elif "<--[HERE]" in line or "Unable to summon" in line or "Invalid" in line:
                     raise SystemExit(f"the server said: {line}")
             if clock is None:
@@ -1547,14 +1694,19 @@ def record(out_path: str, only: str | None) -> None:
         with bot.lock:
             ids = dict(bot.ids)
         # Ids of what the bot was not shown, counted from a neighbour's.
-        known = [(i, ids[by_tag[tag]["uuid"]]) for i, (tag, _, _) in enumerate(entities) if by_tag[tag]["uuid"] in ids]
+        # (Who was summoned sitting on one has the id behind it.)
+        nth, riders = [], 0
+        for i, (_, si, _) in enumerate(entities):
+            nth.append(i + riders)
+            riders += "Passengers:" in scs[si].nbt
+        known = [(nth[i], ids[by_tag[tag]["uuid"]]) for i, (tag, _, _) in enumerate(entities) if by_tag[tag]["uuid"] in ids]
         if not known:
             raise SystemExit("the bot was shown none of the entities: no entity ids")
         base = known[0][1] - known[0][0]
         if any(eid - i != base for i, eid in known):
             raise SystemExit("entity ids are not in the order of the summons")
         for i, (tag, _, _) in enumerate(entities):
-            by_tag[tag]["id"] = base + i
+            by_tag[tag]["id"] = base + nth[i]
     finally:
         try:
             v.cmd("kill @e[tag=phys]")

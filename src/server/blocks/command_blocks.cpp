@@ -16,7 +16,10 @@
 // as a success where it does not end in a failure (vanilla's callback: no CommandSyntaxException). Without `execute`
 // a line runs once, so a block's SuccessCount - what a comparator reads - is 0 or 1.
 //
-// Not here: command minecarts (no minecart is), statistics.
+// A cart with a command block has a BaseCommandBlock of its own (Cart::command), run by an activator rail and set by its own
+// packet: MinecartCommandBlock's MinecartCommandBase - its source is the cart: where that is, by its name, and "@s".
+//
+// Not here: statistics.
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -150,19 +153,23 @@ bool Game::read_command_block_tag(nbt::Tag tag, CommandBlockState& out, std::str
     return true;
 }
 
-// CommandBlockEntity.saveAdditional: BaseCommandBlock.save - Command, SuccessCount, CustomName, TrackOutput, LastOutput
-// (while it tracks it), UpdateLastExecution, LastExecution (while it updates it, and there is one) - then powered,
-// conditionMet, auto.
-void Game::write_command_block(const CommandBlockState& c, nbt::Writer& w) const {
+// BaseCommandBlock.save: Command, SuccessCount, CustomName (its caller's to write), TrackOutput, LastOutput (while it tracks it),
+// UpdateLastExecution, LastExecution (while it updates it, and there is one).
+void Game::write_base_command_block(const CommandBlockState& c, nbt::Writer& w) {
     w.put_string("Command", c.command);
     w.put_int("SuccessCount", c.success);
-    if (!c.custom_name.empty())
-        w.put_raw("CustomName", static_cast<nbt::Type>(c.custom_name[0]), {c.custom_name.data() + 1, c.custom_name.size() - 1});
     w.put_byte("TrackOutput", c.track_output);
     if (c.track_output && !c.last_output.empty())
         w.put_raw("LastOutput", static_cast<nbt::Type>(c.last_output[0]), {c.last_output.data() + 1, c.last_output.size() - 1});
     w.put_byte("UpdateLastExecution", c.update_last_execution);
     if (c.update_last_execution && c.last_execution != -1) w.put_long("LastExecution", c.last_execution);
+}
+
+// CommandBlockEntity.saveAdditional: that, then powered, conditionMet, auto.
+void Game::write_command_block(const CommandBlockState& c, nbt::Writer& w) const {
+    write_base_command_block(c, w);
+    if (!c.custom_name.empty())
+        w.put_raw("CustomName", static_cast<nbt::Type>(c.custom_name[0]), {c.custom_name.data() + 1, c.custom_name.size() - 1});
     w.put_byte("powered", c.powered);
     w.put_byte("conditionMet", c.condition_met);
     w.put_byte("auto", c.automatic);
@@ -229,22 +236,33 @@ void Game::command_block_from_stack(BlockPos pos, const ItemStack& stack) {
 
 // ---------------------------------------------------------------------------- what it says
 
-// BaseCommandBlock.getName: its name, or "@".
-text::Text Game::command_block_name(const cmd::Source& source) const {
+CommandBlockState* Game::command_block_of(const cmd::Source& source) {
+    if (source.cart) {
+        const u32 row = ents_.resolve(source.entity);
+        Cart* const cart = row == kNone ? nullptr : carts_.find(ents_.slot[row]);
+        return cart ? cart->command.get() : nullptr;
+    }
     const world::BlockEntityRef* ref = world_.block_entity(source.block_x, source.block_y, source.block_z);
-    if (ref && !(ref->data & kOpaqueBlockEntity) && ref->data == source.block)
-        if (const CommandBlockState* c = const_cast<Game*>(this)->command_block_of(ref->data); c && !c->custom_name.empty())
-            return text::Text::encoded(c->custom_name);
+    if (!ref || (ref->data & kOpaqueBlockEntity) || ref->data != source.block) return nullptr;  // (it is gone: the block it was)
+    return command_block_of(ref->data);
+}
+
+// BaseCommandBlock.getName: its name, or "@". A cart's source has the cart's (CommandSourceStack(..., Entity): getDisplayName).
+text::Text Game::command_block_name(const cmd::Source& source) const {
+    if (source.cart) {
+        const u32 row = ents_.resolve(source.entity);
+        return row == kNone ? text::Text::literal(source.name) : display_name(row);
+    }
+    if (const CommandBlockState* c = const_cast<Game*>(this)->command_block_of(source); c && !c->custom_name.empty())
+        return text::Text::encoded(c->custom_name);
     return text::Text::literal("@");
 }
 
 // CloseableCommandBlockSource.sendSystemMessage: "[HH:mm:ss] " - the time where the server is - and the message, as
 // its LastOutput; then onUpdated - "sendBlockUpdated(pos, state, state, 3)": its block is sent again to whoever sees it
-// (its block entity has no update packet: the state alone).
+// (its block entity has no update packet: the state alone); a cart's viewers are told what it runs and what it said.
 void Game::command_block_said(const cmd::Source& source, const text::Text& message) {
-    const world::BlockEntityRef* ref = world_.block_entity(source.block_x, source.block_y, source.block_z);
-    if (!ref || (ref->data & kOpaqueBlockEntity) || ref->data != source.block) return;  // (it is gone: the block it was)
-    CommandBlockState* c = command_block_of(ref->data);
+    CommandBlockState* c = command_block_of(source);
     if (!c) return;
     std::tm now{};
     base::local_time(std::time(nullptr), now);
@@ -255,6 +273,7 @@ void Game::command_block_said(const cmd::Source& source, const text::Text& messa
     base::ByteBuf bytes;
     said.encode(bytes);
     c->last_output.assign(bytes.data, bytes.data + bytes.len);
+    if (source.cart) return show_cart_command(ents_.resolve(source.entity));
     world_.mark_dirty(source.block_x, source.block_z);
     world_.block_changed(source.block_x, source.block_y, source.block_z);
 }
@@ -302,8 +321,9 @@ bool Game::command_block_condition(BlockPos pos) {
 
 // BaseCommandBlock.performCommand: not twice in a tick; "Searge"; else its command, from a source of its own -
 // counting what succeeded - where command_blocks_work holds. False: it ran in this tick already.
-bool Game::command_block_perform(BlockPos pos) {
-    CommandBlockState* c = command_block_at(pos);
+template <class State, class From>
+bool Game::perform_command(State&& state, From&& source_of) {
+    CommandBlockState* c = state();
     if (!c) return false;
     const i64 now = static_cast<i64>(time_);
     if (now == c->last_execution) return false;
@@ -317,32 +337,58 @@ bool Game::command_block_perform(BlockPos pos) {
     c->success = 0;
     if (command_blocks_work_ && !c->command.empty()) {
         c->last_output.clear();
-        const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-        const BlockState state = world_.block(pos.x, pos.y, pos.z);
-        // createCommandSourceStack: its middle, turned as it faces, a game master's, by its name - and heard
-        // (CloseableCommandBlockSource) only while it tracks its output: CommandSource.NULL else.
+        // createCommandSourceStack: a game master's, in this level - and heard (CloseableCommandBlockSource) only while it tracks
+        // its output: CommandSource.NULL else.
         cmd::Source source;
         source.level = cmd::kGamemasters;
         source.dimension = static_cast<u8>(dimension_);
-        source.x = pos.x + 0.5, source.y = pos.y + 0.5, source.z = pos.z + 0.5;
-        source.yaw = y_rot(facing_of(state));
-        source.pitch = 0.0f;
-        source.name = c->custom_name.empty() ? std::string("@") : text::Text::encoded(c->custom_name).plain();
-        source.block = ref->data;
-        source.block_x = pos.x, source.block_y = pos.y, source.block_z = pos.z;
         source.silent = !c->track_output;
+        source_of(*c, source);
         // performPrefixedCommand: a slash in front is no part of the command.
         std::string line = c->command;
         if (!line.empty() && line[0] == '/') line.erase(0, 1);
         const bool succeeded = run_command(source, line);
-        c = command_block_at(pos);  // (what the command did may have moved the entries - or taken it away)
+        c = state();  // (what the command did may have moved the entries - or taken it away)
         if (!c) return true;
         // (its callback: "if (success) successCount++" - of what the command itself may have set: a /setblock of its own block)
         if (succeeded) c->success = java_add(c->success, 1);
     }
     c->last_execution = c->update_last_execution ? now : -1;
-    world_.mark_dirty(pos.x, pos.z);
     return true;
+}
+
+bool Game::command_block_perform(BlockPos pos) {
+    const bool ran =
+        perform_command([&] { return command_block_at(pos); },
+                        [&](const CommandBlockState& c, cmd::Source& source) {
+                            // Its middle, turned as it faces, by its name.
+                            const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+                            source.x = pos.x + 0.5, source.y = pos.y + 0.5, source.z = pos.z + 0.5;
+                            source.yaw = y_rot(facing_of(world_.block(pos.x, pos.y, pos.z)));
+                            source.pitch = 0.0f;
+                            source.name = c.custom_name.empty() ? std::string("@") : text::Text::encoded(c.custom_name).plain();
+                            source.block = ref->data;
+                            source.block_x = pos.x, source.block_y = pos.y, source.block_z = pos.z;
+                        });
+    if (ran) world_.mark_dirty(pos.x, pos.z);
+    return ran;
+}
+
+// ...of a cart: "new CommandSourceStack(source, position(), getRotationVector(), level, GAMEMASTER, server, this$0)".
+bool Game::command_cart_perform(u32 slot) {
+    const entity::Handle self = ents_.handle(ents_.by_slot(slot));
+    return perform_command(
+        [&]() -> CommandBlockState* {
+            Cart* const cart = ents_.resolve(self) == kNone ? nullptr : carts_.find(slot);
+            return cart ? cart->command.get() : nullptr;
+        },
+        [&](const CommandBlockState&, cmd::Source& source) {
+            const u32 row = ents_.by_slot(slot);
+            source.x = ents_.x[row], source.y = ents_.y[row], source.z = ents_.z[row];
+            source.yaw = ents_.yaw[row], source.pitch = ents_.pitch[row];
+            source.name = display_name(row).plain();
+            source.block = slot, source.cart = true, source.entity = self;
+        });
 }
 
 // CommandBlock.executeChain: the chain command blocks ahead, one after another as each faces, as long as each is one -
@@ -509,9 +555,23 @@ void Game::on_set_command_block(u32 pi, const sb::SetCommandBlock& p) {
                        .arg(text::Text::literal(p.command)));
 }
 
-// handleSetCommandMinecart: there is no minecart of a command block here - a game master's is about nothing.
-void Game::on_set_command_minecart(u32 pi) {
-    if (!game_master(pi)) system_message(pi, text::Text::translatable("advMode.notAllowed"));
+// handleSetCommandMinecart: what a game master's screen says of a cart - its command and whether it tracks its output; what it
+// shows of the two follows where command blocks work (onUpdated).
+void Game::on_set_command_minecart(u32 pi, const sb::SetCommandMinecart& p) {
+    if (!game_master(pi)) return system_message(pi, text::Text::translatable("advMode.notAllowed"));
+    const u32 row = named_by(pi, static_cast<i32>(p.entity));  // getCommandBlock: "level.getEntity(this.entity)"
+    Cart* const cart = row == kNone ? nullptr : carts_.find(ents_.slot[row]);
+    if (!cart || !cart->command) return;
+    CommandBlockState& c = *cart->command;
+    c.command = std::string(p.command);  // setCommand: and nothing succeeded yet
+    c.success = 0;
+    c.track_output = p.track_output;
+    if (!p.track_output) c.last_output.clear();
+    if (command_blocks_work_) show_cart_command(row);
+    if (p.command.empty()) return;
+    system_message(pi,
+                   text::Text::translatable(command_blocks_work_ ? "advMode.setCommand.success" : "advMode.setCommand.disabled")
+                       .arg(text::Text::literal(p.command)));
 }
 
 // The command block at a place - of the game's, alive - or none.

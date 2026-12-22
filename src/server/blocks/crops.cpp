@@ -109,7 +109,7 @@ void Game::push_entities_up(const world::Aabb& gained) {
 // FarmlandBlock.fallOn, before Block's: the further the fall the likelier, what lives and is
 // large enough - a player, a cow; not a chicken, not a calf - tramples the farmland it comes down on.
 void Game::trample(u32 row, BlockPos pos, double distance) {
-    if (!(static_cast<double>(random_float()) < distance - 0.5)) return;
+    if (!(static_cast<double>(random_float()) < distance - 0.5) || !living(row)) return;
     const BlockState state = state_for_client(pos);
     if (world::block_info_of(state).kind != block_kind::kFarmland) return;
     const PoseSize size = size_of(row);

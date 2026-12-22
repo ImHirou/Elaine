@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The spawner: SpawnerBlock, SpawnerBlockEntity and its BaseSpawner (26.3), and a spawn egg used on one
-// (SpawnEggItem.useOn).
+// (SpawnEggItem.useOn). A cart that carries one (MinecartSpawner, server/entities/minecarts.cpp) has a BaseSpawner of its own,
+// and everything below that takes a SpawnerState is that one's too (SpawnerState::cart).
 //
 // A spawner is a Gadget with an entry of Game::spawners_ (SpawnerState): its numbers, what it makes next and what
 // it may make after (spawnPotentials) - and its tag is written from that entry as vanilla's would be, when it is
@@ -77,9 +78,18 @@ void Game::spawner_freed(u32 gadget) {
 // Whether a tag reads as a spawner's - all of it does: what does not read is left as it was (BaseSpawner.load).
 bool Game::spawner_tag_reads(nbt::Tag tag) { return tag.type == nbt::kCompound; }
 
-// BaseSpawner.load. `in_world`: the spawner is in the world (a command, a stack), and what it makes next, read,
-// is sent to who sees it (SpawnerBlockEntity's setNextSpawnData: sendBlockUpdated); a chunk that is read is not yet.
+// `in_world`: the spawner is in the world (a command, a stack), and what it makes next, read, is sent to who sees it
+// (SpawnerBlockEntity's setNextSpawnData: sendBlockUpdated); a chunk that is read is not yet.
 void Game::read_spawner_tag(nbt::Tag tag, SpawnerState& s, BlockPos pos, bool in_world) {
+    load_spawner(tag, s);
+    if (in_world) {
+        show_spawner(pos);
+        world_.block_changed(pos.x, pos.y, pos.z);
+    }
+}
+
+// BaseSpawner.load.
+void Game::load_spawner(nbt::Tag tag, SpawnerState& s) {
     s.delay = short_or(tag, "Delay", 20);
     if (SpawnData d; read_spawn_data(tag.get("SpawnData"), d)) {
         s.next = SpawnerState::kOwn;
@@ -107,10 +117,6 @@ void Game::read_spawner_tag(nbt::Tag tag, SpawnerState& s, BlockPos pos, bool in
     s.max_nearby = int_or(tag, "MaxNearbyEntities", 6);
     s.player_range = int_or(tag, "RequiredPlayerRange", 16);
     s.range = int_or(tag, "SpawnRange", 4);
-    if (in_world) {
-        show_spawner(pos);
-        world_.block_changed(pos.x, pos.y, pos.z);
-    }
 }
 
 // BaseSpawner.save (and SpawnerBlockEntity.getUpdateTag: the same, less "SpawnPotentials").
@@ -159,10 +165,12 @@ void Game::show_spawner(BlockPos pos) {
 
 // ---------------------------------------------------------------------------- what it does
 
-// SpawnerBlockEntity's setNextSpawnData: `next` (an entry of the potentials, or kOwn: `own`) - and its clients see it.
+// SpawnerBlockEntity's setNextSpawnData: `next` (an entry of the potentials, or kOwn: `own`) - and its clients see it. (A cart's
+// is BaseSpawner's own: nobody is told.)
 void Game::spawner_set_next(SpawnerState& s, BlockPos pos, i32 next, SpawnData&& own) {
     s.next = next;
     if (next == SpawnerState::kOwn) s.own = std::move(own);
+    if (s.cart != kNone) return;
     show_spawner(pos);
     world_.block_changed(pos.x, pos.y, pos.z);  // ("level.sendBlockUpdated(pos, state, state, 260)")
 }
@@ -185,7 +193,12 @@ void Game::spawner_delay(SpawnerState& s, BlockPos pos) {
     s.delay = span > 0 ? s.min_delay + static_cast<i32>(random_int(static_cast<u32>(span))) : s.min_delay;
     if (const u32 total = total_weight(s.potentials))
         spawner_set_next(s, pos, static_cast<i32>(at_weight(s.potentials, random_int(total))));
-    block_event(pos.x, pos.y, pos.z, 1, 0);  // (broadcastEvent: "level.blockEvent(pos, Blocks.SPAWNER, id, 0)")
+    // broadcastEvent: "level.blockEvent(pos, Blocks.SPAWNER, id, 0)" - and MinecartSpawner's, "level.broadcastEntityEvent(this$0,
+    // (byte) id)".
+    if (s.cart == kNone)
+        block_event(pos.x, pos.y, pos.z, 1, 0);
+    else if (const u32 row = ents_.by_slot(s.cart); row != kNone)
+        entity_event(row, 1);
 }
 
 // EntityTypeTest.forExactClass of the type, in the box of the spawner's block grown by its range: how many there are,

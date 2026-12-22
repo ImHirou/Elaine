@@ -6,10 +6,11 @@
 // written as vanilla has it - the order it asks its neighbours in, the list of connections it keeps and what it
 // writes to the world between two questions are what a junction's shape comes of. A curve at a junction of three
 // turns with a signal. A powered rail is on while a signal reaches it, by itself or along at most eight more of
-// its kind that are on (findPoweredRailSignal). A detector rail is pressed by a minecart, and there are none:
-// one that is set pressed goes up at once, and that is all it does.
+// its kind that are on (findPoweredRailSignal). A detector rail is pressed by a cart (Game::cart_on_rail,
+// server/entities/minecarts.cpp), looks again every second for as long as one is there, and a comparator reads what that carries.
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
+#include "world/rail.hpp"
 
 namespace server {
 
@@ -21,38 +22,14 @@ namespace st = world::state;
 
 namespace {
 
-// RailShape, in its own order.
-enum Shape : u32 {
-    kNorthSouth,
-    kEastWest,
-    kAscEast,
-    kAscWest,
-    kAscNorth,
-    kAscSouth,
-    kSouthEast,
-    kSouthWest,
-    kNorthWest,
-    kNorthEast
-};
-
+using namespace world::rail;  // the shapes, is_rail, shape_of, is_slope
 namespace rail = props::rail;
 namespace prail = props::powered_rail;
 
-// BaseRailBlock.isRail: #rails, all of them a BaseRailBlock.
-bool is_rail(BlockState s) {
-    const u32 kind = world::block_info_of(s).kind;
-    return kind == block_kind::kRail || kind == block_kind::kPoweredRail || kind == block_kind::kDetectorRail;
-}
-bool is_straight(const BlockInfo& info) { return info.kind != block_kind::kRail; }  // BaseRailBlock.isStraight
-u32 shape_of(BlockState s, const BlockInfo& info) {
-    return (s - info.first_state) / rail::kShapeStride % (is_straight(info) ? 6 : 10);  // (the stride is the same in both)
-}
 BlockState with_shape(BlockState s, const BlockInfo& info, u32 shape) {
     return static_cast<BlockState>(s + (static_cast<i32>(shape) - static_cast<i32>(shape_of(s, info))) *
                                            static_cast<i32>(rail::kShapeStride));
 }
-bool is_slope(u32 shape) { return shape >= kAscEast && shape <= kAscSouth; }  // RailShape.isSlope
-bool rail_powered(BlockState s, const BlockInfo& info) { return (s - info.first_state) / prail::kPoweredStride == 0; }
 BlockState rail_with_powered(BlockState s, const BlockInfo& info, bool powered) {
     return static_cast<BlockState>(info.first_state + (powered ? 0 : 1) * prail::kPoweredStride +
                                    (s - info.first_state) % prail::kPoweredStride);
@@ -292,7 +269,7 @@ void Game::rail_neighbor_changed(BlockState state, const BlockInfo& info, BlockP
         case block_kind::kPoweredRail: {  // PoweredRailBlock.updateState
             const bool should =
                 has_neighbour_signal(pos) || rail_find_power(pos, state, true, 0) || rail_find_power(pos, state, false, 0);
-            if (should == rail_powered(state, info)) break;
+            if (should == world::rail::powered(state, info)) break;
             const u32 block = world::block_of(state);
             set_block(pos, rail_with_powered(state, info, should), kUpdateAll);
             update_neighbors_at(below(pos), block);
@@ -355,23 +332,25 @@ bool Game::rail_find_power(BlockPos pos, BlockState state, bool forward, u32 dep
         const u32 mine = shape_of(s, info);
         if (shape == kEastWest && (mine == kNorthSouth || mine == kAscNorth || mine == kAscSouth)) return false;
         if (shape == kNorthSouth && (mine == kEastWest || mine == kAscEast || mine == kAscWest)) return false;
-        if (!rail_powered(s, info)) return false;
+        if (!world::rail::powered(s, info)) return false;
         return has_neighbour_signal(at) || rail_find_power(at, s, forward, depth + 1);
     };
     return same({x, y, z}) || (check_below && same({x, y - 1, z}));
 }
 
-// DetectorRailBlock.checkPressed, where no minecart is: one that is down comes up - the rails it joins are told
-// (updatePowerToConnected), and its neighbours - and what reads it hears of it.
+// DetectorRailBlock.checkPressed: down with a cart on it, up without one - the rails it joins are told of either
+// (updatePowerToConnected), and its neighbours, and those of the block it lies on -, and while one is there it looks again in
+// twenty ticks. What reads it hears of it each time: what the cart carries may be another by now.
 void Game::detector_rail_check(BlockPos pos, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     if (!supports_rigid(below(pos))) return;
     if (world::block_of(world_.block(pos.x, pos.y, pos.z)) != world::block_of(state)) return;
     const u32 block = world::block_of(state);
-    if (rail_powered(state, info)) {
-        const BlockState up = rail_with_powered(state, info, false);
-        set_block(pos, up, kUpdateAll);
-        const RailState rail(*this, pos, up);
+    const bool was = world::rail::powered(state, info), should = cart_on_rail(pos, CartKind::kAny) != kNone;
+    if (was != should) {
+        const BlockState now = rail_with_powered(state, info, should);
+        set_block(pos, now, kUpdateAll);
+        const RailState rail(*this, pos, now);
         for (u32 i = 0; i < rail.count; ++i) {
             const BlockPos at = rail.connections[i];
             const BlockState there = world_.block(at.x, at.y, at.z);
@@ -380,7 +359,29 @@ void Game::detector_rail_check(BlockPos pos, BlockState state) {
         update_neighbors_at(pos, block);
         update_neighbors_at(below(pos), block);
     }
+    if (should) schedule_tick(pos, state, 20);  // PRESSED_CHECK_PERIOD
     update_neighbour_for_output_signal(pos, block);
+}
+
+// DetectorRailBlock.entityInside: one that is up looks. (Whoever is in it, in vanilla: here a cart alone, for nobody else changes
+// what is found.)
+void Game::detector_rail_entity_inside(u32 row, BlockState state, const BlockInfo& info, BlockPos pos) {
+    if (entity::is_cart(ents_.type[row]) && !world::rail::powered(state, info)) detector_rail_check(pos, state);
+}
+
+// DetectorRailBlock.getAnalogOutputSignal, of one that is down: the successes of a command block's cart; else how full the first
+// is that holds anything.
+i32 Game::detector_rail_output(BlockState state, const BlockInfo& info, BlockPos pos) {
+    if (!world::rail::powered(state, info)) return 0;
+    if (const u32 row = cart_on_rail(pos, CartKind::kCommand); row != kNone) return cart_successes(ents_.slot[row]);
+    const u32 row = cart_on_rail(pos, CartKind::kHolds);
+    if (row == kNone) return 0;
+    const u32 slot = ents_.slot[row];
+    unpack_hold(slot);
+    const Hold* hold = holds_.find(slot);
+    if (!hold || hold->size == 0) return 0;
+    const ItemStack* const items = hold->items;
+    return static_cast<i32>(container_signal(&items, 1, hold->size));
 }
 
 // BaseRailBlock.affectNeighborsAfterRemoval: what a slope leaned towards, and what a rail that carries a signal
@@ -397,7 +398,7 @@ void Game::rail_removed(BlockState old, const BlockInfo& info, BlockPos pos, boo
 
 // DetectorRailBlock.tick: one that is down looks what presses it.
 void Game::tick_detector_rail(BlockState state, const BlockInfo& info, BlockPos pos) {
-    if (rail_powered(state, info)) detector_rail_check(pos, state);
+    if (world::rail::powered(state, info)) detector_rail_check(pos, state);
 }
 
 }  // namespace server

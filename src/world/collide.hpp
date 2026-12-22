@@ -240,9 +240,16 @@ struct BlastScratch {               // reused between explosions
 struct BlockAt {
     i32 x, y, z;
 };
-// `wind`: SimpleExplosionDamageCalculator with its immune blocks, a burst of wind's - nothing resists
-// but what is in #blocks_wind_charge_explosions, which no ray gets past.
+enum class BlastRule : u8 {
+    kPlain,  // every block resists as it does
+    // SimpleExplosionDamageCalculator with its immune blocks, a burst of wind's - nothing resists but what is in
+    // #blocks_wind_charge_explosions, which no ray gets past.
+    kWind,
+    // MinecartTNT.getBlockExplosionResistance, shouldBlockExplode, of one that is primed: a rail and what lies under one resist
+    // nothing, and stay.
+    kSparesRails,
+};
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out, bool wind = false);
+                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain);
 
 }  // namespace world

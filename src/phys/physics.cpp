@@ -9,6 +9,7 @@
 #include "phys/mth.hpp"
 #include "world/block.hpp"
 #include "world/fluid.hpp"
+#include "world/rail.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -137,7 +138,9 @@ bool check_supporting_block(World& w, const Kind& k, const Motion& m, Body& b, b
 // Entity.getBlockSpeedFactor: the block it is in, or else the one it stands on (soul sand, honey) -
 // but in water (the block: not water in something), and in a bubble column, that block's alone.
 float block_speed_factor(const World& w, const Kind& k, const Motion& m, const Body& b) {
-    const gp::Material& in = material(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])}));
+    const BlockState here = block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])});
+    if (UNLIKELY(k.on_wheels) && world::rail::is_rail(here)) return 1.0f;
+    const gp::Material& in = material(here);
     if (static_cast<double>(in.speed_factor) != 1.0 || (in.flags & gp::kOwnSpeedFactor)) return in.speed_factor;
     return material(block_at(w, on_pos(w, m, b, k.below_offset))).speed_factor;
 }
@@ -993,7 +996,7 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 // A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
 // for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat, an ocelot and a fox that
 // stalk, none of which has a mind here, "isSwimming()" of a drowned that wants to, a cat or an ocelot that sprints under
-// water - and "isOnRails()" (a minecart): a mind that brings one of them brings its question here.
+// water: a mind that brings one of them brings its question here.
 NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, double up) {
     const BlockXyz under = on_pos(w, m, b, 1.0e-5f);
     const BlockState standing = block_at(w, under);
@@ -1002,7 +1005,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
     const BlockState on = block_at(w, at);
     // Entity.vibrationAndSoundEffectsFromBlock
     const auto walks_on = [&](BlockState s) {
-        return !world::is_air(s) && (b.on_ground || climbable(s) || (UNLIKELY(k.crouches) && up == 0)) && LIKELY(!k.swims);
+        return !world::is_air(s) && (b.on_ground || climbable(s) || (UNLIKELY(k.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
+               LIKELY(!k.swims);
     };
     // Entity.waterSwimSound, in floats where vanilla is: how loud, by the velocity the move left it.
     const auto stroke = [&] {
@@ -1302,6 +1306,17 @@ void look_about(World& w, const Kind& k, const Motion& m, double beyond) {
     Motion wide = m;
     for (double& v : wide.vel) v = std::fabs(v) + beyond;
     look_around(w, k, wide);
+}
+
+bool touch_fluids(World& w, const Kind& k, Motion& m, Body& b) { return update_fluids(w, k, m, b); }
+
+bool is_in_lava(const Body& b) { return in_lava(b); }
+
+// "if (!fireImmune()) igniteForSeconds(15.0f)": Entity.igniteForTicks(Mth.floor(300.0f)), which ends with clearFreeze.
+void lava_ignite(const Kind& k, Body& b) {
+    if (b.fire_immune) return;
+    b.fire_ticks = std::max(b.fire_ticks, ceil_i(300.0 * k.burning_time));
+    b.ignited = true;
 }
 
 Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng) {

@@ -44,7 +44,8 @@ src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), ender_eye.hpp (how a thrown eye of
               ender flies), mth.hpp (Mth.sin's table),
-              riding.* (where who rides sits, which way who gets off goes), boat.* (how a boat that nobody rows floats, slides and falls)
+              riding.* (where who rides sits, which way who gets off goes), boat.* (how a boat that nobody rows floats, slides and falls),
+              minecart.* (how a cart runs along its rail and off it, what a push of one comes to)
 src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
               search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
@@ -296,11 +297,13 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               what is kept of it), block.* (state/item
               tables), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
+              rail.hpp (which way a rail lies, what of it carries a signal),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              ports; minecart_test.cpp: a cart's run, by hand and against a recording; recording.hpp: what physics_probe.py recorded, read
+              back; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; hanging_test.cpp: where what hangs on a block is, and how large; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
               bundle_test.cpp: what goes into a bundle and what a click makes of one; clouds_test.cpp: what a cloud, a thrown
               potion and a dispenser go by; creaking_test.cpp: how far a creaking goes from its heart, what hides it;
@@ -339,7 +342,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; boat_probe.py, which puts boats down, sits in them, has mobs get in, breaks and
-              dispenses them; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
+              dispenses them; cart_probe.py, which puts down, rides, stokes, lights and breaks carts; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; mount_probe.py, which rides a pig, a strider and a camel and lets a
               strider fall into lava; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
