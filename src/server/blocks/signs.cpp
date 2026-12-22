@@ -381,6 +381,9 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
             if (!click_action(line, command)) continue;
             any = true;
             if (!sign.allow_op || command.empty()) continue;
+            // (What it does is not counted, as with one that is typed; that a client clicks is, and one that clicks more than
+            // anybody can has no answer. Vanilla counts typed lines only.)
+            if (UNLIKELY(!may_be_loud())) continue;
             // createCommandSourceStack: the player, at the middle of the sign, as a game master, unheard.
             cmd::Source source = source_of(pi);
             source.level = cmd::kGamemasters;

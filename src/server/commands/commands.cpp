@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <ctime>
 #include <type_traits>
+#include <utility>
 
 #include <yyjson.h>
 
@@ -347,7 +348,15 @@ void Game::kick(u32 pi, const Text& reason) {
 // Commands.performCommand: read the line as this source may, then run it - or say what is
 // wrong with it, and where. True: it ran here, and did not end in a failure (what its callback is told: a command
 // block's success). A line that reaches into another dimension is run_line's (server/commands/errands.cpp).
-bool Game::run_command(const cmd::Source& source, std::string_view line) { return run_line(source, line, nullptr); }
+bool Game::run_command(const cmd::Source& source, std::string_view line) {
+    // What a command has others hear and see is not counted against the player whose packet it came with (may_be_loud), be it
+    // typed or on a sign. What is counted is how often one is run: a line by detect_spam, a click by use_sign.
+    const u32 acting = std::exchange(acting_, kNone);
+    const entity::Handle who = acting < players_.size() ? ents_.handle(acting) : 0;
+    const bool ran = run_line(source, line, nullptr);
+    acting_ = ents_.resolve(who);  // (another row perhaps, or none: a command may take players out)
+    return ran;
+}
 
 // The line read, and its source as the parts of /execute in front of the command leave it (`now`); `first`: the
 // first node of that command. False: it is no command - said to the source, `say`, as vanilla says it.
@@ -410,8 +419,7 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
     }
-    acted(pi);        // tryHandleChat
-    acting_ = kNone;  // (what a command does is not the client's to be quiet about: may_be_loud)
+    acted(pi);  // tryHandleChat
     const entity::Handle who = ents_.handle(pi);
     // A copy: running it may send large packets, and the command is a view into the inflate buffer.
     const std::string line(c.command);
