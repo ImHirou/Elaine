@@ -19538,6 +19538,8 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
             c.send("keep_alive", r.take(8))
         elif name in ("player_info_update", "player_info_remove"):
             out.setdefault("tab", []).append((name, r))      # (who came, went or changed while it was on its way)
+        elif name in ("block_update", "section_blocks_update", "light_update") and len(c.respawns) == before:
+            pass                                             # (the last of the level it leaves: a dragon breaks what is in its way)
         else:
             raise AssertionError(f"unexpected {name} as a player changes dimension")
     # What follows in the same burst is the model's: the ticking state, the inventory, what the command said.
@@ -19565,6 +19567,8 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
                 accept_teleport(c, own)
                 out["own"] = own
                 continue
+            if name in ("light_update", "block_update", "section_blocks_update"):
+                continue                # (what goes on about it where it is now: a chunk beside its own is lit)
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
             out.setdefault("tab", []).append((name, r))
     order, c.order = c.order, None
@@ -19591,7 +19595,7 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
     c.sync_chunks(view)
     c.send("move_player_status_only", b"\x00")
     c.send("player_loaded")
-    settle(c, ticks=3)
+    collect(c)                      # (settled - and what changes about it meanwhile, as where a dragon flies, is nothing to it)
     out["said"] = c.said(mark)
     c.mark_chat_read()
     return out
@@ -22828,6 +22832,16 @@ def block_data_in(srv: Server, dimension: str, pos: tuple, path: str = "") -> st
     return srv.wait_log(head, since=since)[since:].split(head, 1)[1].splitlines()[0]
 
 
+def answer_of_the_end(c: Client, line: str) -> str:
+    """The key of what she is told of a command that runs in the end, wherever she is herself: from another dimension it is another
+    thread's to answer, and it is waited for."""
+    since = len(c.chat)
+    c.send("chat_command", mc.mc_str(f"execute in minecraft:the_end run {line}"))
+    let(c, lambda: c.said(since), ticks=3000)
+    said = c.said(since)[0]
+    return said.get("translate") or said["extra"][0].get("translate")
+
+
 def to_the_end(srv: Server, c: Client, at: str = "8.5 100 8.5", view: int = 4) -> None:
     """An operator goes to the end, and waits for what it sees there."""
     cross_over(c, f"execute in minecraft:the_end run tp @s {at}", view=view)
@@ -22922,12 +22936,10 @@ def an_end_that_is_left_is_the_same_when_somebody_comes_back(srv: Server):
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
-    far = "execute in minecraft:the_end run setblock 150 100 150"   # (chunk 9, 9: she sees two)
 
-    def there() -> bool:
-        said = run_command(a, f"{far} stone", ticks=6)["said"][0]   # (from the overworld it is another thread's to answer)
-        what = said.get("translate") or said["extra"][0].get("translate")
-        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), said
+    def there() -> bool:                                            # (chunk 9, 9: she sees two)
+        what = answer_of_the_end(a, "setblock 150 100 150 stone")
+        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), what
         return what != "argument.pos.unloaded"                      # (failed: there, and stone already)
     to_the_end(srv, a, view=2)
     let(a, lambda: a.bars)
@@ -23144,10 +23156,7 @@ def the_middle_leaves(srv: Server, a: Client, away: str) -> None:
         cross_over(a, away, view=4)
         a.send("player_loaded")
 
-    def gone() -> bool:
-        said = run_command(a, "execute in minecraft:the_end run setblock 0 200 0 air", ticks=6)["said"][0]
-        return (said.get("translate") or said["extra"][0].get("translate")) == "argument.pos.unloaded"
-    let(a, gone, ticks=1500)
+    let(a, lambda: answer_of_the_end(a, "setblock 0 200 0 air") == "argument.pos.unloaded", ticks=1500)
 
 
 def bedrock_in_the_middle(c: Client) -> list:
@@ -23381,8 +23390,11 @@ def a_gateway_over_nothing_makes_an_island(srv: Server):
         assert found and tuple(map(int, found.groups())) == want, (found, want)
         run_command(a, f"tp @s {want[0] + 0.5} 90 {want[2] + 0.5}", ticks=100)
         ox, oz = (sum(p[k] for p in island) // len(island) for k in (0, 2))
-        got = {(px, py, pz) for px in range(ox - 10, ox + 11) for pz in range(oz - 10, oz + 11) for py in range(55, 80)
-               if a.block_at((px, py, pz)) == mc.BLOCK["kEndStone"]}
+        got = set()
+        for py in range(55, 80):
+            collect(a, ticks=1)         # (eleven thousand blocks are read of what she was sent: she is there meanwhile)
+            got |= {(px, py, pz) for px in range(ox - 10, ox + 11) for pz in range(oz - 10, oz + 11)
+                    if a.block_at((px, py, pz)) == mc.BLOCK["kEndStone"]}
         assert got == island, (len(got), len(island), sorted(got ^ island)[:8])
         back = block_data_in(srv, "minecraft:the_end", want)
         assert f"exit_portal: [I; {x}, 75, {z}]" in back, back

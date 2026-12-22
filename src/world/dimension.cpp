@@ -323,15 +323,14 @@ Chunk& Dimension::load(i32 cx, i32 cz) {
         workers_.poll();
         std::vector<LoadedChunk*>& loaded = store_.loaded();
         for (LoadedChunk* lc : loaded) {
-            const bool mine = lc->chunk.x == cx && lc->chunk.z == cz;
             Chunk& c = adopt(*lc);
             if (keep_adopted_)
                 adopted_.push_back({&c, lc});
             else
                 delete lc;
-            // One that was asked for through request() goes its usual way; the one asked for here
-            // is the caller's to light.
-            if (!mine) promote_around(c.x, c.z);
+            // Whoever asked for it, it goes its usual way: what is around it may have been there all along and wait for it
+            // alone, as when a chunk is wanted again that has just left. Nobody would come later to light it for.
+            promote_around(c.x, c.z);
         }
         loaded.clear();
         store_.begin_loads();  // (as many as there was no room for)
@@ -356,7 +355,7 @@ Chunk& Dimension::ticking(i32 cx, i32 cz) {
     for (i32 dz = -1; dz <= 1; ++dz)
         for (i32 dx = -1; dx <= 1; ++dx) lit(cx + dx, cz + dz);
     c = map_.find(cx, cz);
-    start_ticking(*c);
+    if (!c->ticking) start_ticking(*c);  // (else the last of those that came has seen to it)
     return *c;
 }
 
