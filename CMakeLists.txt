@@ -239,10 +239,15 @@ set(MC_GAME_SOURCES
   src/server/blocks/eggs.cpp
   src/server/blocks/beds.cpp
   src/server/blocks/block_updates.cpp
+  src/server/boss_bars.cpp
   src/server/chat.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
   src/server/save/entity_tags.cpp
+  src/server/end/crystals.cpp
+  src/server/end/dragon.cpp
+  src/server/end/fight.cpp
+  src/server/entities/clouds.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
   src/server/blocks/falling.cpp

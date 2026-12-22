@@ -34,9 +34,11 @@
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/blocks/sleep.hpp"
+#include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/console.hpp"
+#include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
 #include "server/everyone.hpp"
 #include "server/items/food.hpp"
@@ -1642,6 +1644,55 @@ class Game {
     template <class Selector>
     u32 nearest_player(const MobTick& t, const Targeting& how, double x, double y, double z, Selector&& selector);
     float walk_target_value(u32 mob, proto::BlockPos pos) const;
+    // ---- the end (server/end/; docs/conventions/end.md): what its parts ask of each other. `row`s are asked for again by
+    // their handle after any of these that may hurt, make or take away.
+    // The fight (server/end/fight.cpp: EnderDragonFight, ServerLevel.getDragonFight) is the end's alone, where its generator
+    // made it; in every other world there is none, and these answer as vanilla does where it is null.
+    bool has_dragon_fight() const;
+    bool fights_with(u32 row) const;        // EnderDragon.dragonFight != null: this dragon is the fight's own
+    i32 alive_crystals() const;             // aliveCrystals(), as last counted; 0: no fight
+    bool dragon_was_killed_before() const;  // hasPreviouslyKilledDragon(); false: no fight
+    void fight_sees_dragon(u32 row);        // updateDragon: the bar has its health and its name
+    void fight_dragon_killed(u32 row);      // setDragonKilled: the portal, a gateway, the egg
+    void crystal_destroyed(u32 row,
+                           const entity::DamageSource& source);  // EndCrystal.onDestroyedBy: the crystal is out of the level
+    void try_respawn_dragon();                                   // tryRespawn: a crystal was put down
+    // The dragon (server/end/dragon.cpp: EnderDragon, its parts and its phases).
+    u32 spawn_dragon(double x, double y, double z, float yaw, u8 phase);  // its row; kNone: there is no room for one
+    // EnderDragon.hurt(level, part, source, damage)
+    bool hurt_dragon(u32 row, u32 part, const entity::DamageSource& source, float damage);
+    // EnderDragon.onCrystalDestroyed: `crystal`, which was at `at` and is gone, may have been the one that mended it.
+    void dragon_lost_crystal(u32 row, entity::Handle crystal, proto::BlockPos at, const entity::DamageSource& source);
+    // The crystals (server/end/crystals.cpp: EndCrystal). `beam`: DATA_BEAM_TARGET, null: none.
+    u32 spawn_crystal(double x, double y, double z, float yaw, bool show_bottom, const proto::BlockPos* beam, bool invulnerable);
+    void set_beam_target(u32 row, const proto::BlockPos* beam);
+    void crystals_in(const world::Aabb& box, std::vector<u32>& rows) const;  // getEntitiesOfClass(EndCrystal.class, box)
+    // ---- clouds (server/entities/clouds.cpp: AreaEffectCloud), and what the dragon spits (DragonFireball).
+    // What one is made with - the setters vanilla calls before addFreshEntity; the defaults are the class's.
+    struct CloudSpec {
+        double x = 0, y = 0, z = 0;
+        entity::Handle owner = 0;  // setOwner; 0: nobody's
+        float radius = 3.0f, radius_on_use = 0.0f, radius_per_tick = 0.0f;
+        i32 duration = -1, wait = 20, reapplication = 20, duration_on_use = 0;
+        float duration_scale = 1.0f;          // setPotionDurationScale
+        u32 particle = kNone;                 // setCustomParticle: a particle type; kNone: made of its effects' colour
+        float particle_power = 1.0f;          // ...of one that has a power (PowerParticleOption: dragon_breath)
+        ItemStack potion;                     // setPotionContents, as the stack that carries them; empty: none
+        std::vector<entity::Effect> effects;  // addEffect: what it gives beside its potion's
+    };
+    u32 spawn_cloud(const CloudSpec& made);  // its row; kNone: there is no room for one
+    // new DragonFireball(level, dragon, direction), put at `from` and let go; its row, kNone: there is no room for one.
+    u32 shoot_dragon_fireball(u32 dragon, const double from[3], const double direction[3]);
+    // ---- boss bars (server/boss_bars.cpp: ServerBossEvent)
+    void bar_add(BossBar& bar, u32 pi);     // addPlayer: shown to it, where the bar is visible; one that has it is told nothing
+    void bar_remove(BossBar& bar, u32 pi);  // removePlayer
+    void bar_remove_all(BossBar& bar);      // removeAllPlayers
+    void bar_progress(BossBar& bar, float progress);
+    void bar_name(BossBar& bar, std::span<const u8> name);
+    void bar_style(BossBar& bar, u8 color, u8 overlay);
+    void bar_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog);
+    void bar_visible(BossBar& bar, bool visible);
+
     // ---- where a mob may spawn (server/mobs/spawn_rules.cpp; docs/conventions/spawning.md): SpawnPlacements and what
     // a mob's classes say of a place, by the tables of its type.
     bool spawn_position_ok(u32 type, proto::BlockPos pos) const;

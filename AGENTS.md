@@ -264,4 +264,5 @@ changing that area:
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
+| `end.md` | the dragon of the end, the crystals, the fight, clouds and boss bars: who owns what, a dragon's parts and their ids, who finds them by a box |
 | `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-5 of 9 built: three games, and a player crosses - by `execute in ... run tp` and by coming back from death**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
