@@ -992,6 +992,82 @@ def a_village_has_its_people():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(heavy=True)
+def a_ship_of_the_end_and_a_bastion_have_their_keepers():
+    """The structures of the other two dimensions come with somebody too, each where the jar's own classes put them
+    (structure_test's sites of both). About the ship of this city of the end three shulkers - and the item frame with its
+    elytra, which is no entity here yet, is not shown. In one half of this bastion eight piglins, each with the crossbow or the
+    sword its template has it hold. The game is peaceful, and its brutes are not made (EntityType.create:
+    isAllowedInPeaceful); they are gone for good: the world comes back in a game that is not, with the same eight piglins, by
+    their UUIDs, and no brute. The other half, where nobody had been, has three among ten piglins, each with a golden axe
+    (PiglinBrute.finalizeSpawn)."""
+    I = mc.ITEM
+    ship, half, other_half = (-310, 150, 978), (107, 100, 112), (107, 100, 36)
+    shulkers = [(-312.5, 142.0, 987.5), (-310.5, 135.0, 968.5), (-308.5, 137.0, 987.5)]
+    piglins = [(102.65646864677645, 41.0, 88.42657198469696), (103.52721794076383, 40.0, 89.4688714447423),
+               (103.65646864677645, 74.0, 88.42657198469696), (107.42657198469696, 74.0, 89.34353135322355),
+               (109.34353135322355, 52.0, 95.57342801530304), (110.57342801530304, 52.0, 93.65646864677645),
+               (122.5311285552577, 38.0, 87.52721794076383), (126.42657198469696, 42.0, 91.34353135322355)]
+    others = [(93.57342801530304, 42.0, 54.656468646776446), (94.34353135322355, 44.0, 57.57342801530303),
+              (94.42657198469696, 42.0, 41.343531353223554), (95.52721794076383, 37.0, 53.468871444742305),
+              (96.34353135322355, 49.0, 56.57342801530303), (107.5311285552577, 37.0, 47.527217940763826),
+              (109.34353135322355, 37.0, 44.57342801530303), (113.47278205923617, 37.0, 59.531128555257695),
+              (114.4688714447423, 42.0, 60.472782059236174), (120.5311285552577, 44.0, 44.527217940763826)]
+    brutes = [(92.51116684605721, 37.0, 51.48987168955604), (101.48987168955604, 49.0, 42.48883315394279),
+              (119.51116684605721, 49.0, 53.48987168955604)]
+    world = tempfile.mkdtemp(prefix="world-keepers-")
+    srv = None
+    try:
+        def there(c: Client) -> dict:
+            """Who is shown, by kind: where each stands."""
+            names = {v: k for k, v in mc.ENTITY_TYPE.items()}
+            out = {}
+            for e in c.entities.values():
+                out.setdefault(names[e.type], []).append(e.pos)
+            return {kind: sorted(places) for kind, places in out.items() if kind != "kItem"}
+
+        def started(difficulty: str) -> tuple[Server, Client, dict]:
+            srv = Server(EXE, world=world, generate_nether_and_end="true", level_seed=20261123, difficulty=difficulty)
+            srv.console("tick freeze")
+            srv.wait_log("The game is frozen")
+            c = srv.client()
+            j = join(c, "Alice")
+            c.ignore = {"light_update"}     # (what glows lights the chunk beside it as that one comes)
+            c.send("player_loaded")
+            collect(c, ticks=4)
+            return srv, c, j
+
+        srv, c, _ = started("peaceful")
+        make_op(srv, c, "Alice")
+        cross_over(c, "execute in minecraft:the_end run tp Alice %d %d %d" % ship)
+        c.send("player_loaded")
+        collect(c, ticks=4)
+        assert there(c) == {"kShulker": shulkers}, there(c)
+        cross_over(c, "execute in minecraft:the_nether run tp Alice %d %d %d" % half)
+        c.send("player_loaded")
+        collect(c, ticks=4)
+        assert there(c) == {"kPiglin": piglins}, there(c)
+        first = {e.uuid: e.pos for e in c.entities.values()}
+        assert {e.equipment[0][0] for e in c.entities.values()} <= {I["kCrossbow"], I["kGoldenSword"]}, [e.equipment for e in c.entities.values()]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv, c, j = started("normal")
+        assert j["login"]["dimension"] == "minecraft:the_nether" and j["center"] == (half[0] >> 4, half[2] >> 4), j["center"]
+        assert {e.uuid: e.pos for e in c.entities.values()} == first, there(c)
+        c.send("move_player_pos", struct.pack(">dddB", *(float(v) for v in other_half), 0))
+        c.sync_chunks(j["view"], (other_half[0] >> 4, other_half[2] >> 4))
+        collect(c, ticks=4)
+        assert there(c) == {"kPiglin": others, "kPiglinBrute": brutes}, there(c)
+        assert {e.equipment[0][0] for e in of_type(c, "kPiglinBrute").values()} == {I["kGoldenAxe"]}
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def join_offline_compressed(srv: Server):
     c = srv.client()
@@ -18145,6 +18221,49 @@ def a_nether_portal_goes_with_its_frame(srv: Server):
     assert put((12, -58, 13), "stone").get(at) == AIR
 
 
+@test(random_tick_speed=4096, simulation_distance=2)
+def a_zombified_piglin_comes_out_of_a_nether_portal(srv: Server):
+    """NetherPortalBlock.randomTick, in the overworld: what a tick of a block of a portal is, three times in two thousand on hard,
+    is a zombified piglin at the foot of its column - on the frame, in the middle of its block, armed with what its class arms
+    it with - which has the cooldown of whoever has just crossed (Entity.setPortalCooldown: 300), so that no portal takes it
+    while it stands in this one. None comes while the game rule spawn_mobs is off, or spawn_monsters, or in peace. (Every block
+    of this portal, twenty-one by twenty-one, is ticked about once a tick: two piglins in three ticks, and forty ticks without
+    one are chance less than once in 10^11.)"""
+    a, put, hit, hold = block_start(srv)
+    I, portal = mc.ITEM, mc.BLOCK["kNetherPortal"]
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+
+    def rule(name: str, on: str) -> None:
+        assert said_one(a, f"gamerule minecraft:{name} {on}") == tr("commands.gamerule.set", name, on)
+
+    def none_in(ticks: int) -> bool:
+        step_game(a, ticks)
+        return not of_type(a, "kZombifiedPiglin")
+    inside = nether_frame(a, -2, 20, 21, 21)
+    got = put((0, -60, 20), "fire")
+    assert {got.get(p) for p in inside} == {portal}, got
+    run_command(a, "difficulty hard")
+    assert none_in(40)                      # (spawn_mobs is off as a scenario's server is started)
+    rule("spawn_monsters", "false")
+    rule("spawn_mobs", "true")
+    assert none_in(40)
+    rule("spawn_monsters", "true")
+    run_command(a, "difficulty peaceful")
+    assert none_in(40)
+    run_command(a, "difficulty hard")
+    assert not all(none_in(1) for _ in range(40)), "no zombified piglin in forty ticks"
+    for e in of_type(a, "kZombifiedPiglin").values():
+        x, y, z = e.spawned[0]
+        assert (x - math.floor(x), y, z) == (0.5, -60.0, 20.5) and -1 <= x <= 20, e.spawned
+        assert e.equipment[0][0] in (I["kGoldenSword"], I["kGoldenSpear"]), e.equipment
+        assert 298 <= int(_entity_tag(a, _dashed(e), "PortalCooldown")) <= 300
+    # Nobody more, and nobody less: whoever stands in the portal does not go to the nether.
+    rule("spawn_mobs", "false")
+    out = set(of_type(a, "kZombifiedPiglin"))
+    step_game(a, 30)
+    assert set(of_type(a, "kZombifiedPiglin")) == out
+
+
 def end_frames(a: Client, x0: int, y: int, z0: int, eyes: bool = True, wrong: tuple = ()) -> None:
     """The twelve frames of an end portal around the three by three from (x0, y, z0), each facing inside - with eyes, or
     without - but the one at `wrong`, which faces out."""
@@ -26308,6 +26427,31 @@ OWN_KEYS = {
     # PatrollingMonster's, Raider's, Vindicator's
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
+    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
+    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; AbstractHorse's and Horse's; Allay's; AbstractPiglin's and
+    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
+    "villager": {"VillagerData": '{type: "minecraft:desert"}', "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}", "Inventory": "[]",
+                 "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
+                 "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
+    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason"}', "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
+                        "Gossips": "[]", "ConversionTime": "3000", "ConversionPlayer": "[I; 5, 6, 7, 8]", "Xp": "9", "IsBaby": "1b",
+                        "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
+    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
+    "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+            "CollarColor": "4b"},
+    "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+                        "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
+    "horse": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]", "Variant": "517"},
+    "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
+              "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
+    "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
+               "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
+    "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
+                     "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
+    "evoker": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4",
+               "SpellTicks": "5"},
+    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
 # ...and what is shown of them that no tag changes here: a chicken's jockey there is none of, a camel is always tame, a
 # zombie's own tracker counts nothing, and how long one has been under water, or in powder snow, is -1 of one that is not.
@@ -26319,7 +26463,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     """What a mob's class keeps of its own comes back with its chunk, each key by itself: of every type that thinks, one of
     which a tag said that one thing and nothing else - so that nothing else has it saved -, away and back, is what it was,
     every entry of what `/data get` shows; and so is one that nothing was said of, which has nothing to be kept for (an
-    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails."""
+    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails. The same of the
+    types a structure comes with that have no mind yet."""
     a = srv.client()
     ja = join(a, "Alice")
     a.send("player_loaded")
@@ -26327,7 +26472,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     make_op(srv, a, "Alice")
     # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
-    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS] + ["camel_husk"]
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS]
+    kinds += [kind for kind in OWN_KEYS if kind not in kinds]       # (...and those without a mind of which something is kept)
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
