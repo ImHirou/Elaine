@@ -82,10 +82,11 @@ LEFT_OUT = re.compile(r".*_(boat|raft|minecart|item_frame|potion|charge|fireball
                       r"|player|fishing_bobber|ender_dragon|marker|painting|ominous_item_spawner|eye_of_ender|cushion|item_frame|fireball"
                       r"|egg|trident|spectral_arrow")
 LIVING = tuple(sorted(k for k in KINDS.values() if k not in THINGS and not LEFT_OUT.fullmatch(k)))
-# Those that have young, or are small by their tag.
-YOUNG = ("armadillo", "axolotl", "bee", "camel", "cat", "chicken", "cow", "donkey", "drowned", "fox", "goat", "happy_ghast", "hoglin",
-         "horse", "husk", "llama", "mooshroom", "mule", "ocelot", "panda", "pig", "piglin", "polar_bear", "rabbit", "sheep", "sniffer",
-         "strider", "turtle", "villager", "wolf", "zoglin", "zombie", "zombie_villager", "zombified_piglin")
+# Those that have young, or are small by their tag. (Not a bee, a cat, a fox, an ocelot, a panda, a rabbit or a wolf: this server makes none of
+# them young until they have a mind.)
+YOUNG = ("armadillo", "axolotl", "camel", "chicken", "cow", "donkey", "drowned", "goat", "happy_ghast", "hoglin", "horse", "husk", "llama",
+         "mooshroom", "mule", "pig", "piglin", "polar_bear", "sheep", "sniffer", "strider", "turtle", "villager", "zoglin", "zombie",
+         "zombie_villager", "zombified_piglin")
 # What one of these has to have in its tag to stay as it is for a while.
 OF_ITS_OWN = {"item": 'Item:{id:"minecraft:stone",count:1},PickupDelay:32767s', "tnt": "fuse:1000s", "area_effect_cloud": "Duration:1000",
               "falling_block": 'BlockState:{Name:"minecraft:sand"},Time:1', "end_crystal": "ShowBottom:0b", "experience_orb": "Value:1s"}
@@ -512,6 +513,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B gets on the hen there", lambda: cmd(f"ride {name_b} mount {one('middle')}"), ticks=10)
     step("the hen is sent home", lambda: crosses(to_home(one("middle"), -2.0)), ticks=20, run=2)
     over("nobody is left")
+    # All of them named at once: who sits on one that has gone is no more when its turn comes, and who is named first of all gets off. (They
+    # look north, away from their seats: so the higher one is the further it is from the console, in either dimension's measure.)
+    step("B goes to the nether again", lambda: crosses(to_nether(name_b, 0.0)), ticks=20)
+    for sort, first in (("nearest", "lowest"), ("furthest", "highest")):
+        step(f"three on each other, for the {first} first", lambda: (
+            summon("pig", 0, 0, 4, "low", yaw=180.0), summon("chicken", 0, 0, 6, "middle", yaw=180.0), summon("silverfish", 0, 0, 7, "top", yaw=180.0),
+            cmd(f"ride {one('middle')} mount {one('low')}"), cmd(f"ride {one('top')} mount {one('middle')}")), run=2)
+        step("...are sent to the nether, by all their names", lambda: cmd(to_nether(f"@e[tag=ridden,sort={sort}]", 3.0)), ticks=20, run=2)
+        step("...and are no more", lambda: cmd("kill @e[tag=ridden]"), run=22)
+    step("B comes home", lambda: crosses(f"execute in minecraft:overworld run tp {name_b} {at(0, 0, 0)}"), ticks=20)
 
     # ---- what a client says of what it steers
     section[0] = "moves"
