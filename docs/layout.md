@@ -112,7 +112,7 @@ src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.
               LivingEntity keeps about being hit; a damage source)
 src/server/   one namespace (`server`) in nine directories and what is left beside them - a file is named below without
               its directory: login/ (prelogin.*, session_*: a connection before it plays), commands/ (command*, errand*,
-              locate.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
+              locate.cpp, bossbar.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
@@ -122,7 +122,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
               reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp, structure_mobs.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.cpp, boss_bars.*, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
+              chat.cpp, boss_bars.*, custom_bars.*, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt. No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), game.* (tick thread),

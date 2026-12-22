@@ -78,6 +78,7 @@ enum class MailKind : u16 {
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
     kChat,       // a player_chat without its first field (PlayerChatTail): each game counts for its own players
     kRoster,     // RosterWord (+ a name and a profile): a game's report of a player of its; the hub's word of a row
+    kBar,        // SetHeader + what follows it, of one of the settings that are a bar's (server/custom_bars.hpp): to every game
     kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on

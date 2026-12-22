@@ -2989,6 +2989,9 @@ struct Game::Commands {
     static i32 op(Invocation& in) { return set_op(in, true); }
     static i32 deop(Invocation& in) { return set_op(in, false); }
 
+    // ---- /bossbar (server/commands/bossbar.cpp)
+    static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3030,6 +3033,15 @@ void Game::init_commands() {
     r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
     r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
           &C::attribute_modifier_value);
+    // BossBarCommands
+    r.add("bossbar add <id:identifier> <name:component>", cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar remove <id:boss_bar>", cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar list", cmd::kGamemasters, &C::bossbar);
+    for (const std::string_view what : {"name <name:component>", "color (pink|blue|red|green|yellow|purple|white)",
+                                        "style (progress|notched_6|notched_10|notched_12|notched_20)", "value <value:int(0)>",
+                                        "max <max:int(1)>", "visible <visible:bool>", "players [<targets:players>]"})
+        r.add("bossbar set <id:boss_bar> " + std::string(what), cmd::kGamemasters, &C::bossbar);
+    r.add("bossbar get <id:boss_bar> (value|max|visible|players)", cmd::kGamemasters, &C::bossbar);
     // ExecuteCommand: of its parts, the two that say where the command behind them runs. `run` goes on at the
     // root, `in <dimension>` at `execute` again - with the source's level changed (Game::run_command). The others
     // (as, at, if, store, ...) are refused in words of our own, there.

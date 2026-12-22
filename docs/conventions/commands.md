@@ -17,7 +17,10 @@ asks the size of a selector's whole list, not of its own slots, where that decid
 command's level from `in.source.dimension`, never from the game it happens to run in. Its source may be of another
 game (`Game::remote`): it is answered through `Invocation` / `command_success` alone, and named by
 `Source::shown`. A handler never looks a player up by walking `players_` to speak of the server: who is online is
-`players_` and `others_` (`/list`, `/op`). Where the order of the players shows - `/list`, a selector that is not bound to one
+`players_` and `others_` (`/list`, `/op`).
+`/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
+argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
+Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
 last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). Extend
 `tools/vanilla/command_probe.py`

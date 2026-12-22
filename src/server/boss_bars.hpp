@@ -5,10 +5,12 @@
 // name, how it looks - may be written into it before anybody sees it.
 #pragma once
 
+#include <utility>
 #include <vector>
 
 #include "base/types.hpp"
 #include "entity/store.hpp"
+#include "proto/packets.hpp"
 
 namespace server {
 
@@ -36,7 +38,46 @@ struct BossBar {
     // It is the server's, not a dimension's (`/bossbar`: server/commands/bossbar.cpp): who goes to another dimension goes on
     // seeing it. Any other is a thing of its dimension, and who leaves that is taken off it before it goes.
     bool everywhere = false;
+    u32 shown_at = 0;                     // its place in Game::shown_bars_, while it has players
     std::vector<entity::Handle> players;  // whom it is shown to, in no order: of one that is gone from this game nothing is left
+};
+
+// ServerBossEvent's setters of what is compared as it is: tell(operation) - proto::cb::BossEvent::Operation - for each that
+// writes another value than there was, when the bar has it. (Game::bar_* tell the bar's players.)
+//
+// "if (progress != this.progress)", of floats: a NaN is another every time, and -0 is 0.
+template <class Tell>
+void set_progress(BossBar& bar, float progress, Tell&& tell) {
+    if (progress == bar.progress) return;
+    bar.progress = progress;
+    tell(proto::cb::BossEvent::kProgress);
+}
+// setColor, then setOverlay: each says both, so one that changes both is told twice.
+template <class Tell>
+void set_style(BossBar& bar, u8 color, u8 overlay, Tell&& tell) {
+    for (auto [now, to] : {std::pair{&bar.color, color}, std::pair{&bar.overlay, overlay}}) {
+        if (*now == to) continue;
+        *now = to;
+        tell(proto::cb::BossEvent::kStyle);
+    }
+}
+// setDarkenScreen, setPlayBossMusic, setCreateWorldFog: each says all three.
+template <class Tell>
+void set_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog, Tell&& tell) {
+    for (auto [now, to] : {std::pair{&bar.darkens_screen, darkens_screen}, std::pair{&bar.plays_music, plays_music},
+                           std::pair{&bar.makes_fog, makes_fog}}) {
+        if (*now == to) continue;
+        *now = to;
+        tell(proto::cb::BossEvent::kProperties);
+    }
+}
+
+// A bar as somebody's client has it: what goes along with a player from one dimension to another (Traveller::bars).
+struct BarSeen {
+    Uuid id{};
+    std::vector<u8> name;
+    float progress = 0.0f;
+    u8 color = 0, overlay = 0, properties = 0;
 };
 
 }  // namespace server

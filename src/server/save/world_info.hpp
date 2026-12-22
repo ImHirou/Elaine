@@ -26,6 +26,7 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
+#include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
 #include "server/mail.hpp"
 #include "server/settings.hpp"
@@ -71,6 +72,7 @@ struct WorldKept {
     std::vector<RandomSequence> sequences;
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
+    CustomBars bars;  // CustomBossEvents: the bars of /bossbar
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
