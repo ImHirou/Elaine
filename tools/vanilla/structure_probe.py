@@ -1117,13 +1117,15 @@ def spawns(exe: str, seed: int, words: list[str], rounds: int, kept: str | None 
         for etype in sorted({*types[0], *types[1]}):
             a, b = (" / ".join(f"{n:4d}" for n in count.get(etype, (0, 0, 0))) for count in types)
             print(f"  {etype[1:]:<18} {a} | {b}")
-        # (A mob is shown where it was made, or a step from there: one in fifty that came in at a door is no answer.)
+        # (A mob is shown where it was made, or a step from there: one in fifty that came in at a door is no answer. And who is
+        # rare in a list may have come on one of the two only beside the pieces, on what else the list holds for.)
         there = [{etype for etype, (n, _, _) in count.items() if n > max(1, sum(c[0] for c in count.values()) // 50)} for count in types]
+        about = [{etype for etype, (n, around, _) in count.items() if n + around > 0} for count in types]
         want = there[0] & set(mc.MINDS)
         if not theirs[name] or not ours[name]:
             wrong += 1
             print("  WRONG: nobody came at all, in it or beside it: this says nothing")
-        elif there[1] != want:
+        elif bool(there[1]) != bool(want) or there[1] - about[0] or want - about[1]:
             wrong += 1
             print(f"  WRONG: in the pieces come {sorted(there[1])} on ours, on vanilla {sorted(want)} of those that have a mind")
     if keep := next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None):

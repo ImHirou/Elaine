@@ -3242,6 +3242,7 @@ class Game {
     bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
+    i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
 
     // ---- falling blocks (server/blocks/falling.cpp)

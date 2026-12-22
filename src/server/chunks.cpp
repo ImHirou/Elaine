@@ -231,15 +231,20 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
                 world_.forget(x, z);
 }
 
+// How far from a player a chunk ticks its entities: `simulation-distance`, or `view-distance` where that is less - a player's
+// chunks are loaded that far for good and all (PlayerTicketTracker, at ChunkLevel 31), and those around them only as what these
+// need (32, 33). With a view that is the narrower of the two random ticks go a chunk further (Dimension::ticks_at_random).
+i32 Game::simulated_radius() const { return static_cast<i32>(std::min(s_.simulation_distance, s_.view_distance)); }
+
 // DistanceManager.addPlayer / removePlayer, as ChunkMap.move calls them: a player's simulation
-// ticket is at the chunk it is in. The chunks within `simulation-distance` of it (a square) are
+// ticket is at the chunk it is in. The chunks within simulated_radius() of it (a square) are
 // simulated - random ticks, as vanilla's entity-ticking level - and those one chunk further still
 // run their scheduled ticks (block-ticking). Counted per chunk, a player at a time, when it
 // crosses into another chunk: nothing is worked out per tick.
 void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz) {
     forget_near();                                      // (players_near: who is in which chunk is what its lists are made of)
     move_spawn_area(had, old_cx, old_cz, has, cx, cz);  // (naturalSpawnChunkCounter: the same call's)
-    const i32 r = static_cast<i32>(s_.simulation_distance);
+    const i32 r = simulated_radius();
     const auto visit = [&](i32 x0, i32 x1, i32 z0, i32 z1) {
         for (i32 z = z0; z <= z1; ++z) {
             for (i32 x = x0; x <= x1; ++x) {
@@ -263,7 +268,7 @@ void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i
 
 // A chunk that has just entered the world: the players that have it within their simulation distance.
 void Game::simulate_adopted(world::Chunk& c) {
-    const i32 r = static_cast<i32>(s_.simulation_distance);
+    const i32 r = simulated_radius();
     i32 sim = 0, block = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         if (!senders_[pi].has_view) continue;

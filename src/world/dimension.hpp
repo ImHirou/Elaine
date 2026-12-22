@@ -274,6 +274,11 @@ class Dimension {
     // ticked, and costs nothing until a block changes within its reach. What remains is this
     // list: the chunks that tick, are simulated, and hold a section with something to do.
     const std::vector<Chunk*>& random_chunks() const { return random_; }
+    // ServerChunkCache.tickChunks: a chunk has its random ticks where a player simulates it and it ticks at all. A view that is
+    // narrower than the simulation distance ends the second before the first, a chunk further than entities tick - where the
+    // scheduled ticks end, too: `further`, for as long as the server runs (Game::simulated_radius).
+    void random_ticks_go_further(bool further) { random_further_ = further; }
+    bool ticks_at_random(const Chunk& c) const { return c.ticking && (random_further_ ? c.block_refs : c.sim_refs) != 0; }
     // A player's simulation distance came to cover the chunk, or ceased to (see Chunk::sim_refs).
     void simulate(Chunk& c, i32 sim_delta, i32 block_delta);
 
@@ -362,6 +367,7 @@ class Dimension {
     LevelTicks ticks_, fluid_ticks_;
     u64 time_ = 0;
     std::vector<Chunk*> random_;
+    bool random_further_ = false;
     base::ByteBuf tick_scratch_;
     std::vector<BlockChange> changes_;
     bool changes_sorted_ = true;

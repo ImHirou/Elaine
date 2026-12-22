@@ -1756,6 +1756,9 @@ within `simulation-distance` of a player - a square - have random ticks; those o
 further still run their scheduled ticks (vanilla's entity-ticking and block-ticking levels:
 `ServerChunkCache.tickChunks` walks the first, `LevelTicks` asks for the second). A tick in a
 chunk beyond that waits, saved and loaded with its chunk if need be, until a player comes.
+Where `view-distance` is less than that it is the view that ends it (`Game::simulated_radius`):
+mobs come by themselves that far, and the ticks of blocks, the random ones too
+(`Dimension::ticks_at_random`), a chunk further.
 `Chunk::sim_refs` and `block_refs` count the players that cover a chunk, and are changed when
 a player crosses into another chunk, joins or leaves, and when a chunk is adopted
 (`Game::move_simulation`, `simulate_adopted`) - nothing is worked out per tick. Entities do not

@@ -301,7 +301,7 @@ void Game::tick_precipitation() {
             continue;
         }
         ++k;
-        if (!c->ticking || c->sim_refs == 0) continue;
+        if (!world_.ticks_at_random(*c)) continue;  // (ServerLevel.tickChunk has both)
         for (u32 i = 0; i < speed; ++i) {
             if (random_int(48) != 0) continue;
             const u32 lx = random_int(16), lz = random_int(16);

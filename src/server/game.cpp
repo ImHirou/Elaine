@@ -198,6 +198,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     ops_ = std::move(ops);
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
+    world_.random_ticks_go_further(s.simulation_distance > s.view_distance);
     default_mode_ = s.gamemode;
     idle_timeout_ = s.player_idle_timeout;
     difficulty_ = s.difficulty;

@@ -27789,6 +27789,35 @@ def a_fortress_has_its_own_monsters():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(spawn_mobs="true", view_distance=2)
+def mobs_spawn_no_further_than_the_view(srv: Server):
+    """Mobs come where a chunk ticks its entities (ServerLevel.canSpawnEntitiesInChunk): within the simulation distance, ten, and within
+    the view distance as well, two here - not in the ring of chunks around that, which is loaded and has its blocks' ticks. All that is in
+    view is glass, on which nobody spawns: nobody comes, for two hundred ticks of a night. A strip of grass in the last ring of
+    the view: somebody does."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    run_command(a, "gamerule spawn_mobs false")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+    run_command(a, "time set 18000")
+    assert run_command(a, "fill -32 -61 -32 47 -61 47 glass")["said"] == [tr("commands.fill.success", 6400)]
+    run_command(a, "gamerule spawn_mobs true")
+    step_game(a, 200)
+    nobody = [failure(tr("argument.entity.notfound.entity"))]
+    assert run_command(a, "kill @e[type=!player]")["said"] == nobody
+    run_command(a, "fill 40 -61 -32 47 -61 47 grass_block")
+    for _ in range(20):
+        step_game(a, 20)
+        if (said := run_command(a, "kill @e[type=!player]")["said"]) != nobody:
+            break
+    assert said != nobody, "nobody comes to the last ring of the view"
+
+
 @test()
 def mobs_spawn_in_the_nether(srv: Server):
     """Natural spawning in the nether: none where there is nothing (a column of air is tried at the bottom of the

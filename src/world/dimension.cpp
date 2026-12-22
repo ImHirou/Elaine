@@ -208,7 +208,7 @@ void Dimension::status_changed(Chunk& c) {
         if (c.fluid_ticks && c.fluid_ticks->saved_n) fluid_ticks_.unpack(c, static_cast<i64>(time_));
     }
     const u32 sections = kCheckDormantSections ? c.ticking_sections : c.active_sections;
-    const bool want = c.ticking && c.sim_refs != 0 && sections != 0;
+    const bool want = ticks_at_random(c) && sections != 0;
     if (want == (c.random_slot != Chunk::kUnlisted)) return;
     if (want) {
         c.random_slot = static_cast<u32>(random_.size());
