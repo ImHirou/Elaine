@@ -48,7 +48,9 @@ The whole of them; AGENTS.md has the gate.
   ticks, not seconds, so that is a fifth of the waiting. One that measures ticks or times something by the clock
   asks for vanilla's rate (`@test(tick_rate=20)`: the crowds, `heavy_stacks`), and a window in seconds is a number
   of ticks times `srv.tick`. What a worker does takes its own time, not ticks: a scenario waits for it (the chunks
-  of a view: `sync_chunks`), never a number of ticks. A server of a world of terrain that is new is waited for until it
+  of a view: `sync_chunks`), never a number of ticks. Nor is who is seen a sign that its chunk is there: in one that is
+  loaded and cannot be sent yet it is shown at once, taken away as the chunk is about to be sent, and shown again behind it (vanilla's:
+  `PlayerChunkSender.isPending`) - the chunk is waited for, which ticks once it has been sent, and then who stands in it. A server of a world of terrain that is new is waited for until it
   says where the world begins (`Server` in run.py does): its first chunks are made before the game runs.
   A world that comes back is compared as frames: the chunks one client was sent before, another after, byte
   for byte (`frames()`). A vanilla world for the import is written out by hand (`anvil_world()` in run.py, from
@@ -71,7 +73,7 @@ The whole of them; AGENTS.md has the gate.
   (`settle()`, `wait_log()`), not for an amount of time - and what one dimension's game says to the players of
   another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). So is what
   a line of the console does (`srv.console` goes through the hub: what follows waits for its answer in the log, or for what it
-  changes), and one round of `settle(a, b)` is answered in two ticks as often as in one: what `b` was told `a` may not have
+  changes, or for `srv.typed()`: all that was typed is done), and one round of `settle(a, b)` is answered in two ticks as often as in one: what `b` was told `a` may not have
   read yet. How long something took is counted in round trips from above alone - none is less than a tick, and one may be ten
   where the cores are busy -, and what is asked while something lasts is asked in a game that stands still, or, of a player
   (whose ticks go on in it), at twenty ticks a second (`a_player_eats`). A player
