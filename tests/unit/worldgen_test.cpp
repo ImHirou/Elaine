@@ -30,6 +30,7 @@
 #include "worldgen/terrain.hpp"
 
 #include PROTO_GEN_WORLDGEN_CLIMATE_HPP
+#include PROTO_GEN_WORLDGEN_HPP
 
 using namespace worldgen;
 namespace wg = proto::gen::worldgen;
@@ -703,6 +704,27 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
 }
 
 // PlayerSpawnFinder.getLevelRespawnPos, of columns written out by hand: from the lowest block up, as many of each.
+TEST(Worldgen, WhereWaterFreezesSomewhere) {
+    // may_freeze, by which the chunks are found that snow and ice are asked about: it may say so of a biome that is nowhere cold,
+    // but never of one that is that it is not. Up to the height of the overworld and over a flat world's sea, which lies deeper.
+    namespace biome = proto::reg::worldgen_biome;
+    for (const i32 sea : {63, -63}) {
+        for (u16 b = 0; b < std::size(wg::kBiomeTemperature); ++b) {
+            if (may_freeze(b, 319, sea)) continue;
+            for (i32 x = -4000; x < 4000; x += 97)
+                for (const i32 y : {-64, sea, 128, 250, 319})
+                    ASSERT_TRUE(warm_enough_to_rain(b, x, y, 7 * x + 13, sea)) << b << " at " << x << ", " << y;
+        }
+        EXPECT_TRUE(may_freeze(biome::kSnowyPlains, 319, sea));
+        EXPECT_TRUE(may_freeze(biome::kFrozenOcean, 319, sea));
+        EXPECT_TRUE(may_freeze(biome::kDeepFrozenOcean, 319, sea));  // (0.5, but for its patches)
+        EXPECT_TRUE(may_freeze(biome::kTaiga, 319, sea));            // (0.25: on a hill)
+        EXPECT_FALSE(may_freeze(biome::kPlains, 319, sea));
+        EXPECT_FALSE(may_freeze(biome::kDesert, 319, sea));
+    }
+    EXPECT_FALSE(may_freeze(biome::kTaiga, 100, 63));  // ...and none is as high as that where the world ends below it
+}
+
 TEST(Worldgen, OneStandsOnTheGroundOfAColumn) {
     namespace blk = proto::gen::block;
     constexpr i32 kMinY = -64, kHeight = 384, kNowhere = -1000;

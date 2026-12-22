@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <vector>
 
 #include "proto/packets.hpp"
@@ -137,6 +138,29 @@ TEST(Weather, RainTakesFromTheSkysLight) {
     // "When dark" (a bed, at 4 or more): a thunderstorm at noon is.
     EXPECT_GE(darken(6000, 1.0f, 1.0f), 4);
     EXPECT_LT(darken(6000, 1.0f, 0.0f), 4);
+}
+
+TEST(Weather, AStrikeIsDrawnByTheHit) {
+    // How many draws of nextInt(48) come out as another number before one is nought: none with a chance of 1/48, so of what is
+    // drawn evenly from [0, 1) as much as that; k of them with (47/48)^k / 48.
+    EXPECT_EQ(draws_before_hit(0.0, 48), 0u);
+    EXPECT_EQ(draws_before_hit(1.0 / 48 - 1e-9, 48), 0u);
+    EXPECT_EQ(draws_before_hit(1.0 / 48 + 1e-9, 48), 1u);
+    const double q = 47.0 / 48;
+    EXPECT_EQ(draws_before_hit(1.0 - q * q - 1e-9, 48), 1u);
+    EXPECT_EQ(draws_before_hit(1.0 - q * q + 1e-9, 48), 2u);
+    // The most a double in [0, 1) says is a number, and so are the odds of a strike.
+    EXPECT_LT(draws_before_hit(std::nextafter(1.0, 0.0), 48), 1800u);
+    EXPECT_LT(draws_before_hit(std::nextafter(1.0, 0.0), 100000), 3700000u);
+    EXPECT_EQ(draws_before_hit(1.0 / 100000 - 1e-12, 100000), 0u);
+    EXPECT_EQ(draws_before_hit(1.0 / 100000 + 1e-12, 100000), 1u);
+    // Every value of `drawn` counts for as much, so the mean over an even comb of them is the mean of the law: 47 draws in vain,
+    // 99999 - and half are over by ln 2 of it.
+    double sum = 0;
+    constexpr u32 kTeeth = 1 << 20;
+    for (u32 i = 0; i < kTeeth; ++i) sum += static_cast<double>(draws_before_hit((i + 0.5) / kTeeth, 48));
+    EXPECT_NEAR(sum / kTeeth, 47.0, 0.01);
+    EXPECT_NEAR(static_cast<double>(draws_before_hit(0.5, 100000)), 69314.0, 1.0);
 }
 
 TEST(WeatherPackets, GameEvent) {

@@ -52,7 +52,9 @@ clicked, opened and shut - the event of its lid, what hangs on its side and lies
 it - broken by a hand, by a command, by a piston, placed by a dispenser: what it drops as, with what it holds; and what
 pistons push: an item on a block that goes up, before one that goes sideways, on honey and on slime, under an arm
 that is drawn in, and a player before a piston's face and on its block (a bot stands where the server has it: its
-moves, as the other is told them, are the server's own). Last, TNT on five sides of a block of redstone.
+moves, as the other is told them, are the server's own). Lightning: a bolt on a rod that
+stands, lies and hangs, on one that has weathered, on copper, on copper stairs and on waxed copper; and the fire it
+lights on easy and on normal. Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -131,6 +133,7 @@ PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, remov
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
             "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "portal", "tnt")
+SECTIONS += ("lightning",)
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -3268,6 +3271,56 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: setblock(at(2, 3, 4), "minecraft:end_gateway{Age:2390L,exit_portal:[I;1,2,3],ExactTeleport:1b}"))
         step("the console clears the place", ticks=6, loose=True, action=lambda: setblock(at(2, 3, 4), "minecraft:air"))
 
+    # ---- lightning (server/lightning.cpp): what a bolt does to the blocks it comes down on. (Whom it hits: mob_probe.py, the part
+    # of that name. When it is seen again after its first two ticks is drawn, and nothing here is of those.)
+    section("lightning")
+    if console and wanted():
+        at = place(93)
+        near = lambda n: console(f"gamerule minecraft:fire_spread_radius_around_player {n}")
+
+        def strike(dx: int, dy: int, dz: int) -> None:
+            """A bolt on top of the block that is there."""
+            x, y, z = at(dx, dy, dz)
+            console(f"summon minecraft:lightning_bolt {x + 0.5} {y + 1} {z + 0.5}")
+
+        step("the console lays stone, and nothing lights a fire", ticks=4,
+             action=lambda: (near(0), fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:stone")))
+        # The power is there with the bolt's first tick and over with the eighth after it; the lamp beside it, four later.
+        step("a rod with a lamp beside it", ticks=4,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:lightning_rod"), setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
+        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
+        for name, facing in (("lies", "east"), ("lies across", "north"), ("hangs", "down")):
+            step(f"a rod that {name}", ticks=4,
+                 action=lambda facing=facing: setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"))
+            step(f"a rod that {name} is struck", lambda: strike(0, 1, 4), ticks=18)
+        step("a bolt that comes down beside a rod", lambda: strike(-2, 0, 4), ticks=12)
+        # (Copper that has weathered is as new when it is struck, and a rod is copper: it is another block then, whose onPlace asks
+        # for the tick that ends its power.)
+        step("a rod that has weathered, and waxed", ticks=4,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:oxidized_lightning_rod"), setblock(at(3, 1, 7), "minecraft:waxed_oxidized_lightning_rod")))
+        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
+        step("...and the waxed one", lambda: strike(3, 1, 7), ticks=18)
+        step("copper that has weathered, stairs of it, and waxed", ticks=4,
+             action=lambda: (setblock(at(-3, 1, 4), "minecraft:oxidized_copper"),
+                             setblock(at(-3, 1, 7), "minecraft:weathered_cut_copper_stairs[facing=east,half=top]"),
+                             setblock(at(-3, 1, 10), "minecraft:waxed_oxidized_copper")))
+        step("a bolt on the copper", lambda: strike(-3, 1, 4), ticks=6)
+        step("a bolt on the stairs", lambda: strike(-3, 1, 7), ticks=6)
+        step("a bolt on the waxed copper", lambda: strike(-3, 1, 10), ticks=6)
+        step("the console clears the place, and lays netherrack", ticks=6,
+             action=lambda: (fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"), fill(at(-2, 0, 3), at(2, 0, 7), "minecraft:netherrack")))
+        lit = at(0, 1, 5)
+        step("on normal, with nobody near enough for a fire: none", ticks=60, about=[lit],
+             action=lambda: (console("difficulty normal"), strike(0, 0, 5)))
+        step("on normal: a fire in its first tick", ticks=1, about=[lit], action=lambda: (near(128), strike(0, 0, 5)))
+        step("the bolt goes, and the fires", ticks=60, loose=True)
+        step("the console puts them out", ticks=6, loose=True, action=lambda: fill(at(-4, 1, 1), at(4, 3, 9), "minecraft:air"))
+        step("on easy: none in its first", ticks=1, about=[lit], action=lambda: (console("difficulty easy"), strike(0, 0, 5)))
+        step("...but when it is seen again", ticks=60, about=[lit], until=lambda blocks: lit in blocks)
+        step("the console clears the place again", ticks=60, loose=True,
+             action=lambda: (console("difficulty peaceful"), fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -3418,8 +3471,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "level_event":
                 kind = r.i32()
                 where = mc.unpack_block_pos(r.u64())
-                if about is None or tuple(where) in about:
-                    row(name, f"{kind} at {_rel(where, origin)} data {r.i32()} global {r.bool()}")
+                data = r.i32()
+                # (Not the sparks of copper that lightning runs along: how far it does is drawn. A rod's say its axis.)
+                if (about is None or tuple(where) in about) and (kind, data) != (3002, -1):
+                    row(name, f"{kind} at {_rel(where, origin)} data {data} global {r.bool()}")
             elif name == "block_event":
                 if st.get("shown"):     # (the lid of a shulker box: sent as its tick runs it, which is when it happens)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)

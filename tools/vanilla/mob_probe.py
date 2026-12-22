@@ -133,6 +133,9 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             of the villager, and what is told of it; on normal of some of thirty, on easy of none - and what is heard and seen of it. A
             golden apple in the hand, on a zombie villager that is weak and on one that is not; and the end of its cure: in which
             tick, the villager that is there then, what it has of what it was, what lies there, whom it thinks well of.
+  lightning a bolt on one of each class that has an answer of its own to it (Entity.thunderHit) and on some that have none: who is
+            there after its first tick and after its second, how whole, whether it burns, what is heard - by the difficulty for a
+            pig and a villager, and a second bolt on a mooshroom. (What it does to blocks: block_probe.py, the section of that name.)
 
   sizes     what asks how large a mob is now, of a young one, a camel that lies and a shulker that is open beside one of its
             kind that is not: how a blast throws it and what it takes, with a slab before it and without; how far a piston
@@ -260,6 +263,7 @@ PARTS |= {"steps"}
 PARTS |= {"sizes"}
 PARTS |= {"villager"}
 PARTS |= {"placing", "ticks"}
+PARTS |= {"lightning"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -6438,6 +6442,81 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def lightning_part() -> list:
+        """A bolt (/summon) on whoever stands there, after its first tick and after its second: (name, {fact: value}). None of them
+        thinks, and nothing is lit (fire_spread_radius_around_player 0). When a bolt is seen again after that is drawn: it is sent
+        out of the world before."""
+        out = []
+        x, y, z = w((8, 0, 8))
+        KEYS = ("Health", "Fire", "HurtTime", "DeathTime", "powered", "Type", "PersistenceRequired", "CanPickUpLoot", "CustomName", "Age",
+                "IsBaby", "NoAI", "drop_chances")
+
+        def begin(difficulty: str) -> None:
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"difficulty {difficulty}")
+            lock.console("gamerule minecraft:fire_spread_radius_around_player 0")
+            lock.console(f"gamemode creative {name_b}")
+            px, py, pz = w((1, 0, 1))
+            lock.console(f"tp {name_b} {px + 0.5!r} {py} {pz + 0.5!r}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def now(tag: str, known: int, first: int) -> dict:
+            """What there is of the one of that tag - whatever it is by now -, and what else has come."""
+            facts = {key: of_tag(tag, key) for key in KEYS}
+            facts["is"] = sorted(TYPE_NAME.get(a.mobs[eid][0], "?") for eid in {first, *a.added[known:]}
+                                 if eid in a.mobs and a.mobs[eid][0] != TYPE["kLightningBolt"] and a.mobs[eid][1][1] > FLOOR - 8)
+            # (What a zombified piglin holds is drawn: a sword, or a spear.)
+            facts["holds"] = (of_tag(tag, "equipment.mainhand.id") or "nothing").replace("golden_spear", "golden_sword")
+            return facts
+
+        def struck(name: str, mob: str, more: str = "", difficulty: str = "normal", bolts: int = 1) -> None:
+            begin(difficulty)
+            eid, tag = summon_even(mob, x + 0.5, float(y), z + 0.5, ",NoAI:1b" + more)
+            facts = {}
+            for bolt in range(1, bolts + 1):
+                known, heard = len(a.added), len(a.sounds)
+                lock.console(f"summon minecraft:lightning_bolt {x + 0.5!r} {y} {z + 0.5!r}")
+                for tick in (1, 2):
+                    lock.run(1)
+                    a.absorb()
+                    b.absorb()
+                    facts[f"bolt {bolt}, tick {tick}"] = now(tag, known, eid)
+                facts[f"bolt {bolt}, converted with a sound"] = a.sounds[heard:].count(mc.SOUND["kEntityMooshroomConvert"])
+                lock.console(f"tp @e[type=minecraft:lightning_bolt] {ox} -300 {oz}")
+                lock.run(24)        # (no blow of the last counts against the next: Entity.invulnerableTime)
+                a.absorb()
+                b.absorb()
+            out.append((name, facts))
+
+        NAMED = ',CustomName:"Olaf",CanPickUpLoot:1b'
+        struck("a cow", "cow")
+        struck("a zombie", "zombie")
+        struck("a blaze, which does not burn", "blaze")
+        struck("one that is invulnerable", "cow", ",Invulnerable:1b")
+        struck("a pig", "pig", NAMED)
+        struck("a piglet", "pig", ",Age:-20000")
+        struck("a pig, on peaceful", "pig", NAMED, "peaceful")
+        struck("a villager", "villager", NAMED)
+        struck("a young villager", "villager", ",Age:-20000")
+        struck("a villager, on peaceful", "villager", NAMED, "peaceful")
+        struck("a creeper", "creeper")
+        struck("a mooshroom, by two bolts", "mooshroom", ',Type:"red"', bolts=2)
+        struck("a turtle", "turtle")
+        struck("an armor stand", "armor_stand")
+        begin("normal")
+        lock.console("gamerule minecraft:fire_spread_radius_around_player 128")
+        lock.console("difficulty peaceful")
+        lock.console("time set 1000")
+        away()
+        return out
+
     def ticks_part() -> list:
         """What a mob knows by the count of its ticks, what a command makes of it, whom peace takes: (name, {fact: value})."""
         out = []
@@ -8030,6 +8109,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         of_villagers = villager_part()
         for name, facts in of_villagers:
             print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
+    struck_down = []
+    if not only & PARTS or "lightning" in only:
+        struck_down = lightning_part()
+        for name, facts in struck_down:
+            print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
     ended = []
     if not only & PARTS or "end" in only:
         ended = end_part()
@@ -8090,7 +8174,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"sizes": sized, "villager": of_villagers, "placing": placed, "ticks": ticked,
+    json.dump({"sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -8130,6 +8214,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out["sizes: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("villager", []):
         out["villager: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("lightning", []):
+        out["lightning: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("placing", []):
         out["placing: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("ticks", []):
