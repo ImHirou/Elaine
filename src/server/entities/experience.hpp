@@ -122,5 +122,14 @@ constexpr i32 orb_value(i32 amount) {
         if (amount >= v) return v;
     return 1;
 }
+inline constexpr i32 kLargestOrb = orb_value(2147483647);
+// How many orbs ExperienceOrb.award makes of `amount` points: of the largest as many as go into them, of the rest eleven at
+// the most.
+constexpr u32 orbs_in(i32 amount) {
+    if (amount <= 0) return 0;
+    u32 n = static_cast<u32>(amount / kLargestOrb);
+    for (i32 left = amount % kLargestOrb; left > 0; ++n) left -= orb_value(left);
+    return n;
+}
 
 }  // namespace server

@@ -67,6 +67,9 @@ constexpr double kOrbHalfWidth = 0.25, kOrbHeight = 0.5;  // EntityTypes.EXPERIE
 constexpr u32 kPlayersSource = 7;                         // SoundSource.PLAYERS, by ordinal (Player.getSoundSource)
 // Above this many players an orb asks the grid who is near, not everybody. (Chosen without a measurement.)
 constexpr u32 kAskEveryPlayer = 16;
+// Of a furnace's payout more orbs than these are made in lots of the largest, so many lots (pop_furnace_experience).
+constexpr u32 kOrbsOneByOne = 256;
+constexpr i64 kLots = 128;
 
 world::Aabb orb_box(const entity::Store& e, u32 row) {  // EntityDimensions.makeBoundingBox
     return {{e.x[row] - kOrbHalfWidth, e.y[row], e.z[row] - kOrbHalfWidth},
@@ -137,14 +140,18 @@ void Game::send_experience(u32 pi) {
 void Game::award_experience(double x, double y, double z, i32 amount) {
     while (amount > 0) {
         const i32 value = orb_value(amount);
-        amount -= value;
-        if (!merge_into_orb(x, y, z, value)) spawn_orb(x, y, z, value);
+        // (Vanilla's go one by one. What a furnace's tag says it owes is any int, though - of each recipe there is -, and
+        // that would be a million orbs that look for their like: past a hundred and twenty-eight of the largest, which
+        // nothing earns at once, so many go together that a thousand turns do.)
+        const i32 alike = amount / value / 128 + 1;
+        amount -= value * alike;
+        if (!merge_into_orb(x, y, z, value, alike)) spawn_orb(x, y, z, value, alike);
     }
 }
 
 // ExperienceOrb.tryMergeToExisting: an orb of that value within half a block of the place, whose
-// id is - modulo forty - a number that is drawn, is one more of itself and as new.
-bool Game::merge_into_orb(double x, double y, double z, i32 value) {
+// id is - modulo forty - a number that is drawn, is one more of itself and as new. (`alike` more: award_experience.)
+bool Game::merge_into_orb(double x, double y, double z, i32 value, i32 alike) {
     const i32 id = static_cast<i32>(random_int(kOrbGroups));
     if (LIKELY(orb_count_ == 0)) return false;
     const world::Aabb box{{x - 0.5, y - 0.5, z - 0.5}, {x + 0.5, y + 0.5, z + 0.5}};  // AABB.ofSize(pos, 1, 1, 1)
@@ -158,7 +165,7 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value) {
                                found = slot;
                        });
     if (found == kNone) return false;
-    ++orbs_[found].count;
+    orbs_[found].count = java_add(orbs_[found].count, alike);
     orbs_[found].age = 0;
     return true;
 }
@@ -166,14 +173,14 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value) {
 // new ExperienceOrb(level, pos, Vec3.ZERO, value) + Level.addFreshEntity: turned a way that is
 // drawn, with a hop of up to two fifths of a block a tick upwards and half that sideways - and
 // moved out of a block it would begin in, if there is room within a quarter of a block.
-void Game::spawn_orb(double x, double y, double z, i32 value) {
+void Game::spawn_orb(double x, double y, double z, i32 value, i32 alike) {
     if (ents_.full()) return;
     const u64 hi = random(), lo = random();
     const float yaw = random_float() * 360.0f;
     const double vx = (random_double() * 0.2 - 0.1) * 2.0;
     const double vy = random_double() * 0.2 * 2.0;
     const double vz = (random_double() * 0.2 - 0.1) * 2.0;
-    const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, 1, 0, kOrbHealth);
+    const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, alike, 0, kOrbHealth);
     const u32 row = ents_.by_slot(slot);
     if (!world::no_collision(world_, orb_box(ents_, row))) unstuck_orb(slot);
 }
@@ -574,6 +581,28 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
     drop_kept(f.keep);
     if (entries) f.keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(f.x, f.z);
+    // Vanilla makes its orbs one at a time, and a tag may say two thousand million of every recipe there is: a hundred million
+    // orbs. But they all lie in one place, where there are at the most forty of a size, each of which counts how many it
+    // stands for (tryMergeToExisting). So where some hundreds are owed they are made as what they come to: the points of all
+    // the recipes together, as lots of the largest orb. No point is lost, and who picks them up takes orb after orb as ever.
+    // (An honest furnace's: the best ore through a blast furnace that hoppers feed is eighteen days' work before it owes so
+    // many. In a year it is six million pieces, twelve million points - five thousand orbs, forty to a lot.)
+    double points = 0.0;
+    u32 orbs = 0;
+    for (const Owed& o : owed) {
+        const double worth = std::clamp(static_cast<double>(static_cast<float>(o.count) * o.experience), 0.0, 2147483647.0);
+        points += worth;
+        orbs += orbs_in(static_cast<i32>(worth));
+    }
+    if (UNLIKELY(orbs > kOrbsOneByOne)) {
+        const double whole = std::floor(points);
+        const i64 owes = static_cast<i64>(whole) + (random_double() < points - whole ? 1 : 0);
+        for (i64 left = owes / kLargestOrb, lot = left / kLots + 1; left > 0; left -= lot) {
+            const i32 alike = static_cast<i32>(std::min(left, lot));
+            if (!merge_into_orb(x, y, z, kLargestOrb, alike)) spawn_orb(x, y, z, kLargestOrb, alike);
+        }
+        return award_experience(x, y, z, static_cast<i32>(owes % kLargestOrb));
+    }
     for (const Owed& o : owed) {
         const float worth = static_cast<float>(o.count) * o.experience;
         i32 reward = floor_of(worth);

@@ -157,6 +157,21 @@ TEST(Experience, AnOrbIsOfOneOfElevenSizes) {
     EXPECT_EQ(orbs, (std::vector<i32>{73, 17, 7, 3}));
 }
 
+// How many orbs an award makes, without making them: by that a furnace's payout is made one by one or in lots
+// (Game::pop_furnace_experience).
+TEST(Experience, HowManyOrbsAnAwardIs) {
+    const auto made = [](i32 amount) {
+        u32 n = 0;
+        for (; amount > 0; ++n) amount -= server::orb_value(amount);
+        return n;
+    };
+    EXPECT_EQ(server::kLargestOrb, 2477);
+    for (i32 amount = -3; amount < 8000; ++amount) ASSERT_EQ(server::orbs_in(amount), made(amount)) << amount;
+    EXPECT_EQ(server::orbs_in(100), 4u);
+    EXPECT_EQ(server::orbs_in(12'614'400), 5098u);  // two points of each piece that a blast furnace makes in a year
+    EXPECT_EQ(server::orbs_in(2147483647), made(2147483647));
+}
+
 // A stack with these enchantments (ItemEnchantments.STREAM_CODEC: a count, then id and level each).
 item::ItemStack enchanted(u32 item, std::initializer_list<std::pair<u32, u32>> enchantments, u32 damage = 0) {
     item::PatchBuilder patch(0);

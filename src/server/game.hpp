@@ -813,8 +813,8 @@ class Game {
         bool alive = false;
     };
     void award_experience(double x, double y, double z, i32 amount);
-    bool merge_into_orb(double x, double y, double z, i32 value);
-    void spawn_orb(double x, double y, double z, i32 value);
+    bool merge_into_orb(double x, double y, double z, i32 value, i32 alike);
+    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1);
     u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
                 i32 age, i32 health);
     void remove_orb(u32 slot);
