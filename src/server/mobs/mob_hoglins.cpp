@@ -23,9 +23,13 @@
 //
 // What is NOT here:
 //   * attackAnimationRemainingTicks: a client's (it is told with the entity event of the blow), and so is the shaking of
-//     one that converts: a client works it out of the place and DATA_IMMUNE_TO_ZOMBIFICATION;
+//     one that converts, which no packet tells: HoglinRenderer.isShaking asks Hoglin.isConverting of the client's own
+//     entity - DATA_IMMUNE_TO_ZOMBIFICATION, NoAI's flag and the place (read in the client's jar);
 //   * the piglins, whose brains are not built (docs/conventions/mob-ai.md, "The Brain"): one that stands there is seen,
-//     counted, kept away from and fled from, and nobody hunts a hoglin (canBeHunted is kept, and not asked).
+//     counted, kept away from and fled from, and nobody hunts a hoglin (canBeHunted is kept, and not asked). What is
+//     behind a piglin's mind is not read either: a young one (its IsBaby) is counted, and kept away from, as a grown one;
+//   * the young ones of a bastion: a hoglin that a structure places draws whether it is young (worldgen/template.cpp) and
+//     nothing is made of it. It goes with the mobs of structures, of which none is made yet.
 #include <algorithm>
 #include <array>
 #include <cmath>

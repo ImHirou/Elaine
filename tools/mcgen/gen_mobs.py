@@ -1088,7 +1088,7 @@ PORTED_MOBS = {
             "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getSwimSound": "elsewhere", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getSwimSound": "left out: footsteps", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
             "getTarget": "ported",
         },
     },
