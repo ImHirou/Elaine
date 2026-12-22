@@ -104,6 +104,23 @@ TEST(Shared, SequencesAndMapsAreKeptWhereTheyWereLeft) {
     EXPECT_EQ(out.map_starts[1].structure, "minecraft:mansion");
 }
 
+// The last number is asked for by whoever wants to know whether one was ever given out: without holding what is shared.
+// Behind the last there is comes no other - vanilla's count would go on below nought, and there is no such map.
+TEST(Shared, TheLastMapsNumberIsReadWithoutHoldingIt) {
+    WorldKept kept;
+    EXPECT_EQ(Shared(0, kept).last_map(), -1);  // (none yet: no number names a map)
+    kept.last_map = INT32_MAX - 1;
+    Shared shared(0, kept);
+    EXPECT_EQ(shared.last_map(), INT32_MAX - 1);
+    EXPECT_EQ(Shared::Held(shared).next_map(), static_cast<u32>(INT32_MAX));
+    EXPECT_EQ(shared.last_map(), INT32_MAX);
+    EXPECT_EQ(Shared::Held(shared).next_map(), static_cast<u32>(INT32_MAX));
+    EXPECT_EQ(shared.last_map(), INT32_MAX);
+    WorldKept out;
+    shared.copy_to(out);
+    EXPECT_EQ(out.last_map, INT32_MAX);
+}
+
 // Two games that make maps in the same tick take their numbers in either order - and no number twice.
 TEST(Shared, NoTwoThreadsTakeOneNumber) {
     Shared shared(0, WorldKept{});

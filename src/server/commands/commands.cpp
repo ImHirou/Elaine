@@ -800,9 +800,9 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
 
     if (row < players_.size()) {  // ServerGamePacketListenerImpl.teleport
         put_down(row, ents_.vx[row], ents_.vy[row], ents_.vz[row]);
+        reset_position(row);
         Player& p = players_[row];
-        if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
-        p.awaiting_teleport = true;
+        await_answer(row);
         send(row, cb::PlayerPosition{p.teleport_id, rx, ry, rz, 0, 0, 0, ryaw, rpitch, relatives});
         apply_view(row, chunk_of(ents_.x[row]), chunk_of(ents_.z[row]), pview_[row]);  // ChunkMap.move
     } else if (const u32 slot = ents_.slot[row]; slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) {

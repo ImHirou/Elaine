@@ -245,6 +245,30 @@ def accept_teleport(c: Client, tp: dict):
     c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *now))
 
 
+def answer_fruit(c: Client, r) -> dict:
+    """accept_teleport() of the player_position that a chorus fruit sends its eater - and again, if it is told a second time.
+    ServerPlayer.teleportTo says nothing of the new place to the connection (resetPosition). So the answer is held against where
+    the tick began in which it was eaten, and further from there than ten blocks - one fruit in thirty-five, on flat ground -
+    nobody is believed ("moved too quickly!"): it is put there once more, from where it is by then. Returns the first."""
+    first = None
+    while r is not None:
+        tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+              "rot": (r.f32(), r.f32()), "relative": r.i32()}
+        r.done()
+        assert first is None or (tp["pos"], tp["relative"]) == (first["pos"], 0), (first, tp)
+        first = first or tp
+        accept_teleport(c, tp)
+        c.send("ping_request", struct.pack(">q", 0xF2017))
+        r = None
+        while (got := c.recv())[0] != "pong_response":
+            if got[0] == "keep_alive":
+                c.send("keep_alive", got[1].take(8))
+                continue
+            assert got[0] == "player_position" and r is None, got[0]
+            r = got[1]
+    return first
+
+
 def spawn_told(r) -> tuple:
     """set_default_spawn_position (LevelData.RespawnData): the dimension, the block, the yaw, the pitch."""
     told = (r.str(), mc.unpack_block_pos(r.u64()), r.f32(), r.f32())
@@ -4039,6 +4063,12 @@ def crops_grow_on_farmland(srv: Server):
     seen = put((7, -60, 6), "oak_fence_gate")
     seen.update(collect(a, ticks=10))
     assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
+    # Whoever stands on farmland as it turns to dirt is lifted by the sixteenth that it was lower (Block.pushEntitiesUp:
+    # teleportRelative) - all of that an offset to its client, and how its way is turned too: Relative.ALL, nine bits.
+    run_command(a, "tp @s 9.5 -60.0625 12.5")
+    (lifted,) = run_command(a, "setblock 9 -61 12 farmland", ticks=40)["teleports"]
+    assert (lifted["pos"], lifted["delta"], lifted["rot"], lifted["relative"]) == \
+        ((0.0, 0.0625, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0), 511), lifted
     # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does) - and a calf does
     # not: it is too small (FarmlandBlock.fallOn: "getBbWidth() * getBbWidth() * getBbHeight() > 0.512f" - 0.14, a cow's 1.13).
     becomes((7, -61, 4), farmland + 7, put((7, -61, 4), "farmland"))
@@ -5588,6 +5618,66 @@ def a_night_is_slept_through(srv: Server):
     back = come_back(b)
     assert back["teleport"]["pos"] == (head[0] - 0.5, float(y), head[2] + 0.5), back["teleport"]
     assert back["teleport"]["rot"] == (-90.0, 0.0)
+
+
+@test(gamemode="survival")
+def who_rises_in_its_own_tick_is_there_when_it_has_answered(srv: Server):
+    """A sleeper whose bed is no place to sleep any more rises (Player.tick: BedRule.canSleep - it is day), and that is in the
+    middle of its own tick: its client is told that it stands beside the bed, and the tick ends with it where it began
+    (ServerGamePacketListenerImpl.tickPlayer: absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ...)). So it stands where it lay,
+    for whoever sees it, until its client has answered. Whom a hit wakes - a command's, in nobody's tick - is beside its bed
+    at once."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])       # Bob's block
+    foot, head = (x, y, z + 2), (x, y, z + 3)
+    lies, beside = (head[0] + 0.5, head[1] + 0.5625 + 0.125, head[2] + 0.5), (head[0] - 0.5, float(y), head[2] + 0.5)
+    seen = a.entities[idb]
+    at = lambda place: all(abs(p - q) < 1e-3 for p, q in zip(seen.pos, place))
+
+    def told(ticks: int = 4) -> list:
+        """Ticks pass for both: the teleports Bob is told of, which he does not answer."""
+        out = []
+        for i in range(ticks):
+            b.send("ping_request", struct.pack(">q", 0x51EE00 + i))
+            while True:
+                name, r = b.recv()
+                if name == "pong_response":
+                    break
+                if name == "keep_alive":
+                    b.send("keep_alive", r.take(8))
+                    continue
+                assert name == "player_position", name
+                out.append({"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                            "rot": (r.f32(), r.f32()), "relative": r.i32()})
+            settle(a, ticks=1)
+        return out
+
+    def lie_down(seq: int) -> None:
+        a.send("chat_command", mc.mc_str("time set midnight"))
+        settle(a)
+        click(b, foot, 1, seq=seq, cursor=(0.5, 0.5, 0.5))
+        (down,) = told()
+        assert down["pos"] == lies, down
+        accept_teleport(b, down)
+        assert told() == [] and at(lies) and seen.data[D_POSE] == (POSE_T, mc.POSE["kSleeping"]), (seen.pos, seen.data)
+
+    run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} red_bed[facing=south]")
+    run_command(a, f"setblock {head[0]} {head[1]} {head[2]} red_bed[facing=south,part=head]")
+    lie_down(1)
+    a.send("chat_command", mc.mc_str("time set noon"))
+    (up,) = told()
+    assert up["pos"] == beside and up["relative"] == 0, up
+    assert seen.data[D_POSE] == (POSE_T, mc.POSE["kStanding"]) and at(lies), (seen.pos, seen.data)
+    accept_teleport(b, up)
+    assert told() == [] and at(beside), seen.pos
+    # A hit from outside: there before he has said a word.
+    lie_down(2)
+    a.send("chat_command", mc.mc_str("damage Bob 1"))
+    (up,) = told()
+    assert up["pos"] == beside and at(beside), (up, seen.pos)
+    accept_teleport(b, up)
+    assert told() == [] and at(beside), seen.pos
 
 
 @test()
@@ -8855,6 +8945,56 @@ def a_uuid_is_in_a_level_once(srv: Server):
     assert not of_type(a, "kCow")
     assert run_command(a, f"data get entity {ONE}")["said"] == [failure(tr("argument.entity.notfound.entity"))]
     assert _mob(a, "kPig", pig % "[I;1,2,3,4]").uuid == cow.uuid
+
+
+@test()
+def who_stands_on_air_is_told_what_is_there(srv: Server):
+    """A client says that it is on the ground where the last move of the server's player ended on nothing
+    (Entity.verticalCollisionBelow): what is under the four corners of its box is sent to it once more, each with what its block
+    entity shows (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks) - which is how a block goes that is there for that
+    client alone. Every two hundred ticks of its connection at most, and not to who stands on a block, or on a shulker, which
+    is none. (What says nothing new is kept by the client itself: Client.told_again.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    setblock(a, (7, -41, 8), "stone")
+    setblock(a, (8, -41, 8), 'oak_wall_sign[facing=east]{front_text:{messages:["here","","",""]}}')
+    run_command(a, "summon shulker 12.5 -60 12.5 {NoAI:1b,AttachFace:0b}")
+
+    def says(x: float, y: float, z: float, ground: int) -> None:
+        a.send("move_player_pos", struct.pack(">dddB", x, y, z, ground))
+        settle(a)
+
+    # On the ground there is nothing to tell, however long she has been here.
+    settle(a, ticks=200)
+    says(8.5, -60.0, 10.5, 1)
+    says(8.5, -60.0, 10.5, 1)
+    assert a.told_again == [], a.told_again
+    # Twenty blocks up, over the corner of four, she says that she stands: on a sign on a wall, which holds nobody, and on air
+    # three times. (A teleport leaves what her last move ended on, and so does the first tick behind it, in which she has yet to
+    # begin to fall.)
+    run_command(a, "tp @s 9.0 -40.0 9.0")
+    settle(a)
+    shown = len(a.block_entity_data)
+    says(9.0, -40.0, 9.0, 1)
+    under = [(8, -41, 8), (9, -41, 8), (8, -41, 9), (9, -41, 9)]
+    sign = a.block_at(under[0])
+    assert sign not in (AIR, None) and a.told_again == list(zip(under, (sign, AIR, AIR, AIR))), a.told_again
+    ((pos, kind, tag),) = a.block_entity_data[shown:]
+    assert pos == under[0] and "here" in mc.snbt(tag), (pos, kind, tag)
+    # Again at once: not before two hundred ticks are over. By then she stands on a shulker's shell, where she may stay.
+    says(9.0, -40.0, 9.0, 1)
+    run_command(a, "tp @s 12.5 -59.0 12.5")
+    settle(a, ticks=200)
+    says(12.5, -59.0, 12.5, 1)
+    assert len(a.told_again) == 4, a.told_again
+    # In the middle of a block of air it is that one, and told at once.
+    run_command(a, "tp @s 14.5 -40.0 12.5")
+    settle(a)
+    says(14.5, -40.0, 12.5, 1)
+    assert a.told_again[4:] == [((14, -41, 12), AIR)], a.told_again
 
 
 @test()
@@ -12307,6 +12447,7 @@ def hit_damage(base: float, ticker: int, attack_speed: float, magic: float = 0.0
 
 SWORD_SPEED = 4.0 + f32(-2.4)      # the attribute's 4 and what a sword takes off it (a float's -2.4)
 PIG_AT = (SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 1.5)
+START_FALL_FLYING = 6       # ServerboundPlayerCommandPacket.Action
 # A mob that a scenario only wants to stand there - to be hit, thrown, burnt, dropped on something: it has a mind
 # now, so its tag says that it has no speed. It turns and looks about, and goes nowhere. (The tag used to say
 # NoAI, which a vanilla server takes for more: such a mob is not moved at all - it neither falls nor is thrown
@@ -12669,7 +12810,7 @@ def a_mace_smashes(srv: Server):
     (four points a block for the first three), critical like any hit from the air - and it stops
     its dealer's fall: the ground shakes (level event 2013), who stands about the victim is thrown
     away from it, and where the dealer lands after it, it is not hurt. Wind burst is a burst of wind
-    there, which hurts nothing and throws the dealer up."""
+    there, which hurts nothing and throws the dealer up. Who comes down gliding does neither."""
     a, b, ida, idb, pig = fight_start(srv, "mace", "mace[enchantments={density:2}]", "mace[enchantments={wind_burst:1}]")
     T, S = mc.DAMAGE_TYPE, mc.SOUND
     bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
@@ -12677,14 +12818,17 @@ def a_mace_smashes(srv: Server):
     def pig_health() -> float:
         return a.entities[pig].data[D_HEALTH][1]
 
-    def smash(height: float, slot: int) -> None:
+    def smash(height: float, slot: int, glides: bool = False) -> None:
         """Bob, with what is in `slot` and a rested arm, comes down `height` blocks onto the pig -
-        to half a block over the ground - and then stands again."""
+        to half a block over the ground - and then stands again. `glides`: his client says that he does."""
         srv.console("tp @e[type=pig,tag=!side] {} {} {}".format(*PIG_AT))
         hold(b, slot)
         settle(a, b, ticks=45)      # (a mace's arm rests for a second and two thirds)
         b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + height + 0.5, bob_at[2], 0))
         settle(a, b, ticks=2)
+        if glides:
+            b.send("player_command", varint(idb) + varint(START_FALL_FLYING) + varint(0))
+            settle(a, b, ticks=1)
         b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)),
                         ("attack", varint(pig)), ("punch",))
         settle(a, b, ticks=2)
@@ -12746,6 +12890,23 @@ def a_mace_smashes(srv: Server):
     assert wind["radius"] == 3.5 and wind["sound"] == mc.SOUND["kEntityWindChargeWindBurst"] and not wind["block_particles"], wind
     assert [round(v, 4) for v in wind["knockback"]] == [0.0, 1.2, 0.0], wind
     assert b.health == 18.0 and a.health == 20.0
+    # ---- MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()", and the wind's enchantment asks
+    # that its dealer is not "flying", which gliding is too (EntityFlagsPredicate.isFlying). So the same blow of the same mace on
+    # wings is that of an arm, of six points and half as much again. Without wings there is no gliding, whatever a client says
+    # (Player.tryToStartFallFlying: canGlide): that is a smash.
+    left, blasts = pig_health(), len(b.explosions)
+    smash(2.0, 2, glides=True)
+    assert pig_health() == left - 21.0 and len(b.explosions) == blasts + 1, (left - pig_health(), b.explosions[blasts:])
+    run_command(a, "give Bob elytra")
+    hold(b, 3)
+    use(b, 1, 0.0, 0.0)
+    collect(b)
+    settle(a, b)
+    assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
+    left, shaken = pig_health(), len(a.level_events)
+    smash(2.0, 2, glides=True)
+    assert pig_health() == left - 9.0 and a.damage_events[-1][1] == T["minecraft:player_attack"], (left - pig_health(), a.damage_events[-1])
+    assert len(b.explosions) == blasts + 1 and not [e for e in a.level_events[shaken:] if e[0] == 2013], b.explosions[blasts:]
 
 
 @test(gamemode="survival")
@@ -12830,6 +12991,22 @@ def a_spear(srv: Server):
     assert abs(east) < 1e-4 and round(up, 4) == -0.0784 and abs(south - 0.458 * math.cos(math.radians(down))) < 1e-3, b.own_velocity
     assert S["kItemSpearLunge1"] in [s[0] for s in a.sounds[mark:]]
     assert b.slots[37][2]["kDamage"] == 2, "a point for the hit, a point for the lunge"
+    # ...in the air too, where there is nothing to hit - but not on wings (lunge.json: "is_fall_flying": false).
+    run_command(a, "give Bob elytra")
+    hold(b, 2)
+    use(b, 1, 0.0, down)
+    collect(b)
+    hold(b, 1)
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 9.0, bob_at[2], 0))
+    settle(a, b, ticks=30)
+    assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
+    stab()
+    assert b.slots[37][2]["kDamage"] == 3, b.slots[37]
+    b.send("player_command", varint(idb) + varint(START_FALL_FLYING) + varint(0))
+    settle(a, b, ticks=30)
+    mark = len(a.sounds)
+    stab()
+    assert b.slots[37][2]["kDamage"] == 3 and S["kItemSpearLunge1"] not in [s[0] for s in a.sounds[mark:]], b.slots[37]
 
 
 @test(gamemode="survival")
@@ -13804,23 +13981,31 @@ def a_player_eats(srv: Server):
             if name == "pong_response":
                 break
             seen.append((name, r))
-        settle(a, ticks=1)
         if finished() == 4:
             break
     moved = [r for name, r in seen if name == "player_position"]
     assert len(moved) == 1 and finished() == 4, [name for name, _r in seen]
-    r = moved[0]
-    tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
+    # He ate it in a tick of his own, which ends with him where it began (tickPlayer: absSnapTo(firstGoodX, ...)): there he is
+    # seen until he has answered, and then where the fruit has taken him.
+    settle(a, b, ticks=3)
+    assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (bx, by, bz))), a.entities[idb].pos
+    told = answer_fruit(b, moved[0])
+    x, y, z = told["pos"]
     assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
-    b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+    # Turned as he is and going as he goes: "Relative.union(Relative.DELTA, Relative.ROTATION)", 480 and 24.
+    assert (told["delta"], told["rot"], told["relative"]) == ((0.0, 0.0, 0.0), (0.0, 0.0), 504), told
     eat()                                                               # (at once: long before the second is over)
     settle(a, b)
+    assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (x, y, z))), (a.entities[idb].pos, (x, y, z))
     assert b.cooldowns[0] == ("minecraft:chorus_fruit", 20), b.cooldowns
     assert a.sounds[-1][0] == mc.SOUND["kItemChorusFruitTeleport"]
     assert using() & 1 == 0, "on its cooldown: not begun"
+    # ItemCooldowns.tick is the end of Player.tick, so the tick he ate it in is the first of the twenty: its end is told
+    # nineteen later, and read a round after that. (No round is less than a tick. The one that brought the fruit's teleport was
+    # one tick behind it at the least, and eight have gone since.)
+    rounds = until(lambda: len(b.cooldowns) == 2, ticks=60)
+    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0) and rounds <= 11, rounds
     pace(TICK_RATE)
-    until(lambda: len(b.cooldowns) == 2, ticks=60)
-    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0)
     # ---- a creative player eats whatever it likes, and has as much as before
     a.ignore |= {"player_abilities", "game_event", "player_info_update"}
     said_one(a, "gamemode creative Bob")
@@ -13830,6 +14015,109 @@ def a_player_eats(srv: Server):
     until(lambda: finished() == 5, ticks=60)
     settle(a, b)
     assert server_menu(b)[HOTBAR] == plain("kApple", 2)
+
+
+@test(gamemode="survival")
+def a_fruit_ends_what_threw_its_eater(srv: Server):
+    """TeleportRandomlyConsumeEffect.apply ends with resetFallDistance() and resetCurrentImpulseContext(): whoever was falling
+    from a blow of its mace - and would come to no harm below where it struck - and eats a chorus fruit on the way falls from
+    there like anybody: eight blocks, of which three are safe."""
+    a, b, ida, idb, pig = fight_start(srv, "mace", "chorus_fruit 4")
+    b.ignore |= {"block_changed_ack"}
+    bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    hold(b, 0)
+    settle(a, b, ticks=45)
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 2.5, bob_at[2], 0))
+    settle(a, b, ticks=2)
+    b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)), ("attack", varint(pig)), ("punch",))
+    settle(a, b, ticks=2)
+    assert a.damage_events[-1][1] == mc.DAMAGE_TYPE["minecraft:mace_smash"], a.damage_events[-1]
+    # Half a block over the ground, and not on it - so that nothing else ends it -, he eats.
+    hold(b, 1)
+    use(b, 1, 0.0, 0.0)
+    moved = None
+    for i in range(200):
+        b.send("ping_request", struct.pack(">q", i))
+        while (got := b.recv())[0] != "pong_response":
+            if got[0] == "keep_alive":
+                b.send("keep_alive", got[1].take(8))
+                continue
+            assert got[0] == "player_position" and moved is None, got[0]
+            moved = got[1]
+        if moved:
+            break
+    assert moved, "it took him nowhere"
+    x, _, z = answer_fruit(b, moved)["pos"]     # (over the flat ground, by less than a block)
+    b.send("move_player_pos", struct.pack(">dddB", x, bob_at[1] + 8.0, z, 0))
+    settle(a, b, ticks=2)
+    assert b.health == 20.0, b.health
+    b.send("move_player_pos", struct.pack(">dddB", x, bob_at[1], z, 1))
+    settle(a, b)
+    assert b.health == 15.0 and b.damage_events[-1][:2] == (idb, mc.DAMAGE_TYPE["minecraft:fall"]), (b.health, b.damage_events)
+
+
+@test()
+def a_fruit_takes_nobody_onto_the_nethers_roof(srv: Server):
+    """TeleportRandomlyConsumeEffect.apply holds the height it draws to "level.getMinY() + level.getLogicalHeight() - 1", which in
+    the nether is 127: its chunks are twice as high. In rock on all sides and right under the bedrock there is no place to go
+    to, in any of the sixteen tries (nor is her own: she stands in water) - while on the roof there would be one, and five
+    tries in sixteen are drawn over it."""
+    a = srv.client()
+    ida = join(a, "Alice")["login"]["entity_id"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 125 8.5")
+    a.send("player_loaded")
+    settle(a)
+    run_command(a, "fill -2 115 -2 18 126 18 netherrack")
+    run_command(a, "fill -2 127 -2 18 127 18 bedrock")
+    run_command(a, "fill 8 125 8 8 126 8 air")
+    run_command(a, "setblock 8 125 8 water")
+    run_command(a, "give @s chorus_fruit 2")
+    a.ignore |= {"block_changed_ack"}
+    mark, heard = len(a.entity_log), len(a.sounds)
+    use(a, 1, 0.0, 0.0)
+    eaten = lambda: ("entity_event", ida, 9) in a.entity_log[mark:]
+    for _ in range(200):
+        if eaten():
+            break
+        settle(a, ticks=1)          # (a teleport would be no answer to a ping)
+    settle(a)
+    assert eaten() and mc.SOUND["kItemChorusFruitTeleport"] not in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    got = run_command(a, "data get entity @s Pos")
+    assert got["teleports"] == [] and "125" in mc.snbt(got["said"][0]["with"][-1]), got
+
+
+@test(gamemode="survival")
+def who_dies_of_its_drink_burns_no_more(srv: Server):
+    """ServerPlayer.die puts the fire out (clearFire, setSharedFlagOnFire(false)), and it is Entity.baseTick alone that says
+    whether anybody burns: of whoever dies further on in its own tick, of what it has just drunk, nobody is told that it
+    burns again. What is told of the death tells that it does not."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    at = (int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]))          # Bob's block
+    run_command(a, 'give Bob potion[potion_contents={potion:"minecraft:strong_harming"}]')
+    run_command(a, "effect give Bob minecraft:fire_resistance infinite 0 true")     # (it hurts nobody, and burns all the same)
+    run_command(a, "damage Bob 10")             # ten points are left, and the potion takes twelve
+    run_command(a, "setblock {} {} {} netherrack".format(at[0], at[1] - 1, at[2]))
+    run_command(a, "setblock {} {} {} fire".format(*at))
+    hold(b, 0)
+    burns = lambda: a.entities[idb].data.get(D_FLAGS, (BYTE, 0))[1] & 1
+    for _ in range(200):
+        if burns():
+            break
+        settle(a, b, ticks=1)
+    assert burns() and b.health == 10.0, (a.entities[idb].data, b.health)
+    mark = len(a.entity_log)
+    use(b, 1, 0.0, 0.0)
+    for _ in range(200):
+        if b.health == 0.0:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    died = [what for name, what in log_of(a, idb, mark) if name == "set_entity_data" and what.get(D_HEALTH, (FLOAT, 1.0))[1] == 0.0]
+    assert died and died[0].get(D_FLAGS) == (BYTE, 0), log_of(a, idb, mark)
 
 
 @test(gamemode="survival")
@@ -15115,7 +15403,7 @@ def a_blocks_counters_are_any_int(srv: Server):
     # ---- BaseCommandBlock: "successCount++" when its command is done, which may have set the count itself
     ran = (8, y, 18)
     put(ran, 'repeating_command_block{auto:1b,Command:"setblock 8 -60 18 repeating_command_block{SuccessCount:2147483647}"}')
-    step_game(a, 3)
+    run_command(a, "tick step 3", ticks=8)      # (operators are told what it did, too)
     assert block_data(srv, ran, "SuccessCount") == "-2147483648" and block_data(srv, ran, "Command") == '""', block_data(srv, ran)
 
     # ---- What a comparator gives is what its block entity holds, any int - of which one above nought is a signal
@@ -15141,11 +15429,11 @@ def a_blocks_counters_are_any_int(srv: Server):
     owes = (22, y, 22)
     put(owes, 'furnace{RecipesUsed:{"minecraft:stone":2147483647}}')
     put(owes, "air destroy")
-    said = run_command(a, "execute as @e[type=experience_orb] run data get entity @s", ticks=6)["said"]
-    assert 0 < len(said) < 2000 and all(line["translate"] == "commands.data.entity.query" for line in said), len(said)
-    number = lambda text, key: int(re.search(r"\b%s: (-?\d+)" % key, text)[1])  # noqa: E731
-    points = sum(number(text, "Value") * number(text, "Count") for text in (shown(line["with"][-1]) for line in said))
-    assert points == 214748368, (points, len(said))
+    settle(a, ticks=2)
+    orbs = list(of_type(a, "kExperienceOrb").values())
+    counts = [int(shown(said["with"][-1])) for said in _ask_all(a, [f"data get entity {_dashed(e)} Count" for e in orbs])]
+    points = sum(e.data[mc.ORB_DATA["kValue"]][1] * n for e, n in zip(orbs, counts))
+    assert 0 < len(orbs) < 200 and points == 214748368, (points, len(orbs))
 
 
 @test()
@@ -16745,6 +17033,296 @@ def a_map_is_shown_in_another_dimension(srv: Server):
     # He puts it away for good: his mark is gone from her copy too.
     reaches(a, "clear Bob minecraft:filled_map", (b,))
     pass_ticks((a, b), lambda got: a.maps[0]["marks"] == marks)
+
+
+def use_empty_map(c: Client, seq: int, times: int = 1) -> None:
+    """use_item with the main hand, so many of them in one write."""
+    c.send_together(*[("use_item", varint(0) + varint(seq + i) + struct.pack(">ff", 0.0, 0.0)) for i in range(times)])
+
+
+def naming_a_map(slot: int, number: int, marks: dict | None = None) -> tuple:
+    """A creative client puts a filled map of that number - and of those marks (MAP_DECORATIONS) - into a slot."""
+    more = {"kMapDecorations": mc.nbt(marks)} if marks else {}
+    return "set_creative_mode_slot", struct.pack(">h", slot) + mc.item_stack(I["kFilledMap"], 1, {"kMapId": varint(number), **more})
+
+
+def a_mark(x: float, z: float, kind: str = "red_x") -> dict:
+    """MapDecorations.Entry"""
+    return {"type": f"minecraft:{kind}", "x": mc.Double(x), "z": mc.Double(z), "rotation": mc.Float(180.0)}
+
+
+@test()
+def everybody_who_carries_a_map_is_on_it(srv: Server):
+    """MapItemSavedData.tickCarriedBy, of three who carry one map in its dimension: each is told all three, where they
+    stand and where one goes. One that wears what hides it (a carved pumpkin: #map_invisibility_equipment) is on the map
+    for itself and for nobody else, whoever's turn comes before or after; one that has the map no more, and one that has
+    left, is on it for nobody."""
+    a, b, c = srv.client(), srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob"), (c, "Carol")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    pass_ticks((a, b, c), lambda got: True)
+
+    def stand(cl: Client, x: float, z: float) -> None:
+        cl.send("move_player_pos", struct.pack(">dddB", x, SPAWN[1], z, 1))
+
+    def mark(x: float, z: float) -> tuple:                  # of a map whose middle is (0, 0), a block a point
+        return 0, int(2 * x + 0.5), int(2 * z + 0.5), 0, None
+
+    def told(want: dict, here: tuple = (a, b, c)) -> None:
+        pass_ticks(here, lambda got: all(0 in cl.maps and sorted(cl.maps[0]["marks"] or []) == sorted(marks)
+                                         for cl, marks in want.items()))
+
+    def put(cl: Client, slot: int, stack: bytes) -> None:
+        cl.send("set_creative_mode_slot", struct.pack(">h", slot) + stack)
+
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a, b, c), lambda got: 0 in a.maps)
+    stand(b, 12.5, 8.5), stand(c, 8.5, 12.5)
+    for cl, slot in ((a, 38), (b, 36), (c, 36)):            # (Alice has two stacks of it)
+        cl.send(*naming_a_map(slot, 0))
+    alice, bob, carol = mark(8.5, 8.5), mark(12.5, 8.5), mark(8.5, 12.5)
+    told({a: [alice, bob, carol], b: [alice, bob, carol], c: [alice, bob, carol]})
+    stand(b, 14.5, 9.5)
+    bob = mark(14.5, 9.5)
+    told({a: [alice, bob, carol], b: [alice, bob, carol], c: [alice, bob, carol]})
+    put(b, 5, mc.item_stack(I["kCarvedPumpkin"], 1))
+    told({a: [alice, carol], b: [alice, bob, carol], c: [alice, carol]})
+    put(c, 36, varint(0))
+    told({a: [alice], b: [alice, bob]})
+    put(b, 5, varint(0))
+    told({a: [alice, bob], b: [alice, bob]})
+    b.close()
+    told({a: [alice]}, here=(a, c))
+
+
+@test()
+def a_number_nobody_gave_out_names_no_map(srv: Server):
+    """A stack may name a map by any number: a creative client writes its own stacks. One that the server never gave out
+    is no map's (MapItem.getSavedData: there is none of that id): nothing is told of it and nothing is kept for it - and
+    when the number is given out, in whichever dimension, the stack shows that map (tickCarriedBy, in any level)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)                                     # the overworld's map 0, beside the empty one that he keeps
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+
+    # In the nether: the number of that map, the next, one far beyond all there are, one below nought.
+    before = plat.process_peak_memory(srv.proc.pid)
+    far = 1 << 26
+    a.send_together(naming_a_map(36, 0), naming_a_map(37, 1), naming_a_map(38, far), naming_a_map(39, -1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"])
+    settle(a, b, ticks=12)
+    assert set(a.maps) == {0} and a.maps[0]["marks"] == [(0, 17, 17, 0, None)], a.maps.keys()       # (Bob's: twice 8.5)
+    # (A place for every number up to that one would be half a gigabyte. The largest there is would say the same - and
+    # where this fails it would be seventeen, of the machine that runs the tests.)
+    if before is not None:
+        grown = plat.process_peak_memory(srv.proc.pid) - before
+        assert grown < 256 << 20, f"{grown >> 20} MiB more for four stacks"
+
+    # Bob makes the next: the stack she has had all along shows it. And the other way about: his, of the nether's.
+    use_empty_map(b, 2)
+    pass_ticks((a, b), lambda got: 1 in b.maps and 1 in a.maps and a.maps[1]["marks"])
+    b.send_together(naming_a_map(40, 2), naming_a_map(41, far))
+    settle(a, b)
+    assert set(b.maps) == {0, 1}, b.maps.keys()
+    give(a, 40, I["kMap"])
+    hold(a, 4)
+    use_empty_map(a, 1)
+    pass_ticks((a, b), lambda got: 2 in a.maps and 2 in b.maps and b.maps[2]["marks"])
+    assert set(a.maps) == set(b.maps) == {0, 1, 2}, (a.maps.keys(), b.maps.keys())
+
+
+@test()
+def a_map_is_shown_after_a_thousand_others():
+    """A game keeps a copy of a map of another dimension for as long as one of its players carries it, and no longer
+    (Game::tend_copies): whoever has had more than a thousand numbers among the stacks there is shown the next map as
+    the first. (The numbers are ones that were given out: the world says so. Their maps are lost, and nothing is told of
+    them.)"""
+    world = tempfile.mkdtemp(prefix="world-maps-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))         # (kept in no slot: not carried across)
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            meta = json.load(f)
+        assert meta["last_map"] == 0, meta
+        meta["last_map"] = 1200
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(meta, f)
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        for first in range(1, 1081, 36):                    # every slot of the inventory, thirty times
+            a.send_together(*[naming_a_map(9 + i, first + i) for i in range(36)])
+            settle(a, ticks=1)
+        assert not a.maps, a.maps.keys()
+        a.send(*naming_a_map(9, 0))
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        assert set(a.maps) == {0} and not any(a.maps[0]["colors"]), a.maps.keys()
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_map_shows_the_marks_its_stacks_bring(srv: Server):
+    """MapItemSavedData.tickCarriedBy: the marks of a stack (MAP_DECORATIONS) are put on the map it names - where the map
+    has none of that name - and stay when the stack is gone. All three hundred of one stack are told; a second stack adds
+    its own and moves none; and of stacks that bring thousands a map takes 1024 in all (MapData::kMostBrought), beside
+    which whoever carries it is on it as ever."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    c.ignore.add("block_changed_ack")
+    give(c, 36, I["kMap"])
+    use_empty_map(c, 1)
+    pass_ticks((c,), lambda got: 0 in c.maps and c.maps[0]["marks"])
+    alice = (0, 17, 17, 0, None)                            # at (8.5, 8.5) of a map whose middle is (0, 0): twice that
+    assert c.maps[0]["marks"] == [alice], c.maps[0]["marks"]
+
+    def told(x: int, z: int, kind: int = 26) -> tuple:      # clampMapCoordinate: "(byte)(int)(2 * x + 0.5)"; half a turn
+        return kind, int(2 * x + 0.5), int(2 * z + 0.5), 8, None
+
+    def shows(expected: list) -> None:
+        pass_ticks((c,), lambda got: sorted(c.maps[0]["marks"]) == sorted(expected))
+
+    def at(i: int) -> tuple:
+        return i % 120 - 60, i // 120 * 3 - 60
+
+    c.send(*naming_a_map(37, 0, {f"m{i}": a_mark(*at(i)) for i in range(300)}))
+    expected = [alice] + [told(*at(i)) for i in range(300)]
+    shows(expected)
+    # Another stack of the map, which has a mark of a name that is taken, one that lies beside the map - and one that is
+    # new. (A mansion is the ninth kind there is.)
+    c.send(*naming_a_map(38, 0, {"m0": a_mark(1, 1, "mansion"), "beside": a_mark(64, 0), "new": a_mark(2, 50, "mansion")}))
+    expected.append(told(2, 50, 8))
+    shows(expected)
+    # The first is thrown away: what it brought stays.
+    c.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    settle(c, ticks=12)
+    assert sorted(c.maps[0]["marks"]) == sorted(expected), len(c.maps[0]["marks"])
+    # Two stacks of a thousand each, and none of the names is taken.
+    for slot in (39, 40):
+        c.send(*naming_a_map(slot, 0, {f"{slot}.{i}": a_mark(*at(i)) for i in range(1000)}))
+    pass_ticks((c,), lambda got: len(c.maps[0]["marks"]) >= 1025)
+    settle(c, ticks=12)
+    marks = c.maps[0]["marks"]
+    assert len(marks) == 1025 and alice in marks and told(2, 50, 8) in marks, len(marks)
+
+
+@test()
+def a_map_crosses_whatever_its_marks_are_called(srv: Server):
+    """The marks of a map are told to the dimension its holder is in, whatever a stack calls them: twenty names of 60,000
+    characters here, more than the ring from one thread to another holds (1 MiB). And what is said behind them arrives -
+    the chat, both ways - and the server stops when it is asked to (run_one: with 0)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a, b), lambda got: 0 in a.maps)
+    for slot in (38, 39):
+        a.send(*naming_a_map(slot, 0, {f"{slot}.{i}".ljust(60000, "x"): a_mark(slot, i) for i in range(10)}))
+    pass_ticks((a, b), lambda got: len(a.maps[0]["marks"]) == 21)
+    marks = sorted(a.maps[0]["marks"])
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"])
+    assert sorted(a.maps[0]["marks"]) == marks, a.maps[0]["marks"]
+    said = len(a.chat), len(b.chat)
+    a.send("chat", chat_body("over there?"))
+    pass_ticks((a, b), lambda got: spoken(b, said[1]) == [by_player("Alice", "over there?")])
+    b.send("chat", chat_body("over here"))
+    pass_ticks((a, b), lambda got: by_player("Bob", "over here") in spoken(a, said[0]))
+
+
+@test()
+def empty_maps_are_used_up_to_a_bound():
+    """EmptyMapItem.use, eight hundred times in one write: 370 maps are made and then one a second (MapThrottle: a client
+    whose key is held down makes five a second, and would hold it for a minute and a half before it is refused one). A
+    map that nothing was drawn on is a file of twelve bytes; the server starts again, and it is there: carried, it is told
+    - where it lies, whoever carries it - and held it is drawn on as any other."""
+    world = tempfile.mkdtemp(prefix="world-empty-maps-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1, times=800)
+        settle(a, ticks=8)
+        # The slots that were free have them, in order: what a creative player has no room for is gone (Inventory.add).
+        filled = [s[2]["kMapId"] for s in server_menu(a)[9:45] if s and s[0] == I["kFilledMap"]]
+        assert sorted(filled) == list(range(35)), filled
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        def files() -> dict:
+            return {int(name[:-4]): os.path.getsize(os.path.join(world, "maps", name)) for name in os.listdir(os.path.join(world, "maps"))}
+
+        with open(os.path.join(world, "world.json")) as f:
+            made = json.load(f)["last_map"] + 1
+        assert 370 <= made < 400, made                      # (one more for every twenty loops it took to read them)
+        assert files() == {number: 12 for number in range(made)}, files()
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        pass_ticks((a,), lambda got: len(a.maps) == 35 and all(m["marks"] for m in a.maps.values()))
+        assert all(m["marks"] == [(0, 17, 17, 0, None)] and m["scale"] == 0 and not any(m["colors"]) for m in a.maps.values()), a.maps[0]["marks"]
+        held = server_menu(a)[37][2]["kMapId"]
+        hold(a, 1)
+        pass_ticks((a,), lambda got: any(a.maps[held]["colors"]))
+        assert not any(any(m["colors"]) for number, m in a.maps.items() if number != held)
+        hold(a, 0)
+        use_empty_map(a, 1)                                 # (and one more is made, as ever: the next number)
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            assert json.load(f)["last_map"] == made
+        assert files() == {number: 12 + 128 * 128 if number == held else 12 for number in range(made + 1)}, files()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -23190,11 +23768,17 @@ def a_player_is_heard_in_the_water(srv: Server):
     assert splash[:3] == (mc.SOUND["kEntityPlayerSplashHighSpeed"], PLAYERS, place(at)) and 0.4 < splash[3] < 0.785, splash
 
     # Who glides does not fall like that, and a command that moves who does not end it: "if (!living.isFallFlying())" is what
-    # TeleportCommand.performTeleport takes the fall and puts on the ground.
+    # TeleportCommand.performTeleport takes the fall and puts on the ground. (It takes wings: LivingEntity.canGlide. She hears
+    # herself put them on, as he does.)
+    assert not a.sounds, a.sounds
+    give(a, 6, I["kElytra"])
+    settle(a, b)
+    assert len(a.sounds) == 1, a.sounds
+    a.sounds.clear()
     at = (4.5, y + 6.0, 10.5)
     run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
     at, _ = _goes(a, b, at, 1, (0.0, 0.0, 0.0), ground=0)
-    a.send("player_command", varint(a.entity_id) + varint(6) + varint(0))       # START_FALL_FLYING
+    a.send("player_command", varint(a.entity_id) + varint(START_FALL_FLYING) + varint(0))
     run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
     settle(a, b, ticks=40)
     mark = len(b.sounds)

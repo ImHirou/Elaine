@@ -13,6 +13,9 @@ The whole of them; AGENTS.md has the gate.
   It has no ticks, and a client that says twice in one of its ticks where it is is put out: every place it sends is the last
   word of a tick (`Client.ends_ticks`: `client_tick_end` goes out behind it), and a scenario sends one by itself where a tick
   without a move matters (what a player is known to move by is nothing then). A probe's bot says itself when its tick ends (`Bot.tick_end`).
+  And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
+  told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
+  `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

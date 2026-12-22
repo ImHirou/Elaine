@@ -378,9 +378,6 @@ class Watcher(Actor):
                     r.varint()          # (its SoundSource)
                     self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
                 self.sounds.append(holder - 1 if holder else r.str())
-                if name == "sound_entity" and holder:
-                    r.varint()          # (its SoundSource)
-                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "take_item_entity":
                 eid, collector, count = r.varint(), r.varint(), r.varint()
                 stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
