@@ -93,66 +93,126 @@ MapData::Holder* MapData::watcher(u8 game) {
     return nullptr;
 }
 
-bool MapData::watched() const {
-    return std::any_of(carried_by.begin(), carried_by.end(), [](const Holder& h) { return h.game != Holder::kPlayer; });
+bool MapData::holds(u64 key) const {
+    return std::any_of(carried_by.begin(), carried_by.end(),
+                       [&](const Holder& h) { return h.game == Holder::kPlayer && h.key == key; });
+}
+bool MapData::carried_since(u64 tick) const {
+    return std::any_of(carried_by.begin(), carried_by.end(),
+                       [&](const Holder& h) { return h.game == Holder::kPlayer && h.ticked >= tick; });
+}
+bool MapData::carried_elsewhere() const {
+    return std::any_of(absent.begin(), absent.end(), [](const Absent& a) { return a.there != 0; });
+}
+bool MapData::tended() const {
+    return std::any_of(carried_by.begin(), carried_by.end(), [](const Holder& h) { return h.game != Holder::kPlayer; }) ||
+           std::any_of(absent.begin(), absent.end(), [](const Absent& a) { return (a.there & Absent::kOnItsWay) != 0; });
 }
 
-bool MapData::vouched(std::string_view name) const {
-    for (const Holder& h : carried_by) {
-        if (h.game == Holder::kPlayer ? h.name == name : std::find(h.away.begin(), h.away.end(), name) != h.away.end())
-            return true;
-    }
-    return false;
+static std::vector<MapData::Said> said_of(const std::vector<MapData::Holder>& holders) {
+    std::vector<MapData::Said> said;
+    for (const MapData::Holder& h : holders)
+        said.push_back({h.key, h.life, h.hides ? MapData::Said::kHides : MapData::Said::kCarries});
+    return said;
 }
 
-static std::string names_of(const std::vector<MapData::Holder>& holders) {
-    std::string names;
-    for (const MapData::Holder& h : holders) names.append(h.name).push_back('\0');
-    return names;
+bool MapData::has_word(bool again) const { return !gone.empty() || (again && !known) || said_of(carried_by) != told; }
+
+std::vector<MapData::Said> MapData::take_word() {
+    told = said_of(carried_by);
+    std::vector<Said> word = told;
+    word.insert(word.end(), gone.begin(), gone.end());
+    gone.clear();
+    return word;
 }
 
-bool MapData::has_word(bool again) const { return !gone.empty() || (again && !known) || names_of(carried_by) != told; }
-
-std::string MapData::take_word() {
-    told = names_of(carried_by);
-    return told + std::exchange(gone, {});
-}
-
-void MapData::hear_word(u8 from, std::string_view word, bool whole, std::vector<std::string>& gone_on) {
-    std::vector<std::string> here;
-    for (usize end; (end = word.find('\0')) != word.npos; word.remove_prefix(end + 1)) {
-        const std::string_view name = word.substr(0, end);
-        if (name.starts_with(kGoneOn))
-            gone_on.emplace_back(name.substr(1));
-        else if (!name.empty())
-            here.emplace_back(name);
+void MapData::hear_word(u8 from, std::span<const Said> said, bool whole, u64 now) {
+    const u8 of = static_cast<u8>(1u << from);
+    for (Absent& a : absent) a.there &= static_cast<u8>(~of);  // (...but for those it says something of:)
+    bool carried = false;
+    for (const Said& s : said) {
+        carried |= s.what != Said::kGoneOn;
+        if (holds(s.key)) continue;  // (it has come here since)
+        auto a = std::find_if(absent.begin(), absent.end(), [&](const Absent& o) { return o.key == s.key && o.life == s.life; });
+        if (s.what == Said::kGoneOn) {
+            // (Where it went may have been heard of first. And one that was never said to have carried it has no mark.)
+            if (a == absent.end() || a->there != 0) continue;
+            a->there = Absent::kOnItsWay;
+            a->hiding = (a->hiding & of) != 0 ? Absent::kOnItsWay : u8{0};
+            a->until = now + Absent::kWait;
+            continue;
+        }
+        Absent& who = a != absent.end() ? *a : absent.emplace_back(Absent{s.key, s.life});
+        who.there = static_cast<u8>((who.there & ~Absent::kOnItsWay) | of);
+        who.hiding = static_cast<u8>((who.hiding & ~of) | (s.what == Said::kHides ? of : 0));
     }
     Holder* h = watcher(from);
-    std::vector<std::string> before;
-    if (h) before = std::move(h->away);
-    if (here.empty()) {
+    if (!carried) {
         if (h) carried_by.erase(carried_by.begin() + (h - carried_by.data()));
-    } else {
-        if (!h) {
-            h = &carried_by.emplace_back();
-            h->who = Uuid{~0ull, from};
-            h->game = from;
-        } else if (whole) {  // (what that game was told before was for a copy it has let go of)
-            h->all_of_it();
-        }
-        h->away = std::move(here);
+    } else if (!h) {
+        h = &carried_by.emplace_back();
+        h->who = Uuid{~0ull, from};
+        h->game = from;
+    } else if (whole) {  // (what that game was told before was for a copy it has let go of)
+        h->all_of_it();
     }
-    std::erase_if(gone_on, [&](const std::string& name) { return vouched(name) || !has(key_of(name)); });
-    for (const std::string& name : before)
-        if (!vouched(name) && std::find(gone_on.begin(), gone_on.end(), name) == gone_on.end()) remove_decoration(key_of(name));
+    look_at_absent(carried_since(now));
 }
 
-MapData::Holder& MapData::holder(const Uuid& who, std::string_view name) {
+void MapData::look_at_absent(bool here) {
+    const auto there = std::count_if(absent.begin(), absent.end(), [](const Absent& a) { return a.there != 0; });
+    if (!here && there == 0) return;
+    std::erase_if(absent, [&](const Absent& a) {
+        // "if (!otherPlayer.equals(tickingPlayer) && hasMapInvisibilityItemEquipped(otherPlayer)) removeDecoration(...)"
+        const bool dropped = a.there == 0;
+        if (dropped || (a.hides() && (here || there > 1)))
+            // (...unless what is there by that name is a stack's own mark: that one stays)
+            if (const u32 i = find_decoration(a.key); i < decorations.size() && decorations[i].shown != decorations[i].brought)
+                remove_decoration(a.key);
+        return dropped;
+    });
+}
+
+void MapData::stop_waiting(u64 now) {
+    bool any = false;
+    for (Absent& a : absent)
+        if ((a.there & Absent::kOnItsWay) != 0 && a.until <= now) a.there = 0, any = true;
+    if (any) look_at_absent(carried_since(now));
+}
+
+bool MapData::leaves(const Uuid& who, bool on, bool hides, u64 now) {
+    const auto h = std::find_if(carried_by.begin(), carried_by.end(), [&](const Holder& o) { return o.who == who; });
+    if (h == carried_by.end()) return false;
+    const u64 key = h->key, life = h->life;
+    const bool carries = h->ticked + 1 >= now;  // (in its last loop, which was this one or the one before)
+    carried_by.erase(h);
+    if (foreign) {
+        const Said word{key, life, Said::kGoneOn};
+        if (on && std::find(gone.begin(), gone.end(), word) == gone.end()) gone.push_back(word);
+    } else if (!on) {
+        // (The next look would find it removed - "otherPlayer.isRemoved()" - and nobody sees the map before that.)
+        remove_decoration(key);
+    } else if (has(key)) {
+        const u8 way = Absent::kOnItsWay;
+        absent.push_back({key, life, carries ? way : u8{0}, hides ? way : u8{0}, now + Absent::kWait});
+        look_at_absent(carried_since(now - 1));
+    }
+    return true;
+}
+
+MapData::Holder& MapData::holder(const Uuid& who, std::string_view name, u64 life) {
     if (Holder* h = find_holder(who)) return *h;
+    const u64 key = key_of(name);
+    // It was one in another dimension: it is here now. As another ServerPlayer it was off the map when it was looked for.
+    std::erase_if(absent, [&](const Absent& a) {
+        if (a.key != key) return false;
+        if (a.life != life) remove_decoration(key);
+        return true;
+    });
     Holder& h = carried_by.emplace_back();
     h.who = who;
-    h.name = name;
-    h.key = key_of(name);
+    h.key = key;
+    h.life = life;
     return h;
 }
 
@@ -664,7 +724,7 @@ MapData::Holder* Game::hold_map(u32 pi, u32 slot, u32 id) {
             map->foreign = true;
             copies_.push_back(id);
         }
-        h = &map->holder(p.uuid, p.name);
+        h = &map->holder(p.uuid, p.name, p.listed_ns);
         copies_changed_ |= map->foreign;
     }
     p.map_at[slot] = static_cast<u16>(h - map->carried_by.data());
@@ -675,8 +735,18 @@ MapData::Holder* Game::hold_map(u32 pi, u32 slot, u32 id) {
 // calculateRotation, of whatever is on this dimension's maps.
 i8 Game::map_rotation(double yrot) const { return dimension_ == kNetherDimension ? map_spin(time_) : map_turn(yrot); }
 
+// Entity.isRemoved, of a player: it is in no level - it died a second ago, or watches the credits - until it is back as
+// another ServerPlayer. It ticks nothing of what it has, and holds no map. (One that is on its way to another dimension in
+// this loop is there already, in vanilla.)
+bool Game::is_removed(u32 pi) {
+    if (LIKELY(!(ents_.flags[pi] & entity::flag::kGone))) return false;
+    const Departure* d = departure_of(pi);
+    return !d || d->arrival.comes_back();
+}
+
 // MapItemSavedData.tickCarriedBy, of map `id`, which `pi` has among its stacks: who carries it is on it. `own`: it is.
-void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id) {
+// `hides`: hides_from_maps(pi).
+void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id, bool hides) {
     MapData& map = *maps_[id];
     if (UNLIKELY(!map.listed)) {
         map.listed = true;
@@ -690,7 +760,6 @@ void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 i
     };
     // hasMapInvisibilityItemEquipped: who wears what hides one from maps is on this one in its own turn and in no other's
     const u64 key = own.key;
-    const bool hides = hides_from_maps(pi);
     MapData::Look& look = map.look;
     // Vanilla looks at everybody who carries the map for every stack of it that ticks: a map that all of a server carries
     // is as many looks as there are players, squared, in every tick. What one look found the next finds, in the same loop:
@@ -714,6 +783,7 @@ void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 i
             if (map_number_of(s) == static_cast<i32>(id) && s.info().kind == gen::item_kind::kMap) return true;
         return false;
     };
+    if (UNLIKELY(!map.absent.empty())) map.look_at_absent(true);
     look = {};
     bool all_there = true;
     for (usize i = 0; i < map.carried_by.size(); ++i) {
@@ -721,7 +791,7 @@ void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 i
         if (h.game != MapData::Holder::kPlayer) continue;  // (a game that watches: map_watched)
         const u64 who = h.key;
         const u32 other = row_of(h);
-        if (other == kNone || !carries(players_[other])) {
+        if (other == kNone || is_removed(other) || !carries(players_[other])) {
             // (the list is one shorter and the count goes on: who stood behind is looked at next time, as in vanilla)
             map.carried_by.erase(map.carried_by.begin() + static_cast<std::ptrdiff_t>(i));
             map.remove_decoration(who);
@@ -794,10 +864,11 @@ void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
 // one in a hand is drawn on), then ServerPlayer.doTick's synchronizeSpecialItemUpdates: what each
 // map has to say to who carries it.
 void Game::tick_maps(u32 pi) {
+    if (UNLIKELY(is_removed(pi))) return;  // LivingEntity.tick: "if (!this.isRemoved()) this.aiStep()"
     Player& p = players_[pi];
     const Inventory& inv = p.menu.inv;
     const i32 last_map = shared_.last_map();
-    bool any = false;
+    bool any = false, hides = false;
     for (u32 i = 0; i < inv::kSize; ++i) {
         const ItemStack& stack = inv.items[i];
         if (LIKELY(!stack.has_patch()) || stack.info().kind != gen::item_kind::kMap) continue;
@@ -808,10 +879,14 @@ void Game::tick_maps(u32 pi) {
         const u32 id = static_cast<u32>(number);
         MapData::Holder* const own = hold_map(pi, i, id);
         if (!own) continue;
+        if (!any) hides = hides_from_maps(pi);
         any = true;
         MapData& map = *maps_[id];
-        if (map.foreign) continue;
-        carry_map(pi, *own, stack, id);
+        if (map.foreign) {
+            if (UNLIKELY(own->hides != hides)) own->hides = hides, copies_changed_ = true;
+            continue;
+        }
+        carry_map(pi, *own, stack, id, hides);
         if (!map.locked && (i == inv.selected || i == inv::kOffhand))
             map_draw(map, *map.find_holder(p.uuid, p.map_at[i]), world_, type_of(dim_).has_ceiling, ents_.x[pi], ents_.z[pi]);
     }
@@ -833,19 +908,19 @@ void Game::tick_maps(u32 pi) {
 // the others who of its players carries the map (Note::kMapWatch); the game that owns it sends what changes
 // on it from then on (Note::kMapPart), as it would tell a holder.
 
-// tickCarriedBy's look at everybody who holds the map - "if (otherPlayer.isRemoved() || !otherPlayer.getInventory()
-// .contains(mapMatcher))": that one holds it no more, and its mark is gone - for a map that players of several
-// dimensions carry: any of them ticks it in vanilla, whichever level it is in, so each game looks at its own
-// holders in every tick in which another game has some (tend_watched) or the map is a copy (tend_copies). Who carries it
-// has ticked it in this loop, which was before this (tick_players).
+// Whoever of this game's players held a map and has not carried it in this loop, which was before this (tick_players), does no
+// more. Of a copy that is for the map's own game to know (MapData::hear_word). Of a map of this game's nobody says so unless
+// somebody carries it - here, who sees that by itself (carry_map), or in another dimension, which is when this is asked:
+// tickCarriedBy, whichever level it is in, drops "if (otherPlayer.isRemoved() || !otherPlayer.getInventory()
+// .contains(mapMatcher))".
 bool Game::drop_stale_holders(u32 id) {
     MapData& map = *maps_[id];
     bool any = false;
     for (usize i = map.carried_by.size(); i-- > 0;) {
         if (map.carried_by[i].game != MapData::Holder::kPlayer || map.carried_by[i].ticked == tick_) continue;
-        const std::string name = std::move(map.carried_by[i].name);
+        const u64 key = map.carried_by[i].key;
         map.carried_by.erase(map.carried_by.begin() + static_cast<std::ptrdiff_t>(i));
-        if (!map.foreign && !map.vouched(name)) map.remove_decoration(MapData::key_of(name));
+        if (!map.foreign) map.remove_decoration(key);
         any = true;
     }
     return any;
@@ -875,13 +950,13 @@ void Game::tend_copies() {
                 copies_[kept++] = id;
                 continue;
             }
-            const std::string word = map.take_word();
+            const std::vector<MapData::Said> word = map.take_word();
             Note note;
             note.kind = Note::kMapWatch;
             note.map = id;
             note.whole = !map.known;
             if (map.known) note.to = map.owner;
-            send_note(note, {reinterpret_cast<const u8*>(word.data()), word.size()});
+            send_note(note, {reinterpret_cast<const u8*>(word.data()), word.size() * sizeof(MapData::Said)});
         }
         if (map.carried_by.empty())
             maps_[id].reset();
@@ -891,44 +966,40 @@ void Game::tend_copies() {
     copies_.resize(kept);
 }
 
-// `name` has gone where another game is to say that it carries this map there: five seconds are given for that word to come
-// before its mark is taken off (tend_watched) - from now on, if it is on its way again since.
-void Game::wait_for_word(u32 map, std::string_view name) {
-    std::erase_if(map_gone_, [&](const MapGone& g) { return g.map == map && g.name == name; });
-    map_gone_.push_back({map, std::string(name), tick_ + 100});
-}
-
-// Another game says who of its players carries a map (Note::kMapWatch). One of this game's: that game is a
-// holder of it from now on - told what changes (tend_watched) - for as long as it names anybody (MapData::hear_word).
+// Another game says who of its players carries a map (Note::kMapWatch). One of this game's: that game is told what changes
+// on it from now on (tend_watched), and this one knows who else looks at it (MapData::hear_word).
 void Game::map_watched(const Note& note, std::span<const u8> tail) {
     maps_elsewhere_ = true;  // (the others have maps: this game's players may carry one)
     if (note.map >= maps_.size() || !maps_[note.map] || maps_[note.map]->foreign) return;
-    MapData& map = *maps_[note.map];
-    std::vector<std::string> gone_on;
-    map.hear_word(note.from, {reinterpret_cast<const char*>(tail.data()), tail.size()}, note.whole, gone_on);
-    // (Somebody took the map from there to a third dimension: that one's word of it is on its way, or it came first.)
-    for (const std::string& name : gone_on) wait_for_word(note.map, name);
-    // (Who went from here to there carrying it is vouched for by that game now.)
-    std::erase_if(map_gone_, [&](const MapGone& g) { return g.map == note.map && map.vouched(g.name); });
-    std::erase(watched_, note.map);
-    if (map.watched()) watched_.push_back(note.map);
+    std::vector<MapData::Said> said(tail.size() / sizeof(MapData::Said));
+    copy_bytes(said.data(), tail.data(), said.size() * sizeof(MapData::Said));
+    maps_[note.map]->hear_word(note.from, said, note.whole, tick_);
+    tend_map(note.map);
+}
+
+// A map of this game's that somebody carries elsewhere, or has just taken there: looked after with every loop's end.
+void Game::tend_map(u32 id) {
+    if (maps_[id]->tended() && std::find(watched_.begin(), watched_.end(), id) == watched_.end()) watched_.push_back(id);
 }
 
 // What changed on the maps other games watch, to each of them: the colours of the rectangle that changed and -
 // where they changed - the marks, as HoldingPlayer.nextUpdatePacket would say them (every time, not every fifth:
-// the game that is told paces its own holders). And who left this dimension carrying a map and was not heard of
-// from where it went is on it no more.
+// the game that is told paces its own holders). And who left with a map and was not heard of from where it went is waited
+// for no longer.
 void Game::tend_watched() {
-    for (usize i = map_gone_.size(); i-- > 0;) {
-        if (map_gone_[i].until > tick_) continue;
-        const MapGone gone = std::move(map_gone_[i]);
-        map_gone_.erase(map_gone_.begin() + static_cast<std::ptrdiff_t>(i));
-        if (gone.map < maps_.size() && maps_[gone.map] && !maps_[gone.map]->vouched(gone.name))
-            maps_[gone.map]->remove_decoration(MapData::key_of(gone.name));
-    }
-    for (const u32 id : watched_) {
-        drop_stale_holders(id);
+    for (usize i = watched_.size(); i-- > 0;) {
+        const u32 id = watched_[i];
         MapData& map = *maps_[id];
+        map.stop_waiting(tick_);
+        if (map.carried_elsewhere()) drop_stale_holders(id);
+        // Who wears what hides it and had the last turn here is on the map, for itself: whoever carries it elsewhere has looked
+        // since, in vanilla, and does not see it.
+        const u64 hidden = map.look.shown != 0 && map.holds(map.look.shown) ? map.look.shown : 0;
+        if (UNLIKELY(hidden != map.left_out)) {
+            map.left_out = hidden;
+            for (MapData::Holder& h : map.carried_by)
+                if (h.game != MapData::Holder::kPlayer) h.marks = 0;
+        }
         for (MapData::Holder& h : map.carried_by) {
             if (h.game == MapData::Holder::kPlayer || !(h.dirty_data || map.marks_due(h))) continue;
             if (UNLIKELY(game_stands(h.game))) continue;  // (it is told in one piece when it ticks again)
@@ -950,13 +1021,16 @@ void Game::tend_watched() {
             if (map.marks_due(h)) {
                 h.marks = map.marks;
                 part.has_marks = 1;
-                part.marks = static_cast<u32>(map.decorations.size());
                 usize at = tail.size();
                 tail.resize(at + map.decorations.size() * sizeof(MapData::Mark));
                 for (const MapData::Decoration& d : map.decorations) {
-                    std::memcpy(&tail[at], &d.shown, sizeof d.shown);
-                    at += sizeof d.shown;
+                    const MapData::Mark mark = d.key == hidden ? d.brought : d.shown;
+                    if (!mark) continue;
+                    std::memcpy(&tail[at], &mark, sizeof mark);
+                    at += sizeof mark;
+                    ++part.marks;
                 }
+                tail.resize(at);
             }
             std::memcpy(tail.data(), &part, sizeof part);
             Note note;
@@ -965,6 +1039,9 @@ void Game::tend_watched() {
             note.map = id;
             send_note(note, tail);
         }
+        if (map.tended()) continue;
+        watched_[i] = watched_.back();
+        watched_.pop_back();
     }
 }
 
@@ -1176,32 +1253,17 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
 // is a new object either way, and its client a level that knows no map): whatever map it carried
 // has no holder of that name, and the next tick it carries one it is told all of it. (Vanilla takes
 // the old holder away when somebody next carries the map; nobody sees the difference.)
-// `crossing`: it goes to another dimension, with what it carries. Its mark on a map of this dimension stays where
-// it is (tickCarriedBy adds one only for who is in the map's dimension, and takes it off only when the map is
-// carried no more) - for as long as the game it goes to says that it carries the map there; five seconds are
-// given for that word to come.
+// `crossing`: it goes to another dimension as it is, with what it carries, and holds there what it held here: its mark on a
+// map of this dimension stays where it is (tickCarriedBy adds one only for who is in the map's dimension, and takes it off
+// only when the map is carried no more).
 void Game::leave_maps(u32 pi, bool crossing) {
     const Uuid who = players_[pi].uuid;
-    const std::string& name = players_[pi].name;
-    const auto let_go = [&](MapData& map) {
-        return std::erase_if(map.carried_by, [&](const MapData::Holder& h) { return h.who == who; }) != 0;
-    };
-    for (const u32 id : copies_) {
-        if (!let_go(*maps_[id])) continue;
-        copies_changed_ = true;
-        if (!crossing) continue;
-        const std::string gone = std::string{MapData::kGoneOn}.append(name) + '\0';
-        if (maps_[id]->gone.find(gone) == std::string::npos) maps_[id]->gone += gone;  // (once, however often it comes and goes)
-    }
+    for (const u32 id : copies_) copies_changed_ |= maps_[id]->leaves(who, crossing, false, tick_);
+    const bool hides = crossing && hides_from_maps(pi);
     for (usize i = carried_maps_.size(); i-- > 0;) {
         const u32 id = carried_maps_[i];
         MapData& map = *maps_[id];
-        if (let_go(map)) {
-            if (crossing)
-                wait_for_word(id, name);
-            else if (!map.vouched(name))
-                map.remove_decoration(MapData::key_of(name));
-        }
+        if (map.leaves(who, crossing, hides, tick_)) tend_map(id);
         if (!map.carried_by.empty()) continue;
         map.listed = false;
         carried_maps_[i] = carried_maps_.back();

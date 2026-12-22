@@ -399,7 +399,7 @@ void Game::run() {
         run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!copies_.empty())) tend_copies();
-        if (UNLIKELY(!watched_.empty() || !map_gone_.empty())) tend_watched();
+        if (UNLIKELY(!watched_.empty())) tend_watched();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         // Not t0: a player who joined during drain() has keepalive_sent_ns > t0, and the unsigned
