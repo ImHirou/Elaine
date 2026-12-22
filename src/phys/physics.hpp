@@ -382,6 +382,7 @@ struct OwnWay {
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
     // travel - it is somewhere else by the time that is played.
     double heard_at[3] = {0, 0, 0};
+    u8 pushes = 0;  // the jumps that have pushed it on since its last travel (kJumpPushes)
     // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
     // (handleFallFlyingCollisions) and what wears of its wings are not here.
     bool glides = false;
@@ -404,10 +405,17 @@ constexpr bool too_quick(const double first[3], const double to[3], const double
     return moved - expected > (glides ? 300.0 : 100.0) * (packets > 5 ? 1.0 : packets);  // (metersPerTick * deltaPackets)
 }
 
-// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way, and there is
-// no other end to what a client makes of its own velocity (each jump of one that sprints is 0.2 more, and nothing comes
-// off between two packets). A blast may well throw it further than a packet may take it.
+// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way. A blast may
+// well throw it further than a packet may take it.
 inline constexpr double kFastest = 63.0;
+
+// So many jumps of one that sprints push it on in one tick of the server's, by 0.2 each (LivingEntity.jumpFromGround); any more
+// lift it, and cost what a jump costs, and push no further. Vanilla has no end to them, and nothing comes off a velocity between
+// two packets: a client that jumps forty-five times in every tick would be held at kFastest on both axes, and its travel would
+// read the 40,000 blocks of a box that wide each time. By sixteen it goes 36 blocks a tick at the most, all in all, which is a
+// sixth of that. An honest client leaves the ground and is back on it every other tick of its own, no sooner - under a low
+// ceiling, with a key pressed anew each time -: ten times in a second of its ticks that come at once.
+inline constexpr u8 kJumpPushes = 16;
 
 // The legs a body is asked about in one tick: more packets than this in a tick are one leg.
 inline constexpr u32 kPlayerLegs = 4;

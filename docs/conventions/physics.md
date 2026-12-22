@@ -122,4 +122,5 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
   ends with `resetPosition` ends with `Game::reset_position` here, or the client's answer to it is taken for such a way; a
   scenario goes far by `Client.go`, which takes it ten blocks a tick, or by `/tp`; and the game rule `player_movement_check`
   lets anybody say anything: what looks along a player's way needs an end of its own all the same;
-- its velocity is bounded where it is used (`phys::kFastest`), because a client can add to it as often as it likes.
+- its velocity is bounded where it is used (`phys::kFastest`), because a travel reads every block of the box it goes through; and
+  what its client adds to it by itself, jump by jump, has an end in each tick of the server's (`phys::kJumpPushes`).

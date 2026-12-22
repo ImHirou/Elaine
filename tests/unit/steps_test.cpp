@@ -938,16 +938,40 @@ TEST(PlayerThrow, WhatItsClientStandsOnHoldsIt) {
     EXPECT_LT(w.m.vel[1], -0.2);
 }
 
-// A client that goes up and down by a hair, as often as it likes in one tick, has jumped every time: 0.2 ahead each, of who
-// sprints. What its body is swept along is held to phys::kFastest an axis; and what is no number is no velocity.
-TEST(PlayerThrow, NoHeapOfJumpsTakesItAcrossTheWorld) {
+// A client that goes up and down by a hair, as often as it likes in one tick, has jumped every time - and is pushed 0.2 ahead,
+// if it sprints, by the first sixteen of them (phys::kJumpPushes).
+TEST(PlayerThrow, NoHeapOfJumpsHoldsItFast) {
     Goer w;
     w.kind.sprints = true;
     w.yaw = -90.0f;
     w.stand(2.5, -60.0, 5.5);
-    for (u32 i = 0; i < 5000; ++i) w.packet(0, 0.001, 0, false), w.packet(0, -0.001, 0, true);
+    const auto hop = [&](u32 times) {
+        for (; times; --times) w.packet(0, 0.001, 0, false), w.packet(0, -0.001, 0, true);
+    };
+    hop(10);  // (as many as a second of an honest client's ticks can bring: each counts)
+    EXPECT_NEAR(w.m.vel[0], 10 * 0.2, 1e-6);
+    hop(4990);
     EXPECT_EQ(w.jumps, 5000u);
-    EXPECT_NEAR(w.m.vel[0], 1000.0, 1.0);
+    EXPECT_NEAR(w.m.vel[0], phys::kJumpPushes * 0.2, 1e-6);
+    // Thirty of them in every tick, and in the air as each tick ends, so that nothing but the air slows it: 3.2 on, and 0.91 of
+    // it left, is 35.6 at the most. (Each a push would be 66: phys::kFastest.)
+    double furthest = 0;
+    for (u32 tick = 0; tick < 200; ++tick) {
+        w.packet(0, 0.001, 0, false);
+        w.tick();
+        furthest = std::max(furthest, w.own.at[0] - 2.5);
+        w.packet(0, -0.001, 0, true);
+        hop(29);
+    }
+    EXPECT_GT(furthest, 30.0);
+    EXPECT_LT(furthest, 35.7);
+}
+
+// What a player's body is swept along is held to phys::kFastest an axis; and what is no number is no velocity.
+TEST(PlayerThrow, NoThrowTakesItAcrossTheWorld) {
+    Goer w;
+    w.stand(2.5, -60.0, 5.5);
+    w.m.vel[0] = 1000.0, w.m.vel[1] = kJump;
     w.tick();
     EXPECT_NEAR(w.own.at[0], 2.5 + phys::kFastest, 1e-9);
     EXPECT_LE(w.m.vel[0], phys::kFastest);
