@@ -22801,12 +22801,13 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     assert _posed(camel) == (mc.POSE["kSitting"], -50), camel.data
     (camel,) = _brood(a, "camel", "", 1, 11130)
     assert _posed(camel)[0] == mc.POSE["kStanding"] and _posed(camel)[1] >= 0, camel.data
-    # AbstractSkeleton.readAdditionalSaveData: "reassessWeaponGoal()". (Each is made with a bow, and the goal for it.)
-    for tag, goal in (("", "RangedBowAttackGoal"), (',equipment:{mainhand:{id:"minecraft:iron_sword"}}', "MeleeAttackGoal")):
+    # AbstractSkeleton.readAdditionalSaveData: "reassessWeaponGoal()". (Each is made with a bow, and the goal for it; its melee
+    # goal is an anonymous class's, told by no name.)
+    for tag, goal in (("", "RangedBowAttackGoal"), (',equipment:{mainhand:{id:"minecraft:iron_sword"}}', "")):
         (skeleton,) = _brood(a, "skeleton", tag, 1, 11140)
-        step_game(a, 2)
-        told = [name for _, name in _goals_told(a, skeleton) if name in ("RangedBowAttackGoal", "MeleeAttackGoal")]
-        assert told == [goal], (tag, told)
+        step_game(a, 3)
+        told = [name for priority, name in _goals_told(a, skeleton) if priority == 4]
+        assert told == [goal], (tag, _goals_told(a, skeleton))
 
     # ---- nothing - and, last, what an egg of the same makes that is turned somewhere: heard once, and the arm swings.
     run_command(a, "kill @e[type=!player]")
@@ -22818,13 +22819,13 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
             I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE[kind]) + mc.nbt(tag)}))
         hold(a, 0)
         settle(a, b)
-        del a.ambient_sounds[:]
-        mark = len(b.entity_log)
+        mark, before = len(b.entity_log), len(a.heard)
         click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=11200 + i)
         collect(a)
         settle(b)
-        made, swung = of_type(b, kind), any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
-        assert (len(made), swung, len(a.ambient_sounds)) == ((1, True, 1) if i == 3 else (0, False, 0)), (kind, tag, made, swung)
+        made, heard = of_type(b, kind), a.heard[before:]        # (which of three voices a pig has is drawn)
+        swung = any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
+        assert (len(made), swung, len(heard)) == ((1, True, 1) if i == 3 else (0, False, 0)), (kind, tag, made, swung, heard)
 
 
 @test()

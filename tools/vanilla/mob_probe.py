@@ -1469,14 +1469,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("twelve zombies of a leader's egg", {
             "there are": many(), "reinforcements": each(eids, "spawn_reinforcements get"), "most health": each(eids, "max_health get"),
             "health is what it was made with": all(v == 20 or 40 <= v <= 60 for v in health)}))
-        # A skeleton draws a bow, and has the goal for it; its tag's sword - merged over the bow - is no bow.
+        # A skeleton is made with a bow, and has the goal for it; its tag's sword - merged over the bow - is no bow.
         eids = brood("skeleton", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}', 10)
         lock.run(2)
         a.absorb()
         out.append(("ten skeletons of an egg with a sword", {
             "there are": many(), "hold it": many('{equipment:{mainhand:{id:"minecraft:iron_sword"}}}'),
-            "weapon goals": sorted({name for eid in eids for _, _, name in a.values.get((eid, GOALS)) or []
-                                    if name in ("RangedBowAttackGoal", "MeleeAttackGoal")})}))
+            "weapon goals": sorted({(priority, name) for eid in eids for priority, _, name in a.values.get((eid, GOALS)) or []
+                                    if priority == 4})}))    # (its melee goal is an anonymous class's, told by no name)
         # A spider draws an effect for good (0.1 * special): a tag's list is the whole of what it has.
         eids = brood("spider", ',active_effects:[{id:"minecraft:strength",amplifier:1b,duration:300}]', 40)
         out.append(("forty spiders of an egg with an effect", {
