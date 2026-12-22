@@ -1503,10 +1503,11 @@ void Game::tick_player_body(u32 pi) {
     {
         phys::World w = phys_world();
         phys::Body& body = movers_[slot].body;
+        const std::array<double, 3> known = known_movement(pi);
         if (LIKELY(!uses))
-            phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);
+            phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
         else
-            phys::player_travel(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);
+            phys::player_travel(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
         keep_velocity(pi, m);
     }
     // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is

@@ -114,6 +114,7 @@ phys::World Game::phys_world(u32 mover) {
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
     if (UNLIKELY(b.splashed || (b.extinguished && !living))) {
+        b.splash_volume = loud_as_steered(row, b.splash_volume, 0.9f);
         const auto now = [&] { splash(row, ents_.x[row], ents_.y[row], ents_.z[row], b.splash_volume); };
         if (b.splashed == phys::kSplashedBefore) splash(row, before[0], before[1], before[2], b.splash_volume);
         if (b.splashed == phys::kSplashedAfter && living) now();
@@ -515,6 +516,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 mount_ridden(row, driver);
             mvp = &movers_[slot];
             m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+            w.known = players_[driver].known;
         }
         phys::living_stay(w, kind, m, mvp->body);
     };
@@ -965,7 +967,7 @@ void Game::leave_wall_grid(u32 slot) {
 // EntityGetter.getEntityCollisions(source, area): is anybody who is a wall in `area` - but the one in the slot `but` -, and
 // where (`boxes`, if they are wanted)? "getEntities(source, area.inflate(1.0E-7), NO_SPECTATORS.and(source == null ?
 // CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Nothing that moves here says otherwise than
-// Entity.canCollideWith, and nothing rides.)
+// Entity.canCollideWith.)
 // A boat and a cart are stopped by whoever can be pushed, too, but by nobody who sits on them (AbstractBoat.canVehicleCollide:
 // "(entity.canBeCollidedWith(vehicle) || entity.isPushable()) && !vehicle.isPassengerOfSameVehicle(entity)") - who for his part
 // is not stopped by them (Entity.canCollideWith).

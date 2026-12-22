@@ -1887,6 +1887,11 @@ class Game {
     void on_move_vehicle(u32 pi, const proto::sb::MoveVehicle& m);
     void on_riding_command(u32 pi, const proto::sb::PlayerCommand& c);
     void send_passengers(u32 pi, u32 vehicle);  // set_passengers, to one player
+    // Entity.getKnownMovement and getKnownSpeed, of anybody: a player's is not its own while another steers what it sits on.
+    u32 moves_as(u32 row) const;
+    std::array<double, 3> known_movement(u32 row) const;
+    std::array<double, 3> known_speed(u32 row) const;
+    float loud_as_steered(u32 row, float own, float scale) const;
     void tell_own_attributes(u32 pi, u32 row);  // update_attributes, of what its client moves, or looks through
     // Entity.isPushable, of its class; Entity.push(Entity), of the class of `who`: "who.push(by)" - both are thrown apart, a boat
     // and a cart in ways of their own.
@@ -2460,6 +2465,7 @@ class Game {
     void on_effect_added(u32 row, const entity::Effect& e);
     void on_effect_updated(u32 row, const entity::Effect& e, bool refresh);
     void on_effect_removed(u32 row, const entity::Effect& e);
+    void effect_to_riders(u32 row, const entity::Effect& e, bool gone);
     void effect_moves(u32 row, u32 effect);
     bool apply_effect_tick(u32& row, const entity::Effect& e);
     void on_mob_removed(u32 row, const entity::Effect& e);
@@ -2500,7 +2506,7 @@ class Game {
         u32 part = kNone;
     };
     void entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit);
-    bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback);
+    bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
     void piercing_attack(u32 pi);
     void kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining);
     void post_piercing_attack(u32 pi);

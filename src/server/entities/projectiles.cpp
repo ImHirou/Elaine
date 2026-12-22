@@ -20,7 +20,7 @@
 // What is NOT here:
 //   * the other projectiles - a trident, a ghast's fireball, a hook: they stay where they are put (a firework rocket:
 //     server/entities/fireworks.cpp);
-//   * the world border, vehicles (who rides with whom), game events.
+//   * the world border, game events.
 #include <algorithm>
 #include <cmath>
 
@@ -219,7 +219,7 @@ u32 Game::shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, flo
     double drawn[6];
     for (double& d : drawn) d = random_double();
     phys::shoot_from_rotation(m, rot, ents_.pitch[shooter], ents_.yaw[shooter] + angle, y_offset, power, uncertainty, drawn,
-                              players_[shooter].known, (ents_.flags[shooter] & flag::kOnGround) != 0);
+                              known_movement(shooter).data(), (ents_.flags[shooter] & flag::kOnGround) != 0);
     // Mth.createInsecureUUID
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const u32 slot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(stack), shooter);

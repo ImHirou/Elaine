@@ -91,7 +91,9 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
 `set_passengers` when the list changes, before anything else of that entity's tick, and in the pairing bundle: of what it carries, then of
 what it sits on. A passenger has no movement of its own: it is told how it is turned, its data, its head; its first update on its own feet
 is `entity_position_sync`. A vehicle is shown as far as the farthest of all who sit on it (`Tracker::passengers_changed`). The rider's own
-client is sent `set_passengers` by `start_riding` and `stop_riding`.
+client is sent `set_passengers` by `start_riding` and `stop_riding`, and is told of its mount what a mount's own client would be: its
+effects (`tell_effects`, `effect_to_riders`) and all of its attributes, of which whoever merely sees it is told few (`Tracker::set_cameras`,
+`tell_own_attributes`; vanilla tells everybody).
 
 ## Whom it touches
 
@@ -101,6 +103,12 @@ a cart push and are pushed whoever sits in them: `push_by(who, by)` is `who.push
 `cart_pushed`), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
 the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, pushableBy(but))`. A boat and a cart are stopped by
 whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by who moves: give `phys_world` the slot of the one that does.
+An armor stand pushes a cart, once a tick, from the cart's side (`stands_push`): a stand that nothing moves has no tick here.
+
+**How somebody moves** - what a shot is given of who shoots it, how hard a spear comes on, what a berry bush and a relative `/tp` ask - is
+`known_movement(row)` and `known_speed(row)`, never `Player::known` or a row's velocity by itself: a player that does not steer moves as
+what it sits on does, and what a player steers as that player's client says. A held spear that comes on fast enough gets whoever it
+touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its holder. Who rides lands no critical hit and does not lunge.
 
 ## What a vehicle has to answer
 

@@ -263,7 +263,7 @@ bool Game::can_crit(u32 pi, u32 row) const {
     if (UNLIKELY(ents_.effects.has(ents_.slot[pi], gen::effect::kBlindness))) return false;
     if (!(body.fall_distance > 0.0) || (ents_.flags[pi] & flag::kOnGround)) return false;
     if (on_climbable(pi)) return false;
-    if (body.in_water) return false;
+    if (body.in_water || is_passenger(pi)) return false;
     if (!living(row)) return false;
     return !((ents_.shared_flags[pi] >> entity::shared_flag::kSprinting) & 1);
 }
@@ -302,8 +302,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
         // isSweepAttack: a rested arm, on the ground, no faster than a walk, with a sword.
         bool sweep = false;
         if (full && !crit && !knock && (ents_.flags[pi] & flag::kOnGround)) {
-            const double speed2 =
-                p.known[0] * p.known[0] + p.known[2] * p.known[2];  // getKnownMovement().horizontalDistanceSqr()
+            const std::array<double, 3> known = known_movement(pi);
+            const double speed2 = known[0] * known[0] + known[2] * known[2];  // horizontalDistanceSqr()
             // "(double) getSpeed() * 2.5": LivingEntity.speed, which Player.aiStep sets to its movement_speed
             const double most =
                 static_cast<double>(static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kMovementSpeed))) * 2.5;
@@ -614,7 +614,8 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     double look[3];
     look_of(pi, ents_.head_yaw[pi], look);  // getHeadLookAngle
     const double eye[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
-    const double coming = std::max(0.0, p.known[0] * look[0] + p.known[1] * look[1] + p.known[2] * look[2]);
+    const std::array<double, 3> known = known_movement(pi);
+    const double coming = std::max(0.0, known[0] * look[0] + known[1] * look[1] + known[2] * look[2]);
     double from[3], to[3];
     for (u32 a = 0; a < 3; ++a) {
         from[a] = eye[a] + look[a] * static_cast<double>(least);
@@ -678,6 +679,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (row < players_.size() && !pvp_) continue;
+        if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) continue;  // "!jabber.isPassengerOfSameVehicle(target)"
         if (meets(box_of(row))) hit.push_back({h});
     }
     parts_in(area, [&](u32 row, u32 part) {  // (EnderDragonPart: it lives whatever its dragon does, and nothing guards it)
@@ -686,9 +688,9 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
 }
 
 // Player.stabAttack(slot, target, baseDamage, dealsDamage, dealsKnockback, dismounts): one thing a
-// spear touched - by a stab, or held out. A stab is as hard as the arm is rested; a spear that is
-// held out is as hard as it came on. True: it did something to it.
-bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals_damage, bool deals_knockback) {
+// spear touched - by a stab, or held out, which throws it off what it rides if it came on fast enough. A stab is as hard as the
+// arm is rested; a spear that is held out is as hard as it came on. True: it did something to it.
+bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals_damage, bool deals_knockback, bool dismounts) {
     Player& p = players_[pi];
     const entity::Handle target = touched.who;
     const bool whole = LIKELY(touched.part == kNone);  // (else: a part of a dragon, as in attack())
@@ -719,7 +721,12 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
             2.0f;
         extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back, old);
     }
-    if (!was_hurt && !deals_knockback) return false;  // (nor did it dismount anybody: nobody rides)
+    bool dismounted = false;
+    if (dismounts)
+        if (const u32 now = whole ? ents_.resolve(target) : kNone;
+            now != kNone && is_passenger(now) && !(gen::riding::kRows[ents_.type[now]].flags & gen::riding::kHeldFast))
+            dismounted = true, stop_riding(now);
+    if (!was_hurt && !deals_knockback && !dismounted) return false;
     attack_effects(pi, target_id, false, false, deals_damage, true, magic);
     item_attack_interaction(pi, target, was_living, source, was_hurt, slot, touched.part);
     if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
@@ -746,7 +753,7 @@ void Game::piercing_attack(u32 pi) {
     entities_along(pi, weapon, hits);
     bool hit_something = false;
     for (usize i = 0; i < hits.size(); ++i)
-        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab->deals_knockback);
+        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab->deals_knockback, stab->dismounts);
     players_[pi].attack_reset = players_[pi].ticks;  // onAttack
     post_piercing_attack(pi);
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
@@ -773,7 +780,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
     const auto along = [&](const double v[3]) {
         return look[0] * (v[0] * 20.0) + look[1] * (v[1] * 20.0) + look[2] * (v[2] * 20.0);
     };
-    const double coming = along(players_[pi].known);  // getMotion: "getKnownSpeed().scale(20.0)"
+    const double coming = along(known_speed(pi).data());  // getMotion: "getKnownSpeed().scale(20.0)"
     const float base = static_cast<float>(ents_.attrs.base(ents_.slot[pi], attr::kAttackDamage));
     const u32 slot = hand == 0 ? equip::kMainhand : equip::kOffhand;
     std::vector<Touched>& hits = stab_hits_;
@@ -798,26 +805,22 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
             p.stabbed.push_back({h, time_});
         const u32 row = ents_.resolve(h);
         if (row == kNone) continue;
-        // What the other moves by: a player's last packet; anything else's velocity, which on the
-        // ground is not falling. (Vanilla has where it was a tick ago: Entity.lastKnownSpeed.)
-        double theirs[3] = {ents_.vx[row], (ents_.flags[row] & flag::kOnGround) ? 0.0 : ents_.vy[row], ents_.vz[row]};
-        if (row < players_.size())
-            for (u32 a = 0; a < 3; ++a) theirs[a] = players_[row].known[a];
-        const double relative = std::max(0.0, coming - along(theirs));
+        const double relative = std::max(0.0, coming - along(known_speed(row).data()));
+        const bool dismounts = passes(k->dismount, relative);
         const bool deals_knockback = passes(k->knockback, relative), deals_damage = passes(k->damage, relative);
-        if (!deals_knockback && !deals_damage) continue;  // (and whom it would unseat rides nothing)
+        if (!dismounts && !deals_knockback && !deals_damage) continue;
         const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k->damage_multiplier)));
-        affected |= stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback);
+        affected |= stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback, dismounts);
     }
     if (affected) entity_event(pi, 2);  // EntityEvent.KINETIC_HIT: its client and the others' sound the hit
 }
 
 // EnchantmentHelper.doPostPiercingAttackEffects: the enchantments of the main hand's stack that
-// act after its holder struck - lunge, in the jar's data: for one that is on its feet, out of the
-// water and fed (or creative), the stack wears, the holder tires and is thrown the way it looks,
+// act after its holder struck - lunge, in the jar's data: for one that is on its feet - no rider -, out of
+// the water and fed (or creative), the stack wears, the holder tires and is thrown the way it looks,
 // along the ground.
 void Game::post_piercing_attack(u32 pi) {
-    if (LIKELY(!players_[pi].menu.inv.selected_item().enchanted())) return;
+    if (LIKELY(!players_[pi].menu.inv.selected_item().enchanted()) || is_passenger(pi)) return;
     const ItemStack weapon = players_[pi].menu.inv.selected_item();
     for (u32 i = 0; i < combat::kLungesCount; ++i) {
         const combat::Lunge& e = combat::kLunges[i];

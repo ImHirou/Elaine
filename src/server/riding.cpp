@@ -854,6 +854,55 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
     }
 }
 
+// ---------------------------------------------------------------------------- whose movement it is
+
+// Who is asked how it moves where `row` is (Entity.getKnownMovement, getKnownSpeed). A player who does not steer what it sits on
+// moves as that does ("vehicle != null && vehicle.getControllingPassenger() != this"); what a player steers moves as that player,
+// whose client says where both of them are ("if (getControllingPassenger() instanceof Player && isAlive())").
+u32 Game::moves_as(u32 row) const {
+    const u32 np = static_cast<u32>(players_.size());
+    if (LIKELY(!ents_.mounted(row))) return row;
+    if (row < np) {
+        const u32 vehicle = vehicle_of(row);
+        if (vehicle == kNone || controlling_passenger(vehicle) == row) return row;
+        row = vehicle;
+    }
+    const u32 steers = alive(row) ? controlling_passenger(row) : kNone;
+    return steers < np ? steers : row;
+}
+
+// Entity.getKnownMovement: a player's is what its client said last, anybody else's its velocity.
+std::array<double, 3> Game::known_movement(u32 row) const {
+    const u32 by = moves_as(row);
+    if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    const std::array<double, 3> v{ents_.vx[by], ents_.vy[by], ents_.vz[by]};
+    if (LIKELY(!entity::is_cart(ents_.type[by]))) return v;
+    // OldMinecartBehavior.getKnownMovement: no faster than a cart goes
+    if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return {};
+    return {std::clamp(v[0], -0.4, 0.4), v[1], std::clamp(v[2], -0.4, 0.4)};
+}
+
+// KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
+// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has where it was a tick ago:
+// Entity.computeSpeed).
+std::array<double, 3> Game::known_speed(u32 row) const {
+    if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
+    const u32 by = moves_as(row);
+    if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
+}
+
+// Entity.waterSwimSound, doWaterSplashEffect: "Entity entity = requireNonNullElse(getControllingPassenger(), this)" - what
+// somebody steers is as loud in the water as that one's velocity makes it (`scale`: as the two have it of such a one), and who
+// sits has next to none. `own`: how loud it is by itself.
+float Game::loud_as_steered(u32 row, float own, float scale) const {
+    const u32 steers = UNLIKELY(ents_.mounted(row)) ? controlling_passenger(row) : kNone;
+    if (LIKELY(steers == kNone)) return own;
+    const double x = ents_.vx[steers], y = ents_.vy[steers], z = ents_.vz[steers];
+    return std::min(1.0f,
+                    static_cast<float>(std::sqrt(x * x * 0.20000000298023224 + y * y + z * z * 0.20000000298023224)) * scale);
+}
+
 // ServerGamePacketListenerImpl.tickPlayer ends with it: what it steers from now on, and where that is as the tick ends - from
 // where its client may take it until the next.
 void Game::note_steered(u32 pi) {

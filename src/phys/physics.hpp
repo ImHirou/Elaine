@@ -405,6 +405,9 @@ struct World {
     // ...and whether anything this tick asked found one. What stands on such a wall, or beside it, is not at rest by a tick
     // that left it as it was: nobody would wake it when the wall goes.
     bool walled = false;
+    // Entity.getKnownMovement, of what a player steers: how far that one's client took it. A berry bush asks, of what a client
+    // moves (isClientAuthoritative); of all else how far it went in its tick (null).
+    const double* known = nullptr;
 };
 
 // Entity.move(MoverType.SELF, delta).

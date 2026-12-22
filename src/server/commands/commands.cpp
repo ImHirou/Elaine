@@ -886,9 +886,7 @@ void Game::move_by(u32 row, const Transition& t, bool lands) {
     if (LIKELY(row < players_.size() || lands || t.moves)) set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
     // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
-    const bool player = row < players_.size();
-    const double had[3] = {player ? players_[row].known[0] : ents_.vx[row], player ? players_[row].known[1] : ents_.vy[row],
-                           player ? players_[row].known[2] : ents_.vz[row]};
+    const std::array<double, 3> had = known_movement(row);
     ents_.vx[row] = relatives & kRelDeltaX ? had[0] + 0.0 : 0.0;
     ents_.vy[row] = relatives & kRelDeltaY ? had[1] + 0.0 : 0.0;
     ents_.vz[row] = relatives & kRelDeltaZ ? had[2] + 0.0 : 0.0;

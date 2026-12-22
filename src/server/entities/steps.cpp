@@ -21,8 +21,7 @@
 //
 // Left out:
 //   * game events: STEP, SWIM and FLAP (no sculk hears here);
-//   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and whoever is ridden: a horse's
-//     gallop, the rider's part in a stroke (getControllingPassenger);
+//   * a horse's gallop, with somebody on it;
 //   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
@@ -56,6 +55,7 @@ void Game::play_step(u32 row, phys::Body& b) {
     if (UNLIKELY(row < players_.size())) return play_player_step(row, b);
     const bool stroke = b.heard == phys::kHeardSwim;
     b.heard = 0;
+    if (UNLIKELY(stroke && ents_.mounted(row))) b.swim_volume = loud_as_steered(row, b.swim_volume, 0.4f);
     const steps::Row& how = steps::kRows[ents_.type[row]];
     const entity::Cold* cold = ents_.cold(row);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];

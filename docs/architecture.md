@@ -727,7 +727,7 @@ That list was read off the 26.3 client: every class of it that names an attribut
 the getters that read one, and on whose entity each can run - the local player, the camera's
 entity, what the local player rides, or anything it sees. A remote player's `aiStep` is
 `RemotePlayer`'s own, which travels nowhere; a mob is moved by a client only while that client
-rides it (nothing is ridden here: when something is, its rider is told as a camera is). What
+rides it, and is told of that one as a camera is of its own (`Tracker::set_cameras`). What
 vanilla's way costs is the reason: every time anybody starts or stops sprinting, 45 bytes to
 everyone who sees it - 22 KiB a keypress in a crowd of 500 - and with every mob that appears
 its speed, which no client that does not ride it reads. Here a mob that is what its kind is
