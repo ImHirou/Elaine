@@ -113,9 +113,12 @@ class Server:
         # chunks, with all that grows in them, which takes a build with sanitizers many seconds. That
         # is waited for by the line that says so, not by every scenario's first wait.
         begins = opts.get("level-type") == "minecraft:normal" and not os.path.exists(os.path.join(self.world, "world.json"))
+        # What a build with sanitizers does at undefined behaviour is say so and go on, unless it is told otherwise: a scenario
+        # would pass, and what was said would go with its log. (It means nothing to a build without them.)
+        env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
         self.proc = subprocess.Popen([exe] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
-                                     stdin=subprocess.PIPE)
+                                     stdin=subprocess.PIPE, env=env)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         while True:
             if self.proc.poll() is not None:
