@@ -1039,9 +1039,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // is in the world already - of a file older than the chunk that kept it - is that one: no two of one UUID.)
     if (saved) {
         for (PlayerData::Pearl& pearl : saved->pearls) {
-            const bool there = std::any_of(shot_slots_.begin(), shot_slots_.end(),
-                                           [&](u32 slot) { return ents_.uuid[ents_.by_slot(slot)] == pearl.uuid; });
-            if (there || ents_.full()) continue;
+            if (ents_.full() || ents_.find(pearl.uuid) != kNone) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
@@ -1231,11 +1229,12 @@ void Game::respawn(u32 pi) {
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
+    mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
     mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
-    p.leg_count = 0, p.climbed = 0;
+    p.leg_count = 0, p.heard = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
@@ -1279,7 +1278,8 @@ void Game::respawn(u32 pi) {
     // ---- where it stands again (snapTo), and back into the level
     const double x = place[0], y = place[1], z = place[2];
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
-    ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    p.own = {};
+    put_down(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told, and it is in the air)
@@ -1692,6 +1692,7 @@ void Game::hear_number(Setting setting, i64 value) {
     switch (setting) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
+            turned_peaceful_ = difficulty_ == Difficulty::kPeaceful;
             broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
             break;
         case Setting::kDefaultGameMode:  // ...and, where the mode is forced, what everyone is (enforceGameTypeForPlayers)
@@ -1995,10 +1996,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         case sbid::kClientTickEnd:
             // handleClientTickEnd: a tick of the client's in which it sent no movement - it moves by nothing
-            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask).
+            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask). The next one may
+            // say where it is again (on_move).
             if (rd.done()) {
                 if (!p.moved_this_tick) p.known[0] = p.known[1] = p.known[2] = 0;
-                p.moved_this_tick = false;
+                p.moved_this_tick = p.placed_this_tick = false;
             }
             break;
         case sbid::kDebugSubscriptionRequest: {

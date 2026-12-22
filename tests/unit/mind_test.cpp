@@ -508,6 +508,48 @@ TEST(Mind, ASearchGoesByTheMalusesItIsGiven) {
     EXPECT_FALSE(reaches());
 }
 
+// WalkNodeEvaluator.tryFindFirstGroundNodeBelow: "if (y - currentY > this.mob.getMaxFallDistance())" - what the game answers of
+// that mob as the path is made (NavEnv::max_fall), whatever its Self was made with; and that where nobody answers. A mob
+// four blocks over the grass on nine stones: a drop of five.
+TEST(Mind, ASearchAsksHowFarItsMobMayFall) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    for (i32 x = -1; x <= 1; ++x)
+        for (i32 z = -1; z <= 1; ++z) dim.set_block(x, -56, z, blk::kStone);
+    dim.update_light();
+    dim.end_tick();
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Mind mind;
+    mind.slot = 7;
+    ai::nav_init(mind.nav, 16.0);
+    ai::Self self{};
+    self.x = 0.5, self.y = -55.0, self.z = 0.5;
+    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    const auto reaches = [&] {
+        ai::Path* found = ai::nav_create_path(mind, self, env, {6, -60, 0}, 0);
+        const bool reached = found && found->reached;
+        pool.drop(found);
+        return reached;
+    };
+    i32 falls = 5;
+    env.ctx = &falls;
+    env.max_fall = [](void* ctx, u32 slot) { return slot == 7 ? *static_cast<const i32*>(ctx) : 0; };
+    EXPECT_TRUE(reaches());
+    falls = 4;
+    EXPECT_FALSE(reaches());
+    env.max_fall = nullptr;
+    EXPECT_FALSE(reaches());
+    self.max_fall = 5;
+    EXPECT_TRUE(reaches());
+}
+
 // GroundPathNavigation.createPath: a target in the air is the ground below it, one in solid blocks the first
 // cell over them - and a mob that is asked again for where it is going is handed the path it has.
 TEST(Mind, ANavigationKeepsThePathItHas) {

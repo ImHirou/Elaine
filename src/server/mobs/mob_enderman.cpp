@@ -142,7 +142,7 @@ void Game::stop_being_angry(u32 row, ai::Mind& m) {
     if (!n) return;
     if (const u32 slot = ents_.slot[row]; slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob = 0;
+        v.by_mob = {};
         v.by_mob_tick = tick_count(row);  // setLastHurtByMob: "lastHurtByMobTimestamp = tickCount"
     }
     n->has_angry_at = false, n->angry_row = 0;
@@ -180,15 +180,12 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
                difficulty_ != Difficulty::kPeaceful;
     };
     if (had && !angry(n) && !(target != kNone && valid_player(target) && stay_angry)) stop_being_angry(row, m);
-    // "EntityReference.getLivingEntity(persistentAngerTarget, level)", of whom it was angry at as this began: a player
-    // by the UUID - one who left and came back is the one - of what is in this level.
+    // "EntityReference.getLivingEntity(persistentAngerTarget, level)", of whom it was angry at as this began - one who left
+    // and came back is the one -, which matters of a player alone.
     if (!had) return;
-    u32 whom = was_row ? ents_.resolve(was_row) : kNone;
-    if (whom == kNone || !(ents_.uuid[whom] == was)) {
-        whom = kNone;
-        for (u32 pi = 0; pi < players_.size() && whom == kNone; ++pi)
-            if (ents_.uuid[pi] == was && !(ents_.flags[pi] & entity::flag::kGone)) whom = pi;
-    }
+    entity::Ref angered{was, was_row, true};
+    const u32 whom = referred(angered);
+    if (n.has_angry_at && n.angry_at == was) n.angry_row = angered.at;  // (as it was found: it is not looked for again)
     if (whom != kNone && whom < players_.size() &&
         (players_[whom].instabuild() || players_[whom].spectator() || difficulty_ == Difficulty::kPeaceful))
         stop_being_angry(row, m);
@@ -663,10 +660,8 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
                   : tag.has_anger_time ? static_cast<i64>(time_) + static_cast<i64>(tag.anger_time)
                                        : -1;
     n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
-    u32 whom = kNone;
-    if (tag.has_angry_at)
-        for (u32 other = 0; other < ents_.size() && whom == kNone; ++other)
-            if (ents_.uuid[other] == tag.angry_at && other != row && living(other)) whom = other;
+    u32 whom = tag.has_angry_at ? entity_with(tag.angry_at) : kNone;
+    if (whom == row || (whom != kNone && !living(whom))) whom = kNone;
     if (whom != kNone) n.angry_row = ents_.handle(whom);
     set_target(row, m, whom);
 }

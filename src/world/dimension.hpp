@@ -170,13 +170,12 @@ class Dimension {
         c.dirty = true;
     }
 
-    // Chunks that are lit and whose generation's mobs are still to be made (Chunk::spawn_pending): the game
-    // makes them and says so. A chunk that leaves is taken off the list, and keeps what is said of it.
+    // Chunks that are lit and whose generation's mobs are still to be made - what its structures came with
+    // (Chunk::made_entities), its herds (spawn_pending): the game makes them and says so, with those records of
+    // made_entities it made nothing of, which stay (they are other bytes than the chunk's own, and no more of
+    // them). A chunk that leaves is taken off the list, and keeps what is said of it.
     std::vector<Chunk*>& to_spawn() { return spawn_; }
-    void spawned(Chunk& c) {
-        c.spawn_pending = c.spawn_listed = false;
-        c.dirty = true;
-    }
+    void spawned(Chunk& c, std::span<const u8> left);
 
     bool persistent() const { return store_.persistent(); }
     ChunkStore& store() { return store_; }

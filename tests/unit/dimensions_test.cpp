@@ -49,6 +49,14 @@ TEST(Dimensions, OnlyTheNetherKeepsAHoglinAsItIs) {
     EXPECT_TRUE(type_of(kDimensions[kEndDimension]).piglins_zombify);
 }
 
+// EnvironmentAttributes.NETHER_PORTAL_SPAWNS_PIGLINS ("gameplay/nether_portal_spawns_piglin"): nowhere, but where a type says
+// so - the overworld's does.
+TEST(Dimensions, APortalLetsPiglinsOutInTheOverworldAlone) {
+    EXPECT_TRUE(type_of(kDimensions[0]).nether_portal_spawns_piglins);
+    EXPECT_FALSE(type_of(kDimensions[1]).nether_portal_spawns_piglins);
+    EXPECT_FALSE(type_of(kDimensions[kEndDimension]).nether_portal_spawns_piglins);
+}
+
 // DimensionType.defaultClock: the overworld's clock is the overworld's game's, the end's the end's -
 // and the nether, which has none, owns none.
 TEST(Dimensions, AClockIsTheGamesWhoseDefaultItIs) {

@@ -298,6 +298,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/spawn_rules.cpp
   src/server/blocks/spawners.cpp
   src/server/mobs/spawning.cpp
+  src/server/mobs/structure_mobs.cpp
   src/server/items/transformers.cpp
   src/server/time.cpp
   src/server/weather.cpp
@@ -360,6 +361,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/mobs.cpp
   src/worldgen/mineshaft.cpp
   src/worldgen/stronghold.cpp
   src/worldgen/fortress.cpp
@@ -504,6 +506,7 @@ if(MC_TESTS)
       tests/unit/goat_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
+      tests/unit/identity_test.cpp
       tests/unit/attributes_test.cpp
       tests/unit/damage_test.cpp
       tests/unit/item_test.cpp
@@ -529,6 +532,7 @@ if(MC_TESTS)
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
       tests/unit/structure_test.cpp
+      tests/unit/structure_mobs_test.cpp
       tests/unit/thread_patches.cpp
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)

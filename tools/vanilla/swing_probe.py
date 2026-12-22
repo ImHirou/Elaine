@@ -50,8 +50,7 @@ Reading the diff:
     shows. The pig that takes them has its wits on a vanilla server and none on ours: what it does by
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
-    entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes"),
-    and a player's velocity as others are told it is each server's own.
+    entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -976,12 +975,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         rows.append((name, f"health {r.f32():g} food {r.varint()}"))
                 elif name == "set_entity_motion":
                     eid = r.varint()
-                    # (A player's velocity as others are told it is each server's own: a vanilla server moves a
-                    # player's body by itself too - what it holds of one that stands, of one that jumped.)
                     # (An item that lies about from the steps before is none of a hit's business.)
                     # While the game runs a pig moves as it pleases - on a vanilla server it has its wits, and
                     # hops now and then.
-                    if eid in ids and (ids[eid] == who or (ids[eid].startswith("pig") and not st.get("runs"))):
+                    if eid in ids and (ids[eid] in ("A", "B") or (ids[eid].startswith("pig") and not st.get("runs"))):
                         rows.append((name, f"{ids[eid]} " + " ".join(f"{v:.4f}" for v in mc.read_lp_vec3(r))))
                 elif name == "explode":
                     # ClientboundExplodePacket: the centre, the radius, how many blocks the rays reached (each

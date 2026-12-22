@@ -83,8 +83,7 @@ ItemStack ominous_banner() {
 // Raider.finalizeSpawn, and PatrollingMonster's behind it - both before Mob's: "setCanJoinRaid(!is(EntityTypes.WITCH) ||
 // spawnReason != NATURAL)"; then, of one that no patrol, event or structure makes, "level.getRandom().nextFloat() < 0.06f &&
 // canBeLeader()" - and a leader has the banner on its head, by a chance of two to drop it: it always does, and whole.
-// (No reason here is one of the three: what a structure places is a tag, which its chunk keeps and nothing makes a mob of
-// yet - worldgen/template_pieces.cpp.)
+// (No reason here is one of the three: a mansion's vindicators are finalized where the mansion is placed, worldgen/mobs.cpp.)
 void Game::finalize_raider(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassRaider)) return;

@@ -47,7 +47,7 @@ constexpr u8 kPoof = 20;
 
 // Entity.getDimensions of what is about to be made of a tag and is no entity yet: as large as its type is - or, where the tag
 // says it is young (an AgeableMob's `Age`, a zombie's `IsBaby`), as its class says its young are. (Taken for grown: a young
-// one of what hatches and has no mind, for there is no row to say how large it is - and a camel that is to lie.)
+// one of what has no mind - what hatches, a villager -, for there is no row to say how large it is; and a camel that is to lie.)
 PoseSize size_to_be(u32 type, const entity::Cold& cold) {
     const entity_type::Info& info = entity_type::kInfo[type];
     const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
@@ -465,7 +465,9 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        const u32 slot = summon(type, x, y, z, doc.root(), why);
+        // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it
+        // makes once, and not again while that one is here.
+        const u32 slot = summon(type, x, y, z, doc.root(), why, 0.0f, true);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;
