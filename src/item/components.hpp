@@ -31,6 +31,7 @@
 // The thread owns its store and installs it (ThreadPatches); patches() is that thread's.
 #pragma once
 
+#include <algorithm>
 #include <span>
 #include <vector>
 
@@ -217,6 +218,22 @@ struct InPatch {
     InPatch& operator=(const InPatch&) = delete;
 };
 
+// Stacks that lie in stacks, however deep, as they are read: what reading a component costs goes by how many there are as much as
+// by its bytes - a stone in a bundle is four of those, and takes as long as a hundred that are copied. Whoever has a packet's
+// click read them counts them (Menu::works), and may say how many it will have read (StacksAtMost): beyond that a component is
+// not read.
+inline constexpr u64 kStackReadBytes = 128;
+inline constinit thread_local u64 stacks_read = 0, stacks_most = ~0ull;
+inline bool another_stack() { return ++stacks_read <= stacks_most; }
+struct StacksAtMost {
+    explicit StacksAtMost(u32 n) : was(stacks_most) { stacks_most = std::min(was, stacks_read + n); }
+    ~StacksAtMost() { stacks_most = was; }
+    StacksAtMost(const StacksAtMost&) = delete;
+    StacksAtMost& operator=(const StacksAtMost&) = delete;
+    static bool spent() { return stacks_read > stacks_most; }
+    u64 was;
+};
+
 // Registry.get(TagKey): does the registry ("minecraft:item") have this tag ("minecraft:logs")?
 // The tags are those every client is told (update_tags).
 bool registry_has_tag(std::string_view registry, std::string_view tag);
@@ -229,7 +246,8 @@ struct Contained {
 };
 // The stacks a `container`, `bundle_contents` or `charged_projectiles` value holds; a
 // container's empty slots are passed over. Of `pot_decorations` the sherds: slot 0 back, 1 left, 2 right, 3 front.
-void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out);
+// (`most`: the first so many of them, and the rest is not read.)
+void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out, u32 most = ~0u);
 // One component of such a patch.
 Patches::Found find_nested(std::span<const u8> patch, u32 type);
 // Such a patch as a stack's own: kOk, and `out` is it (0 for an empty one), the caller's reference.

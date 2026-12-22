@@ -27,7 +27,9 @@ before it does, and does nothing where that says no: a stack may be a megabyte, 
 
 **A bundle's contents** are changed by `item::Bundle` and nothing else (`item/bundle.hpp`: open, put in, take out, `write`), which weighs
 them as vanilla does and keeps them within what a patch may be; that costs all of what is in it, every time, so whoever does it for a
-packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first. Which stack the wheel has picked is in `ItemStack` beside the count
+packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first, and pays for the stacks that were read besides the bytes
+(`item::stacks_read`, which counts every stack in a stack that is decoded: four bytes may be one). One with more of them than
+`item::kMostStacksRead` is shut. Which stack the wheel has picked is in `ItemStack` beside the count
 (`bundle_pick`), not in the component: no codec has it, and two bundles that differ in it alone are the same. What an item held when it is
 destroyed - hurt until nothing is left of it, not taken away - lies there: `Game::spill_destroyed`, called where an item entity's health ends.
 

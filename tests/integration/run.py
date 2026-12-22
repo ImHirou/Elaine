@@ -3827,7 +3827,9 @@ def what_was_in_what_is_destroyed_lies_there(srv: Server):
 def a_heavy_bundle_is_clicked_so_often(srv: Server):
     """A bundle of half a megabyte is read and written anew by every click on it: a client may have so much of that done and no more
     (Game::may_work), and beyond it is shown its menu, on which nothing has changed: of a hundred and twenty clicks at once some
-    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way."""
+    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way. One with twenty
+    thousand stones in it, four bytes each, is not read: it is shut (item::kMostStacksRead). Nothing goes in, as in vanilla - too heavy -,
+    and nothing comes out, in a menu or in the hand; it can be taken up and laid down."""
     c, b = srv.client(), srv.client()
     join(c, "Alice")
     join(b, "Bob")
@@ -3848,6 +3850,64 @@ def a_heavy_bundle_is_clicked_so_often(srv: Server):
     held = server_menu(c)[9]
     inside = len(held[2].get("kBundleContents", ())) if held else 0
     assert inside + (1 if c.cursor else 0) == 17, (inside, c.cursor and c.cursor[:2])
+
+    # Bob's: stones, one by one. (A mebibyte has room for a quarter of a million, which take this client a minute to read.)
+    b.ignore = {"block_changed_ack"}
+    many, stone = 20000, varint(I["kStone"]) + varint(1) + varint(0) + varint(0)
+    give_stack(b, 9, "kBundle", {"kBundleContents": varint(many) + stone * many})
+    give(b, 10, I["kStone"], 5)
+    settle(c, b)
+
+    def clicks(slot: int, button: int, times: int) -> list:
+        """So many clicks in one write; what Alice hears of them."""
+        heard = len(c.sounds)
+        b.send_together(*[("container_click", varint(0) + varint(b.state_id) + struct.pack(">hb", slot, button) + varint(PICKUP) + varint(0) +
+                           mc.hashed_stack(None))] * times)
+        settle(c, b)
+        return [s[0] for s in c.sounds[heard:]]
+
+    assert clicks(9, 1, 8) == [] and b.cursor is None, "nothing comes out"
+    menu_click(b, 10, 0, PICKUP)
+    settle(c, b)
+    assert b.cursor == plain("kStone", 5)
+    assert clicks(9, 0, 4) == [mc.SOUND["kItemBundleInsertFail"]] * 4, "nothing goes in"
+    menu_click(b, 10, 0, PICKUP)
+    menu_click(b, 9, 0, PICKUP)
+    menu_click(b, 36, 0, PICKUP)
+    settle(c, b)
+    held = server_menu(b)
+    assert held[9] is None and held[10] == plain("kStone", 5) and len(held[36][2]["kBundleContents"]) == many and b.cursor is None, held[9:11]
+    hold(b, 0)
+    use(b, 1, 0.0, 0.0)
+    settle(c, b, ticks=16)
+    assert not of_type(c, "kItem") and not of_type(b, "kItem")
+
+
+@test()
+def a_full_bundle_takes_back_what_a_slot_refuses(srv: Server):
+    """BundleItem.overrideStackedOnOther: the right button takes a stack out for the slot, and what the slot does not take - a helmet's,
+    a stone - goes back in. So it does into a bundle whose components are as long as a stack's may be, a mebibyte to the byte."""
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    b.ignore = {"block_changed_ack"}
+    settle(b)
+    kind = lambda name: varint(mc.COMPONENT[name])     # noqa: E731
+    data = lambda n: b"\x0a\x07\x00\x01b" + struct.pack(">i", n) + b"\x01" * n + b"\x00"     # noqa: E731  ({b: [B; 1, 1, ...]})
+    holds = lambda n: (varint(2) + varint(I["kStone"]) + varint(3) + varint(0) + varint(0) +     # noqa: E731
+                       varint(I["kStick"]) + varint(1) + varint(1) + varint(0) + kind("kCustomData") + data(n))
+    # (Its patch: how many components there are and how many are not, a type, a value.)
+    left = (1 << 20) - len(varint(1) + varint(0) + kind("kBundleContents") + holds(0))
+    give_stack(b, 9, "kBundle", {"kBundleContents": holds(left)})
+    settle(b)
+    full = server_menu(b)[9]
+    assert [t[:2] for t in full[2]["kBundleContents"]] == [(I["kStone"], 3), (I["kStick"], 1)], [t[:2] for t in full[2]["kBundleContents"]]
+    menu_click(b, 9, 0, PICKUP)
+    menu_click(b, 5, 1, PICKUP)
+    menu_click(b, 9, 0, PICKUP)
+    settle(b)
+    held = server_menu(b)
+    assert held[5] is None and b.cursor is None and held[9] == full, held[9] and [t[:2] for t in held[9][2]["kBundleContents"]]
 
 
 def edits(slot: int, pages: list, title: str | None = None) -> tuple:
