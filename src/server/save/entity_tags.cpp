@@ -18,6 +18,7 @@
 
 #include "base/each_once.hpp"
 #include "entity/variants.hpp"
+#include "item/ammo.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
@@ -26,6 +27,7 @@
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -38,6 +40,15 @@ namespace entity_type = proto::gen::entity_type;
 namespace mobs = proto::gen::mobs;
 namespace cold = entity::cold;
 namespace equip = item::equip;
+
+// BuiltInRegistries.SOUND_EVENT.byNameCodec(): the event of a name - a server's memory of what a crossbow's arrow sounds
+// like, or a command's; `otherwise` for a name that is none ("orElse(getDefaultHitGroundSoundEvent())").
+u32 sound_event_id(std::string name, u32 otherwise) {
+    if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
+    const auto& names = proto::gen::static_registry::kSoundEventNames;
+    const auto it = std::find(std::begin(names), std::end(names), name);
+    return it == std::end(names) ? otherwise : static_cast<u32>(it - std::begin(names));
+}
 
 // BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
 // state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
@@ -72,6 +83,18 @@ bool uuid_of(nbt::Tag tag, Uuid& out) {
     if (!ints_of(tag, parts)) return false;
     out = {static_cast<u64>(static_cast<u32>(parts[0])) << 32 | static_cast<u32>(parts[1]),
            static_cast<u64>(static_cast<u32>(parts[2])) << 32 | static_cast<u32>(parts[3])};
+    return true;
+}
+bool read_uuids(nbt::Tag t, std::vector<Uuid>& out) {
+    out.clear();
+    if (!t) return true;
+    if (!t.collection()) return false;
+    for (const nbt::Tag e : t.elements()) {
+        Uuid u;
+        if (!e.collection() || e.size() != 4 || !uuid_of(e, u)) return out.clear(), false;
+        out.push_back(u);
+    }
+    base::each_once(out, [](const Uuid& a, const Uuid& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; });
     return true;
 }
 
@@ -308,6 +331,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (bool_or(tag, "IsScreamingGoat", false)) c.state |= entity::goat::kScreaming;
         if (!bool_or(tag, "HasLeftHorn", true)) c.state |= entity::goat::kNoLeftHorn;
         if (!bool_or(tag, "HasRightHorn", true)) c.state |= entity::goat::kNoRightHorn;
+    } else if (type == entity_type::kCreaking) {
+        // Creaking.readAdditionalSaveData: "input.read("home_pos", BlockPos.CODEC).ifPresent(this::setTransient)"
+        if (i32 home[3]; three_ints(tag.get("home_pos"), home)) {
+            c.state |= entity::creaking::kHasHome;
+            std::copy_n(home, 3, c.home_pos);
+        }
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
@@ -411,6 +440,15 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // PatrollingMonster, Raider and Vindicator.readAdditionalSaveData (server/mobs/mob_vindicator.cpp).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassRaider))
         out.raider = read_raider_tag(tag);
+    if (type == entity_type::kEnderDragon) {
+        // EnderDragon.readAdditionalSaveData: "input.getInt("DragonPhase").ifPresent(...)", "getIntOr("DragonDeathTime", 0)",
+        // "getFloatOr("sitting_damage_received", 0.0f)".
+        if (const nbt::Tag phase = tag.get("DragonPhase"); phase.numeric())
+            out.dragon.phase = phase.int_value(), out.dragon.has_phase = true;
+        out.dragon.death_time = number(tag, "DragonDeathTime", 0);
+        if (const nbt::Tag taken = tag.get("sitting_damage_received"); taken.numeric())
+            out.dragon.sitting_damage = taken.as_float();
+    }
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
         out.invisible = flag(tag, "Invisible");
@@ -438,8 +476,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
-        // (`Thrower` is not kept: who picks it up asks for it for an advancement, a sculk shrieker for whom to warn, and
-        // `/execute on origin` - none of which is here.)
+        // (Whom a sculk shrieker warns: Game::player_behind. Who picks it up asks for it too, for an advancement, and
+        // `/execute on origin`, none of which is here.)
+        if (!uuid_of(tag.get("Thrower"), out.item_thrower)) out.item_thrower = {};
         c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
@@ -462,6 +501,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.fuse = short_or(tag, "fuse", 80);
     } else if (entity::is_attached(type)) {
         if (!read_hung_tag(type, tag, out, why)) return false;  // server/entities/hanging.cpp
+    } else if (type == entity_type::kEndCrystal) {
+        // EndCrystal.readAdditionalSaveData: "input.read("beam_target", BlockPos.CODEC).orElse(null)", "getBooleanOr(
+        // "ShowBottom", true)". (A place no world reaches is kept as the wire packs it: Store::set_crystal_beam.)
+        out.has_beam = three_ints(tag.get("beam_target"), out.beam);
+        out.show_bottom = bool_or(tag, "ShowBottom", true);
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
@@ -473,7 +517,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
         // is clear of them, whether it has had a tick.
-        out.shot_has_owner = uuid_of(tag.get("Owner"), out.shot_owner);
+        // (An EyeOfEnder is no Projectile, and is nobody's whatever its tag says.)
+        out.shot_has_owner = kind != kShotEye && uuid_of(tag.get("Owner"), out.shot_owner);
         out.shot_left_owner = flag(tag, "LeftOwner");
         out.shot_has_been_shot = flag(tag, "HasBeenShot");
         if (kind == kShotBullet) {
@@ -492,19 +537,39 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         // AbstractHurtingProjectile: "accelerationPower = input.getDoubleOr("acceleration_power", 0.1)" - what is no
         // number is 0.1 here (vanilla would have it fly to nowhere).
-        if (kind == kShotSmallFireball)
+        if (hurting_kind(kind))
             if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
                 c.power = power.as_double();
+        // LargeFireball: "explosionPower = input.getByteOr("ExplosionPower", (byte) 1)"
+        if (kind == kShotLargeFireball) out.explosion_power = static_cast<i8>(byte_or(tag, "ExplosionPower", 1));
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
-        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
+        // FireworkRocketEntity: "FireworksItem", all of it.
+        if (const nbt::Tag stack = tag.get(kind == kShotRocket ? "FireworksItem"
+                                           : arrow_kind(kind)  ? "item"
+                                                               : "Item");
+            stack && has_item(kind)) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
                 why = "Items with components this server does not read";
                 return false;
             }
         }
+        if (kind == kShotRocket) {
+            // FireworkRocketEntity.readAdditionalSaveData. (Whom it is attached to is not kept.)
+            out.rocket_life = number(tag, "Life", 0), out.rocket_lifetime = number(tag, "LifeTime", 0);
+            out.rocket_at_angle = flag(tag, "ShotAtAngle");
+        }
         if (arrow_kind(kind)) {
-            // AbstractArrow.readAdditionalSaveData. (Its SoundEvent is ARROW_HIT's for every arrow a bow shoots.)
+            // AbstractArrow.readAdditionalSaveData. ("getByteOr("PierceLevel", 0)"; "SoundEvent" by its name: what an arrow
+            // sounds like, or a trident, where that is none.)
+            out.arrow_pierce = static_cast<i8>(byte_or(tag, "PierceLevel", 0));
+            u32 heard = kind == kShotTrident ? proto::gen::sound::kItemTridentHitGround : proto::gen::sound::kEntityArrowHit;
+            if (const nbt::Tag sound = tag.get("SoundEvent"); sound.type == nbt::kString)
+                heard = sound_event_id(nbt::to_utf8(sound.str()), heard);
+            out.arrow_sound = heard == proto::gen::sound::kEntityArrowHit ? kNone : heard;
+            // ThrownTrident's: "dealtDamage = input.getBooleanOr("DealtDamage", false)" - how hard it is drawn back goes by its
+            // stack ("entityData.set(ID_LOYALTY, getLoyaltyFromItem(getPickupItemStackOrigin()))").
+            if (kind == kShotTrident) out.trident_dealt = flag(tag, "DealtDamage");
             out.arrow_life = static_cast<i16>(number(tag, "life", 0));
             out.arrow_shake = number(tag, "shake", 0) & 255;
             out.arrow_in_ground = flag(tag, "inGround");
@@ -516,10 +581,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
             if (out.arrow_pickup < kPickupDisallowed || out.arrow_pickup > kPickupCreativeOnly)
                 out.arrow_pickup = kPickupDisallowed;
-            if (byte_or(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
-                why = "Arrows that pierce";
-                return false;
-            }
             if (const nbt::Tag weapon = tag.get("weapon")) {
                 const item::Verdict r = item::stack_from_nbt(weapon, out.arrow_weapon, true);
                 if (r == item::Verdict::kUnsupported) {
@@ -534,6 +595,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     }
+    if (type == entity_type::kAreaEffectCloud && !read_cloud_tag(tag, out.cloud, why))
+        return false;  // (server/entities/clouds.cpp)
+    if (type == entity_type::kOminousItemSpawner && !read_item_spawner_tag(tag, out.item_spawner, why))
+        return false;  // (server/entities/item_spawners.cpp)
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
@@ -574,12 +639,18 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.yaw[row] = t.yaw;
         set_head_yaw(row, t.yaw);
     }
+    if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) set_item_thrower(slot, t.item_thrower);
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.has_yaw) ents_.yaw[row] = std::fmod(t.yaw, 360.0f);
     if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
     tracker_.created_on_ground(row);
     if (t.no_gravity) take_gravity(slot);
+    if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
+        const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
+        set_beam_target(row, t.has_beam ? &beam : nullptr);
+        ents_.set_crystal_bottom(row, t.show_bottom);
+    }
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
     if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
@@ -633,6 +704,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
+        if (UNLIKELY(ents_.type[ents_.by_slot(slot)] == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
         if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
             zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
                                t.has_cure_starter ? &t.cure_starter : nullptr);
@@ -661,6 +733,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (const entity::Cold* had = ents_.cold(row)) {
         if (t.no_variant) t.cold.variant = had->variant;
         if (t.no_sound) t.cold.sound = had->sound;
+        // (A creaking's tag says nothing of what it shows, and takes no home from it.)
+        if (UNLIKELY(ents_.type[row] == entity_type::kCreaking)) {
+            if (!(t.cold.state & entity::creaking::kHasHome)) std::copy_n(had->home_pos, 3, t.cold.home_pos);
+            t.cold.state |= had->state;
+        }
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
@@ -703,6 +780,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
+    if (UNLIKELY(ents_.type[row] == entity_type::kCreaking) && (c.state & entity::creaking::kHasHome)) {
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::creaking::kHomePos;
+        set_transient(row, {c.home_pos[0], c.home_pos[1], c.home_pos[2]});
+    }
     if (ents_.type[row] == entity_type::kGoat) {  // (each of the three that is not as it is made)
         namespace ed = proto::gen::entity_data::goat;
         if (c.state & entity::goat::kScreaming) ents_.dirty[row] |= 1u << ed::kIsScreamingGoat;
@@ -735,22 +816,67 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
         t.item = {};
         return;
     }
+    if (!has_item(s.kind)) return;
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
-        if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
+        if (!t.item.empty()) ents_.set_thrown_item(row, s.kind == kShotRocket ? t.item : t.item.with_count(1));
+        shot_told(slot, t);
         t.item = {};
         return;
     }
     if (!t.item.empty()) ents_.item[row] = std::move(t.item);  // setPickupItemStack: an empty one is the default's
     t.item = {};
+    // (Whether it shines is not read again: ThrownTrident.readAdditionalSaveData leaves ID_FOIL as it is - of one that comes back
+    // with its chunk, or of a command's, not.)
+    if (s.kind == kShotTrident) ents_.set_trident(row, item::trident_loyalty(ents_.item[row]), ents_.trident_foil(row));
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
-    s.base_damage = t.arrow_damage, s.glow = t.arrow_duration;
+    s.base_damage = t.arrow_damage;
+    shot_told(slot, t);
     s.arrow.life = t.arrow_life, s.arrow.shake = static_cast<u8>(t.arrow_shake);
     s.arrow.in_ground = t.arrow_in_ground;
     s.arrow.has_last_state = t.arrow_has_block, s.arrow.last_state = t.arrow_block;
     ents_.set_arrow_flag(row, entity::shot::kInGround, t.arrow_in_ground);
     ents_.set_arrow_flag(row, entity::shot::kCritical, t.arrow_crit);
+}
+
+// What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
+// through, what is heard where it hits, how long what a spectral one hurt glows, whether a trident has hit; how long a rocket
+// has flown and will; how wide a ghast's fireball blows up.
+void Game::shot_told(u32 slot, const EntityTag& t) {
+    Shot& s = shots_[slot];
+    s.glow = t.arrow_duration;
+    s.explosion_power = t.explosion_power;
+    if (s.kind == kShotRocket) {
+        s.life = t.rocket_life, s.lifetime = t.rocket_lifetime;
+        ents_.set_arrow_flag(ents_.by_slot(slot), entity::shot::kAtAngle, t.rocket_at_angle);
+    }
+    if (!arrow_kind(s.kind)) return;
+    s.sound = t.arrow_sound;
+    s.dealt_damage = t.trident_dealt;
+    ents_.set_arrow_pierce(ents_.by_slot(slot), t.arrow_pierce);
+}
+bool Game::shot_tells(u32 slot) const {
+    const Shot& s = shots_[slot];
+    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket || s.kind == kShotTrident ||
+           s.explosion_power != 1 || (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
+}
+void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
+    const Shot& s = shots_[slot];
+    if (s.glow != kSpectralDuration) w.put_int("Duration", s.glow);
+    if (s.explosion_power != 1) w.put_byte("ExplosionPower", s.explosion_power);
+    if (s.kind == kShotRocket) {
+        w.put_int("Life", s.life), w.put_int("LifeTime", s.lifetime);
+        if (ents_.shot_flags[ents_.by_slot(slot)] & entity::shot::kAtAngle) w.put_byte("ShotAtAngle", 1);
+    }
+    if (!arrow_kind(s.kind)) return;
+    if (const i32 pierces = ents_.arrow_pierce(ents_.by_slot(slot))) w.put_byte("PierceLevel", static_cast<i8>(pierces));
+    // (Of a trident always: it has another sound of its own until it is in a block, and an arrow's from then on.)
+    if (s.sound != kNone || s.kind == kShotTrident)
+        w.put_string(
+            "SoundEvent",
+            proto::gen::static_registry::kSoundEventNames[s.sound == kNone ? u32{proto::gen::sound::kEntityArrowHit} : s.sound]);
+    if (s.dealt_damage) w.put_byte("DealtDamage", 1);
 }
 
 // SummonCommand.createEntity with a tag: the entity `tag` describes, at this place, looking along
@@ -793,7 +919,11 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         if (UNLIKELY(entity::is_attached(type))) read.hung.has_pos = false;
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
+    CloudTag cloud = std::move(read.cloud);
+    ItemSpawnerTag item_spawner = std::move(read.item_spawner);
     apply_entity_tag(slot, std::move(read));
+    if (is_item_spawner(slot)) load_item_spawner(slot, std::move(item_spawner));
+    if (is_cloud(slot)) load_cloud(slot, std::move(cloud));  // (behind it: what a tag said of an entity is its whole Cold)
     return slot;
 }
 
@@ -897,14 +1027,29 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_camel_tag(row, w, false);
     write_hoglin_tag(row, w, false);
     write_goat_tag(row, w, false);
+    write_dragon_tag(row, w);
+    write_crystal_tag(row, w);
+    write_creaking_tag(row, w);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
     write_hung_tag(row, w);
     write_hurt_by(row, w);
-    if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
-        w.put_int("Duration", shots_[slot].glow);
+    if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
+    if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kItem && slot < item_of_slot_.size() &&
+                                          item_of_slot_[slot] != kNone && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))
+        put_uuid(w, "Thrower", item_thrower_[item_of_slot_[slot]]);
+    if (const u32 slot = ents_.slot[row]; is_cloud(slot)) {
+        write_cloud_tag(slot, w);
+        // (The flag of a record is not believed of a cloud: one that was kept before any had a tick had it because nothing moved
+        // it.)
+        if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
+    }
+    if (const u32 slot = ents_.slot[row]; is_item_spawner(slot)) {  // (likewise)
+        write_item_spawner_tag(slot, w);
+        if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
+    }
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible) && !hangs(row)) w.put_byte("Invisible", 1);  // (a frame's: write_hung_tag)
     write_effects_tag(row, w);

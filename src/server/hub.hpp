@@ -177,6 +177,7 @@ class Hub {
 
     // ---- what the server is set to, and what is kept of the world
     void on_set(u32 from, std::span<const u8> record);
+    void on_bar(u32 from, std::span<const u8> record);
     void on_world(const WorldState& state);
     void write_world();
 

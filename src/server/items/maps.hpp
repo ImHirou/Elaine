@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Maps: what a map shows, and who is told. From the 26.3 jar:
 //   MapItemSavedData (createFresh, tickCarriedBy, addDecoration and what it asks,
-//   HoldingPlayer.nextUpdatePacket), MapItem.update and renderBiomePreviewMap, MapColor.
+//   HoldingPlayer.nextUpdatePacket, toggleBanner, checkBanners), MapBanner, MapItem.update and renderBiomePreviewMap, MapColor.
 //
 // A map is a square of 128 x 128 colours over a square of the world - a block a point at scale 0,
-// two at 1, sixteen at 4 - and marks on it: whoever carries it, and what the stack that names it
+// two at 1, sixteen at 4 - and marks on it: whoever carries it, the banners it was used on, what the stack that names it
 // brought along (the cross of a treasure map), and the frames it hangs in (server/items/map_frames.cpp). A map comes out of a
 // loot table, of an empty map that is used, or of a cartography table, which makes one larger or locks it
-// (server/items/maps.cpp). Nothing marks a map with a banner.
+// (server/items/maps.cpp).
 //
 // The pure half is here, so that it can be asked without a game; who carries what, the files and
 // the packets are the game's (server/items/maps.cpp).
@@ -64,15 +64,12 @@ class MapColors {
 struct MapData {
     static constexpr i32 kSide = 128;
     // So many marks a map takes of the stacks that name it, of all of them together (Decoration::brought). Vanilla has a
-    // limit for what is put on a map by hand (TRACKED_DECORATION_LIMIT, 256: banners and frames, of which there are none
-    // here) and none for a stack's MAP_DECORATIONS, which stay on the map until the server stops and are told to
-    // everybody who carries it: a client that writes its own stacks could bring any number. A treasure map brings one.
-    // The longest command a client can type (32500 characters, into a command block) names 930 - 35 characters is the
-    // shortest a mark can be written - and all of them are shown. This many take as much memory as the map's colours.
+    // limit for what is put on a map by hand (kMostTracked: banners and frames) and none for a
+    // stack's MAP_DECORATIONS, which stay on the map until the server stops and are told to everybody who carries it: a client
+    // that writes its own stacks could bring any number. A treasure map brings one. The longest command a client can type (32500
+    // characters, into a command block) names 930 - 35 characters is the shortest a mark can be written - and all of them are
+    // shown. This many take as much memory as the map's colours.
     static constexpr u32 kMostBrought = 1024;
-
-    // TRACKED_DECORATION_LIMIT: what already has more marks of the kinds that are counted (map_mark_counts) is hung in no frame.
-    static constexpr u32 kMostTracked = 256;
 
     // MapDecoration, as a client is told of it.
     struct Mark {
@@ -93,6 +90,28 @@ struct MapData {
         Mark brought;
     };
     static_assert(sizeof(Decoration) == 16);
+    // MapBanner: a banner the map was used on, which is a mark under the key of its place (banner_key) for as long as it is found
+    // there as it was - its colour, and its name, the tag of a text as a client reads it (type and payload; empty: none).
+    struct Banner {
+        i32 x = 0, y = 0, z = 0;
+        u8 color = 0;  // DyeColor
+        // The name by what tells it from others (0: it has none): one that is too long to be told is known by that alone.
+        u64 named = 0;
+        std::vector<u8> name;
+        u64 key = 0;  // of its mark
+        // What its block entity kept when it was found to be this one last (Game::banner_stands): the same bytes are the same
+        // name.
+        u64 seen = 0;
+        bool same_as(const Banner& o) const { return x == o.x && y == o.y && z == o.z && color == o.color && named == o.named; }
+    };
+    static constexpr u32 kColors = 16;
+    // TRACKED_DECORATION_LIMIT: with more marks than this that count (map_mark_counts) no banner is put on a map, and it is hung
+    // in no frame.
+    static constexpr u32 kMostTracked = 256;
+    // So many bytes the names of a map's banners may be, of all of them together: with every change of its marks all of them are
+    // told to everybody who carries it. As many banners as a map takes, each with a name as long as an anvil gives - fifty
+    // characters, of three bytes -, are 40 KB. A banner beyond that is on the map, and its name is not.
+    static constexpr usize kMostNames = 48 << 10;
     static u64 key_of(std::string_view name) {
         u64 h = 0xCBF29CE484222325ull;  // FNV-1a
         for (const char c : name) h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
@@ -109,12 +128,13 @@ struct MapData {
         u64 ticked = 0;          // the loop it carried the map in last (Game::tick_maps)
         bool dirty_data = true;  // (who begins to carry it is told all of it)
         i32 min_x = 0, min_y = 0, max_x = kSide - 1, max_y = kSide - 1;
-        u64 marks = 0;  // MapData::marks when it was told them last: another by now is dirtyDecorations
+        u64 marks = 0;    // MapData::marks when it was told them last: another by now is dirtyDecorations
+        u64 banners = 0;  // ...and MapData::banner_changes, of a game that watches
         i32 tick = 0;
         i32 step = 0;
         bool hides = false;  // of a copy's: it wears what hides one from maps, as of its last tick
         void all_of_it() {   // ...is what it has to be told
-            dirty_data = true, marks = 0;
+            dirty_data = true, marks = banners = 0;
             min_x = min_y = 0, max_x = max_y = kSide - 1;
         }
         // No player but another dimension's game, which has players that carry this map (hear_word): what changes on it is
@@ -195,6 +215,8 @@ struct MapData {
     std::vector<Frame> frames;            // frameMarkers
     u32 framed = ~0u;                     // where among the maps in frames it is (Game::framed_); ~0u: in none that is loaded
     std::vector<Holder> carried_by;
+    std::vector<Banner> banners;  // bannerMarkers: in the order they came (of a copy: their colours and names)
+    u64 banner_changes = 1;       // how often those have changed
     MapColors colors;
 
     Holder* find_holder(const Uuid& who, u32 near = 0);                 // (`near`: looked at first)
@@ -245,9 +267,22 @@ struct MapData {
     // tickCarriedBy, of a mark of the stack's: put on where the map has none of that key. True: it is one more that
     // stacks brought (kMostBrought are taken: Game::bring_marks).
     bool bring_decoration(u32 type, u64 key, double x, double z, i8 rot);
+
+    // ---- banners
+    static u64 banner_key(i32 x, i32 y, i32 z);  // key_of(MapBanner.getId)
+    // toggleBanner: is what stands there on the map at all - and then: the mark of that banner is taken off, if it is on it as it
+    // is now, or put on, `rot` round. False: the map has no room for it.
+    bool reaches(i32 x, i32 z) const;
+    bool toggle_banner(Banner banner, i8 rot);
+    void remove_banner(u32 at);  // checkBanners, of one that is not there any more
+    // Which of the banners a mark is of, and its name (their number, and none: it is of none); `near`: which of them is looked at
+    // first - they are in the order of their marks, but for a few.
+    u32 banner_of(const Decoration& d, u32& near) const;
+    std::span<const u8> name_of(const Decoration& d, u32& near) const;
 };
 
-bool map_mark_counts(u32 type);  // MapDecorationType.trackCount
+// MapDecorationType.trackCount, of a type by its id: it counts against kMostTracked.
+bool map_mark_counts(u32 type);
 
 // MapItemSavedData.calculateRotation, in sixteenths of a turn: of what is turned `yrot` degrees - and, whichever way it
 // is turned, on a map of the nether: there every mark spins with the game's time.
@@ -300,27 +335,44 @@ struct MapThrottle {
 };
 
 // A map's file (<world>/maps/<number>.bin): its version; where its middle is (i32 x 2); its scale; its flags; the
-// dimension it shows, by its index (not in version 1: the overworld) - and its colours, or nothing more, of a map that has
-// none yet (since version 3). Since version 4 a flag says whether it has any (8), and another (16) that behind them are the
-// frames it hangs in: u32 their number, each i32 x 4 (MapData::Frame).
+// dimension it shows, by its index (not in version 1: the overworld) - and its colours, of a map that has any (since version 3;
+// since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that hangs in any (a flag says so, too):
+// how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has any: how many (u32), and of each its
+// place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its length (u32).
 inline constexpr usize kMapHead = 12, kMapFileSize = kMapHead + MapColors::kCount;
-inline constexpr usize kFrameBytes = 16, kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kFrameBytes;
+inline constexpr usize kFrameBytes = 4 * 4, kBannerBytes = 4 * 3 + 1 + 8 + 4;
+inline constexpr usize kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kFrameBytes + 4 +
+                                         (MapData::kMostTracked + 1) * kBannerBytes + MapData::kMostNames;
 void write_map(const MapData& map, u32 dimension, std::vector<u8>& out);
 // Whose map it is, by the first kMapHead bytes of its file; kDimensionCount (server/dimensions.hpp): they are no map's.
 u32 map_dimension(std::span<const u8> head);
 bool read_map(std::span<const u8> file, MapData& map);  // false: it is not such a file, whole
 
 // Note::kMapPart begins with this (behind the Note): what a map is, the rectangle of its colours that follows
-// (`width` * `height` bytes; none: 0) - or does not follow: `blank`, nothing is drawn there - and then - `has_marks` -
-// its marks, `marks` of them (MapData::Mark).
+// (`width` * `height` bytes; none: 0) - or does not follow: `blank`, nothing is drawn there. Then - `has_banners` - its banners,
+// `banners` of them, a colour (u8) and a name behind its length (u32) each: with a map's first piece and when they have changed,
+// and not with every step of who is on it, for they may be 48 KiB. And then - `has_marks` - its marks, `marks` of them: a
+// MapData::Mark, and which of the banners it is of (u32, from one on; none: 0).
 struct MapPart {
     i32 center_x = 0, center_z = 0;
     u8 scale = 0, flags = 0;  // flags: 1 tracking, 2 unlimited, 4 locked
     u8 x = 0, y = 0;
     u16 width = 0, height = 0;
-    u8 blank = 0, has_marks = 0;
-    u8 pad[2] = {};
-    u32 marks = 0;
+    u8 blank = 0, has_marks = 0, has_banners = 0;
+    u8 pad[1] = {};
+    u32 marks = 0, banners = 0;
+};
+// The marks and the banners that `h`, a game that watches, has still to be told, behind what `tail` has; `hidden`: whose mark is
+// not for it (MapData::left_out). And a copy's, out of what is behind its colours.
+void put_marks(const MapData& map, MapData::Holder& h, u64 hidden, MapPart& part, std::vector<u8>& tail);
+void take_marks(MapData& map, const MapPart& part, std::span<const u8> tail);
+
+// Note::kMapBanner is this (behind the Note) and a banner's name: a map of another dimension was used on it. The game whose map
+// it is does the rest (toggleBanner asks nothing of where the banner stands but its place).
+struct MapBannerSaid {
+    u64 named = 0;
+    i32 x = 0, y = 0, z = 0;
+    u32 color = 0;
 };
 
 // The id of a map_decoration_type by its name ("minecraft:player"); 0xFF: there is none.
@@ -334,8 +386,10 @@ void map_preview(const u8* watery, MapData& map);
 // MapItem.update: what the world looks like from above around (x, z), drawn onto the map - a
 // sixteenth of its columns a call, more where the last column changed. A point whose chunk is not
 // loaded stays as it is (vanilla loads the chunk). `ceiling`: the world has one (DimensionType.hasCeiling) - half as far
-// is drawn, and what is drawn is not the world but ceiling_color.
-void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, bool ceiling, double x, double z);
+// is drawn, and what is drawn is not the world but ceiling_color. `passed`: the map's banners (their places in MapData::banners,
+// in no order) that stand in a column it looked at: checkBanners is to be asked of them.
+void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, bool ceiling, double x, double z,
+              std::vector<u32>& passed);
 // ...what a map shows of the block at (x, z) where the sky is stone: dirt or stone, whatever is there.
 u32 ceiling_color(i32 x, i32 z);
 

@@ -49,6 +49,7 @@ Game::Used Game::place_armor_stand(u32 pi, const sb::UseItemOn& u, const ItemSta
     tracker_.created_as_it_is(row);
     play_sound(gen::sound::kEntityArmorStandPlace, cb::Sound::kSourceBlocks, ents_.x[row], ents_.y[row], ents_.z[row], 0.75f,
                0.8f);
+    game_event_of(events::kEntityPlace, row, pi);
     consume(pi, u.hand);
     return Used::kSuccess;
 }

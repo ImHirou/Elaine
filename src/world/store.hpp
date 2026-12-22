@@ -89,6 +89,9 @@ class ChunkStore {
     // Keep these bytes (encode_chunk's) as the chunk at (cx, cz); they replace what was waiting.
     void save(i32 cx, i32 cz, std::span<const u8> bytes);
 
+    // Whatever was saved of that chunk is in its file: nothing of it waits, or is with a worker.
+    bool written(i32 cx, i32 cz);
+
     // Once a tick: start the writes that are due, close the regions nobody has used for a minute.
     void tick(u64 now);
     // Write everything that waits as soon as its region can be written (shutdown, save-all).

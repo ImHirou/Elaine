@@ -11,10 +11,10 @@
 //
 // What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
 //
-// Not here: an egg on a trial spawner, whose block entity is the tag it came with; the sound of a mob
+// Not here: the sound of a mob
 // of a type that has no mind (nothing here knows its getAmbientSound); a dispenser's egg. An egg on a
-// spawner is server/blocks/spawners.cpp's, an egg on a mob of its own kind server/mobs/interact.cpp's
-// (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
+// spawner is server/blocks/spawners.cpp's, on a trial spawner trial_spawners.cpp's, an egg on a mob of its own kind
+// server/mobs/interact.cpp's (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
 #include <cmath>
 
 #include "base/log.hpp"
@@ -64,10 +64,11 @@ Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     const BlockPos pos = u.pos;
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     const u32 holds = world::block_info_of(clicked).block_entity;
-    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp). A trial spawner's block
-    // entity is the tag it came with, which nothing here reads: nothing happens, rather than a mob beside it.
+    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp), and so does a trial spawner
+    // (TrialSpawner.overrideEntityToSpawn: server/blocks/trial_spawners.cpp).
     if (holds == gen::block_entity_type::kMobSpawner) return may_use(pi, held) ? use_egg_on_spawner(pi, pos, egg) : Used::kPass;
-    if (holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
+    if (holds == gen::block_entity_type::kTrialSpawner)
+        return may_use(pi, held) ? use_egg_on_trial_spawner(pi, pos, egg) : Used::kPass;
 
     // Into the clicked block if nothing in it stops a body (getCollisionShape is empty; a shape
     // that depends on who asks asks nobody here), else against the face that was clicked.
@@ -96,7 +97,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
 
 // SpawnEggItem.spawnMob -> EntityType.spawn / create.
 // (An armor stand's item makes one the same way: server/entities/armor_stands.cpp. `pi`: kNone where nobody uses it, a dispenser
-// does. `out`: the slot of what was made.)
+// does. `out`: the slot of what was made, for a caller that tells of it itself - where it stands, or nobody.)
 Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up,
                            u32* out, const float* turned) {
     if (pi != kNone && !may_use(pi, held))
@@ -191,8 +192,10 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or
     // not it has been shown the mob yet: vanilla's comes behind the add_entity, this one ahead of it.
     if (const ai::Mind* m = mind_of(made); m && ents_.by_slot(made) != kNone) play_ambient_sound(ents_.by_slot(made), *m);
-    // (Level.gameEvent ENTITY_PLACE: there is nothing that listens. ItemStack.consume is the
-    // caller's: a creative player keeps the egg.)
+    if (type == entity_type::kEnderDragon && ents_.by_slot(made) != kNone)  // (...and of a dragon, which has none)
+        make_sound(ents_.by_slot(made), gen::sound::kEntityEnderDragonAmbient);
+    if (!out) game_event(events::kEntityPlace, at, pi);
+    // (ItemStack.consume is the caller's: a creative player keeps the egg.)
     return Used::kSuccess;
 }
 

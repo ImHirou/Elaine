@@ -3,6 +3,7 @@
 
 #include "nbt/nbt.hpp"
 #include "world/gen_chunk.hpp"
+#include "world/light_alone.hpp"
 #include "world/ticks.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -263,8 +264,11 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         out.commit(p);
     }
     for (u32 li = 0; li < c.light_count; ++li) {
-        put_layer(out, c.sky_layer(li));
-        put_layer(out, c.block_layer(li));
+        // (Light that was made for a chunk by itself and has not met the light around it yet is no light to keep: it is made
+        // again with the chunk.)
+        const bool alone = c.lit_alone != 0 && c.status != ChunkStatus::Lit;
+        put_layer(out, alone ? LightLayer{} : c.sky_layer(li));
+        put_layer(out, alone ? LightLayer{} : c.block_layer(li));
     }
     const std::span<const u8> tail[8] = {parts.block_entities,
                                          parts.entities,
@@ -419,7 +423,14 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
         if (terrain && c.keep.len) part_kept_entities(c, out.arena);
     }
-    if (!out.unmade) out.traits = derive(c, l);
+    if (!out.unmade) {
+        out.traits = derive(c, l);
+        if (!c.loaded_lit) {
+            // (What an unlit chunk was saved with had come to it from the chunks around, and comes again.)
+            for (u32 li = 0; li < kMaxLightSections; ++li) c.sky[li] = c.block[li] = {};
+            light_alone(c, l, out.arena);
+        }
+    }
     return true;
 }
 
@@ -428,6 +439,7 @@ void made_chunk(GenChunk& made, const Layout& l, LoadedChunk& out) {
     finish_chunk(made, out);
     out.unmade = false;
     out.traits = derive(out.chunk, l);
+    light_alone(out.chunk, l, out.arena);
 }
 
 }  // namespace world

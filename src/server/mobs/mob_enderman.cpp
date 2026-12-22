@@ -5,7 +5,7 @@
 //   NeutralMob (isAngry, isAngryAt, updatePersistentAnger, stopBeingAngry, playerDied, add / readPersistentAngerSaveData) -
 //     an interface, so no class of a mob's chain: whoever implements it keeps a NeutralOwn first in its own state;
 //   Enderman (setTarget, isBeingStaredBy, aiStep, customServerAiStep, teleport, teleportTowards,
-//     canRandomlyTeleportTo, repeatedlyTryToTeleport, hurtServer, dropCustomDeathLoot, getAmbientSound,
+//     canRandomlyTeleportTo, repeatedlyTryToTeleport, hurtServer, hurtWithCleanWater, dropCustomDeathLoot, getAmbientSound,
 //     requiresCustomPersistence, add / readAdditionalSaveData);
 //   Enderman.EndermanFreezeWhenLookedAt, EndermanLeaveBlockGoal, EndermanTakeBlockGoal, EndermanLookForPlayerGoal,
 //   ResetUniversalAngerTargetGoal;
@@ -16,7 +16,6 @@
 // (entity::Cold::monster's kCreepy and kStaredAt, Cold::carried).
 //
 // What is NOT here:
-//   * a splash of water (Enderman.hurtWithCleanWater): no potion is thrown yet;
 //   * the game rules mob_griefing, universal_anger and forgive_dead_players: as they are made - on, off, on;
 //   * a world border to hold a teleport within;
 //   * the stare's sound: a client plays it by itself, of the two flags it is told.
@@ -243,16 +242,9 @@ void Game::snap_mob(u32 row, double x, double y, double z) {
 }
 
 // The tail of LivingEntity.aiStep: "if (isSensitiveToWater() && isInWaterOrRain()) hurtServer(level,
-// damageSources().drown(), 1.0f)" - Entity.isInRain: where its feet are, or the top of its box.
+// damageSources().drown(), 1.0f)".
 void Game::water_hurts(u32 row) {
-    const u32 slot = ents_.slot[row];
-    bool wet = movers_[slot].body.in_water;
-    if (!wet && UNLIKELY(raining())) {
-        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-        const BlockPos feet{floor_int(x), floor_int(y), floor_int(z)};
-        wet = raining_at(feet) || raining_at({feet.x, floor_int(y + static_cast<double>(size_of(row).height)), feet.z});
-    }
-    if (wet) hurt(row, entity::damage_of(dmg::kDrown), 1.0f);
+    if (in_water_or_rain(row)) hurt(row, entity::damage_of(dmg::kDrown), 1.0f);
 }
 
 // ---------------------------------------------------------------------------- an enderman
@@ -288,22 +280,31 @@ bool Game::stared_at_by(u32 row, u32 pi) const {
     if (const ItemStack& head = equipment(pi, item::equip::kHead);
         UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
         return false;
+    const double eyes[] = {ents_.y[row] + static_cast<double>(size_of(row).eyes)};
+    return looking_at(row, pi, 0.025, true, world::ClipBlock::kCollider, eyes);
+}
+
+// LivingEntity.isLookingAtMe(target, coneSize, adjustForDistance, seeThroughTransparentBlocks, gazeHeights...): of each height in
+// its turn whether the target looks that way ("look.dot(dir) > 1.0 - coneSize / (adjustForDistance ? dist : 1.0)"), and
+// whether it sees that far ("target.hasLineOfSight(this, block, NONE, gazeHeight)": no further than 128).
+bool Game::looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const {
     // Entity.calculateViewVector(getViewXRot(1), getViewYRot(1)): a living entity's is by its head.
     const float x_rot = ents_.pitch[pi] * 0.017453292f, y_rot = -ents_.head_yaw[pi] * 0.017453292f;
     const float y_cos = phys::mth_cos(static_cast<double>(y_rot)), y_sin = phys::mth_sin(static_cast<double>(y_rot));
     const float x_cos = phys::mth_cos(static_cast<double>(x_rot)), x_sin = phys::mth_sin(static_cast<double>(x_rot));
     double look[3] = {static_cast<double>(y_sin * x_cos), static_cast<double>(-x_sin), static_cast<double>(y_cos * x_cos)};
     normalize(look);
-    const double gaze = ents_.y[row] + static_cast<double>(size_of(row).eyes);
     const double from[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
-    const double to[3] = {ents_.x[row], gaze, ents_.z[row]};
-    double dir[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
-    const double dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-    normalize(dir);
-    const double dot = look[0] * dir[0] + look[1] * dir[1] + look[2] * dir[2];
-    if (!(dot > 1.0 - 0.025 / dist)) return false;
-    if (dist > 128.0) return false;
-    return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+    for (const double gaze : heights) {
+        const double to[3] = {ents_.x[row], gaze, ents_.z[row]};
+        double dir[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const double dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        normalize(dir);
+        const double dot = look[0] * dir[0] + look[1] * dir[1] + look[2] * dir[2];
+        if (!(dot > 1.0 - cone / (narrows ? dist : 1.0)) || dist > 128.0) continue;
+        if (!world::clip(world_, from, to, shape, world::ClipFluid::kNone).hit) return true;
+    }
+    return false;
 }
 
 // Enderman.teleport(x, y, z): LivingEntity.randomTeleport(x, y, z, true, #enderman_does_not_teleport_to) - down from
@@ -350,6 +351,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     snap_mob(row, x, y, z);
     entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
     if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);  // "pathfinderMob.getNavigation().stop()"
+    game_event(events::kTeleport, x0, y0, z0, row);
     if (const entity::Cold* c = ents_.cold(row); c && (c->bits & cold::kSilent)) return true;
     // BlockUtil.clampedPackDifferenceInPosition(oldBlockPos, blockPosition(), 127, 127, 127)
     const BlockPos origin{floor_int(x0), floor_int(y0), floor_int(z0)};
@@ -418,10 +420,18 @@ void Game::enderman_step(MobTick& t) {
 bool Game::enderman_hurt(u32 row, const DamageSource& source, float damage) {
     if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;  // isInvulnerableTo
     const u32 slot = ents_.slot[row];
-    // (An AbstractThrownPotion - hurtWithCleanWater - there is none of.)
     if (source.is(dmg::kTagIsProjectile)) {  // "&& !isPassenger()": nothing rides
         enderman_dodge(slot);
         return false;
+    }
+    // A potion that was thrown hurts it if it is water (hurtWithCleanWater: PotionTags.HURTS_WATER_SENSITIVE_ENTITIES), and
+    // either way it is elsewhere.
+    if (source.direct != entity::kNoEntity && is_shot(source.direct) && UNLIKELY(potion_kind(shots_[source.direct].kind))) {
+        const item::PotionFacts potion = item::potion_facts(ents_.item[ents_.by_slot(source.direct)]);
+        const bool hurt =
+            (potion.tags & proto::gen::effect::kPotionHurtsWaterSensitiveEntities) && hurt_living(row, source, damage);
+        if (ents_.by_slot(slot) != kNone) enderman_dodge(slot);
+        return hurt;
     }
     const bool result = hurt_living(row, source, damage);
     // "if (!(source.getEntity() instanceof LivingEntity) && random.nextInt(10) != 0) teleport()"
@@ -502,6 +512,7 @@ void Goals::leave_block_tick(T& t, const Row&, void*) {
         if (other != t.row) return;
     g.set_block(pos, carried);  // setBlockAndUpdate
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.game_event(events::kBlockPlace, pos, t.row, carried);
     g.ents_.set_carried(t.row, 0);
 }
 
@@ -530,6 +541,7 @@ void Goals::take_block_tick(T& t, const Row&, void*) {
     // "level.removeBlock(pos, false)": what its fluid leaves - none of these holds one.
     g.set_block({xt, yt, zt}, world::kAir);
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.game_event(events::kBlockDestroy, BlockPos{xt, yt, zt}, t.row, state);
     g.ents_.set_carried(t.row, world::block_info(world::block_of(state)).default_state);
 }
 

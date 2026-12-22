@@ -215,6 +215,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()
+    thunder_in_ = draws_before_hit(random_double(), kStrikesOneIn);
+    settles_in_ = draws_before_hit(random_double(), kSettlesOneIn);
     // Each game counts its own ticks; all begin where the world was saved (a dimension that has
     // none of its own yet: at the overworld's).
     time_ = static_cast<u64>(world.kept.game_time(dimension));
@@ -231,6 +233,10 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
+    // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
+    if (dimension == kEndDimension && world.nether_and_end) begin_fight();
+    load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true);
@@ -284,6 +290,7 @@ void Game::run() {
     // The world is open. Every game begins its first loop when all of them have come this far: the
     // games count their ticks - and run every clock - from the same moment.
     await_start();
+    find_strongholds();  // (ServerLevel: "getGeneratorState().ensureStructuresGenerated()")
     u64 next = base::now_ns();
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
@@ -314,12 +321,14 @@ void Game::run() {
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
         if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
+        if (UNLIKELY(!strongholds_.waiting.empty()) && strongholds_known()) throw_waiting_eyes();
         if (UNLIKELY(views_behind_)) update_views();  // ...and the views follow whom they took into another chunk
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
         if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
-        if (UNLIKELY(!locals_.empty())) place_locals();              // ...and what a portal moves within this one
+        if (UNLIKELY(!locals_.empty() || !gateway_searches_.empty()))
+            place_locals();  // ...and what a portal moves within this one
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the
@@ -349,6 +358,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
@@ -368,6 +378,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
+            if (UNLIKELY(fight_ != nullptr)) tick_fight();  // ServerLevel.tick: dragonFight.tick(), ahead of the entities
             if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that
@@ -383,12 +394,15 @@ void Game::run() {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
             if (UNLIKELY(!spreads_.empty())) tick_catalysts();
+            if (UNLIKELY(!awake_ears_.empty() || !waking_ears_.empty())) tick_ears();
             if (UNLIKELY(!geysers_.empty())) tick_geysers();
             if (UNLIKELY(!beacons_.empty())) tick_beacons();
             if (UNLIKELY(!vaults_.empty())) tick_vaults();
             if (UNLIKELY(!hives_.empty())) tick_hives();
             if (UNLIKELY(!spawners_.empty())) tick_spawners();
+            if (UNLIKELY(!trial_spawners_.empty())) tick_trial_spawners();
             if (UNLIKELY(!gateways_.empty())) tick_gateways();
+            if (UNLIKELY(!hearts_.empty())) tick_hearts();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
@@ -490,7 +504,10 @@ void Game::run() {
     while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
+    // (Both are told before either is waited for: a wait is for whatever is out, and what comes back must send nothing more.)
+    locating_.stopped = strongholds_.stopped = true;
     stop_locating();
+    stop_strongholds();
     save_world();
     // The hub has it all - who left with what, what world.json keeps - and is told that nothing
     // more comes: it writes the files, and the server ends when they are written.
@@ -570,6 +587,7 @@ void Game::read_mail() {
                               hear_chat(bytes);
                           if (UNLIKELY(!arrivals_.empty())) owed_.push_back({kind, {bytes.begin(), bytes.end()}});
                           break;
+                      case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
                       case MailKind::kStop: hub_stop_ = true; break;
@@ -1075,6 +1093,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
+        p.warnings = saved->warnings;          // ...and warden_spawn_tracker
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1140,7 +1159,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
-    login.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));  // BiomeManager.obfuscateSeed
+    login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
@@ -1186,6 +1205,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+    bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
@@ -1210,7 +1230,7 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
+    packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
     packet.is_flat = info_.flat;
@@ -1275,6 +1295,7 @@ void Game::respawn(u32 pi) {
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
     // Who comes back from the credits comes back whole (PlayerList.respawn(player, keepAllPlayerData = true, ...):
     // restoreFrom(old, true)) - its health, what it ate, its effects, what it carries, its experience.
+    let_go_of_rockets(pi);  // (what it glided with is attached to the ServerPlayer it was)
     const bool whole = players_[pi].respawn_whole;
     players_[pi].respawn_whole = false;
     if (!whole) effects_of_the_dead(pi, false);  // (remove(DISCARDED), then: no effect makes anything of that)
@@ -1343,6 +1364,7 @@ void Game::respawn(u32 pi) {
     forget_exit(pi);
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
+    p.spin = {};
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);
     ents_.set_air(pi, ents_.max_air(pi));
@@ -1443,7 +1465,7 @@ void Game::remove_player(u32 pi) {
     apply_effects(pi);
     if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
-            if (chest != kNone && chests_[chest].alive) chest_closed(chest);
+            if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
 
     // PlayerList.remove: the entity goes first - whoever saw it gets remove_entities - then the
@@ -1461,6 +1483,7 @@ void Game::drop_player_row(u32 pi) {
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
+    if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;
@@ -1542,6 +1565,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
+    d.warnings = p.warnings;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)
@@ -1817,6 +1841,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kSendCommandFeedback: send_command_feedback_ = on; break;
         case Setting::kLogAdminCommands: log_admin_commands_ = on; break;
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
+        case Setting::kSpawnWardens: spawn_wardens_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
         case Setting::kSpawnMonsters:  // MinecraftServer.onGameRuleChanged
             spawn_monsters_ = on;
@@ -1825,6 +1850,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
         case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
+        case Setting::kMaxSnowAccumulationHeight: max_snow_height_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});
@@ -1988,6 +2014,22 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             sb::ContainerClick c;
             sb::ContainerClick::decode(rd, c);
             if (rd.done()) on_container_click(pi, c);  // (may kick)
+            break;
+        }
+        case sbid::kBundleItemSelected: {
+            const auto b = sb::BundleItemSelected::decode(rd);
+            if (rd.done()) on_bundle_item_selected(pi, b);
+            break;
+        }
+        case sbid::kEditBook: {
+            // (Up to three hundred kilobytes, which become components: as heavy as a creative client's stack, and as often.)
+            const u32 bytes = static_cast<u32>(rd.remaining());
+            const auto e = sb::EditBook::decode(rd);
+            if (!rd.done()) break;
+            if (admit_heavy(p, bytes))
+                on_edit_book(pi, e);
+            else
+                owe_menu(pi);
             break;
         }
         // What the screens of a game master's blocks send (server/blocks/game_master.cpp): a name that is no identifier, an

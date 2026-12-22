@@ -17,8 +17,7 @@
 //     who has not seen them: server/portals.cpp;
 //   * a gateway's getPortalDestination, findExitPosition, findOrCreateValidTeleportPos: server/portals.cpp, which
 //     asks the gateway what it keeps (gateway_exit_portal, gateway_exact_teleport) and starts its cooldown;
-//   * EnderEyeItem.use - an eye thrown to a stronghold (EyeOfEnder): nothing;
-//   * the game events (BLOCK_CHANGE of an eye): nothing listens.
+//   * EnderEyeItem.use - an eye thrown to a stronghold (EyeOfEnder): server/entities/ender_eyes.cpp;
 //   * ServerLevel.globalLevelEvent to the players of the other dimensions (each is told the event at where it
 //     stands): only this game's players are told - that would be mail, server/portals.cpp's to send.
 #include <algorithm>
@@ -310,10 +309,11 @@ void cross(const i32 a[3], const i32 b[3], i32 out[3]) {
 
 // EnderEyeItem.useOn: into a frame without an eye an eye goes - what stands in the eye's place is put on top of it
 // (Block.pushEntitiesUp: what SHAPE_FULL has more than SHAPE_EMPTY, the eye's column eight sixteenths wide from
-// thirteen up), "level.setBlock(pos, newState, 2)", the comparators beside it are told, the eye is gone (a creative
-// player's too: "context.getItemInHand().shrink(1)"), and it is seen (level event 1503). Then where the frames make the
-// ring of getOrCreatePortalShape, the nine blocks inside it are destroyed - what was there drops - and are the end
-// portal ("level.setBlock(portalBlockPos, Blocks.END_PORTAL.defaultBlockState(), 2)"), and the whole server hears it.
+// thirteen up), "level.setBlock(pos, newState, 2)", the comparators beside it are told, the eye is gone
+// ("context.getItemInHand().shrink(1)" - not a creative player's: ServerPlayerGameMode.useItemOn, "if
+// (player.hasInfiniteMaterials()) ... itemStack.setCount(count)"), and it is seen (level event 1503). Then where the frames make
+// the ring of getOrCreatePortalShape, the nine blocks inside it are destroyed - what was there drops - and are the end portal
+// ("level.setBlock(portalBlockPos, Blocks.END_PORTAL.defaultBlockState(), 2)"), and the whole server hears it.
 Game::Used Game::use_ender_eye(u32 pi, const sb::UseItemOn& u) {
     const BlockPos pos = u.pos;
     const BlockState target = state_for_client(pos);
@@ -324,9 +324,7 @@ Game::Used Game::use_ender_eye(u32 pi, const sb::UseItemOn& u) {
     push_entities_up({{pos.x + 0.25, pos.y + 0.8125, pos.z + 0.25}, {pos.x + 0.75, pos.y + 1.0, pos.z + 0.75}});
     set_block(pos, with_eye, kUpdateClients);
     update_neighbour_for_output_signal(pos, world::block_of(target));
-    ItemStack& in_hand = u.hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];
-    in_hand.shrink(1);
-    touch_inventory(pi);
+    consume(pi, u.hand);
     level_event(kLevelEventEndPortalFrameFill, pos, 0);
     // BlockPattern.find: the pattern's front top left anywhere from `pos` to four blocks on in x, y and z (x first), in
     // each of the 24 ways a pattern can lie (forwards, then up, each of Direction.values(), up neither forwards nor its

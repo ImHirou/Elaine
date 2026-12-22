@@ -69,6 +69,13 @@ void put_uuid(nbt::Writer& w, std::string_view name, Uuid id) {
                           static_cast<i32>(id.lo)};
     w.put_int_array(name, parts);
 }
+void put_uuids(nbt::Writer& w, std::string_view name, const std::vector<Uuid>& uuids) {
+    w.begin_list(name, nbt::kIntArray, static_cast<u32>(uuids.size()));
+    for (const Uuid& u : uuids) {
+        w.put_int(4);
+        for (const u64 half : {u.hi, u.lo}) w.put_int(static_cast<i32>(half >> 32)), w.put_int(static_cast<i32>(half));
+    }
+}
 
 namespace {
 
@@ -559,12 +566,14 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         base::ByteBuf keep;
         return read_enchanting_tag(tag, true, {}, keep, why);
     }
-    if (kind == gen::block_kind::kSpawner) {  // (BaseSpawner.load: what does not read is left as it was)
+    if (kind == gen::block_kind::kSpawner || kind == gen::block_kind::kTrialSpawner) {
+        // (BaseSpawner.load: what does not read is left as it was; TrialSpawner.load: ...is its default)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
-    if (kind == gen::block_kind::kEndGateway) {  // (TheEndGatewayBlockEntity.loadAdditional: what does not read is its default)
+    // (TheEndGatewayBlockEntity.loadAdditional, CreakingHeartBlockEntity's: what does not read is its default, or nobody)
+    if (kind == gen::block_kind::kEndGateway || kind == gen::block_kind::kCreakingHeart) {
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
@@ -713,7 +722,8 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         if (changed) world_.mark_dirty(pos.x, pos.z);
         return Loaded::kOk;
     }
-    if (kind == gen::block_kind::kSpawner) {  // SpawnerBlockEntity.loadAdditional (server/blocks/spawners.cpp)
+    if (kind == gen::block_kind::kSpawner || kind == gen::block_kind::kTrialSpawner) {
+        // SpawnerBlockEntity.loadAdditional (server/blocks/spawners.cpp), TrialSpawnerBlockEntity's (trial_config.cpp)
         Gadget& g = gadgets_[ref->data];
         base::ByteBuf rest, before, after;
         if (with_components && !read_components(tag.get("components"), rest)) {
@@ -725,7 +735,13 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             drop_kept(g.keep);
             if (rest.len) g.keep = keep_tag({rest.data, rest.len});
         }
-        if (SpawnerState* s = spawner_of(ref->data)) read_spawner_tag(tag, *s, pos, true);
+        if (SpawnerState* s = kind == gen::block_kind::kSpawner ? spawner_of(ref->data) : nullptr)
+            read_spawner_tag(tag, *s, pos, true);
+        if (TrialSpawner* s = kind == gen::block_kind::kTrialSpawner ? trial_spawner_of(ref->data) : nullptr) {
+            read_trial_spawner(tag, *s);
+            show_trial_spawner(pos);
+            world_.block_changed(pos.x, pos.y, pos.z);  // "if (this.level != null) this.markUpdated()"
+        }
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -748,6 +764,24 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kCreakingHeart) {  // CreakingHeartBlockEntity.loadAdditional (server/blocks/creaking_hearts.cpp)
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf rest, before, after;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        if (CreakingHeart* h = heart_of(ref->data)) read_heart_tag(tag, *h);
+        if (with_components) {
+            drop_kept(g.keep);
+            if (rest.len) g.keep = keep_tag({rest.data, rest.len});
+        }
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        heart_changed(pos);  // (setCreakingInfo and clearCreakingInfo each say so, whatever was there)
         return Loaded::kOk;
     }
     if (kind == gen::block_kind::kBeehive) {  // BeehiveBlockEntity.loadAdditional (server/blocks/hives.cpp)
@@ -885,6 +919,19 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             if (changed) world_.mark_dirty(pos.x, pos.z);
             return Loaded::kOk;
         }
+        if (ear_kind(kind)) {  // SculkSensorBlockEntity / SculkShriekerBlockEntity.loadAdditional (server/vibrations.cpp)
+            base::ByteBuf was, now;
+            save_block_entity(pos.x, pos.y, pos.z, was);
+            if (Ear* ear = ear_of(ref->data)) read_ear_tag(tag, kind == gen::block_kind::kSculkShrieker, *ear);
+            if (with_components) {
+                drop_kept(gadgets_[ref->data].keep);
+                gadgets_[ref->data].keep = keep_tag({rest.data, rest.len});
+            }
+            save_block_entity(pos.x, pos.y, pos.z, now);
+            changed = was.len != now.len || std::memcmp(was.data, now.data, was.len) != 0;
+            if (changed) world_.mark_dirty(pos.x, pos.z);
+            return Loaded::kOk;
+        }
         Gadget& g = gadgets_[ref->data];
         const i32 before = g.value;
         if (kind == gen::block_kind::kComparator) g.value = int_or(tag, "OutputSignal", 0);
@@ -988,14 +1035,18 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
-    if (info.kind == gen::block_kind::kSpawner) {  // a spawner of a dungeon, of a vanilla world: what it makes, how often
+    if (info.kind == gen::block_kind::kSpawner || info.kind == gen::block_kind::kTrialSpawner) {
+        // a spawner of a dungeon, of a vanilla world: what it makes, how often; one of a trial chamber: its configs
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_gadget(pos);
-        if (SpawnerState* s = spawner_of(data)) read_spawner_tag(doc.root(), *s, pos, false);
+        if (SpawnerState* s = info.kind == gen::block_kind::kSpawner ? spawner_of(data) : nullptr)
+            read_spawner_tag(doc.root(), *s, pos, false);
+        if (TrialSpawner* s = info.kind == gen::block_kind::kTrialSpawner ? trial_spawner_of(data) : nullptr)
+            read_trial_spawner(doc.root(), *s);
         if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
-        show_spawner(pos);
+        show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
@@ -1007,6 +1058,17 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         show_gateway(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
+    if (info.kind == gen::block_kind::kCreakingHeart) {  // a heart of a pale oak, of a vanilla world: whose creaking it is
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        if (CreakingHeart* h = heart_of(data)) read_heart_tag(doc.root(), *h);
+        if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_heart(pos);
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
@@ -1075,6 +1137,8 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
             gadgets_[data].value = countdown.int_value();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
         if (info.kind == gen::block_kind::kSculkCatalyst) load_sculk_cursors(data, doc.root().get("cursors"));
+        if (Ear* ear = ear_kind(info.kind) ? ear_of(data) : nullptr)  // one of an ancient city, of a vanilla world
+            read_ear_tag(doc.root(), info.kind == gen::block_kind::kSculkShrieker, *ear);
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         if (shown_gadget(info.kind)) show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
@@ -1215,14 +1279,20 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             if (const Hive* h = hive_of(ref->data)) write_hive(*h, w);
         if (kind == gen::block_kind::kSpawner)  // SpawnerBlockEntity.saveAdditional (server/blocks/spawners.cpp)
             if (const SpawnerState* s = spawner_of(ref->data)) write_spawner(*s, w, false);
+        if (kind == gen::block_kind::kTrialSpawner)  // TrialSpawnerBlockEntity.saveAdditional (server/blocks/trial_config.cpp)
+            if (const TrialSpawner* s = trial_spawner_of(ref->data)) write_trial_spawner(*s, w);
         if (kind == gen::block_kind::kEndGateway)  // TheEndGatewayBlockEntity.saveAdditional (server/blocks/portal_blocks.cpp)
             if (const Gateway* gw = gateway_of(ref->data)) write_gateway(*gw, w);
+        if (kind == gen::block_kind::kCreakingHeart)  // CreakingHeartBlockEntity.saveAdditional
+            if (const CreakingHeart* h = heart_of(ref->data)) write_heart(*h, w);
         if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's
             nbt::Doc kept;
             if (const nbt::Tag name = kept_entry(g.keep, "CustomName", kept)) w.put_raw("CustomName", name.type, name.bytes());
         }
         if (const Vault* v = kind == gen::block_kind::kVault ? vault_of(ref->data) : nullptr) write_vault(*v, w, false);
         if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
+        if (const Ear* ear = ear_kind(kind) ? ear_of(ref->data) : nullptr)      // SculkSensor-, SculkShriekerBlockEntity's
+            write_ear(*ear, kind == gen::block_kind::kSculkShrieker, w);
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;
         if (kind == gen::block_kind::kBrushable) {  // BrushableBlockEntity.saveAdditional: its table, or else its stack
@@ -1461,7 +1531,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", ents_.absorption(row));
-        w.put_int("current_impulse_context_reset_grace_time", 0);
+        w.put_int("current_impulse_context_reset_grace_time", is_player ? players_[row].impulse_grace : 0);
+        if (is_player && players_[row].impulse) {  // Vec3.CODEC
+            w.begin_list("current_explosion_impact_pos", nbt::kDouble, 3);
+            for (const double at : {players_[row].impulse_x, players_[row].impulse_y, players_[row].impulse_z}) w.put_double(at);
+        }
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", ((ents_.shared_flags[row] >> entity::shared_flag::kFallFlying) & 1) != 0);
@@ -1537,6 +1611,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
+    write_dragon_tag(row, w);            // ---- EnderDragon: what it is about, how long it has been dying
+    write_creaking_tag(row, w);          // ---- Creaking: its heart
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
     write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
@@ -1547,6 +1623,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("Health", item_health_[k]);
         w.put_short("Age", static_cast<i16>(age));
         w.put_short("PickupDelay", static_cast<i16>(delay));
+        if (!(item_thrower_[k] == Uuid{})) put_uuid(w, "Thrower", item_thrower_[k]);
         if (c.has_taker) put_uuid(w, "Owner", c.taker);
         if (!ents_.item[row].empty()) stack("Item", ents_.item[row]);
     } else if (is_falling) {  // ---- FallingBlockEntity
@@ -1566,15 +1643,22 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_int("Count", orb.count);
     } else if (is_shot(slot)) {  // ---- Projectile, ThrowableItemProjectile, AbstractArrow
         const Shot& shot = shots_[slot];
-        if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
-        if (shot.left_owner) w.put_byte("LeftOwner", 1);
-        w.put_byte("HasBeenShot", shot.has_been_shot);
-        if (shot.kind == kShotSmallFireball)
-            w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (shot.kind != kShotEye) {  // (an EyeOfEnder is no Projectile)
+            if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
+            if (shot.left_owner) w.put_byte("LeftOwner", 1);
+            w.put_byte("HasBeenShot", shot.has_been_shot);
+        }
+        if (hurting_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (shot.kind == kShotLargeFireball) w.put_byte("ExplosionPower", shot.explosion_power);
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
+        } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
+            w.put_int("Life", shot.life);
+            w.put_int("LifeTime", shot.lifetime);
+            stack("FireworksItem", ents_.item[row]);
+            w.put_byte("ShotAtAngle", (ents_.shot_flags[row] & entity::shot::kAtAngle) != 0);
         } else if (!arrow_kind(shot.kind)) {
-            stack("Item", ents_.item[row]);
+            if (has_item(shot.kind)) stack("Item", ents_.item[row]);
         } else {
             w.put_short("life", static_cast<i16>(shot.arrow.life));
             if (shot.arrow.has_last_state) put_block_state(w, "inBlockState", shot.arrow.last_state);
@@ -1583,17 +1667,26 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_byte("pickup", static_cast<i8>(shot.pickup));
             w.put_double("damage", shot.base_damage);
             w.put_byte("crit", (ents_.shot_flags[row] & entity::shot::kCritical) != 0);
-            w.put_byte("PierceLevel", 0);
-            w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
+            w.put_byte("PierceLevel", static_cast<i8>(ents_.arrow_pierce(row)));
+            w.put_string(
+                "SoundEvent",
+                gen::static_registry::kSoundEventNames[shot.sound == kNone ? u32{gen::sound::kEntityArrowHit} : shot.sound]);
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
+            if (shot.kind == kShotTrident) w.put_byte("DealtDamage", shot.dealt_damage);
         }
+    } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
+        write_cloud_tag(slot, w);
+    } else if (is_item_spawner(slot)) {  // ---- OminousItemSpawner
+        write_item_spawner_tag(slot, w);
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
     } else if (entity::is_attached(type)) {  // ---- BlockAttachedEntity, ItemFrame, Painting, Cushion
         write_hung_tag(row, w);
+    } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
+        write_crystal_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);
@@ -1646,6 +1739,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("mayBuild", ab.may_build);
         w.put_float("flySpeed", 0.05f);
         w.put_float("walkSpeed", 0.1f);
+        w.end_compound();
+        w.begin_compound("warden_spawn_tracker");  // WardenSpawnTracker.CODEC
+        w.put_int("ticks_since_last_warning", p.warnings.since);
+        w.put_int("warning_level", p.warnings.level);
+        w.put_int("cooldown_ticks", p.warnings.cooldown);
         w.end_compound();
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));

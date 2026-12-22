@@ -52,18 +52,7 @@ bool brewable(const Chest& c) {
 
 // ItemStackTemplate.create, of a recipe's output: one of the item, with the potion - no colour, no effects of
 // its own, no name (PotionContents.STREAM_CODEC).
-ItemStack brewed(item::Brewed made) {
-    u8 value[16];  // (put_varint stores eight bytes, whatever the number's length)
-    u8* p = value;
-    *p++ = 1;
-    p = put_varint(p, made.potion);
-    *p++ = 0, *p++ = 0, *p++ = 0;
-    item::PatchBuilder patch;
-    patch.set(comp::kPotionContents, {value, static_cast<usize>(p - value)});
-    item::PatchId id = 0;
-    if (patch.build(id) != item::Verdict::kOk) return ItemStack(made.item, 1);
-    return ItemStack(made.item, 1, item::sanitized(made.item, id));
-}
+ItemStack brewed(item::Brewed made) { return item::potion_stack(made.item, made.potion); }
 
 }  // namespace
 

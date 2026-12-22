@@ -199,6 +199,9 @@ struct Chunk {
     // It was lit when it was saved: its light came with it, and lighting it is not to be done again
     // (ChunkStatusTasks.isLighted).
     bool loaded_lit = false;
+    // Its light sections - a bit each - whose light a worker has made, as if there was nothing around the chunk
+    // (world/light_alone.hpp): all those that hold light for the sake of its own blocks. 0: none, all of it is to be made.
+    u32 lit_alone = 0;
     bool unloading = false;       // picked to leave the world in this pass (Dimension::unload)
     bool saved_entities = false;  // its copy on disk holds entities of the game's: one without them has to replace it
     // The herds a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
@@ -213,8 +216,9 @@ struct Chunk {
     // it was given since the chunk was last sent to anybody (Dimension::frame_if_ready).
     u64 frame_version = 0, frame_job = 0;
     u8 frame_tries = 0;
-    TagCut frame_cut;                // which of its tags the frame has: whoever is sent it is owed the others
-    u64 saved_tick = 0;              // when it was last written out, or loaded
+    TagCut frame_cut;    // which of its tags the frame has: whoever is sent it is owed the others
+    u64 saved_tick = 0;  // when it was last written out, or loaded; kSaveNow: it is to be written as this loop ends
+    static constexpr u64 kSaveNow = ~0ull;
     u64 idle_tick = 0;               // when it was first found in nobody's reach; 0 while someone wants it
     BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome
     LightQueue* queued = nullptr;

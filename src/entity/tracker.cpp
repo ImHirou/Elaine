@@ -57,12 +57,20 @@ ALWAYS_INLINE i32 cell_z(u64 section) {
 }
 
 // AbstractArrow (an arrow, a spectral arrow, a trident) and ThrowableItemProjectile, by type: what of
-// Projectile has synchronized data here, and is sent its own way.
+// Projectile has synchronized data here, and is sent its own way. (An EyeOfEnder is no Projectile, and nobody's; what it has is
+// the same value of the same number.)
 ALWAYS_INLINE bool is_arrow(u32 type) {
     return type == entity_type::kArrow || type == entity_type::kSpectralArrow || type == entity_type::kTrident;
 }
 ALWAYS_INLINE bool is_thrown_item(u32 type) {
-    return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl;
+    return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl ||
+           type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion ||
+           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder;
+}
+// AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
+ALWAYS_INLINE bool is_hurting(u32 type) {
+    return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball || type == entity_type::kFireball ||
+           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge;
 }
 
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
@@ -410,10 +418,19 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->state) mask |= bit_of(ed::sniffer::kState);
                 if (c->drop_seed_at) mask |= bit_of(ed::sniffer::kDropSeedAtTick);
             }
+            // (A dragon's phase is its id and one: HOVERING, the tenth, is what a new one is in.)
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kEnderDragon) && c->state != 11)
+                mask |= bit_of(ed::ender_dragon::kPhase);
             if (UNLIKELY(c->state && s_.type[e] == entity_type::kGoat)) {
                 if (c->state & goat::kScreaming) mask |= bit_of(ed::goat::kIsScreamingGoat);
                 if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
                 if (c->state & goat::kNoRightHorn) mask |= bit_of(ed::goat::kHasRightHorn);
+            }
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kCreaking)) {
+                if (c->state & creaking::kFrozen) mask |= bit_of(ed::creaking::kCanMove);
+                if (c->state & creaking::kActive) mask |= bit_of(ed::creaking::kIsActive);
+                if (c->state & creaking::kTearingDown) mask |= bit_of(ed::creaking::kIsTearingDown);
+                if (c->state & creaking::kHasHome) mask |= bit_of(ed::creaking::kHomePos);
             }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
@@ -446,12 +463,17 @@ u32 Tracker::non_default(u32 e) const {
         if (s_.fuse[e] != 0) mask |= bit_of(ed::experience_orb::kValue);  // (ExperienceOrb.DEFAULT_VALUE)
     } else if (is_arrow(s_.type[e])) {
         if (s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics)) mask |= bit_of(ed::abstract_arrow::kIdFlags);
+        if (UNLIKELY(s_.block_state[e] != 0)) mask |= bit_of(ed::abstract_arrow::kPierceLevel);
         if (s_.shot_flags[e] & shot::kInGround) mask |= bit_of(ed::abstract_arrow::kInGround);
         if (s_.type[e] == entity_type::kArrow && s_.fuse[e] != shot::kNoColor) mask |= bit_of(ed::arrow::kIdEffectColor);
+        if (UNLIKELY(s_.type[e] == entity_type::kTrident)) {
+            if (s_.trident_loyalty(e) != 0) mask |= bit_of(ed::thrown_trident::kIdLoyalty);
+            if (s_.trident_foil(e)) mask |= bit_of(ed::thrown_trident::kIdFoil);
+        }
     } else if (is_thrown_item(s_.type[e])) {
         // (The stack it is shown as is never the default's: ItemStack has no equals, and SynchedEntityData asks.)
         mask |= bit_of(ed::throwable_item_projectile::kItemStack);
-    } else if (s_.type[e] == entity_type::kSmallFireball) {
+    } else if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
     } else if (hangs(s_.type[e])) {
@@ -464,6 +486,19 @@ u32 Tracker::non_default(u32 e) const {
         }
     } else if (s_.type[e] == entity_type::kCushion) {
         if (s_.fuse[e] != 0) mask |= bit_of(ed::cushion::kColor);  // Cushion.DEFAULT_COLOR: white
+    } else if (s_.type[e] == entity_type::kFireworkRocket) {
+        mask |= bit_of(ed::firework_rocket_entity::kIdFireworksItem);  // (set by whatever makes one: as above)
+        if (s_.fuse[e] != 0) mask |= bit_of(ed::firework_rocket_entity::kAttachedToTarget);
+        if (s_.shot_flags[e] & shot::kAtAngle) mask |= bit_of(ed::firework_rocket_entity::kShotAtAngle);
+    } else if (s_.type[e] == entity_type::kEndCrystal) {
+        if (s_.shot_flags[e] & crystal::kBeam) mask |= bit_of(ed::end_crystal::kBeamTarget);
+        if (s_.shot_flags[e] & crystal::kNoBottom) mask |= bit_of(ed::end_crystal::kShowBottom);
+    } else if (s_.type[e] == entity_type::kAreaEffectCloud) {
+        if (s_.cloud_radius(e) != Store::kCloudRadius) mask |= bit_of(ed::area_effect_cloud::kRadius);
+        if (s_.cloud_waits(e)) mask |= bit_of(ed::area_effect_cloud::kWaiting);
+        if (const Cold* c = s_.cold(e); c && !c->particle.empty()) mask |= bit_of(ed::area_effect_cloud::kParticle);
+    } else if (s_.type[e] == entity_type::kOminousItemSpawner) {
+        if (!s_.item[e].empty()) mask |= bit_of(ed::ominous_item_spawner::kItem);
     }
     return mask;
 }
@@ -639,6 +674,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                     p = cb::put_entity_varint(p, ed::sniffer::kDropSeedAtTick, ed::serializer::kInt,
                                               static_cast<u32>(c->drop_seed_at));
             }
+            // What a dragon is about: EnderDragon.DATA_PHASE, an EnderDragonPhase's id (Cold::state: and one).
+            if ((mask & bit_of(ed::ender_dragon::kPhase)) && s_.type[e] == entity_type::kEnderDragon)
+                p = cb::put_entity_varint(p, ed::ender_dragon::kPhase, ed::serializer::kInt, c->state ? c->state - 1u : 10u);
             // A goat's: whether it screams, and which of its horns it has.
             if (UNLIKELY(s_.type[e] == entity_type::kGoat)) {
                 if (mask & bit_of(ed::goat::kIsScreamingGoat))
@@ -647,6 +685,19 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                     p = cb::put_entity_bool(p, ed::goat::kHasLeftHorn, !(c->state & goat::kNoLeftHorn));
                 if (mask & bit_of(ed::goat::kHasRightHorn))
                     p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
+            }
+            // A creaking's: whether it may move, is after somebody, falls to pieces - and the block its heart is
+            // (OPTIONAL_BLOCK_POS).
+            if (UNLIKELY(s_.type[e] == entity_type::kCreaking)) {
+                if (mask & bit_of(ed::creaking::kCanMove))
+                    p = cb::put_entity_bool(p, ed::creaking::kCanMove, !(c->state & creaking::kFrozen));
+                if (mask & bit_of(ed::creaking::kIsActive))
+                    p = cb::put_entity_bool(p, ed::creaking::kIsActive, (c->state & creaking::kActive) != 0);
+                if (mask & bit_of(ed::creaking::kIsTearingDown))
+                    p = cb::put_entity_bool(p, ed::creaking::kIsTearingDown, (c->state & creaking::kTearingDown) != 0);
+                if (mask & bit_of(ed::creaking::kHomePos))
+                    p = cb::put_entity_optional_block_pos(p, ed::creaking::kHomePos, (c->state & creaking::kHasHome) != 0,
+                                                          proto::pack_block_pos(c->home_pos[0], c->home_pos[1], c->home_pos[2]));
             }
             // What a frog's tongue is out for (OPTIONAL_UNSIGNED_INT: "VarInt.write(output, value.orElse(-1) + 1)"): an
             // entity's id and one, 0 for nothing.
@@ -675,13 +726,21 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_block_pos(p, ed::falling_block::kStartPos, s_.start_pos[e]);
         return p;
     }
-    if (is_arrow(s_.type[e])) {  // (its pierce level is nothing here: nothing that pierces shoots)
+    if (is_arrow(s_.type[e])) {
         if (mask & bit_of(ed::abstract_arrow::kIdFlags))
             p = cb::put_entity_byte(p, ed::abstract_arrow::kIdFlags, s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics));
+        if (mask & bit_of(ed::abstract_arrow::kPierceLevel))
+            p = cb::put_entity_byte(p, ed::abstract_arrow::kPierceLevel, static_cast<u8>(s_.block_state[e]));
         if (mask & bit_of(ed::abstract_arrow::kInGround))
             p = cb::put_entity_bool(p, ed::abstract_arrow::kInGround, (s_.shot_flags[e] & shot::kInGround) != 0);
         if ((mask & bit_of(ed::arrow::kIdEffectColor)) && s_.type[e] == entity_type::kArrow)
             p = cb::put_entity_varint(p, ed::arrow::kIdEffectColor, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        if (UNLIKELY(s_.type[e] == entity_type::kTrident)) {
+            if (mask & bit_of(ed::thrown_trident::kIdLoyalty))
+                p = cb::put_entity_byte(p, ed::thrown_trident::kIdLoyalty, static_cast<u8>(s_.trident_loyalty(e)));
+            if (mask & bit_of(ed::thrown_trident::kIdFoil))
+                p = cb::put_entity_bool(p, ed::thrown_trident::kIdFoil, s_.trident_foil(e));
+        }
         return p;
     }
     if (is_thrown_item(s_.type[e])) {
@@ -689,7 +748,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, stack_view());
         return p;
     }
-    if (s_.type[e] == entity_type::kSmallFireball) {
+    if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
@@ -710,6 +769,39 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_varint(p, ed::painting::kPaintingVariant, ed::serializer::kPaintingVariant,
                                       static_cast<u32>(s_.fuse[e]) + 1);
         }
+        return p;
+    }
+    if (s_.type[e] == entity_type::kFireworkRocket) {
+        namespace rocket = ed::firework_rocket_entity;
+        if (mask & bit_of(rocket::kIdFireworksItem)) p = cb::put_entity_item(p, rocket::kIdFireworksItem, stack_view());
+        if (mask & bit_of(rocket::kAttachedToTarget))
+            p = cb::put_entity_varint(p, rocket::kAttachedToTarget, ed::serializer::kOptionalUnsignedInt,
+                                      static_cast<u32>(s_.fuse[e]));
+        if (mask & bit_of(rocket::kShotAtAngle))
+            p = cb::put_entity_bool(p, rocket::kShotAtAngle, (s_.shot_flags[e] & shot::kAtAngle) != 0);
+        return p;
+    }
+    if (s_.type[e] == entity_type::kEndCrystal) {
+        u64 at = 0;
+        const bool beam = s_.crystal_beam(e, at);
+        if (mask & bit_of(ed::end_crystal::kBeamTarget))
+            p = cb::put_entity_optional_block_pos(p, ed::end_crystal::kBeamTarget, beam, at);
+        if (mask & bit_of(ed::end_crystal::kShowBottom))
+            p = cb::put_entity_bool(p, ed::end_crystal::kShowBottom, s_.crystal_bottom(e));
+        return p;
+    }
+    if (s_.type[e] == entity_type::kOminousItemSpawner) {
+        if (mask & bit_of(ed::ominous_item_spawner::kItem))
+            p = cb::put_entity_item(p, ed::ominous_item_spawner::kItem, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kAreaEffectCloud) {
+        if (mask & bit_of(ed::area_effect_cloud::kRadius))
+            p = cb::put_entity_float(p, ed::area_effect_cloud::kRadius, s_.cloud_radius(e));
+        if (mask & bit_of(ed::area_effect_cloud::kWaiting))
+            p = cb::put_entity_bool(p, ed::area_effect_cloud::kWaiting, s_.cloud_waits(e));
+        if ((mask & bit_of(ed::area_effect_cloud::kParticle)) && c && !c->particle.empty())
+            p = cb::put_entity_particle(p, ed::area_effect_cloud::kParticle, c->particle);
         return p;
     }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
@@ -779,8 +871,9 @@ void Tracker::sync_attributes(u32 e) {
 void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain) {
     data_.clear();
     const Cold* const c = s_.cold(e);
-    u8* entries = data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) + (c ? c->name.size() + 4 : 0) + 7 +
-                                9 * s_.effects.particles(s_.slot[e]).size());
+    u8* entries =
+        data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) +
+                      (c ? c->name.size() + 4 + c->particle.size() + 2 : 0) + 7 + 9 * s_.effects.particles(s_.slot[e]).size());
     const u8* end = put_data(entries, e, mask, plain);
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }
@@ -811,9 +904,13 @@ namespace {
 // its flags.)
 constexpr u32 kStackData = bit_of(ed::item_entity::kItem);
 static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
-              ed::item_entity::kItem == ed::fireball::kItemStack);
+              ed::item_entity::kItem == ed::eye_of_ender::kItemStack && ed::item_entity::kItem == ed::fireball::kItemStack &&
+              ed::item_entity::kItem == ed::firework_rocket_entity::kIdFireworksItem &&
+              ed::item_entity::kItem == ed::ominous_item_spawner::kItem);
 bool shows_stack(u32 type) {
-    return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball || is_frame(type);
+    return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball ||
+           type == entity_type::kFireball || type == entity_type::kFireworkRocket || type == entity_type::kOminousItemSpawner ||
+           is_frame(type);
 }
 constexpr u32 stack_data(u32 type) { return is_frame(type) ? bit_of(ed::item_frame::kItem) : kStackData; }
 
@@ -1068,7 +1165,7 @@ void Tracker::write_bundle(u32 e, u32 owed) {
     if (s_.type[e] == entity_type::kFallingBlock) {
         data = s_.block_state[e];
     } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
-                        s_.type[e] == entity_type::kSmallFireball)) {
+                        is_hurting(s_.type[e]) || s_.type[e] == entity_type::kFireworkRocket)) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     }
@@ -1254,7 +1351,7 @@ HOT void Tracker::send_changes(u32 e) {
                 t.my = vy;
                 t.mz = vz;
                 // "if (entity instanceof AbstractHurtingProjectile projectile)": with what it speeds up by, in one bundle.
-                if (UNLIKELY(s_.type[e] == entity_type::kSmallFireball)) {
+                if (UNLIKELY(is_hurting(s_.type[e]))) {
                     const Cold* c = s_.cold(e);
                     write_packet(arena_, threshold_, cb::BundleDelimiter{});
                     write_packet(arena_, threshold_, cb::SetEntityMotion{id, vx, vy, vz});

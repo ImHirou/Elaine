@@ -14,6 +14,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "base/types.hpp"
@@ -41,6 +42,8 @@ enum class Setting : u8 {
     kPlayerMovementCheck,
     kElytraMovementCheck,
     kMaxCommandSequenceLength,
+    kSpawnWardens,
+    kMaxSnowAccumulationHeight,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first
@@ -54,6 +57,16 @@ enum class Setting : u8 {
     // The weather: SetHeader, then a WeatherWord - `/weather` (MinecraftServer.setWeatherParameters).
     // The game that has weather (can_have_weather) takes it; the others have none to set.
     kWeather,
+    // The bars of `/bossbar` (server/custom_bars.hpp: what follows the SetHeader of each, and what its key is): that there is
+    // one of an id, or none - and what is set of one, each by itself. They travel as MailKind::kBar.
+    kBossBar,
+    kBossBarName,
+    kBossBarColor,
+    kBossBarStyle,
+    kBossBarValue,
+    kBossBarMax,
+    kBossBarVisible,
+    kBossBarPlayers,
     kCount,
 };
 
@@ -131,42 +144,35 @@ void save_ops(const std::string& path, const std::vector<Op>& ops);
 class Unheard {
   public:
     // This game has changed the setting and told the hub.
-    void changed(Setting setting, u64 key_hi = 0, u64 key_lo = 0) {
-        for (Pending& p : pending_) {
-            if (p.setting != setting || p.key_hi != key_hi || p.key_lo != key_lo) continue;
-            ++p.count;
-            return;
-        }
-        pending_.push_back({setting, key_hi, key_lo, 1});
-    }
+    void changed(Setting setting, u64 key_hi = 0, u64 key_lo = 0) { ++pending_[{setting, key_hi, key_lo}]; }
     // The hub's word of a setting has come; `own`: it is this game's change coming back. True: it
     // is to be applied here.
     bool heard(Setting setting, u64 key_hi, u64 key_lo, bool own) {
-        for (usize i = 0; i < pending_.size(); ++i) {
-            Pending& p = pending_[i];
-            if (p.setting != setting || p.key_hi != key_hi || p.key_lo != key_lo) continue;
-            // Something of this game's is on the way: what it has is newer than this word - its own,
-            // which it has applied, or another's that the hub heard first.
-            if (own && --p.count == 0) pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
-            return false;
-        }
-        return !own;
+        if (LIKELY(pending_.empty())) return !own;
+        const auto at = pending_.find({setting, key_hi, key_lo});
+        if (at == pending_.end()) return !own;
+        // Something of this game's is on the way: what it has is newer than this word - its own,
+        // which it has applied, or another's that the hub heard first.
+        if (own && --at->second == 0) pending_.erase(at);
+        return false;
     }
     bool settled() const { return pending_.empty(); }
     // A change of this game's to that setting is still on its way to the hub or back.
     bool on_the_way(Setting setting, u64 key_hi = 0, u64 key_lo = 0) const {
-        for (const Pending& p : pending_)
-            if (p.setting == setting && p.key_hi == key_hi && p.key_lo == key_lo) return true;
-        return false;
+        return pending_.contains({setting, key_hi, key_lo});
     }
 
   private:
-    struct Pending {
+    struct Key {
         Setting setting;
-        u64 key_hi, key_lo;
-        u32 count;
+        u64 hi, lo;
+        bool operator==(const Key&) const = default;
     };
-    std::vector<Pending> pending_;  // few, and cold: a command a player types
+    struct Hash {
+        usize operator()(const Key& k) const { return UuidHash{}({k.hi, k.lo}) ^ static_cast<usize>(k.setting); }
+    };
+    // How many of each. Cold: what a player types - or, of the bars of /bossbar, a thousand lines of command blocks in one loop.
+    std::unordered_map<Key, u32, Hash> pending_;
 };
 
 }  // namespace server

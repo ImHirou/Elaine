@@ -27,6 +27,14 @@ namespace worldgen {
 
 class Beard;
 
+// Whether a function is one layer for every y, by what it was compiled to.
+bool uniform_in_y(u32 node);
+// Whether a value of the function at a block is the number a volume has there, bit for bit (but for the sign of a nought).
+// The two ways differ where a scale and a noise's frequency are multiplied first or last - which is the same if the scale is a
+// power of two -, where a function is interpolated, and in the order a gradient's dot product is added up in, of which one part
+// in three is nothing. So the functions of the climate and of the surface are one function each, whoever asks, and how.
+bool same_either_way(u32 node);
+
 // Buffers for the volumes a sampler works in, handed out and given back in the order of a stack
 // (SamplerContext.acquireBuffer, closed when the sampler that asked is done): one after the
 // other in blocks that are kept, so that nothing is allocated once a thread has made its first chunk.

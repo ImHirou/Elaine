@@ -478,9 +478,15 @@ Pos template_size(u32 id) {
 
 std::string_view template_name(u32 id) { return tpl::kTemplates[id].name; }
 
-void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
+namespace {
+
+// The jigsaws of a template that stands at the origin, turned one way: some three among its hundreds of blocks. A start asks
+// for those of every template of a pool, turned every way, again for each jigsaw it follows - to look through all the blocks for
+// them each time was half of what starting structures cost.
+std::vector<TemplateJigsaw> find_jigsaws(u32 id, u32 rotation) {
+    std::vector<TemplateJigsaw> out;
     const tpl::Template& t = tpl::kTemplates[id];
-    if (t.palettes == 0) return;
+    if (t.palettes == 0) return out;
     // (A piece of a jigsaw has one palette: gen_jigsaw.py holds every template of a pool to that.)
     const tpl::Palette& palette = tpl::kPalettes[t.palette];
     const tpl::Block* const of = blocks_of(palette);
@@ -489,15 +495,32 @@ void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJi
         const tpl::Tag& tag = tpl::kTags[t.tag + of[i].tag - 1];
         if (tag.kind != tpl::TagKind::kJigsaw) continue;
         const tpl::Jigsaw& j = tpl::kJigsaws[tag.jigsaw];
-        const Pos local = transform(Pos{of[i].x, of[i].y, of[i].z}, kMirrorNone, rotation, Pos{0, 0, 0});
-        out.push_back({{position.x + local.x, position.y + local.y, position.z + local.z},
-                       turned_state(of[i].state, kMirrorNone, rotation),
-                       j.name,
-                       j.target,
-                       j.pool,
-                       j.rollable,
-                       j.placement_priority,
-                       j.selection_priority});
+        out.push_back({transform(Pos{of[i].x, of[i].y, of[i].z}, kMirrorNone, rotation, Pos{0, 0, 0}),
+                       turned_state(of[i].state, kMirrorNone, rotation), j.name, j.target, j.pool, j.rollable,
+                       j.placement_priority, j.selection_priority});
+    }
+    return out;
+}
+
+}  // namespace
+
+void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
+    // (A thread's own, a template's when it first comes to it.)
+    struct Found {
+        bool known = false;
+        std::vector<TemplateJigsaw> jigsaws;
+    };
+    thread_local std::vector<Found> found(std::size(tpl::kTemplates) * 4);
+    Found& f = found[usize{id} * 4 + rotation];
+    if (!f.known) {
+        f.jigsaws = find_jigsaws(id, rotation);
+        f.known = true;
+    }
+    const usize first = out.size();
+    out.insert(out.end(), f.jigsaws.begin(), f.jigsaws.end());
+    for (usize i = first; i < out.size(); ++i) {
+        Pos& at = out[i].pos;
+        at = {position.x + at.x, position.y + at.y, position.z + at.z};
     }
 }
 

@@ -131,7 +131,7 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
             // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
             // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's and the
             // redstone ore's (server/blocks/clicked.cpp) - the note block's is no class that is ported.
-            attack_block(state, pos);
+            attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
         if (!world::is_air(state) && progress >= 1.0f) return destroy_and_ack(pi, pos);  // "insta mine"
@@ -197,6 +197,7 @@ void Game::tick_mining() {
     for (u32 pi = 0; pi < n; ++pi) {
         Player::Mining& m = players_[pi].mining;
         ++m.ticks;
+        if (LIKELY(!(ents_.flags[pi] & entity::flag::kGone))) tick_warnings(players_[pi].warnings);  // (behind gameMode.tick)
         if (LIKELY(!m.delayed && !m.destroying)) continue;
         if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone))
             continue;  // (dead and out of the level: ServerPlayer.tick runs no more)
@@ -236,6 +237,12 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     const BlockState state = state_for_client(pos);
     {
         const Player& p = players_[pi];
+        // DebugStickItem.canDestroyBlock: "this.handleInteraction(player, state, level, pos, false, itemStack); return false"
+        if (const ItemStack& held = p.menu.inv.selected_item();
+            UNLIKELY(!held.empty() && held.info().kind == gen::item_kind::kDebugStick)) {
+            use_debug_stick(pi, 0, pos, false);
+            return false;
+        }
         if (!item::can_destroy_block(p.menu.inv.selected_item(), p.instabuild())) return false;
         // GameMasterBlock: Player.canUseGameMasterBlocks, or it stays.
         if ((world::block_info_of(state).flags & world::block_flag::kGameMaster) &&
@@ -297,8 +304,10 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
             spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());
         }
     }
+    if (world::block_info_of(state).kind == block_kind::kCreakingHeart)
+        heart_will_be_destroyed(pi, pos, state);  // server/blocks/creaking_hearts.cpp
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
-    // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
+    // itself). Of air too, as vanilla sends it. (Piglins that guard it are not here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
     if (const u32 kind = world::block_info_of(state).kind;
@@ -317,8 +326,11 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // so that its hooks are let go, not set off.
     if (world::block_info_of(state).kind == block_kind::kTripwire &&
         players_[pi].menu.inv.selected_item().item() == gen::item::kShears &&
-        (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0)  // (disarmed: true, false)
+        (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0) {  // (disarmed: true, false)
         set_block(pos, static_cast<BlockState>(state - props::tripwire::kDisarmedStride), kUpdateAged);
+        game_event(events::kShear, pos, pi);
+    }
+    game_event(events::kBlockDestroy, pos, pi, state);  // (Block's, of every class)
     // BaseFireBlock.playerWillDestroy: a fire that is put out is heard to go out, by its player too
     // ("levelEvent(null, 1009, pos, 0)") - and is not seen to break (its spawnDestroyByEntityParticles is empty).
     if (const u32 kind = world::block_info_of(state).kind; kind == block_kind::kFire || kind == block_kind::kSoulFire) {
@@ -369,9 +381,15 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
     // isBroken at the end of it.
-    const i32 most = item::max_damage(stack);
-    const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
-    if (now >= most) {
+    wear_to(row, slot, std::clamp(java_add(item::damage_value(stack), amount), 0, item::max_damage(stack)));
+}
+
+// ItemStack.applyDamage, of the same stack: it is as worn as `now` says, and at its end it is gone.
+void Game::wear_to(u32 row, u32 slot, i32 now) {
+    const bool player = row < players_.size();
+    ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (as above)
+    if (stack.empty()) return;
+    if (now >= item::max_damage(stack)) {
         // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
         // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
         // an event a slot (entityEventForEquipmentBreak).

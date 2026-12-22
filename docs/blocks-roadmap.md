@@ -41,7 +41,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] The sound of a block being placed, for the others (`sound`)
 - [ ] Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them
 - [x] Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons
-- [ ] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)
+- [x] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)
 - [ ] Experience orbs: a furnace's stored experience, ores blown up by a player's TNT
 - [x] Item physics: dropped and spilled items fall and are pushed by explosions
 - [ ] What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates
@@ -586,7 +586,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
 
 ## 11. Redstone (52 of 52 blocks)
 
-Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what rides (a detector rail feels nothing), lightning on a rod, and what a dispenser does with an item besides shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.
+Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what rides (a detector rail feels nothing), and what a dispenser does with an item besides shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.
 
 - [x] **ButtonBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `tick`, `updateShape`, `useWithoutItem`  
   stone_button, oak_button, spruce_button, birch_button, jungle_button, acacia_button, cherry_button, dark_oak_button, pale_oak_button, mangrove_button, poplar_button, bamboo_button, crimson_button, warped_button, polished_blackstone_button

@@ -86,6 +86,10 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     d.who = ents_.handle(pi);
     d.to = owner_of(dimension);
     d.arrival = arrival;
+    if (UNLIKELY(!shown_bars_.empty())) {
+        leave_bars(pi);
+        bars_seen(pi, d.bars);
+    }
     dirty_[pi] |= kLeaving;
     take_out(pi, d);
     // ServerPlayer.teleport ends with "this.teleportSpectators(transition, oldLevel)" - not PlayerList.respawn.
@@ -140,6 +144,7 @@ void Game::run_notes() {
             case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;
             case Note::kMapWatch: map_watched(note, tail); break;
             case Note::kMapPart: map_part(note, tail); break;
+            case Note::kMapBanner: map_banner(note, tail); break;
             default: break;
         }
     }
@@ -191,7 +196,9 @@ void Game::take_out(u32 pi, Departure& d) {
     if (ents_.flags[pi] & entity::flag::kGone) return;
     if (d.arrival.comes_back()) return player_gone(pi);
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    stop_using(pi);
+    // ("this.stopUsingItem()" stands behind the teleport: it is in the level it comes to that it is heard - arrive.)
+    d.used = players_[pi].use;
+    stop_using(pi, true);
     // What leaving the level tells its client vanilla sends behind `respawn`, the difficulty and the permission
     // level - where removePlayerImmediately stands in ServerPlayer.teleport: those bytes are taken out of this
     // loop's and go along (Departure::before). Player.remove: "super.remove(reason)" - ChunkMap.removeEntity:
@@ -263,6 +270,7 @@ void Game::leave_marked() {
         if ((comes_back && !asks) || game_stands(dimension_of(d.to))) {
             if (d.before.len) out(pi).append(d.before.data, d.before.len);
             if (d.after.len) out(pi).append(d.after.data, d.after.len);
+            follow_bars(pi, d.bars, out(pi));
             if (comes_back && asks) wait_to_respawn(pi);  // (asked again with the next loop)
             if (!comes_back && death_over(pi)) {
                 u32 row = pi;
@@ -363,6 +371,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     for (u32 q = 0; q < players_.size(); ++q)
         t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode)});
     others_.each_seat([&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode}); });
+    t->bars = std::move(d.bars);
 
     // ---- its body, as a file keeps one. Its pearls stay in this world: they are not its file's while it is
     // on the server (docs/conventions/dimensions.md, step 8: where one lands for an owner who is elsewhere).
@@ -412,6 +421,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
+    c->used = d.used;
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -533,6 +543,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.menu_told_tick);
     move(p.maps_made.as_of);
     move(p.maps_carried.as_of);
+    p.lodestones_sought.clear();  // (by numbers of the other game's store)
+    move(p.lodestone_sought_at);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
     move(p.loud_tick);
@@ -607,6 +619,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     mv.chimed = c.chimed, mv.chime = c.chime;
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
+    if (UNLIKELY(p.spin.ticks > 0)) ents_.living_flags[pi] |= entity::living_flag::kSpinAttack;  // (the same trident takes it on)
     ents_.skin_parts[pi] = c.skin_parts;
     ents_.main_hand[pi] = c.main_hand;
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
@@ -671,6 +684,9 @@ void Game::arrive(Traveller& t) {
     // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).
     tell_tab(pi, t);
+    // ...and what changed of the bars it sees. At once: it is a player of its bars from here on, and a line that somebody who
+    // arrives with it typed on the way may change one before this one is settled. (A client keeps its bars over a `respawn`.)
+    follow_bars(pi, t.bars, out(pi));
 
     if (t.goes_on) {
         // Its place turned out to be in yet another dimension (a respawn anchor that is no more, and the world's
@@ -709,6 +725,7 @@ void Game::arrive(Traveller& t) {
         apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
         prepare_tracker();
         tracker_.appear(pi, out_.data());
+        if (UNLIKELY(c.used.item != 0)) stop_used_before(pi, c.used);  // "this.stopUsingItem()"
         send(pi, cb::PlayerAbilities{p.abilities().flags});
         send_level_info(pi);
         // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".

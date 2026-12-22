@@ -32,7 +32,7 @@
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
-//   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
+//   * the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
 //   * a spider's jockey (the effect a group is made with on hard is here: Game::finalize_monster);
@@ -222,6 +222,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
+    if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
         return false;
@@ -520,6 +521,7 @@ bool Game::creeper_tick(u32 slot, u32 row, ai::Mind& m) {
         if (!(cold_now && (cold_now->bits & cold::kSilent)))
             play_sound(gen::sound::kEntityCreeperPrimed, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, 0.5f);
+        game_event_of(events::kPrimeFuse, row);
     }
     c.swell = std::max(java_add(c.swell, dir), 0);
     if (c.swell < c.max_swell) return true;
@@ -542,6 +544,8 @@ void Game::explode_creeper(u32 slot) {
     blast.by_source = true;
     explode(ents_.x[row], ents_.y[row], ents_.z[row], radius, slot, &blast);
     if ((row = ents_.by_slot(slot)) == kNone) return;
+    creeper_cloud(row);  // spawnLingeringCloud (server/entities/clouds.cpp)
+    row = ents_.by_slot(slot);
     effects_of_the_dead(row, true);  // triggerOnDeathMobEffects(KILLED)
     if (ents_.by_slot(slot) != kNone) remove_entity(slot);
 }
@@ -659,10 +663,17 @@ void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
     o.using_hand = static_cast<u8>(hand);
     o.use_since = tick_count(row);
     ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractStart);
 }
 
 // LivingEntity.stopUsingItem
-void Game::mob_stop_using(u32 row, ai::Mind&) { ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1)); }
+void Game::mob_stop_using(u32 row, ai::Mind& m) {
+    const bool was = ents_.living_flags[row] & 1;
+    ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1));
+    if (!was) return;
+    const u32 hand = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton).using_hand;
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
+}
 
 // AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
 // its other hand, else a plain one - made at its eyes as ProjectileUtil.getMobArrow makes it (as hard as the

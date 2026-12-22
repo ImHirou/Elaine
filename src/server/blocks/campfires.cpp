@@ -13,7 +13,7 @@
 // Chest::num; what a client is shown is the block entity's update tag (show_items). No hopper reaches them:
 // CampfireBlockEntity is no Container.
 //
-// What is NOT here: statistics, game events; a splash of water (nothing throws a potion).
+// What is NOT here: statistics. (A splash of water puts one out: Game::douse_fire, server/entities/potions.cpp.)
 #include "item/codec.hpp"
 #include "item/food.hpp"
 #include "item/recipes.hpp"
@@ -69,9 +69,11 @@ bool Game::campfire_can_light(BlockState state) const {
 // CampfireBlock.placeLiquid: water comes into it - it is wet and out, and one that burned is heard to go out.
 void Game::campfire_takes_water(BlockState state, BlockPos pos) {
     const BlockInfo& info = world::block_info_of(state);
-    if (flag(state, info, fire::kLitStride))
+    if (flag(state, info, fire::kLitStride)) {
         play_sound(gen::sound::kEntityGenericExtinguishFire, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                    1.0f, 1.0f);
+        game_event(events::kBlockChange, pos);  // douse
+    }
     set_block(pos, with_flag(with_flag(state, info, fire::kWaterloggedStride, true), info, fire::kLitStride, false));
 }
 
@@ -118,6 +120,7 @@ Game::Used Game::use_campfire(u32 pi, BlockPos pos, BlockState state, const Bloc
             c.num[Chest::kCookProgress + slot] = 0;
             c.items[slot] = held.with_count(1);  // "placeItem.consumeAndReturn(1, sourceEntity)"
             consume(pi, hand);
+            game_event(events::kBlockChange, pos, pi, state);
             // markUpdated: "setChanged(); sendBlockUpdated(...)"
             world_.mark_dirty(pos.x, pos.z);
             container_changed(pos);
@@ -128,6 +131,7 @@ Game::Used Game::use_campfire(u32 pi, BlockPos pos, BlockState state, const Bloc
     }
     if (item::douses_campfires(held.item()) && flag(state, info, fire::kLitStride)) {
         level_event(kLevelEventExtinguishFire, pos, 0);
+        game_event(events::kBlockChange, pos, pi);  // douse
         set_block(pos, with_flag(state, info, fire::kLitStride, false));
         hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
@@ -158,6 +162,7 @@ void Game::tick_campfire(u32 chest) {
             drop_contents(pos, &result, 1);
             show_items(pos);
             world_.block_changed(pos.x, pos.y, pos.z);
+            game_event(events::kBlockChange, pos, kNone, state);
         }
     } else {
         for (u32 slot = 0; slot < kCampfireSlots; ++slot) {

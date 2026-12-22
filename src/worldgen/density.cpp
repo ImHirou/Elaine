@@ -14,8 +14,9 @@ using wg::Op;
 
 namespace {
 
-constexpr u32 kMaxCoordinates = 8;  // of one spline function (the overworld's have four at most)
-constexpr u32 kMaxSelect = 16;      // ...and the samplers of one interval select (five)
+constexpr u32 kMaxCoordinates = 8;                       // of one spline function (the overworld's have four at most)
+constexpr u32 kMaxSelect = 16;                           // ...and the samplers of one interval select (five)
+constexpr i32 kFound = std::numeric_limits<i32>::min();  // (of a column whose surface is found)
 
 // BlockPos.asLong: 26 bits of x, 26 of z, 12 of y - a cache's key for one value.
 ALWAYS_INLINE i64 block_key(i32 x, i32 y, i32 z) {
@@ -76,6 +77,56 @@ ALWAYS_INLINE float linear_extend(float input, const wg::SplinePoint& p, float v
 }
 
 }  // namespace
+
+bool uniform_in_y(u32 node) { return wg::kNodes[node].op == Op::kSliceY || wg::kNodes[node].op == Op::kConstant; }
+
+bool same_either_way(u32 node) {
+    const Node& n = wg::kNodes[node];
+    const auto power_of_two = [](double v) {
+        int exponent;
+        return v == 0.0 || std::frexp(v, &exponent) == 0.5;
+    };
+    switch (n.op) {
+        case Op::kConstant:
+        case Op::kGradient:
+        case Op::kShiftB: return true;
+        case Op::kNoise: return n.noise < wg::noise::kCount && power_of_two(n.d0) && power_of_two(n.d1);
+        case Op::kShiftedXzNoise: return same_either_way(n.a) && same_either_way(n.b);  // (sampled at points in both ways)
+        case Op::kSpline:
+            for (u32 i = 0; i < n.count; ++i)
+                if (!same_either_way(wg::kSplineCoordinates[static_cast<u32>(n.i0) + i])) return false;
+            return true;
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kLerpConstFirst:
+        case Op::kFindTopSurface: return same_either_way(n.a) && same_either_way(n.b);
+        case Op::kRangeChoice:
+        case Op::kLerp: return same_either_way(n.a) && same_either_way(n.b) && same_either_way(n.c);
+        case Op::kContextBound: return n.i0 != wg::kContextBeardifier && same_either_way(n.a);
+        case Op::kConstAdd:
+        case Op::kConstMul:
+        case Op::kConstMin:
+        case Op::kConstMax:
+        case Op::kConstSub:
+        case Op::kConstDiv:
+        case Op::kAbs:
+        case Op::kCube:
+        case Op::kNegate:
+        case Op::kSquare:
+        case Op::kSqueeze:
+        case Op::kLeakyRelu:
+        case Op::kClamp:
+        case Op::kRangeChoiceConst:
+        case Op::kSliceY:
+        case Op::kBlendDensity:
+        case Op::kCache: return same_either_way(n.a);
+        default: return false;
+    }
+}
 
 float* Scratch::take(u32 floats) {
     DCHECK(floats <= kBlock);
@@ -563,12 +614,13 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             break;
         }
         case Op::kSliceY: {
-            // A function that does not depend on y: one layer of it, at `i0`, for every y.
+            // A function that does not depend on y: one layer of it, at `i0`, for every y. (One layer is one layer, however far
+            // apart the volume's are: with the distance said the same way always, a cache knows the layer it has.)
+            const Volume layer{v.size_x, 1, v.size_z, v.min_x, n.i0, v.min_z, v.step_x, 1, v.step_z};
             if (v.size_y == 1 && v.min_y == n.i0) {
-                volume(n.a, out, v);
+                volume(n.a, out, layer);
                 break;
             }
-            const Volume layer{v.size_x, 1, v.size_z, v.min_x, n.i0, v.min_z, v.step_x, v.step_y, v.step_z};
             float* in = scratch_.take(layer.size());
             volume(n.a, in, layer);
             for (i32 z = 0; z < v.size_z; ++z)
@@ -630,16 +682,20 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             float* shift_z = scratch_.take(size);
             volume(n.b, shift_z, v);
             const Noise& noise_ = noise(n.noise);
-            u32 index = 0;
+            constexpr u32 kAtOnce = 64;
+            double nx[kAtOnce], ny[kAtOnce], nz[kAtOnce];
+            u32 index = 0, held = 0;
             for (i32 z = 0; z < v.size_z; ++z) {
                 const double base_z = static_cast<double>(v.block_z(z)) * n.d0;
                 for (i32 x = 0; x < v.size_x; ++x) {
                     const double base_x = static_cast<double>(v.block_x(x)) * n.d0;
                     for (i32 y = 0; y < v.size_y; ++y, ++index) {
-                        const double nx = base_x + static_cast<double>(out[index]);
-                        const double ny = static_cast<double>(v.block_y(y)) * n.d1;
-                        const double nz = base_z + static_cast<double>(shift_z[index]);
-                        out[index] = noise_.get(nx, ny, nz);
+                        nx[held] = base_x + static_cast<double>(out[index]);
+                        ny[held] = static_cast<double>(v.block_y(y)) * n.d1;
+                        nz[held] = base_z + static_cast<double>(shift_z[index]);
+                        if (++held < kAtOnce && index + 1 < size) continue;
+                        noise_.get_points(out + index + 1 - held, nx, ny, nz, held);
+                        held = 0;
                     }
                 }
             }
@@ -690,10 +746,47 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
         case Op::kFindTopSurface: {
             DCHECK(v.size_y == 1);
             volume(n.b, out, v);
-            u32 index = 0;
-            for (i32 z = 0; z < v.size_z; ++z)
-                for (i32 x = 0; x < v.size_x; ++x, ++index)
-                    out[index] = static_cast<float>(find_surface_from(n, v.block_x(x), v.block_z(z), out[index]));
+            if (!same_either_way(n.a)) {
+                u32 index = 0;
+                for (i32 z = 0; z < v.size_z; ++z)
+                    for (i32 x = 0; x < v.size_x; ++x, ++index)
+                        out[index] = static_cast<float>(find_surface_from(n, v.block_x(x), v.block_z(z), out[index]));
+                break;
+            }
+            // Vanilla goes down each column a value at a time (find_surface_from). Of a density whose values are a volume's, the
+            // columns are sampled as one - down from the highest place any of them begins at, some way at a time.
+            const i32 lower = n.i0, cell = n.i1;
+            constexpr i32 kAtOnce = 8;
+            i32* const from = reinterpret_cast<i32*>(scratch_.take(size));
+            i32 top = lower;
+            u32 left = 0;
+            for (u32 i = 0; i < size; ++i) {
+                from[i] = floor_int(out[i] / static_cast<float>(cell)) * cell;
+                out[i] = static_cast<float>(lower);
+                if (from[i] <= lower) {
+                    from[i] = kFound;
+                } else {
+                    top = std::max(top, from[i]);
+                    ++left;
+                }
+            }
+            float* const density = scratch_.take(size * kAtOnce);
+            for (i32 high = top; left != 0 && high >= lower;) {
+                const i32 levels = std::min((high - lower) / cell + 1, kAtOnce), low = high - (levels - 1) * cell;
+                const Volume part{v.size_x, levels, v.size_z, v.min_x, low, v.min_z, v.step_x, cell, v.step_z};
+                volume(n.a, density, part);
+                for (u32 i = 0; i < size; ++i) {
+                    if (from[i] < low) continue;  // (found, or it begins further down)
+                    for (i32 y = std::min(from[i], high); y >= low; y -= cell)
+                        if (density[i * static_cast<u32>(levels) + static_cast<u32>((y - low) / cell)] > 0.0f) {
+                            out[i] = static_cast<float>(y);
+                            from[i] = kFound;
+                            --left;
+                            break;
+                        }
+                }
+                high = low - cell;
+            }
             break;
         }
         case Op::kBlendDensity: volume(n.a, out, v); break;

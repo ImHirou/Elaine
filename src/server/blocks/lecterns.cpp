@@ -13,10 +13,9 @@
 // The book is a Chest's one stack (chest_kind), with the page and the number of pages in Chest::num. No hopper
 // reaches it: LecternBlockEntity is no Container.
 //
-// What is NOT here: statistics, game events; a click on the menu's one slot, which is no slot of its screen
-// (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it; the selectors, scores and tags a written book's
-// pages may name (WrittenBookContent.resolve) - a text that has them is none this server holds - so that a book that is laid on a
-// lectern is only marked resolved.
+// What is NOT here: statistics; a click on the menu's one slot, which is no slot of its screen
+// (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it. A written book that is laid on it is resolved as one
+// that is opened in a hand (LecternBlockEntity.resolveBook: resolve_book, server/items/books.cpp).
 #include <cmath>
 
 #include "item/codec.hpp"
@@ -78,20 +77,6 @@ bool is_book(const ItemStack& book) {
                              item::effective(book, comp::kWrittenBookContent).state == item::Patches::State::kSet);
 }
 
-// LecternBlockEntity.resolveBook -> WrittenBookContent.resolveForItem: a written book that was not resolved yet
-// is - `resolved`, the last thing its content says.
-void resolve_book(ItemStack& book) {
-    if (book.empty()) return;
-    const item::Patches::Found written = item::effective(book, comp::kWrittenBookContent);
-    if (written.state != item::Patches::State::kSet || written.value.empty() || written.value.back() != 0) return;
-    std::vector<u8> value(written.value.begin(), written.value.end());
-    value.back() = 1;
-    item::PatchBuilder patch(book.patch());
-    patch.set(comp::kWrittenBookContent, value);
-    item::PatchId id = 0;
-    if (patch.build(id) == item::Verdict::kOk) book = ItemStack(book.item(), book.count(), item::sanitized(book.item(), id));
-}
-
 }  // namespace
 
 // LecternBlock.getStateForPlacement: its front to its placer - and with a book, where the stack's block entity
@@ -121,9 +106,12 @@ void Game::lectern_update_below(BlockPos pos, BlockState state) {
 }
 
 // LecternBlock.resetBookState: no signal, and the book the block says it has.
-void Game::lectern_reset(BlockPos pos, BlockState state, bool has_book) {
+void Game::lectern_reset(BlockPos pos, BlockState state, bool has_book, u32 by) {
     const BlockInfo& info = world::block_info_of(state);
-    set_block(pos, with_flag(with_flag(state, info, lectern::kPoweredStride, false), info, lectern::kHasBookStride, has_book));
+    const BlockState now =
+        with_flag(with_flag(state, info, lectern::kPoweredStride, false), info, lectern::kHasBookStride, has_book);
+    set_block(pos, now);
+    game_event(events::kBlockChange, pos, by, now);
     lectern_update_below(pos, state);
 }
 
@@ -209,7 +197,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
             lectern_set_book(ref->data, std::move(book), 0);
             world_.mark_dirty(pos.x, pos.z);
             container_changed(pos);
-            lectern_reset(pos, state, true);
+            lectern_reset(pos, state, true, pi);
             play_sound(gen::sound::kItemBookPut, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
             return Used::kSuccess;
         }
@@ -245,7 +233,7 @@ void Game::lectern_button(u32 pi, i32 button) {
         ItemStack book = c.items[0].take();
         c.num[Chest::kPage] = c.num[Chest::kPageCount] = 0;
         if (const BlockState state = world_.block(pos.x, pos.y, pos.z); world::block_info_of(state).kind == block_kind::kLectern)
-            lectern_reset(pos, state, false);
+            lectern_reset(pos, state, false, kNone);
         world_.mark_dirty(pos.x, pos.z);
         container_changed(pos);
         // "if (!player.getInventory().add(book)) player.drop(book, false)"

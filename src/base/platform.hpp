@@ -60,6 +60,9 @@ bool file_missing();
 
 // ---- threads ---------------------------------------------------------------------------------
 void set_thread_name(const char* name);  // of the calling thread; fifteen characters at most
+// From here on the calling thread gives way: where there is not a processor for each, the threads that did not ask for this
+// run first. For work that is long and nobody waits for by the tick.
+void set_thread_background();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);

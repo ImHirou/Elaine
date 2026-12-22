@@ -36,7 +36,9 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       state's (state_path.bin, state_floor.bin) (gen_mobs.py)
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
+  trials.hpp          the configs a trial spawner may name (gen_trials.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
+  game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -64,7 +66,9 @@ import gen_attributes
 import gen_combat
 import gen_damage
 import gen_effects
+import gen_events
 import gen_experience
+import gen_trials
 import gen_mobs
 import gen_food
 import gen_commands
@@ -1595,6 +1599,19 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     f"{shape_offset(off['type'], off['max_horizontal'], off['max_vertical'], x, z)}")
         if moves:
             offset_rows.append((b["id"], off["type"] == "XYZ", off["max_horizontal"], off["max_vertical"], b["name"]))
+    # ...and for a look that wants to know whether one is seen (ClipContext.Block.VISUAL: BlockState.getVisualShape): a block's
+    # collision shape, but for the classes that have one of their own - glass and its like, bars and powder snow have none,
+    # and of a fence, mud, soul sand and snow it is the outline. Of every state of a block the one or the other.
+    visual_rows = []
+    for b in ext_blocks:
+        states = range(first[b["name"]], first[b["name"]] + len(blocks[b["name"]]["states"]))
+        if all(cols["visual_shape"][i] == cols["collision_shape"][i] for i in states):
+            continue
+        rule = next((k for k, shape in (("kNothing", None), ("kOutline", "outline_shape"))
+                     if all(cols["visual_shape"][i] == (cols[shape][i] if shape else 0) for i in states)), None)
+        if rule is None:
+            die(f"{b['name']}: its visual shape is neither its collision shape nor its outline nor nothing - read its getVisualShape")
+        visual_rows.append((b["id"], rule, b["name"]))
     outline_shapes = [game_shapes[sid] for sid in sorted(outline_ids, key=outline_ids.get)]
     interaction_shapes = [game_shapes[sid] for sid in sorted(interaction_ids, key=interaction_ids.get)]
     if struct.unpack_from("<H", outline_col, 2 * stone)[0] != outline_ids[cols["outline_shape"][stone]] or \
@@ -2105,8 +2122,10 @@ namespace block_flag {
         if kind not in gen_game.DISPENSER_SHOTS:
             continue
         config = behaviour["dispenseConfig"]
-        if set(config) != {"uncertainty", "power"} or behaviour["projectileItem"] != name:
-            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event only")
+        event = gen_game.DISPENSER_EVENTS.get(kind)
+        if (config != {"uncertainty": config["uncertainty"], "power": config["power"]} | ({"overrideDispenseEvent": event} if event else {}) or
+                behaviour["projectileItem"] != name):
+            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event, and those of DISPENSER_EVENTS")
         shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
     if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
         die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
@@ -2115,7 +2134,8 @@ namespace block_flag {
                 ", ".join(map(str, special)) + "};\n"
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
-                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg };\n"
+                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
+                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
@@ -2208,6 +2228,9 @@ namespace proto::gen {
             # bees about it angered: bees with a mind, of which there are none.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
                                                                                 ("onExplosionHit", "BeehiveBlock"))]
+            # (CreakingHeartBlock.onExplosionHit is Block's too, behind its own: the creaking it made is gone, and a player who
+            # had it blown up is given its experience - Game::heart_blown_up.)
+            overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("onExplosionHit", "CreakingHeartBlock")]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)
@@ -2579,6 +2602,29 @@ namespace proto::gen {
                       "};\n" + f"inline constexpr unsigned short kBase[{len(base)}] = {{" +
                       ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in base) +
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in base) + "\n}  // namespace beacon\n\n")
+    # CreakingHeartBlock.hasRequiredLogs, CreakingHeartBlockEntity.spreadResin: the logs (#pale_oak_logs), each of which is a
+    # RotatedPillarBlock - its state is its axis: x, y, z. And when gameplay/creaking_active says a heart is awake: from one
+    # tick of the overworld's day to another.
+    logs = sorted(by_id[i]["name"] for i in tagged("pale_oak_logs"))
+    for m in logs:
+        if [s["properties"] for s in blocks[m]["states"]] != [{"axis": a} for a in ("x", "y", "z")]:
+            die(f"{m} of #pale_oak_logs is no block of an axis and no more: read CreakingHeartBlock.hasRequiredLogs again")
+    if tagged("leaves") != {b["id"] for b in ext_blocks if (ported_of[b["name"]] or (None,))[0] == "kLeaves"}:
+        die("#leaves is not every block of block_kind::kLeaves: SpawnUtil.Strategy.ON_TOP_OF_COLLIDER_NO_LEAVES is asked of the kind")
+    day = json.loads(vanilla.zip.read("data/minecraft/timeline/day.json"))
+    track = day["tracks"].get("minecraft:gameplay/creaking_active", {})
+    frames = track.get("keyframes", [])
+    if day.get("period_ticks") != 24000 or track.get("modifier") != "or" or [f["value"] for f in frames] != [True, False]:
+        die(f"timeline/day.json: gameplay/creaking_active is {track} - Game::creaking_active knows a day of 24000 ticks that it "
+            "holds from one tick to another of")
+    meal_table.append("// The logs a creaking heart stands between and its resin grows on: #pale_oak_logs (block ids; the state of each is its\n"
+                      "// axis: x, y, z) - and the ticks of a day of 24000 in which it is awake (gameplay/creaking_active).\n"
+                      "namespace creaking {\n"
+                      f"inline constexpr unsigned short kPaleOakLogs[{len(logs)}] = {{" +
+                      ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in logs) +
+                      "};  // " + ", ".join(m.split(":", 1)[1] for m in logs) + "\n"
+                      f"inline constexpr int kActiveFrom = {frames[0]['ticks']}, kActiveUntil = {frames[1]['ticks']};\n"
+                      "}  // namespace creaking\n\n")
     # The test_instance registry (GameTestInstance): what a test instance block says of the test it names
     # (describe(): FunctionGameTestInstance's rows) and the size of its structure (StructureTemplate.getSize) - the
     # answer to its screen's query. Only tests of functions: a test of another type describes itself otherwise.
@@ -2820,6 +2866,13 @@ namespace proto::gen {
     for block, xyz, max_h, max_v, name in sorted(offset_rows):
         t.append(f"    {{{block}, {'true' if xyz else 'false'}, {cfloat32(max_h)}, {cfloat32(max_v)}}},  // {name.split(':', 1)[1]}\n")
     t.append("};\n\n")
+    t.append("// BlockState.getVisualShape (ClipContext.Block.VISUAL), of the blocks where it is not the collision shape: nothing, or the\n"
+             "// outline. By block id.\n"
+             "enum class Visual : unsigned char { kNothing, kOutline };\n"
+             "struct VisualShape {\n    unsigned short block;\n    Visual shape;\n};\n"
+             f"inline constexpr VisualShape kVisualShapes[{len(visual_rows)}] = {{\n")
+    t.extend(f"    {{{block}, Visual::{rule}}},  // {name.split(':', 1)[1]}\n" for block, rule, name in sorted(visual_rows))
+    t.append("};\n\n")
     for what, some in (("Outline", outline_shapes), ("Interaction", interaction_shapes)):
         firsts = [0]
         for sh in some:
@@ -2867,7 +2920,7 @@ namespace proto::gen {
         it.append(f"\ninline constexpr std::string_view {ident(key)}Names[{len(entries)}] = {{\n")
         it.extend(f'    "{name}",\n' for name in sorted(entries, key=lambda n: entries[n]["protocol_id"]))
         it.append("};\n")
-    for key in ("villager_type", "map_decoration_type", "sound_event"):
+    for key in ("villager_type", "map_decoration_type", "particle_type", "sound_event"):
         entries = static_regs["minecraft:" + key]["entries"]
         if key != "sound_event":
             it.append(f"inline constexpr unsigned {ident(key)}Count = {len(entries)};\n")
@@ -2936,11 +2989,11 @@ def bed_rule_bits(where: str, rule: dict) -> int:
 
 # The attributes the server reads off a timeline, by that timeline. Nothing else sets one of them - but a dimension type says
 # its own gameplay/sky_light_level -, so that in a dimension the timeline does not run in (dimension::Type::has_day, has_moon)
-# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0; 0, the full moon.)
+# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0, false; 0, the full moon.)
 SKY_LIGHT_LEVEL = "minecraft:gameplay/sky_light_level"
 TIMELINE_ATTRIBUTES = {
     "minecraft:day": (SKY_LIGHT_LEVEL, "minecraft:gameplay/monsters_burn", "minecraft:gameplay/turtle_egg_hatch_chance",
-                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle"),
+                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle", "minecraft:gameplay/creaking_active"),
     "minecraft:moon": ("minecraft:gameplay/surface_slime_spawn_chance", "minecraft:visual/moon_phase"),
 }
 
@@ -3335,6 +3388,8 @@ ENTITY_DATA_CLASSES = [
     ("primed_tnt", "net.minecraft.world.entity.item.PrimedTnt", "entity"),
     ("falling_block", "net.minecraft.world.entity.item.FallingBlockEntity", "entity"),
     ("experience_orb", "net.minecraft.world.entity.ExperienceOrb", "entity"),
+    # A firework rocket: the stack it is shown as, whom it is attached to, whether it was shot at an angle.
+    ("firework_rocket_entity", "net.minecraft.world.entity.projectile.FireworkRocketEntity", "entity"),
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),
@@ -3369,6 +3424,8 @@ ENTITY_DATA_CLASSES = [
     ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
     ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
+    # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
+    ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
     # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
     # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
@@ -3383,10 +3440,22 @@ ENTITY_DATA_CLASSES = [
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
+    # (An eye that shows the way is no Projectile: the stack it is shown as is its own.)
+    ("eye_of_ender", "net.minecraft.world.entity.projectile.EyeOfEnder", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
+    # A trident: how hard it is drawn back to whoever threw it, and whether it shines.
+    ("thrown_trident", "net.minecraft.world.entity.projectile.arrow.ThrownTrident", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A crystal of the end: where its beam goes, and whether it stands on its slab.
+    ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
+    # A cloud of an effect: how wide it is, whether it waits, the particle it is made of.
+    ("area_effect_cloud", "net.minecraft.world.entity.AreaEffectCloud", "entity"),
+    # What hangs over a player before an ominous trial spawner: the stack it will let fall.
+    ("ominous_item_spawner", "net.minecraft.world.entity.OminousItemSpawner", "entity"),
+    # A creaking: whether it may move, whether it is after somebody, whether it falls to pieces, and where its heart is.
+    ("creaking", "net.minecraft.world.entity.monster.creaking.Creaking", "mob"),
     # What hangs on a wall: the way it faces, what a frame holds and how that is turned, which picture a painting is. (A cushion
     # lies: its colour. BlockAttachedEntity, between Entity and them, defines nothing: ENTITY_DATA_NONE.)
     ("hanging_entity", "net.minecraft.world.entity.decoration.HangingEntity", "entity"),
@@ -3426,9 +3495,10 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: an EnderDragon, a WitherBoss and a
-# FishingHook no portal ever takes ("return false"), and a Creaking none while it is heart-bound ("!isHeartBound() &&
-# super.canUsePortal(ignorePassenger)"). can_use_portal has to say so before one of them moves.
+# An EnderDragon no portal ever takes ("return false"). A Creaking's: "!isHeartBound() && super.canUsePortal(ignorePassenger)" -
+# can_use_portal asks for its heart.
+# FOR WHOEVER PORTS THEM - neither of the others has a tick here yet, so nobody asks: a WitherBoss and a FishingHook no portal
+# takes either. can_use_portal has to say so before one of them moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
@@ -3816,6 +3886,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
+    tables["trials.hpp"] = gen_trials.emit(hdr, version, data, static_regs)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),
@@ -3831,6 +3902,12 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
+    event_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:game_event"]["entries"].items()}
+    tables["game_events.hpp"] = gen_events.emit(hdr, version, static_regs,
+                                                flatten_tags(data.tags("game_event"), event_ids, "minecraft:game_event"),
+                                                flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
+                                                flatten_tags(data.tags("item"), item_ids, "minecraft:item"),
+                                                lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"])
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

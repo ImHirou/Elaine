@@ -19,9 +19,11 @@
 // It is made in four ways, all of which end in Game::hang: by its item, summoned, out of a chunk that comes back - and out of
 // the tag generation left in the ship of an end city, or an import in its chunk (server/mobs/structure_mobs.cpp).
 //
-// What is NOT here: lightning, which does nothing to one (thunderHit is empty); the game events. A frame that is read with
-// something in it is heard as that is put in ("setItem(itemStack, false)" plays the sound wherever it is called from): of one
-// that a chunk brings, which nobody stands beside, or a command makes, which vanilla plays at (0, 0, 0), it is not played.
+// Lightning does nothing to one (thunderHit is empty) - but to a cushion: Game::struck_by_lightning.
+//
+// What is NOT here: a frame that is read with something in it is heard as that is put in ("setItem(itemStack, false)" plays the
+// sound wherever it is called from) - of one that a chunk brings, which nobody stands beside, or a command makes, which vanilla
+// plays at (0, 0, 0), it is not played.
 #include "server/entities/hanging.hpp"
 
 #include <algorithm>
@@ -297,7 +299,7 @@ void Game::tick_hung() {
             if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
                 remove_entity(slot);  // Entity.onBelowWorld
             else if (!(is_cushion(row) && check_cushion(slot)) && !hung_survives(row))
-                take_down(slot, kNone);
+                take_down(slot, kNone, false);
         }
         if (i < due.size() && due[i] == slot) ++i;  // (one that is gone has left the list, and the next is in its place)
     }
@@ -317,28 +319,42 @@ void Game::hung_sound(u32 row, u32 sound) {
     play_sound(sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
 }
 
-// It goes, and what it is lies there: kill (or discard) and dropItem(level, causedBy) - `by`: the player who did it, by its row,
-// kNone where nobody did. (The rule entity_drops as it is made: on.)
-void Game::take_down(u32 slot, u32 by) {
+// BlockAttachedEntity.kill(level, attributedTo): "onKilled(); remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ?
+// attributedTo : this)". (onKilled: a frame's removeFramedMap.)
+void Game::kill_hung(u32 row, u32 by) {
+    frame_lets_go(ents_.slot[row], true);
+    kill_entity(row, by);
+}
+
+// It goes, and what it is lies there: kill (`killed`; or discard) and dropItem(level, causedBy) - `by`: who did it, by its row, a
+// player or whatever else, kNone where nobody did. (The rule entity_drops as it is made: on.)
+void Game::take_down(u32 slot, u32 by, bool killed) {
     const u32 row = ents_.by_slot(slot), type = ents_.type[row], dir = ents_.hung_dir(row);
     const Hung h = hung_[hung_of_slot_[slot]];
     const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
-    const bool frame = entity::is_frame(type), keeps = by != kNone && players_[by].instabuild();
-    const bool cushion = is_cushion(row);
+    const bool frame = entity::is_frame(type), keeps = by < players_.size() && players_[by].instabuild();
+    const entity::Handle who = by == kNone ? entity::Handle{} : ents_.handle(by);  // (what goes, and what it drops, move rows)
+    const bool cushion = is_cushion(row), struck = by != kNone && ents_.type[by] == entity_type::kLightningBolt;
     const u32 color = cushion ? static_cast<u32>(ents_.fuse[row]) : 0;
     ItemStack framed = ents_.item[row];
     std::vector<u8> name;
     bool silent = false;
     if (const entity::Cold* c = ents_.cold(row)) name = c->name, silent = (c->bits & entity::cold::kSilent) != 0;
-    frame_lets_go(slot, true);  // removeFramedMap
-    remove_entity(slot);
+    if (killed) {
+        kill_hung(row, by);
+    } else {
+        frame_lets_go(slot, true);  // removeFramedMap
+        remove_entity(slot);
+    }
     if (cushion) {  // Cushion.dropItem: it is heard, bits of its wool fly, and it lies where it was
         const entity_type::Info& info = entity_type::kInfo[type];
         if (!silent) play_sound(gen::sound::kEntityCushionBreak, cb::Sound::kSourceNeutral, at[0], at[1], at[2], 1.0f, 1.0f);
         const double wide = static_cast<double>(info.width / 4.0f), high = static_cast<double>(info.height / 4.0f);
         send_particles(gen::particle::kBlock, at[0], at[1] + static_cast<double>(info.height) * 0.6666666666666666, at[2], 10,
                        wide, high, wide, 0.05, 0, gen::block::kWhiteWool + color);
-        if (!keeps) spawn_item(named_item(gen::item::kWhiteCushion + color, name), at[0], at[1], at[2], 10);
+        if (keeps) return;
+        const u32 item = spawn_item(named_item(gen::item::kWhiteCushion + color, name), at[0], at[1], at[2], 10);
+        if (struck) spare_item(item, 20);  // "if (causedBy instanceof LightningBolt) itemEntity.setInvulnerableTime(20)"
         return;
     }
     if (!silent)
@@ -349,12 +365,16 @@ void Game::take_down(u32 slot, u32 by) {
         return;
     }
     // ItemFrame.dropItem(level, causedBy, true). Of one that is fixed nothing: "if (this.fixed) return".
-    if (h.fixed) return;
-    update_neighbour_for_output_signal(h.pos, world::block_of(world::kAir));  // setItem(ItemStack.EMPTY)
-    if (keeps) return;
-    drop_before(at, dir,
+    if (!h.fixed) {
+        update_neighbour_for_output_signal(h.pos, world::block_of(world::kAir));  // setItem(ItemStack.EMPTY)
+        if (!keeps) {
+            drop_before(
+                at, dir,
                 named_item(type == entity_type::kGlowItemFrame ? gen::item::kGlowItemFrame : gen::item::kItemFrame, name));
-    if (!framed.empty() && random_float() < h.drop_chance) drop_before(at, dir, std::move(framed));
+            if (!framed.empty() && random_float() < h.drop_chance) drop_before(at, dir, std::move(framed));
+        }
+    }
+    game_event(events::kBlockChange, at[0], at[1], at[2], by == kNone ? kNone : ents_.resolve(who));  // (of a fixed one, too)
 }
 
 // ItemFrame.setItem(stack, true): one of the stack is in it - or nothing is -, and the comparators behind it look again.
@@ -373,8 +393,8 @@ void Game::set_framed(u32 row, ItemStack stack) {
 // something loses that first, unless a blast hits it. (The rule mob_griefing as it is made: a mob does it as well.)
 bool Game::hurt_hung(u32 row, const DamageSource& source) {
     const u32 slot = ents_.slot[row], np = static_cast<u32>(players_.size());
-    u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
-    if (by != kNone && by >= np) by = kNone;
+    const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);  // source.getEntity()
+    const u32 by = cause < np ? cause : kNone;                                                  // ...if that is a player
     const Hung& h = hung_[hung_of_slot_[slot]];
     // Cushion.isBreakingDeniedFor: "source.getEntity() instanceof Player player && !player.mayBuild()"
     if (UNLIKELY(is_cushion(row)) && by != kNone && !players_[by].may_build()) return false;
@@ -387,13 +407,16 @@ bool Game::hurt_hung(u32 row, const DamageSource& source) {
         const u32 dir = ents_.hung_dir(row);
         const float chance = h.drop_chance;
         ItemStack framed = ents_.item[row];
-        const entity::Handle self = ents_.handle(row);
+        const entity::Handle self = ents_.handle(row), who = cause == kNone ? entity::Handle{} : ents_.handle(cause);
         set_framed(row, {});
         if (!(by != kNone && players_[by].instabuild()) && random_float() < chance) drop_before(at, dir, std::move(framed));
-        if (const u32 now = ents_.resolve(self); now != kNone) hung_sound(now, frame_sounds(ents_.type[now]).remove);
+        if (const u32 now = ents_.resolve(self); now != kNone) {
+            game_event_of(events::kBlockChange, now, cause == kNone ? kNone : ents_.resolve(who));
+            hung_sound(now, frame_sounds(ents_.type[now]).remove);
+        }
         return true;
     }
-    take_down(slot, by);
+    take_down(slot, cause);
     return true;
 }
 
@@ -426,12 +449,14 @@ Game::Used Game::use_frame(u32 pi, u32 row, u32 hand) {
         if (const i32 map = map_id_of(held); map >= 0 && maps_[static_cast<u32>(map)]->full_of_marks()) return Used::kFail;
         if (!may_use(pi, held)) return Used::kFail;
         set_framed(row, held);
+        game_event_of(events::kBlockChange, row, pi);
         consume(pi, hand);
         return Used::kSuccess;
     }
     hung_sound(row, frame_sounds(ents_.type[row]).rotate);
     ents_.set_framed_turn(row, (ents_.fuse[row] + 1) % hanging::kTurns);
     update_neighbour_for_output_signal(hung_of(row)->pos, world::block_of(world::kAir));
+    game_event_of(events::kBlockChange, row, pi);
     return Used::kSuccess;
 }
 
@@ -533,6 +558,7 @@ Game::Used Game::hang_item(u32 pi, const sb::UseItemOn& u, const ItemStack& held
     tracker_.created_as_it_is(row);
     tracker_.answers_for(row);
     hung_sound(row, frame ? frame_sounds(type).place : gen::sound::kEntityPaintingPlace);
+    game_event_of(events::kEntityPlace, row, pi);
     consume(pi, u.hand);
     return Used::kSuccess;
 }

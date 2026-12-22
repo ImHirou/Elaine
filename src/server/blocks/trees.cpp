@@ -24,7 +24,7 @@
 // of a log beside it (neighborChanged) could change before the tree reads it. Nothing ported does.
 //
 // What is NOT here:
-//   * game events, and the sound of leaves (animateTick is the client's).
+//   * the sound of leaves (animateTick is the client's).
 #include "server/game.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
@@ -202,8 +202,8 @@ void Game::live_end() {
             continue;
         }
         if (!set_block(pos, state, lf.flags[i] & kKnown)) continue;
-        // A block entity the feature filled in (a nest's bees): nothing here knows what it holds - it is
-        // kept as the tag a chunk in the making would save, like the nest of a tree that came with the world.
+        // A block entity the feature filled in (a nest's bees, where a gateway leads): nothing here knows what it holds - it
+        // is kept as the tag a chunk in the making would save, like the nest of a tree that came with the world.
         const u32 type = world::block_info_of(state).block_entity;
         const std::span<const u8> tag = region.block_entity_tag(pos.x, pos.y, pos.z);
         if (!tag.empty() && (world::flags_of(state) & st::kBlockEntity) && type < gen::block_entity_type::kCount &&
@@ -214,6 +214,10 @@ void Game::live_end() {
             if (ref && !(ref->data & kOpaqueBlockEntity) && world::block_info_of(state).kind == block_kind::kBeehive &&
                 doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
                 if (Hive* h = hive_of(ref->data)) read_hive_tag(doc.root(), *h);
+            } else if (ref && !(ref->data & kOpaqueBlockEntity) && world::block_info_of(state).kind == block_kind::kEndGateway &&
+                       doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
+                // ...and a gateway's exit (TheEndGatewayBlockEntity.setExitPosition, which is a setChanged).
+                if (Gateway* g = gateway_of(ref->data)) read_gateway_tag(doc.root(), *g), gateway_changed(pos, true);
             } else if (!ref) {
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
             }
@@ -248,6 +252,15 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
     const bool placed = live_place(feature, origin, false);
     live_end();
     return placed;
+}
+
+bool Game::live_run(BlockPos around, const LivePlacer& place) {
+    if (!live_begin(around)) return false;
+    LiveFeatures& lf = *live_features_;
+    worldgen::Decorator decorator(*lf.at, lf.work);
+    place(decorator);
+    live_end();
+    return true;
 }
 
 // ---------------------------------------------------------------------------- saplings

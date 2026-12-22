@@ -215,6 +215,8 @@ set(MC_GAME_SOURCES
   src/server/blocks/statues.cpp
   src/server/blocks/fire.cpp
   src/server/blocks/sculk.cpp
+  src/server/blocks/sculk_sensors.cpp
+  src/server/blocks/sculk_shriekers.cpp
   src/server/blocks/dripleaf.cpp
   src/server/blocks/decorated_pots.cpp
   src/server/redstone/detectors.cpp
@@ -243,16 +245,30 @@ set(MC_GAME_SOURCES
   src/server/chat.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
+  src/server/commands/bossbar.cpp
   src/server/save/entity_tags.cpp
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp
+  src/server/end/dragon_phases.cpp
   src/server/end/fight.cpp
+  src/server/end/gateways.cpp
   src/server/entities/clouds.cpp
+  src/server/entities/item_spawners.cpp
+  src/server/entities/potions.cpp
+  src/server/items/bottles.cpp
+  src/server/save/particle_tags.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
+  src/server/items/bundles.cpp
+  src/server/items/books.cpp
+  src/server/items/held_up.cpp
+  src/server/items/compasses.cpp
+  src/server/items/debug_stick.cpp
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp
+  src/server/game_events.cpp
+  src/server/vibrations.cpp
   src/server/travel.cpp
   src/server/portals.cpp
   src/server/commands/errands.cpp
@@ -286,6 +302,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_jump.cpp
   src/server/mobs/behaviors_water.cpp
   src/server/mobs/mob_frog.cpp
+  src/server/mobs/mob_creaking.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp
@@ -306,6 +323,10 @@ set(MC_GAME_SOURCES
   src/server/items/spawn_eggs.cpp
   src/server/mobs/spawn_rules.cpp
   src/server/blocks/spawners.cpp
+  src/server/blocks/spawn_data.cpp
+  src/server/blocks/trial_config.cpp
+  src/server/blocks/trial_spawners.cpp
+  src/server/blocks/creaking_hearts.cpp
   src/server/mobs/spawning.cpp
   src/server/mobs/structure_mobs.cpp
   src/server/items/transformers.cpp
@@ -338,6 +359,7 @@ add_library(core STATIC
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
+  src/world/light_alone.cpp
   src/world/chunk.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
@@ -353,6 +375,7 @@ add_library(core STATIC
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/cells.cpp
   src/worldgen/climate.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
@@ -383,19 +406,23 @@ add_library(core STATIC
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
+  src/phys/dragon.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
   src/ai/navigation.cpp
   src/ai/control.cpp
   src/ai/random_pos.cpp
+  src/ai/dragon_nodes.cpp
   src/item/components.cpp
+  src/item/bundle.cpp
   src/item/codec.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
   src/item/tool.cpp
   src/item/food.cpp
   src/item/combat.cpp
+  src/item/ammo.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
   src/server/entities/attributes.cpp
@@ -403,8 +430,16 @@ add_library(core STATIC
   src/server/entities/combat.cpp
   src/server/blocks/mining.cpp
   src/server/items/eating.cpp
+  src/server/items/ranged_weapons.cpp
   src/server/entities/experience.cpp
   src/server/entities/projectiles.cpp
+  src/server/entities/fireworks.cpp
+  src/server/entities/tridents.cpp
+  src/server/entities/wind_charges.cpp
+  src/server/entities/ender_eyes.cpp
+  src/server/entities/fishing.cpp
+  src/server/lightning.cpp
+  src/server/precipitation.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
@@ -424,6 +459,7 @@ add_library(core STATIC
   src/server/commands/command_args.cpp
   src/server/console.cpp
   src/server/hub.cpp
+  src/server/custom_bars.cpp
   src/server/mail.cpp
 )
 target_link_libraries(core
@@ -450,7 +486,8 @@ if(MC_SANITIZE)
   # which run on this build too, held the cores for a minute each. These files read no input but the
   # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
   set_source_files_properties(
-    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp src/worldgen/terrain.cpp
+    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
+    src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
     PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
 endif()
@@ -501,6 +538,7 @@ if(MC_TESTS)
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
       tests/unit/player_data_test.cpp
@@ -512,13 +550,16 @@ if(MC_TESTS)
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
+      tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
+      tests/unit/dragon_test.cpp
       tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
+      tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp
       tests/unit/identity_test.cpp
@@ -528,6 +569,9 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/clouds_test.cpp
+      tests/unit/trial_test.cpp
+      tests/unit/ender_eye_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
@@ -536,6 +580,7 @@ if(MC_TESTS)
       tests/unit/pickup_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
+      tests/unit/bundle_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp
@@ -543,9 +588,11 @@ if(MC_TESTS)
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp
       tests/unit/worldgen_test.cpp
+      tests/unit/worldgen_ways_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
+      tests/unit/end_test.cpp
       tests/unit/structure_test.cpp
       tests/unit/structure_mobs_test.cpp
       tests/unit/spawn_boxes_test.cpp
@@ -593,7 +640,8 @@ mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
-    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp)
+    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
+    bench/gen_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

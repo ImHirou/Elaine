@@ -798,6 +798,19 @@ struct TeleportEntity {
     }
 };
 
+// debug/event (ClientboundDebugEventPacket): what an operator who asked (debug_subscription_request) is told of a thing that
+// happens and is over - a DebugSubscription.Event: the subscription's id in minecraft:debug_subscription, then its value. Here
+// of game_events alone, a DebugGameEventInfo: the event's id in minecraft:game_event (holderRegistry: a VarInt) and three
+// doubles.
+struct DebugGameEvent {
+    static constexpr u32 kId = ids::play::cb::kDebugEvent;
+    u32 subscription;
+    u32 event;
+    double x, y, z;
+    usize bound() const { return 5 + 5 + 24; }
+    u8* encode(u8* p) const { return put_f64(put_f64(put_f64(put_varint(put_varint(p, subscription), event), x), y), z); }
+};
+
 // debug/entity_value (ClientboundDebugEntityValuePacket): what an operator who asked is told of an entity
 // (debug_subscription_request). The entity's id, then a DebugSubscription.Update: the subscription's id in
 // minecraft:debug_subscription (a VarInt: the codec is a dispatch), whether there is a value (Optional), and
@@ -1004,6 +1017,13 @@ ALWAYS_INLINE u8* put_entity_particles(u8* p, u32 accessor, const Particles& par
     }
     return p;
 }
+// PARTICLE (AreaEffectCloud.DATA_PARTICLE): "ParticleTypes.STREAM_CODEC" - its type and that type's options, as they were
+// written when it was set. 2 + its bytes.
+ALWAYS_INLINE u8* put_entity_particle(u8* p, u32 accessor, std::span<const u8> particle) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kParticle);
+    return put_bytes(p + 2, particle.data(), particle.size());
+}
 // VILLAGER_DATA (VillagerData.STREAM_CODEC): which kind of villager it is and of which trade - an id each, of
 // villager_type and villager_profession ("ByteBufCodecs.holderRegistry") -, and its level. Nine bytes at most.
 ALWAYS_INLINE u8* put_entity_villager_data(u8* p, u32 accessor, u32 type, u32 profession, i32 level) {
@@ -1153,6 +1173,7 @@ struct MapItemData {
     struct Decoration {
         u8 type;
         i8 x, y, rot;
+        std::span<const u8> name = {};  // a network NBT tag; empty: none
     };
     u32 map;  // MapId
     u8 scale;
@@ -1161,7 +1182,11 @@ struct MapItemData {
     std::span<const Decoration> decorations;
     u8 width, height, start_x, start_y;  // the patch; width 0: no patch
     std::span<const u8> colors;          // width * height of them
-    usize bound() const { return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + 4 + 5 + colors.size(); }
+    usize bound() const {
+        usize names = 0;
+        for (const Decoration& d : decorations) names += d.name.size();
+        return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + names + 4 + 5 + colors.size();
+    }
     u8* encode(u8* p) const {
         p = put_varint(p, map);
         *p++ = scale;
@@ -1172,7 +1197,8 @@ struct MapItemData {
             for (const Decoration& d : decorations) {
                 p = put_varint(p, d.type);
                 *p++ = static_cast<u8>(d.x), *p++ = static_cast<u8>(d.y), *p++ = static_cast<u8>(d.rot);
-                p = put_bool(p, false);  // Optional<Component>
+                p = put_bool(p, !d.name.empty());  // Optional<Component>
+                p = put_bytes(p, d.name.data(), d.name.size());
             }
         }
         *p++ = width;
@@ -1284,7 +1310,8 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item (`item`) and of a block (`block`)
+    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail and of a
+                   // vibration
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1297,11 +1324,33 @@ struct LevelParticles {
     // BlockParticleOption (BLOCK: its chips), in the same place: the state's id - of which 0, air, is one like any other.
     static constexpr u32 kNoBlock = ~0u;
     u32 block = kNoBlock;
-    usize bound() const { return 5 + 8 + 5 + 2 + 24 + 24 + 5 + 5; }
+    // TrailParticleOption (TRAIL), in the same place: where it flies to (Vec3.STREAM_CODEC: three doubles), its colour (an
+    // int, 0xRRGGBB) and in how many ticks (a VarInt).
+    struct Trail {
+        double x, y, z;
+        i32 color;
+        u32 duration;
+    };
+    const Trail* trail = nullptr;
+    // VibrationParticleOption (VIBRATION), in the same place: where it goes - a PositionSource: its type in
+    // minecraft:position_source_type, `block` (0) or `entity`, and that type's own, a block's position as a long - and in how
+    // many ticks it is there (a VarInt).
+    struct Vibration {
+        i32 x, y, z;
+        u32 ticks;
+    };
+    const Vibration* vibration = nullptr;
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
         if (block != kNoBlock) p = put_varint(p, block);
+        if (trail)
+            p = put_varint(put_be32(put_f64(put_f64(put_f64(p, trail->x), trail->y), trail->z), static_cast<u32>(trail->color)),
+                           trail->duration);
+        if (vibration)
+            p = put_varint(put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z)),
+                           vibration->ticks);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);
@@ -1374,7 +1423,7 @@ struct Respawn {
 struct Sound {
     static constexpr u32 kId = ids::play::cb::kSound;
     static constexpr u32 kSourceBlocks = 4, kSourceHostile = 5, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
-    static constexpr u32 kSourceRecords = 2;
+    static constexpr u32 kSourceRecords = 2, kSourceAmbient = 8;
     u32 sound;  // sound_event registry id
     u32 source;
     double x, y, z;  // sent as (int)(v * 8.0)
@@ -1507,6 +1556,31 @@ struct OpenScreen {
     usize bound() const { return 5 + 5 + title.size(); }
     u8* encode(u8* p) const { return put_bytes(put_varint(put_varint(p, container_id), type), title.data(), title.size()); }
 };
+// boss_event (ClientboundBossEventPacket): the bar's UUID, which of the six operations (OperationType's ordinal, a VarInt), and
+// what that one says - AddOperation all of a bar: the name, the progress, the colour, the overlay, the properties. The name is
+// a component's tag (ComponentSerialization.TRUSTED_STREAM_CODEC), the colour and the overlay are their enums' ordinals
+// (BossEvent.BossBarColor, BossBarOverlay). A client that is told to change a bar it does not have throws
+// (BossHealthOverlay: "events.get(id).setProgress(progress)"); one that is told to remove such a bar does nothing.
+struct BossEvent {
+    static constexpr u32 kId = ids::play::cb::kBossEvent;
+    enum Operation : u8 { kAdd, kRemove, kProgress, kName, kStyle, kProperties };
+    static constexpr u8 kDarken = 1, kMusic = 2, kFog = 4;  // encodeProperties: FLAG_DARKEN, FLAG_MUSIC, FLAG_FOG
+    Uuid id;
+    Operation operation;
+    std::span<const u8> name;
+    float progress = 0.0f;
+    u8 color = 0, overlay = 0;
+    u8 properties = 0;
+    usize bound() const { return 16 + 5 + name.size() + 4 + 5 + 5 + 1; }
+    u8* encode(u8* p) const {
+        p = put_varint(put_uuid(p, id), operation);
+        if (operation == kAdd || operation == kName) p = put_bytes(p, name.data(), name.size());
+        if (operation == kAdd || operation == kProgress) p = put_f32(p, progress);
+        if (operation == kAdd || operation == kStyle) p = put_varint(put_varint(p, color), overlay);
+        if (operation == kAdd || operation == kProperties) p = put_u8(p, properties);
+        return p;
+    }
+};
 // One of a menu's numbers (ContainerData): for a furnace, how long the fire still burns and how
 // far the cooking is. Both the index and the value are shorts.
 struct ContainerSetData {
@@ -1584,6 +1658,13 @@ struct OpenSignEditor {
     bool front;
     usize bound() const { return 8 + 5; }
     u8* encode(u8* p) const { return put_varint(put_be64(p, pack_block_pos(x, y, z)), front ? 1u : 0u); }
+};
+// The written book in a hand opens (ServerPlayer.openItemGui): InteractionHand, 0 the main one, 1 the other.
+struct OpenBook {
+    static constexpr u32 kId = ids::play::cb::kOpenBook;
+    u32 hand;
+    usize bound() const { return 5; }
+    u8* encode(u8* p) const { return put_varint(p, hand); }
 };
 // What a falling block sends to those who see it when it lands (26.x): the block it became,
 // ahead of the chunk's own block update. The layout of block_update.
@@ -1991,6 +2072,27 @@ struct RenameItem {
     }
 };
 
+// ServerboundEditBookPacket: the slot of the inventory the book is in (a VarInt), its pages - at most 100, of at most 1024
+// characters - and a title of at most 32, if it was signed (Optional: a bool before it).
+struct EditBook {
+    static constexpr u32 kMaxPages = 100, kPageChars = 1024, kTitleChars = 32;
+    i32 slot = 0;
+    u32 pages = 0;
+    std::string_view page[kMaxPages];
+    bool has_title = false;
+    std::string_view title;
+    static EditBook decode(Reader& r) {
+        EditBook p;
+        p.slot = static_cast<i32>(r.varint());
+        const u32 n = r.varint();
+        if (n > kMaxPages) r.ok = false;  // ("ByteBufCodecs.list(100)": more, or fewer than none, and it does not decode)
+        for (; r.ok && p.pages < n; ++p.pages) p.page[p.pages] = r.utf(kPageChars);
+        p.has_title = r.boolean();
+        if (p.has_title) p.title = r.utf(kTitleChars);
+        return p;
+    }
+};
+
 // ServerboundContainerButtonClickPacket: a button of the open menu - a stonecutter's recipe, a loom's pattern
 // (ByteBufCodecs.CONTAINER_ID, VAR_INT).
 struct ContainerButtonClick {
@@ -2000,6 +2102,20 @@ struct ContainerButtonClick {
         ContainerButtonClick p;
         p.container_id = r.varint();
         p.button = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
+// ServerboundSelectBundleItemPacket: the slot of the open menu a bundle is in, and which of its stacks the wheel has picked
+// (-1: none) - two VarInts, the first any int. "if (this.selectedItemIndex < 0 && this.selectedItemIndex != -1) throw new
+// IllegalArgumentException(...)": another below nought does not decode.
+struct BundleItemSelected {
+    i32 slot, index;
+    static BundleItemSelected decode(Reader& r) {
+        BundleItemSelected p;
+        p.slot = static_cast<i32>(r.varint());
+        p.index = static_cast<i32>(r.varint());
+        if (p.index < -1) r.ok = false;
         return p;
     }
 };

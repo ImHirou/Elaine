@@ -1033,6 +1033,61 @@ def scenarios() -> list[Sc]:
     sh("pearl_fluid_bubbles_up", pearl, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
     sh("pearl_fluid_bubbles_inside", pearl, (0.4, 1.2, 0.6), blocks=pool(1, 4, up), floor=sand, ticks=120)
     sh("pearl_fluid_bubbles_down", pearl, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
+    # A potion that is thrown (of nothing: its stack is its class's own) falls faster, and a bottle o' enchanting faster still.
+    splash, lingering, bottle = "splash_potion", "lingering_potion", "experience_bottle"
+    sh("splash_drop", splash, (0.5, 4.0, 0.5), ticks=40)
+    sh("splash_lob", splash, (-2.5, 0.5, 0.3), (0.35, 0.45, 0.1), ticks=60)
+    sh("splash_lob_negative", splash, (2.4, 0.75, 0.6), (-0.31, 0.5, -0.07), ticks=60)
+    sh("splash_dispensed", splash, (-2.5, 1.5, 0.5), (1.375, 0.0, 0.02), blocks=wall_e, ticks=30)
+    sh("splash_fluid_pool", splash, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+    sh("splash_fluid_bubbles_up", splash, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("lingering_lob", lingering, (-2.5, 0.5, 0.3), (0.3, 0.5, 0.12), ticks=60)
+    sh("bottle_drop", bottle, (0.5, 4.0, 0.5), ticks=40)
+    sh("bottle_lob", bottle, (-2.5, 0.5, 0.3), (0.35, 0.6, 0.1), ticks=60)
+    sh("bottle_lob_negative", bottle, (2.4, 0.75, 0.6), (-0.31, 0.55, -0.07), ticks=60)
+    sh("bottle_fluid_pool", bottle, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+
+    # ------------------------------------------------------------------ firework rockets
+    # (`--only '^rocket_'` into physics_rockets.bin.) With no star in it, a rocket goes off at nothing that lives alone: a block
+    # it hits is a block it goes along. It goes up by itself, faster every tick; what was shot at an angle (named shot_) flies
+    # as fast as it did. It moves as anything does - Entity.move -, whatever that leaves of its velocity.
+    def rk(name, pos, motion=(0.0, 0.0, 0.0), **kw):
+        kw["nbt"] = "LifeTime:1000" + (",ShotAtAngle:1b" if name.startswith("shot_") else "") + ("," + kw["nbt"] if "nbt" in kw else "")
+        S.append(Sc("rocket_" + name, "firework_rocket", pos, motion, **kw))
+
+    rk("up", (0.5, 0.0, 0.5), ticks=14)
+    rk("slant", (-1.5, 0.2, 0.3), (0.02, 0.05, 0.01), ticks=14)
+    rk("slant_negative", (1.4, 0.2, 0.7), (-0.017, 0.05, -0.023), ticks=14)
+    rk("ceiling", (0.4, 0.2, 0.6), (0.004, 0.05, -0.003), blocks=tuple((x, 3, z, stone) for x in range(-2, 3) for z in range(-2, 3)), ticks=26)
+    rk("wall", (1.5, 0.2, 0.5), (0.12, 0.0, 0.01), blocks=wall_e, ticks=20)
+    rk("wall_negative", (-1.4, 0.2, 0.7), (-0.15, 0.0, -0.02), blocks=wall_w, ticks=20)
+    rk("falling", (0.5, 6.0, 0.5), (0.05, -0.9, 0.02), ticks=30)
+    rk("cobweb", (0.5, 0.0, 0.5), (0.01, 0.05, 0.0), blocks=((0, 1, 0, "minecraft:cobweb"), (0, 2, 0, "minecraft:cobweb")), ticks=26)
+    rk("no_gravity", (0.5, 0.0, 0.5), (0.02, 0.05, 0.0), nbt="NoGravity:1b", ticks=14)       # (it has none to lose)
+    rk("fire", (0.5, 0.0, 0.5), (0.01, 0.05, 0.0), nbt="Fire:10s", ticks=14)
+    rk("shot_flat", (-2.5, 1.2, 0.5), (0.8, 0.02, 0.05), blocks=wall_e, ticks=20)
+    rk("shot_fast", (-2.5, 1.2, 0.3), (1.6, -0.05, 0.1), blocks=wall_e, ticks=20)
+    rk("shot_down", (-2.0, 1.5, 0.5), (0.1, -0.5, 0.02), ticks=30)                            # along the ground
+    rk("shot_down_ice", (-2.0, 1.5, 0.5), (0.1, -0.5, 0.02), floor=ice, ticks=30)
+    rk("shot_down_slime", (0.5, 2.5, 0.5), (0.02, -0.5, 0.01), floor="minecraft:slime_block", ticks=30)
+    rk("shot_down_soul_sand", (-2.0, 1.5, 0.5), (0.1, -0.3, 0.02), floor="minecraft:soul_sand", ticks=30)
+    rk("shot_slab", (-1.5, 0.3, 0.5), (0.2, -0.02, 0.0), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=20)
+    rk("shot_stairs", (-1.4, 0.35, 0.45), (0.3, 0.02, 0.01), blocks=((0, 0, 0, "minecraft:oak_stairs[facing=east,half=bottom]"),), ticks=20)
+    rk("shot_fence", (-1.5, 1.2, 0.5), (0.3, 0.0, 0.02), blocks=((0, 1, 0, "minecraft:oak_fence"),), ticks=20)
+    rk("shot_graze", (1.0001, 1.5, -2.5), (0.0, 0.0, 0.35), blocks=((0, 1, 0, stone),), ticks=16)
+    rk("shot_corner", (-1.5, 0.6, -1.5), (0.4, 0.0, 0.4), blocks=((0, 0, 1, stone), (1, 0, 0, stone)), ticks=20)
+    rk("shot_honey", (1.3, 3.5, 0.5), (-0.02, -0.3, 0.0), blocks=column(0, 0, 0, 2, "minecraft:honey_block"), ticks=30)
+    rk("shot_cobweb", (-2.5, 1.5, 0.5), (0.4, 0.0, 0.0), blocks=((0, 1, 0, "minecraft:cobweb"),), ticks=40)
+    rk("shot_powder_snow", (0.5, 4.0, 0.5), (0.0, -0.4, 0.0), blocks=drift(1, 2), ticks=40)
+    rk("shot_wall_goes", (-1.5, 1.2, 0.5), (0.5, 0.0, 0.0), blocks=wall_e, ticks=20, events=tuple((10, 3, y, 0, "minecraft:air") for y in range(5)))
+    rk("fluid_pool", (0.5, 0.2, 0.5), (0.01, 0.0, 0.0), blocks=pool(1, 3), ticks=16)
+    rk("fluid_channel", (-1.5, 0.2, 0.5), blocks=channel(), ticks=16)
+    rk("fluid_lava", (0.5, 0.2, 0.5), blocks=pool(1, 2, L), ticks=16)
+    rk("fluid_bubbles_up", (0.5, 0.2, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=14)
+    rk("fluid_bubbles_down", (0.4, 2.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=18)
+    rk("shot_fluid_pool", (-0.5, 4.0, 0.5), (0.05, -0.3, 0.02), blocks=pool(1, 3), ticks=40)
+    rk("shot_fluid_fire_block", (-2.5, 0.3, 0.5), (0.3, 0.0, 0.0), blocks=((0, 0, 0, "minecraft:fire"),), ticks=16)
+    rk("shot_fluid_fire_out", (0.5, 4.5, 0.5), (0.0, -0.3, 0.0), blocks=pool(1, 3), nbt="Fire:200s", ticks=40)
     return S
 
 
@@ -1260,7 +1315,8 @@ def record(out_path: str, only: str | None) -> None:
         # from here on no block of such a plot may change but by the scenario's own events:
         # the bot is told of every change.
         steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_", "shot_arrow_fluid_", "shot_ball_fluid_",
-                                                          "shot_pearl_fluid_"))]
+                                                          "shot_pearl_fluid_", "shot_splash_fluid_", "shot_bottle_fluid_",
+                                                          "rocket_fluid_", "rocket_shot_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
@@ -1421,6 +1477,8 @@ def record(out_path: str, only: str | None) -> None:
     finally:
         try:
             v.cmd("kill @e[tag=phys]")
+            if any(sc.kind == "experience_bottle" for sc in scs):
+                v.cmd("kill @e[type=experience_orb]")
             for sc in scs:
                 ox, oy, oz = sc.origin
                 if oy - 6 >= -64:       # (a plot on the world's own ground has nothing of its own to take down)
@@ -1452,7 +1510,8 @@ def record(out_path: str, only: str | None) -> None:
 # ----------------------------------------------------------------------------- emit
 
 KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living", "experience_orb", "shot"]    # "living": any other type, by its name
-SHOTS = ("arrow", "spectral_arrow", "snowball", "egg", "ender_pearl")                                 # "shot": these, likewise
+SHOTS = ("arrow", "spectral_arrow", "snowball", "egg", "ender_pearl", "splash_potion", "lingering_potion",
+         "experience_bottle", "firework_rocket")                                                                         # "shot": these, likewise
 
 
 def emit(in_path: str, out_path: str) -> None:
@@ -1476,7 +1535,7 @@ def emit(in_path: str, out_path: str) -> None:
                                         # within eight blocks of a player is drawn to it
     v4 = rec.get("format", 1) >= 4      # (PHYSVEC4: `--only '^hurt_'` into physics_hurt.bin) with every state what lives has of
                                         # health - a float - and of air, and how long it flinches and dies
-    v7 = rec.get("format", 1) >= 7      # (PHYSVEC7: `--only '^shot_'` into physics_shots.bin) with every state how the entity
+    v7 = rec.get("format", 1) >= 7      # (PHYSVEC7: `--only '^shot_'` into physics_shots.bin, '^rocket_' into physics_rockets.bin) with every state how the entity
                                         # is turned - yRot, xRot - and, of an arrow, whether it is in the ground (else 0),
                                         # how long it shakes still and how long it has been there
 

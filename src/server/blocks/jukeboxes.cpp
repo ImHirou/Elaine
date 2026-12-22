@@ -14,7 +14,7 @@
 // chunk. Chest::num has the ticks since the song began [kSongTicks] and the song that plays, + 1 [kSong]; a
 // jukebox ticks with the campfires (Game::tickers_), in the order they were made.
 //
-// What is NOT here: statistics, game events.
+// What is NOT here: statistics.
 #include "item/food.hpp"
 #include "server/game.hpp"
 
@@ -53,6 +53,7 @@ void Game::jukebox_stop(u32 chest) {
     if (c.num[Chest::kSong] == 0) return;
     c.num[Chest::kSong] = 0;
     c.num[Chest::kSongTicks] = 0;
+    game_event(events::kJukeboxStopPlay, {c.x, c.y, c.z}, kNone, world_.block(c.x, c.y, c.z));
     level_event(kEventStop, {c.x, c.y, c.z}, 0);
     jukebox_song_changed(chest);
 }
@@ -67,8 +68,10 @@ void Game::jukebox_set_item(u32 chest, ItemStack stack) {
     const bool inserted = !c.items[0].empty();
     item::Song song;
     const bool plays = item::song_of(c.items[0], song);
-    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kJukebox)
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kJukebox) {
         set_block(pos, static_cast<BlockState>(with_record() + (inserted ? 0 : 1)), kUpdateClients);
+        game_event(events::kBlockChange, pos, kNone, world_.block(pos.x, pos.y, pos.z));
+    }
     if (inserted && plays) {
         c.num[Chest::kSong] = static_cast<i32>(song.id + 1);
         c.num[Chest::kSongTicks] = 0;
@@ -98,6 +101,8 @@ void Game::jukebox_pop_out(u32 chest) {
 // the block keeps what it held (`spill`) - then setRemoved, which ends the song once more for whoever hears it.
 void Game::jukebox_removed(u32 chest, bool spill) {
     if (spill) jukebox_pop_out(chest);
+    game_event(events::kJukeboxStopPlay, {chests_[chest].x, chests_[chest].y, chests_[chest].z}, kNone,
+               with_record());  // setRemoved
     level_event(kEventStop, {chests_[chest].x, chests_[chest].y, chests_[chest].z}, 0);
 }
 
@@ -130,6 +135,7 @@ void Game::tick_jukebox(u32 chest) {
     const item::Song song = item::song_by_id(static_cast<u32>(c.num[Chest::kSong] - 1));
     if (song.finished(c.num[Chest::kSongTicks])) return jukebox_stop(chest);
     if (c.num[Chest::kSongTicks] % 20 == 0) {
+        game_event(events::kJukeboxPlay, pos, kNone, world_.block(pos.x, pos.y, pos.z));
         const float color = static_cast<float>(random_int(4)) / 24.0f;
         send_particles(gen::particle::kNote, pos.x + 0.5, pos.y + 1.2000000476837158, pos.z + 0.5, 0, static_cast<double>(color),
                        0.0, 0.0, 1.0);
@@ -160,6 +166,7 @@ Game::Used Game::use_jukebox(u32 pi, BlockPos pos, BlockState state, const ItemS
         ItemStack inserted = held.with_count(1);  // "toInsert.consumeAndReturn(1, player)"
         consume(pi, hand);
         jukebox_set_item(ref->data, std::move(inserted));
+        game_event(events::kBlockChange, pos, pi, state);
         return Used::kSuccess;
     }
     if (hand != cb::SwingAnimation::kMainHand || !has_record(state) || !ref || (ref->data & kOpaqueBlockEntity))

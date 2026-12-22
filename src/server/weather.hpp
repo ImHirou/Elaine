@@ -4,6 +4,8 @@
 // rain, is the game's (server/weather.cpp). Read from the 26.3 jar.
 #pragma once
 
+#include <cmath>
+
 #include "base/types.hpp"
 
 namespace server {
@@ -68,6 +70,18 @@ constexpr float weather_level(float level, bool on) {
 constexpr bool is_raining(float rain_level) { return static_cast<double>(rain_level) > 0.2; }
 constexpr bool is_thundering(float rain_level, float thunder_level) {
     return static_cast<double>(thunder_level * rain_level) > 0.9;
+}
+
+// ServerLevel.tickThunder: "random.nextInt(100000) == 0", of a chunk in a tick; ServerLevel.tickChunk: "random.nextInt(48) == 0",
+// random_tick_speed times a chunk and tick.
+constexpr u32 kStrikesOneIn = 100000, kSettlesOneIn = 48;
+
+// Such a chance is drawn for every chunk there is, in every tick, and hits once in a long while. Here it is drawn by the hit: how
+// many draws of nextInt(one_in) come out as another number before the next that is nought, of one `drawn` evenly from [0, 1).
+// That k go by has the chance (1 - 1/one_in)^k, which is turned about: each chunk is hit as often as if it had drawn for itself,
+// and a tick in which nothing is hit asks one number whether it is reached.
+inline u64 draws_before_hit(double drawn, u32 one_in) {
+    return static_cast<u64>(std::floor(std::log1p(-drawn) / std::log1p(-1.0 / static_cast<double>(one_in))));
 }
 
 }  // namespace server

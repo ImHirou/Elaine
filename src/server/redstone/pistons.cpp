@@ -23,7 +23,7 @@
 // entity is: its client does the same by itself, and the place it then reports is the place it has here.
 //
 // What is NOT here:
-//   * game events, the world border (a piston pushes no further than the build height);
+//   * the world border (a piston pushes no further than the build height);
 //   * the shape of a block on its way is its boxes, each for itself, not the grid Shapes.or makes of them
 //     (world::block_collisions).
 #include <algorithm>
@@ -391,6 +391,7 @@ bool Game::piston_trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
         if (!piston_move_blocks(pos, direction, true, sticky)) return false;
         set_block(pos, extended_state, kUpdateAll | kUpdateMoveByPiston);
         play_sound(gen::sound::kBlockPistonExtend, cb::Sound::kSourceBlocks, x, y, z, 0.5f, random_float() * 0.25f + 0.6f);
+        game_event(events::kBlockActivate, pos, kNone, extended_state);
     } else if (b0 == kTriggerContract || b0 == kTriggerDrop) {
         const BlockPos arm = step(pos, direction);
         if (MovingPiston* previous = moving_piston_at(arm)) moving_piston_final_tick(static_cast<u32>(previous - moving_.data()));
@@ -423,6 +424,7 @@ bool Game::piston_trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
             remove_block(arm);
         }
         play_sound(gen::sound::kBlockPistonContract, cb::Sound::kSourceBlocks, x, y, z, 0.5f, random_float() * 0.15f + 0.6f);
+        game_event(events::kBlockDeactivate, pos, kNone, moving);
     }
     return true;
 }
@@ -461,6 +463,7 @@ bool Game::piston_move_blocks(BlockPos piston_pos, u32 direction, bool extending
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         drop_resources(state, pos);
         set_block(pos, world::kAir, kUpdateClients | kUpdateKnownShape);
+        game_event(events::kBlockDestroy, pos, kNone, state);
         to_update.push_back(state);
     }
     for (u32 i = n; i-- > 0;) {
@@ -658,7 +661,8 @@ void Game::move_stuck_entities(u32 data, float new_progress) {
 void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>& out) {
     const u32 np = static_cast<u32>(players_.size());
     const auto take = [&](u32 row) {
-        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) out.push_back(ents_.handle(row));
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box) && !out_of_sections(row, box))
+            out.push_back(ents_.handle(row));
     };
     if (push_grid_.size() != 0) {
         const double wide = static_cast<double>(push_half_width_);
@@ -684,6 +688,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     }
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
+    // (...and beside that an end crystal alone can be moved: Game::move_entity.)
+    if (UNLIKELY(type_count(entity_type::kEndCrystal) != 0)) {
+        std::vector<u32>& rows = crystal_rows_;
+        crystals_in(box, rows);
+        for (const u32 row : rows) out.push_back(ents_.handle(row));
+    }
 }
 
 // PistonMovingBlockEntity.moveEntityByPiston: Entity.move(MoverType.PISTON, ...) - no more than 0.51 a tick along
@@ -765,13 +775,14 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         const i32 cx = chunk_of(m.pos[0]), cz = chunk_of(m.pos[2]);
         if (UNLIKELY(cx != pcx_[row] || cz != pcz_[row])) apply_view(row, cx, cz, pview_[row]);
+        if (UNLIKELY(body.happened)) tell_move(row, body);
         if (UNLIKELY(body.heard)) play_step(row, body);
         return;
     }
     if (mv.kind == gp::kMoverNone) return;
     wake(slot);
     phys::Kind own;
-    const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand;
+    const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand || mv.kind == gp::kMoverDragon;
     // (Entity.collide asks getBoundingBox: a calf is pushed on to where a cow is stopped.)
     const entity::Cold* const cold = ents_.cold(row);
     const bool own_body = living && (mv.own_physics || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold)));
@@ -780,6 +791,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : mv.kind == gp::kMoverTnt          ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
+                             : mv.kind == kMoverCrystal          ? phys::kCrystal
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
@@ -818,11 +830,14 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     store_motion(row, m, mv.body);
     // What is pushed is heard to go, as what walks is. (Pushed sideways that is a stroke or a climb alone: such a move ends
     // off the ground - "verticalCollisionBelow" of one with no height is false - and its step comes in its own next tick.)
+    if (UNLIKELY(mv.body.happened)) tell_move(row, mv.body);
     if (UNLIKELY(mv.body.heard)) play_step(row, mv.body);
     if (mv.kind == gp::kMoverItem)
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
+    else if (UNLIKELY(mv.kind == kMoverCrystal))
+        move_in_still_grid(slot, m.pos[0], m.pos[2]);
     else if (living) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)

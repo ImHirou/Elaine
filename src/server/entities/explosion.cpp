@@ -60,7 +60,7 @@ Aabb tnt_box(const entity::Store& e, u32 row) {
 
 // TntBlock.prime / wasExploded: the block becomes an entity, hopping up in a random direction.
 // (The caller takes the block away.)
-void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {
+void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
     if (ents_.full()) return;
     const double x = pos.x + 0.5, y = pos.y, z = pos.z + 0.5;
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
@@ -75,7 +75,9 @@ void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {
     ents_.set_fuse(row, fuse);
     tnt_.push_back(ents_.slot[row]);
     start_ticking(ents_.slot[row], proto::gen::physics::kMoverTnt);
-    if (sound) play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
+    if (!sound) return;
+    play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
+    game_event(event, pos, by);
 }
 
 // ---------------------------------------------------------------------------- the entity
@@ -94,6 +96,10 @@ void Game::tick_tnt(u32 slot, u32 row) {
     store_motion(row, m, body);
     ents_.flags[row] =
         static_cast<u16>(touching ? ents_.flags[row] | entity::flag::kPrecise : ents_.flags[row] & ~entity::flag::kPrecise);
+    if (UNLIKELY(body.happened | body.stepped)) {  // (before it goes off)
+        tell_ticked(slot);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     const i32 fuse = ents_.fuse[row] - 1;
     ents_.set_fuse(row, fuse);
     if (fuse > 0) return;
@@ -155,6 +161,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const u64 began = base::now_ns();
     const Blast tnt = tnt_blast();
     const Blast& kind = how ? *how : tnt;
+    game_event(events::kExplode, x, y, z, source == kNone ? kNone : ents_.by_slot(source));
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];
@@ -175,17 +182,21 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         float exposure = 0;
         float damage = 0;  // ExplosionDamageCalculator.getEntityDamageAmount
     };
-    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and nothing
-    // here has an owner (who lit a TNT is not kept), so it is never a player_explosion.
+    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and a TNT has
+    // none here (who lit it is not kept), so its is never a player_explosion.
     entity::DamageSource blast = entity::damage_of(kind.damage_type == kNone ? gen::damage::kExplosion : kind.damage_type);
     blast.direct = source == kNone ? entity::kNoEntity : source;
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
+    if (kind.cause != kNone && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = kind.cause;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
     // ServerExplosion.shouldAffectBlocklikeEntities, with the game rule mob_griefing as it is made, on: false of a wind
-    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE: none flies here yet), true of all else - a mace's burst of wind
-    // and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is
-    // false, armor stands and items are passed by (their ignoreExplosion).
+    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE), true of all else - a mace's burst of wind and a dying mob's too: it
+    // is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is false, armor stands and items
+    // are passed by (their ignoreExplosion).
     const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
+    const entity::Cold* const its = blew_up == kNone ? nullptr : ents_.cold(blew_up);
+    const bool silent = its && (its->bits & entity::cold::kSilent);
+    const bool players_charge = blew_up != kNone && ents_.type[blew_up] == entity_type::kWindCharge;
     const bool blocklike = blew_up == kNone || (ents_.type[blew_up] != entity_type::kBreezeWindCharge &&
                                                 ents_.type[blew_up] != entity_type::kWindCharge);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
@@ -225,9 +236,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (!h.in_reach || players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone))
             continue;  // (Level.getEntities: NO_SPECTATORS)
         if (kind.damages) struck.emplace_back(ents_.handle(pi), h.damage);
-        // ServerPlayer.onExplosionHit: "setIgnoreFallDamageFromCurrentImpulse(by a wind charge, position())" -
-        // and nothing here is one: what grace an impulse had is over.
-        players_[pi].impulse_grace = 0;
+        // ServerPlayer.onExplosionHit: "setIgnoreFallDamageFromCurrentImpulse(explosionCausedBy != null &&
+        // explosionCausedBy.is(WIND_CHARGE), position())" - from where a player's or a dispenser's charge throws it, it falls as
+        // from nowhere; of any other blast the grace an impulse had is over.
+        if (players_charge)
+            begin_impulse(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+        else
+            players_[pi].impulse_grace = 0;
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
         // knockback)"
@@ -252,16 +267,38 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
         ents_.flags[row] |= entity::flag::kSyncVelocity;
     }
-    // What flies: thrown likewise - but an arrow that is in the ground (AbstractArrow.push) - and nothing is
-    // taken of it (Projectile.hurtServer: markHurt, no more).
+    // What flies, but the charge that bursts: thrown likewise - but an arrow that is in the ground (AbstractArrow.push), and a
+    // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
+    // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's: of
+    // what is in EntityTypeTags.REDIRECTABLE_PROJECTILE and a Projectile, "projectile.setOwner(this.damageSource.getEntity())".
     for (const u32 slot : shot_slots_) {
+        if (UNLIKELY(slot == source)) continue;
         const u32 row = ents_.by_slot(slot);
-        const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-        const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
-                          ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
+        const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
+                          ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
         if (!h.in_reach) continue;
+        const u8 flies = shots_[slot].kind;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-        if (kind.damages) ents_.flags[row] |= entity::flag::kSyncVelocity;
+        if (kind.damages && !hurting_kind(flies) && flies != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
+            ents_.flags[row] |= entity::flag::kSyncVelocity;
+        if (UNLIKELY(redirectable_kind(flies))) {
+            const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
+            own_shot(slot, behind == kNone ? entity::Ref{} : refer_to(behind));
+        }
+    }
+    // Clouds: thrown as anything is, which takes them nowhere (AreaEffectCloud.hurtServer: nothing is taken of one).
+    for (const Cloud& c : clouds_) {
+        const u32 row = ents_.by_slot(c.slot);
+        const Hit h =
+            hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size_of(row).eyes));
+        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+    }
+    // What hangs over a trial spawner's players: likewise (OminousItemSpawner.hurtServer: nothing is taken of one).
+    for (const ItemSpawner& s : item_spawners_) {
+        const u32 row = ents_.by_slot(s.slot);
+        const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
+                          ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
+        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
     }
     // Items: ItemEntity.hurtServer - five points of health, and an explosion this close takes
     // more (what resists explosions stays: the nether star) - and what is left is thrown.
@@ -320,7 +357,17 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 if (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] > 0.0) swept.push_back(ents_.handle(row));
                 continue;
             }
-            if (row < np || !living(row)) continue;
+            // An end crystal within reach is destroyed, whether or not the centre can see it (hurtServer: whatever the damage) -
+            // but the one that blows up, which is no part of its own blast.
+            if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal) && slot != source && kind.damages) {
+                const float eyes = entity_type::kInfo[entity_type::kEndCrystal].eye_height;
+                if (const Hit h =
+                        hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(eyes));
+                    h.in_reach)
+                    struck.emplace_back(ents_.handle(row), h.damage);
+                continue;
+            }
+            if (!living(row) || out_of_sections(row, area)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
@@ -334,8 +381,21 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
         }
     }
+    // ...and a dragon once more for each of its parts that are there (Level.getEntities: they are entities too): of all these
+    // hits its cooldown leaves the hardest. (What a part is thrown by moves nobody.)
+    const usize whole = struck.size();
+    if (UNLIKELY(!dragons_.empty()) && kind.damages) {
+        parts_in(area, [&](u32 row, u32 part) {
+            const double (&at)[3] = dragon_of(row).body.part[part];
+            const double eyes = static_cast<double>(phys::kDragonPart[part].height * 0.85f);  // EntityDimensions.scalable
+            const Hit h = hit(dragon_part_box(row, part), at[0], at[1], at[2], at[1] + eyes);
+            if (h.in_reach) struck.emplace_back(ents_.handle(row), h.damage), blast_parts_.push_back(static_cast<u8>(part));
+        });
+    }
+    const std::vector<u8> parts = std::exchange(blast_parts_, {});
     for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)
-        if (const u32 row = ents_.resolve(struck[i].first); row != kNone) hurt(row, blast, struck[i].second);
+        if (const u32 row = ents_.resolve(struck[i].first); row != kNone)
+            hurt_part(row, i < whole ? kNone : parts[i - whole], blast, struck[i].second);
     for (const entity::Handle h : swept)
         if (const u32 row = ents_.resolve(h); row != kNone) push_hung(row);
     // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
@@ -349,7 +409,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // ---- interactWithBlocks: every block drops what its loot table gives without a tool (TNT
     // does not: it goes off), stacks of one kind are gathered up to 16, and the block is gone.
     collected_.clear();
-    for (const world::BlockAt at : blown_) {
+    for (const world::BlockAt at :
+         kind.keeps_blocks ? std::span<const world::BlockAt>{} : std::span<const world::BlockAt>{blown_}) {
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
@@ -358,6 +419,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         }
         if (state == world::kAir || world::is_air(state)) continue;
         const world::BlockInfo& info = world::block_info_of(state);
+        if (UNLIKELY(info.kind == block_kind::kCreakingHeart)) heart_blown_up(pos, state, blast);  // (before Block's)
         if (info.kind != block_kind::kTnt) {
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
             // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =
@@ -406,10 +468,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     pkt.radius = radius;
     pkt.block_count = static_cast<i32>(blown_.size());
     // ServerExplosion.isSmall: a radius under 2 (or one that leaves the blocks alone).
-    pkt.particle = radius < 2.0f ? kind.small_particle : kind.large_particle;
+    pkt.particle = radius < 2.0f || kind.keeps_blocks ? kind.small_particle : kind.large_particle;
     pkt.sound = kind.sound;
     if (kind.block_particles) pkt.block_particles = kBlockParticles;
-    pkt.play_sound = true;
+    pkt.play_sound = !silent;  // "source == null || !source.isSilent()"
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push
     for (u32 pi = 0; pi < np; ++pi) {

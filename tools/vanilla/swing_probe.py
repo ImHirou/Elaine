@@ -52,6 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
+  * What else is used in a hand has a section each (`--only=book`, `horn`, `spyglass`, `compass`, `stick`, `map`): books that are written,
+    signed and opened, a goat's horn, a spyglass, a compass on a lodestone, the debug stick, a map on a banner.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -79,7 +81,10 @@ WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruct
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
-LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
+# What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
+OF_USED = {"open_book", "system_chat", "map_item_data"}
+USED = {"book", "horn", "spyglass", "compass", "stick", "map"}
+LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
 
@@ -776,7 +781,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B is given food", lambda: (b.give(36, "kApple", 3),
                                      b.give(37, "kSuspiciousStew", 1, {"kSuspiciousStewEffects": varint(1) + varint(mc.EFFECT["kNightVision"]) + varint(100)}),
                                      b.give(38, "kHoneyBottle", 2),
-                                     b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
+                                     b.give(39, "kGoldenApple", 5), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
                                      b.give(42, "kEnchantedGoldenApple"), b.give(43, "kPotion", 1, potion(SWIFTNESS, (("kJumpBoost", 1, 200),))),
                                      b.give(44, "kOminousBottle", 1, {"kOminousBottleAmplifier": varint(2)}),
                                      b.give(45, None), b.select(0)))
@@ -832,6 +837,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the console heals B again", lambda: lock.console(f"effect give {name_b} instant_health 1 5"), ticks=6)
     step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
     step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
+    step("throwing one of four away does not: another is eaten",
+         {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
     step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
     step("eaten with the off hand", {0: lambda: b.use(1), 40: unseen}, ticks=46)
     step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1), 44: unseen}, ticks=50)
@@ -853,6 +860,140 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("tp {} {} {} {}".format(name_b, *stood)), lock.console(f"attribute {name_b} minecraft:max_health base set 20"),
         lock.console("difficulty peaceful")), ticks=10)
     step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
+    # ---- what else is used in a hand: books, a horn, a compass on a lodestone, a spyglass, the debug stick
+    def tracker(x: int, y: int, z: int, tracked: bool = True, dimension: str = "minecraft:overworld") -> dict:
+        return {"kLodestoneTracker": b"\x01" + mc.mc_str(dimension) + mc.pack_block_pos(x, y, z) + bytes([tracked])}
+
+    def survivor(on: bool) -> None:
+        lock.console(f"gamemode {'survival' if on else 'creative'} {name_b}")
+
+    def without(slot: int, item: str, component: str) -> None:
+        """A stack whose item's own component is taken away."""
+        b.c.send("set_creative_mode_slot", struct.pack(">h", slot) + mc.item_stack(mc.ITEM[item], 1, {}, (component,)))
+
+    section[0] = "book"
+
+    def written(slot: int, pages: list, title: str | None = None):
+        return lambda: b.c.send("edit_book", varint(slot & 0xFFFFFFFF) + varint(len(pages)) + b"".join(mc.mc_str(p) for p in pages) +
+                                (b"\x00" if title is None else b"\x01" + mc.mc_str(title)))
+    step("books: B has some to write in", lambda: (
+        [b.give(slot, None) for slot in range(9, 46)], b.give(36, "kWritableBook"), b.give(37, "kStone", 5), b.give(45, "kWritableBook"),
+        b.give(9, "kWritableBook"), b.give(38, "kWritableBook", 1, {"kCustomName": mc.nbt("Diary"), "kRarity": varint(2)}), b.select(0)))
+    step("books: a book and quill is opened", b.use)
+    step("books: two pages are written into it", written(0, ["First.", "\u00e9\u4e16\U0001f600 \u00a74 \"quoted\"\nand a line"]))
+    step("books: it is opened again", b.use)
+    step("books: all of its pages are taken out", written(0, []))
+    step("books: into a slot that is not in the hand, and one there is not", lambda: (written(9, ["x"])(), written(-1, ["x"])(), written(41, ["x"])()))
+    step("books: into a stone", written(1, ["x"]))
+    step("books: into the one in the off hand", written(40, ["off", ""]))
+    step("books: one with a name is signed", written(2, ["Dear diary,", "nothing."], "My days"))
+    step("books: it is opened", lambda: (b.select(2), b.use()))
+    step("books: a signed one is not written in", written(2, ["again"], "Again"))
+    step("books: one is signed with no title and no pages", written(0, [], ""))
+    text = lambda *pages: varint(len(pages)) + b"".join(mc.nbt(p) + b"\x00" for p in pages)      # noqa: E731
+    book = lambda resolved, *pages: {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(1) + text(*pages) + bytes([resolved])}  # noqa: E731
+    step("books: one that nobody has resolved is opened with the off hand", lambda: (
+        b.give(45, "kWrittenBook", 1, book(False, "plain", {"text": "red", "color": "red", "extra": ["", "b"]})), b.use(1)))
+    step("books: and opened again", lambda: b.use(1))
+    step("books: a book and quill with a written one's pages, a stone with them", lambda: (
+        b.give(36, "kWritableBook", 1, book(False, "p")), b.give(37, "kStone", 1, book(False, "p")), b.select(0), b.use(), b.select(1), b.use()))
+    step("books: nothing is left of them", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
+
+    section[0] = "horn"
+    step("horn: it is blown for seven seconds, and not again before they are over", {
+        0: lambda: b.give(36, "kGoatHorn"), 2: b.use, 60: b.use}, ticks=160)
+    step("horn: let go of early, it waits all the same", {0: b.use, 10: lambda: b.action(RELEASE_USE), 20: b.use, 145: b.use,
+                                                          150: lambda: b.action(RELEASE_USE)}, ticks=300)
+    step("horn: another instrument, in the off hand", {0: lambda: b.give(45, "kGoatHorn", 1, {"kInstrument": varint(8)}), 2: lambda: b.use(1),
+                                                       10: lambda: b.select(1)}, ticks=160)
+    step("horn: one that has none", {0: lambda: without(37, "kGoatHorn", "kInstrument"), 2: b.use}, ticks=12)
+    step("horn: they are put away", lambda: (b.give(36, None), b.give(37, None), b.give(45, None), b.select(0)))
+
+    section[0] = "spyglass"
+    step("spyglass: raised, and lowered", {0: lambda: b.give(36, "kSpyglass"), 2: b.use, 12: lambda: b.action(RELEASE_USE)}, ticks=20)
+    step("spyglass: raised, and another slot taken", {0: b.use, 10: lambda: b.select(1)}, ticks=16)
+    step("spyglass: for all of its minute", {0: lambda: b.select(0), 2: b.use}, ticks=1215)
+    step("spyglass: it is put away", lambda: b.give(36, None))
+
+    section[0] = "compass"
+    stone = above(ground(1, -2))
+    step("compass: a lodestone", lambda: lock.console("setblock {} {} {} minecraft:lodestone".format(*stone)))
+    step("compass: ...and compasses", lambda: (b.give(36, "kCompass", 3), b.give(37, "kCompass"), b.give(38, "kStick")))
+    step("compass: bound by a creative player: another one is", lambda: b.use_on(stone))
+    step("compass: on the block beside it nothing is", lambda: b.use_on(ground(1, -1)))
+    step("compass: by a survivor with three of them, then with one", lambda: (survivor(True), lock.sync(), b.use_on(stone), b.select(1), b.use_on(stone)))
+    step("compass: the same one again", lambda: b.use_on(stone))
+    step("compass: B is creative again, and has others that point at what is no lodestone", lambda: (
+        survivor(False), lock.sync(), b.give(20, "kCompass", 2, tracker(*ground(0, 0))), b.give(21, "kCompass", 1, tracker(*ground(0, 0), tracked=False)),
+        b.give(22, "kCompass", 1, tracker(*ground(0, 0), dimension="minecraft:the_nether")), b.give(23, "kCompass", 1, tracker(stone[0], 400, stone[2])),
+        b.give(24, "kCompass", 1, {"kLodestoneTracker": b"\x00\x01"}), b.give(25, "kStick", 1, tracker(*ground(0, 0)))))
+    step("compass: the lodestone is taken away: all of its compasses are lost", lambda: lock.console("setblock {} {} {} minecraft:air".format(*stone)))
+    step("compass: one that points where nobody is", lambda: b.give(26, "kCompass", 1, tracker(stone[0] + 4000, 64, stone[2] + 4000)), ticks=200)
+    step("compass: they are put away", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
+
+    section[0] = "stick"
+    stair, plain, post = above(ground(1, -2)), ground(1, -1), above(ground(2, -1))
+    sneak = lambda on: b.c.send("player_input", bytes([0x20 if on else 0]))      # noqa: E731
+    step("stick: a stair, a fence, and a stick for them", lambda: (
+        lock.console("setblock {} {} {} minecraft:oak_stairs".format(*stair)), lock.console("setblock {} {} {} minecraft:oak_fence".format(*post)),
+        lock.console("setblock {} {} {} minecraft:stone".format(*plain)), b.give(36, "kDebugStick"), b.select(0)))
+    step("stick: of no operator nothing comes", lambda: (b.destroy(stair), b.use_on(stair)))
+    step("stick: B is one", lambda: lock.console(f"op {name_b}"))
+    step("stick: the right button, before anything was chosen: the first of its properties", lambda: b.use_on(stair))
+    step("stick: again", lambda: b.use_on(stair))
+    step("stick: with the sneak key, back", lambda: (sneak(True), b.use_on(stair), sneak(False)))
+    step("stick: the left button: the first is chosen", lambda: b.destroy(stair))
+    step("stick: the second", lambda: b.destroy(stair))
+    step("stick: its next value, and the next, round the end", lambda: (b.use_on(stair), b.use_on(stair)))
+    step("stick: back to the first, and round to the last", lambda: (sneak(True), b.destroy(stair), b.destroy(stair), sneak(False)))
+    step("stick: of the fence the last is chosen first, with the sneak key", lambda: (sneak(True), b.destroy(post), sneak(False)))
+    step("stick: the fence joins nothing that is there", lambda: (b.use_on(post), b.destroy(post), b.use_on(post)))
+    step("stick: the stair's is remembered", lambda: b.use_on(stair))
+    step("stick: a stone has none", lambda: (b.destroy(plain), b.use_on(plain)))
+    step("stick: one with no state of its own", lambda: (without(36, "kDebugStick", "kDebugStickState"), b.destroy(stair), b.use_on(stair)))
+    step("stick: a survivor's does nothing", lambda: (b.give(36, "kDebugStick"), survivor(True), lock.sync(), b.start_destroy(stair), b.abort_destroy(stair),
+                                                      b.use_on(stair)))
+    step("stick: all is as it was", lambda: (
+        survivor(False), lock.console(f"deop {name_b}"), [lock.console("setblock {} {} {} minecraft:air".format(*p)) for p in (stair, post)],
+        lock.console("setblock {} {} {} minecraft:grass_block".format(*plain)), b.give(36, None)))
+    # ---- a map used on banners (MapItem.useOn): what is marked on it, told to who carries it. A mark that is due waits for the fifth
+    # tick, and a banner that is gone for the column of the map it is in: sixteen.
+    section[0] = "map"
+    flag, side = above(ground(1, -2)), above(ground(2, -2))
+    lay = lambda what, at: lock.console("setblock {} {} {} {}".format(*at, what))        # noqa: E731
+    map_of: list = []
+
+    def makes_map():
+        b.give(36, "kMap")
+        b.select(0)
+        b.use()
+
+    def takes_map():
+        told = [mc.Reader(bytes.fromhex(h)).varint() for name, h in b.log if name == "map_item_data"]
+        map_of.append(told[-1])
+        b.give(36, "kFilledMap", 1, {"kMapId": varint(told[-1])})
+        b.give(37, None)
+    step("map: B makes one", makes_map, ticks=20)
+    if not only or "map" in only:
+        step("map: ...and holds it", takes_map, ticks=20)
+    step("map: a banner with a name", lambda: lay('minecraft:red_banner[rotation=3]{CustomName:{text:"Home",color:"gold"}}', flag))
+    step("map: used on it", lambda: b.use_on(flag), ticks=20)
+    step("map: used on it again", lambda: b.use_on(flag), ticks=20)
+    step("map: on two of them, one on a wall, and on the ground", lambda: (
+        lay("minecraft:stone", above(ground(3, -2))), lay("minecraft:light_gray_wall_banner[facing=west]", side), lock.sync(),
+        b.use_on(flag), b.use_on(side), b.use_on(ground(0, -1))), ticks=20)
+    step("map: the one has another name now", lambda: lay('minecraft:red_banner[rotation=3]{CustomName:"Away"}', flag), ticks=24)
+    step("map: used on it", lambda: b.use_on(flag), ticks=20)
+    step("map: put away", lambda: b.select(3))
+    step("map: ...and the banners are gone", lambda: (lay("minecraft:air", flag), lay("minecraft:air", side)), ticks=24)
+    step("map: held", lambda: b.select(0), ticks=24)
+    step("map: another banner", lambda: lay("minecraft:white_banner", flag))
+    step("map: a stack that names none", lambda: (b.give(38, "kFilledMap"), b.select(2)))
+    step("map: ...used on it", lambda: b.use_on(flag))
+    step("map: held again, and used on it", {0: lambda: b.select(0), 3: lambda: b.use_on(flag)}, ticks=20)
+    step("map: another colour, and used on it", {0: lambda: lay("minecraft:black_banner", flag), 4: lambda: b.use_on(flag)}, ticks=24)
+    step("map: it is put away", lambda: (b.give(36, None), b.give(38, None), b.select(0)))
+    step("map: ...and all of it is gone", lambda: [lay("minecraft:air", at) for at in (flag, side, above(ground(3, -2)))])
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
@@ -910,6 +1051,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     for st in rec["steps"]:
         rows = []
         hits = st.get("part") == "hit"
+        used = st.get("part") in USED
         ends, swung = st.get("ends", {}).get(who), {}
         for index, (name, h) in enumerate(st.get(who, [])):
             r = mc.Reader(bytes.fromhex(h))
@@ -1032,6 +1174,28 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, "while it waits"))
                 continue
             if name in OF_HITS:
+                continue
+            if used and name in ("open_book", "system_chat", "sound_entity", "container_set_slot", "map_item_data"):
+                if name == "open_book":
+                    rows.append((name, f"hand {r.varint()}"))
+                elif name == "map_item_data":   # (its number and its colours are each server's own: the marks, if any are told)
+                    r.varint(), r.i8(), r.bool()
+                    if r.bool():
+                        marks = [(r.varint(), r.i8(), r.i8(), r.i8(), r.nbt() if r.bool() else None) for _ in range(r.varint())]
+                        rows.append((name, " ".join(f"{m[0]} at {m[1]},{m[2]} turned {m[3]} named {m[4]};" for m in sorted(marks, key=str))))
+                elif name == "system_chat":     # (what an operator is told of others' commands is chat: over the hotbar alone)
+                    said = r.nbt()
+                    if r.bool():
+                        rows.append((name, f"{json.dumps(said, sort_keys=True, default=str)}"))
+                elif name == "sound_entity":
+                    event, source, eid = sounds.get(r.varint() - 1), r.varint(), r.varint()
+                    rows.append((name, f"{event} source {source} of {ids.get(eid, eid)} volume {r.f32():g} pitch {r.f32():g}"))
+                else:
+                    r.varint(), r.varint()
+                    slot, stack = r.i16(), mc.read_item(r)
+                    rows.append((name, f"slot {slot}: {_stack(stack)} {sorted(stack[2].items()) if stack else ''}"))
+                continue
+            if name in OF_USED:
                 continue
             if name == "sound":
                 holder, source = r.varint(), r.varint()
@@ -1164,6 +1328,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             # what a step of mining tells of items is compared by itself, after the rest.
             of_items = [row for row in rows if row[0] in ITEMS or row[0] == "set_entity_data"]
             rows = [row for row in rows if row not in of_items] + of_items
+        if used:
+            # What an entity sounds like goes out once the tracker has shown it, here (Game::send_entity_sounds), and on a vanilla
+            # server where it is made: behind the rest of its step.
+            rows.sort(key=lambda row: row[0] == "sound_entity")
+            # Which column of a map is looked at in a tick is the count of its holder's looks, and a loop more or less between two
+            # steps moves that: what a step leaves on the map is compared, and not on the way to what.
+            told = [i for i, row in enumerate(rows) if row[0] == "map_item_data"]
+            rows = [row for i, row in enumerate(rows) if row[0] != "map_item_data" or i == told[-1]]
         out[st["step"]] = rows
     return out
 
@@ -1183,7 +1355,8 @@ def diff(path_ref: str, path_ours: str) -> int:
             for i in range(max(len(x), len(y))):
                 lhs = x[i] if i < len(x) else ("", "")
                 rhs = y[i] if i < len(y) else ("", "")
-                print(f"   {lhs[0]:19s}{lhs[1][:52]:52s} {' ' if lhs == rhs else '|'} {rhs[0]:19s}{rhs[1][:52]}")
+                wide = 52 if "-v" not in sys.argv else 200
+                print(f"   {lhs[0]:19s}{lhs[1][:wide]:{wide}s} {' ' if lhs == rhs else '|'} {rhs[0]:19s}{rhs[1][:wide]}")
     print(f"{different} steps differ")
     return different
 

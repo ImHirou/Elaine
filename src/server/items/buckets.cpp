@@ -110,6 +110,7 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
                : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
                                                        : gen::sound::kItemBucketFill,
                cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+    game_event(events::kFluidPickup, pos, pi);
     filled_result(pi, hand, ItemStack(taken, 1));
     return Used::kSuccess;
 }
@@ -139,6 +140,7 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
     const auto emptied = [&]() {  // playEmptySound: at the block, to everyone but who did it
         play_sound(content == fluid::kLava ? gen::sound::kItemBucketEmptyLava : gen::sound::kItemBucketEmpty,
                    cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f, pi);
+        game_event(events::kFluidPlace, pos, pi);
         return true;
     };
     if (world_.water_evaporates() && content == fluid::kWater) {

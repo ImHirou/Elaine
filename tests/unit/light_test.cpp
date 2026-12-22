@@ -17,7 +17,10 @@
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "world/chunk_codec.hpp"
+#include "world/chunk_io.hpp"
 #include "world/dimension.hpp"
+#include "world/gen_chunk.hpp"
+#include "worldgen/generator.hpp"
 
 using namespace world;
 namespace blk = proto::gen::block;
@@ -479,4 +482,210 @@ TEST(Light, WireMasksFollowVanillaLayerStates) {
     EXPECT_FALSE(c.block[1].has_array());
     EXPECT_EQ(masks(c), (std::array<u64, 4>{0b110, 0b110, 0b001, 0b001}));
     EXPECT_EQ(w.block(8, -50, 8), 0u);
+}
+
+// What world/light_alone.hpp takes for granted of the blocks there are: a new version of the game may bring one that is neither.
+TEST(Light, AStateLetsLightThroughOrStopsIt) {
+    for (u32 s = 0; s < state::kCount; ++s) {
+        const u32 dims = dampening(static_cast<BlockState>(s));
+        ASSERT_TRUE(dims == 0 || dims == 1 || dims == 15) << "state " << s << " dampens light by " << dims;
+    }
+}
+
+namespace {
+
+// Blocks no terrain has so many of: caves, lamps of every brightness, stairs and slabs, layers of snow. Where it floats, half the
+// chunks have islands with nothing for a while under them.
+class ScatterGenerator final : public ChunkGenerator {
+  public:
+    ScatterGenerator(u32 seed, bool floats) : seed_(seed), floats_(floats) {}
+    void generate(Chunk& c, SectionAllocator& a) override {
+        std::mt19937 random(seed_ ^ static_cast<u32>(c.x * 7919 + c.z * 104729));
+        std::vector<BlockState> pool = {S(blk::kStone), S(blk::kStone), S(blk::kStone), kAir, kAir, kAir, kAir};
+        const auto some = [&](u32 n) { return static_cast<u32>(random() % n); };
+        for (u32 i = 0; i < 30; ++i) {  // (any state there is: what shines, what has a shape)
+            BlockState s = static_cast<BlockState>(some(state::kCount));
+            for (u32 k = 0; k < 4000 && !(emission(s) || !has_empty_shape(s)); ++k)
+                s = static_cast<BlockState>(some(state::kCount));
+            pool.push_back(s);
+        }
+        const bool floats = floats_ && some(2);
+        const u32 top = 4 + some(c.sections_count - 4);
+        u32 airy =
+            floats ? 0 : 2;  // sections of air one over the other: the light sections beside two are three, and leave no gap
+        BlockState states[Section::kVolume];
+        for (u32 si = 0; si < c.sections_count; ++si) {
+            c.biome[si] = 39;
+            u32 kind = si >= top ? 1 : some(floats ? 9 : 6);
+            if (kind >= 6) kind = 1;
+            if (kind == 1 || kind == 2) {
+                if (floats || si >= top || airy < 2) {
+                    ++airy;
+                    c.sections[si].fill(a, kAir);
+                    continue;
+                }
+                kind = 0;
+            }
+            airy = 0;
+            if (kind == 0) {
+                c.sections[si].fill(a, S(blk::kStone));
+                continue;
+            }
+            const u32 dense = some(100);  // of a hundred blocks, those that are any but air
+            for (BlockState& s : states) s = some(100) < dense ? pool[some(static_cast<u32>(pool.size()))] : kAir;
+            states[some(Section::kVolume)] = S(blk::kStone);
+            c.sections[si].assign(a, states);
+        }
+    }
+    i32 sea_level() const override { return 63; }
+    i32 spawn_height() const override { return 64; }
+    bool is_flat() const override { return false; }
+
+  private:
+    u32 seed_;
+    bool floats_;
+};
+
+// A square of chunks and an engine of their own, lit from nothing - with the light a worker made for each, or without.
+struct Lit {
+    static constexpr i32 kSide = 6;
+    ChunkMap map;
+    Layout layout;
+    LightEngine engine;
+    SectionAllocator alloc;
+    std::vector<std::unique_ptr<Chunk>> chunks;
+
+    Lit(const Layout& l, const std::vector<std::unique_ptr<LoadedChunk>>& made, bool alone, std::mt19937 random)
+        : layout(l), engine(map, layout) {
+        std::vector<usize> order(made.size());
+        for (usize i = 0; i < order.size(); ++i) order[i] = i;
+        chunks.resize(made.size());
+        const auto at = [&](i32 x, i32 z) {
+            return x < 0 || z < 0 || x >= kSide || z >= kSide ? nullptr : chunks[static_cast<usize>(x + z * kSide)].get();
+        };
+        std::shuffle(order.begin(), order.end(), random);
+        for (const usize i : order) {
+            // (As Dimension::adopt has it, and Dimension::promote_around.)
+            const Chunk& from = made[i]->chunk;
+            chunks[i] = std::make_unique<Chunk>(from);
+            Chunk& c = *chunks[i];
+            for (u32 si = 0; si < layout.sections; ++si) {
+                c.sections[si] = Section{};
+                c.sections[si].copy_from(alloc, from.sections[si]);
+            }
+            for (u32 li = 0; li < kMaxLightSections; ++li) c.sky[li].v = c.block[li].v = 0;
+            if (alone)
+                for (u32 li = 0; li < layout.sections + 2; ++li) {
+                    engine.queue_layer(c, LightEngine::kSky, li, from.sky[li]);
+                    engine.queue_layer(c, LightEngine::kBlock, li, from.block[li]);
+                }
+            else
+                c.lit_alone = 0;
+            c.biomes = nullptr;
+            c.status = ChunkStatus::Generated;
+            map.insert(&c);
+            engine.init_chunk(c);
+            const i32 cx = static_cast<i32>(i) % kSide, cz = static_cast<i32>(i) / kSide;
+            for (i32 z = cz - 1; z <= cz + 1; ++z)
+                for (i32 x = cx - 1; x <= cx + 1; ++x) {
+                    Chunk* n = at(x, z);
+                    if (!n || n->status != ChunkStatus::LightReady) continue;
+                    bool all = true;
+                    for (i32 dz = -1; dz <= 1; ++dz)
+                        for (i32 dx = -1; dx <= 1; ++dx) {
+                            const Chunk* o = at(x + dx, z + dz);
+                            all = all && o && o->status >= ChunkStatus::LightReady;
+                        }
+                    if (all) engine.light_chunk(*n);
+                }
+        }
+        for (auto& c : chunks) engine.fold_layers(*c);
+    }
+    ~Lit() {
+        for (auto& c : chunks) {
+            engine.release_chunk(*c);
+            for (u32 si = 0; si < layout.sections; ++si) c->sections[si].release(alloc);
+        }
+    }
+};
+
+// `alone`: how many of the chunks looked at came with light of their own.
+void expect_same_light(const Layout& layout, const std::vector<std::unique_ptr<LoadedChunk>>& made, u32 round, u32& alone) {
+    const Lit plain(layout, made, false, std::mt19937(round)), own(layout, made, true, std::mt19937(round));
+    // (The chunks all of whose neighbours are lit: no light comes to them any more.)
+    for (i32 z = 2; z < Lit::kSide - 2; ++z)
+        for (i32 x = 2; x < Lit::kSide - 2; ++x) {
+            const Chunk& a = *plain.chunks[static_cast<usize>(x + z * Lit::kSide)];
+            const Chunk& b = *own.chunks[static_cast<usize>(x + z * Lit::kSide)];
+            ASSERT_EQ(a.status, ChunkStatus::Lit);
+            ASSERT_EQ(b.status, ChunkStatus::Lit);
+            alone += b.lit_alone != 0;
+            for (u32 li = 0; li < layout.sections + 2; ++li)
+                for (const bool sky : {true, false}) {
+                    const LightLayer &p = sky ? a.sky[li] : a.block[li], &q = sky ? b.sky[li] : b.block[li];
+                    ASSERT_EQ(p.present(), q.present()) << (sky ? "sky" : "block") << " section " << li;
+                    if (!p.present()) continue;
+                    for (u32 i = 0; i < 4096; ++i)
+                        ASSERT_EQ(p.get(i), q.get(i))
+                            << "round " << round << ", chunk " << x << ", " << z << (b.lit_alone ? " with its own light" : "")
+                            << (sky ? ": sky" : ": block") << " section " << li << " at " << (i & 15) << ", " << (i >> 8) << ", "
+                            << (i >> 4 & 15);
+                    ASSERT_EQ(p.vanilla_empty(), q.vanilla_empty()) << (sky ? "sky" : "block") << " section " << li;
+                }
+        }
+}
+
+}  // namespace
+
+// The light a worker makes for a chunk by itself, and what the chunks then give each other, is the light that comes of
+// following it from block to block through all of them, as vanilla does.
+TEST(Light, WhatAChunkHasByItselfAndItsNeighboursGiveItIsItsLight) {
+    std::string err;
+    u32 others = 0;
+    // (Half the height of a world: the engine takes a second for a square of it, these blocks being what they are.)
+    for (u32 round = 0; round < 12; ++round) {
+        const bool floats = round % 3 == 2;
+        const Layout layout{-64, -4, 12, round % 4 != 3};
+        ScatterGenerator gen(round * 31 + 5, floats);
+        std::vector<std::unique_ptr<LoadedChunk>> made;
+        for (i32 z = 0; z < Lit::kSide; ++z)
+            for (i32 x = 0; x < Lit::kSide; ++x) {
+                made.push_back(std::make_unique<LoadedChunk>());
+                ASSERT_TRUE(load_chunk({}, x, z, layout, gen, *made.back(), err)) << err;
+            }
+        u32 own = 0;
+        ASSERT_NO_FATAL_FAILURE(expect_same_light(layout, made, round, own));
+        if (!floats) {
+            EXPECT_EQ(own, 4u) << "round " << round;
+        }
+        others += 4 - own;
+    }
+    EXPECT_GT(others, 0u);  // (what floats under a sky is lit by the engine, beside chunks that came with their light)
+}
+
+TEST(Light, TheLightOfTerrainIsTheSameEitherWay) {
+    static constexpr i32 kWhere[][3] = {{0, 0, 0}, {0, 900, 1300}, {0, -2000, 700}, {2, 60, -80},
+                                        {2, 0, 0}, {2, -4, -3},    {1, 40, 40}};
+    std::string err;
+    for (u32 round = 0; round < std::size(kWhere); ++round) {
+        const u32 preset = static_cast<u32>(kWhere[round][0]);
+        worldgen::NoiseGenerator gen(20261204, {}, preset);
+        const auto& of = proto::gen::worldgen::kPresets[preset];
+        const Layout layout{of.level_min_y, of.level_min_y >> 4, static_cast<u32>(of.level_height) / 16, preset != 1};
+        std::vector<std::unique_ptr<LoadedChunk>> made;
+        for (i32 z = 0; z < Lit::kSide; ++z)
+            for (i32 x = 0; x < Lit::kSide; ++x) {
+                const i32 cx = kWhere[round][1] + x, cz = kWhere[round][2] + z;
+                made.push_back(std::make_unique<LoadedChunk>());
+                ASSERT_TRUE(load_chunk({}, cx, cz, layout, gen, *made.back(), err)) << err;
+                GenChunk base;
+                gen.make_base(cx, cz, {}, base);
+                made_chunk(base, layout, *made.back());
+            }
+        u32 own = 0;
+        ASSERT_NO_FATAL_FAILURE(expect_same_light(layout, made, round, own));
+        if (preset != 2) {
+            EXPECT_EQ(own, 4u) << "round " << round;
+        }
+    }
 }

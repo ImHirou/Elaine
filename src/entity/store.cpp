@@ -47,13 +47,14 @@ void Seats::give(u32 seat) {
 
 // The seats are slots from the start, free, and never on the list of the free ones: nothing but a
 // player is made in one.
-Store::Store(u32 seats, u32 dimension)
+Store::Store(u32 seats, u32 dimension, u32 most)
     : seats_(seats),
+      most_(most),
       gen_base_(dimension << kGenBits | 1),  // a generation is never 0: a zero handle is nobody
       slot_dense_(seats, kNone),
       slot_gen_(seats, gen_base_),
       rests_(seats) {
-    DCHECK(seats < kMaxEntities && dimension < kDimensions);
+    DCHECK(seats < most && most <= kMaxEntities && dimension < kDimensions);
     grow(1024);
 }
 
@@ -78,6 +79,29 @@ void Store::move_row(u32 from, u32 to, Moves& moved) {
     moved.m[moved.n++] = {from, to};
 }
 
+void Store::new_slot() {
+    slot_dense_.push_back(kNone);
+    slot_gen_.push_back(gen_base_);
+    rests_.emplace_back();
+}
+
+// Nine slots in a row, for a dragon: another's that have rested - or that are the first of too many that rest, as with
+// the others - or nine new ones.
+u32 Store::take_run() {
+    if (!resting_runs_.empty() &&
+        (clock_ms - resting_runs_.front().since >= kRestMs || resting_runs_.size() * kDragonSlots > kMostResting ||
+         slot_dense_.size() + kDragonSlots > most_)) {
+        const u32 first = resting_runs_.front().first;
+        resting_runs_.erase(resting_runs_.begin());
+        return first;
+    }
+    DCHECK(slot_dense_.size() + kDragonSlots <= most_);
+    const u32 first = static_cast<u32>(slot_dense_.size());
+    for (u32 i = 0; i < kDragonSlots; ++i) new_slot();
+    ++dragon_runs_;
+    return first;
+}
+
 u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, double pz, float yaw_deg, float pitch_deg,
                   Moves& moved, u32 seat) {
     DCHECK(type_id < proto::gen::entity_type::kCount);
@@ -88,16 +112,16 @@ u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, doubl
     if (player) {
         ei = players_++;
         if (ei != n_) move_row(ei, n_, moved);  // the first non-player gives up its row
+    } else if (UNLIKELY(type_id == proto::gen::entity_type::kEnderDragon)) {
+        s = take_run();
     } else if (first_free_ != kNone &&
-               (clock_ms - rests_[first_free_].since >= kRestMs || free_ > kMostResting || slot_dense_.size() == kMaxEntities)) {
+               (clock_ms - rests_[first_free_].since >= kRestMs || free_ > kMostResting || slot_dense_.size() == most_)) {
         s = first_free_;
         first_free_ = rests_[s].next;
         --free_;
     } else {
         s = static_cast<u32>(slot_dense_.size());
-        slot_dense_.push_back(kNone);
-        slot_gen_.push_back(gen_base_);
-        rests_.emplace_back();
+        new_slot();
     }
     ++n_;
     clear_row(ei);
@@ -156,7 +180,9 @@ void Store::destroy(u32 ei, Moves& moved) {
     attrs.destroy(s);
     effects.destroy(s);
     slot_gen_[s] = next_generation(slot_gen_[s]);
-    if (s >= seats_) {  // (a seat is the next player's to be given)
+    if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
+        resting_runs_.push_back({s, clock_ms});
+    } else if (s >= seats_) {  // (a seat is the next player's to be given)
         rests_[s] = {kNone, clock_ms};
         (first_free_ == kNone ? first_free_ : rests_[last_free_].next) = s;
         last_free_ = s;

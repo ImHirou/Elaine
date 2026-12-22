@@ -6,8 +6,10 @@
 // It is one of those that hang (server/entities/hanging.cpp: Game::hung_) with no face: its box is that of its type where it
 // stands, and it has no direction. Its colour is in the column a painting's picture is in (entity::Store::set_cushion).
 //
+// Lightning breaks one (Game::struck_by_lightning), and what falls of it is not hurt for a second: Game::spare_item.
+//
 // What is NOT here: sitting on one (interact: "player.startRiding(this)") - nothing rides anything here yet -, so the sounds of
-// that, and a hand on one does nothing; and lightning, which breaks it.
+// that, and a hand on one does nothing.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -206,6 +208,7 @@ Game::Used Game::place_cushion(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     tracker_.created_as_it_is(row);
     burn_cushion(slot);
     play_sound(gen::sound::kEntityCushionPlace, cb::Sound::kSourceBlocks, stands[0], stands[1], stands[2], 0.75f, 0.8f);
+    game_event(events::kEntityPlace, stands[0], stands[1], stands[2], pi);
     consume(pi, u.hand);
     return Used::kSuccess;
 }

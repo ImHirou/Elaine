@@ -60,7 +60,8 @@ a move pays a test. Rules that go with it:
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
   does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
-  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`.
+  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`. (The rest of that rule, `out_of_sections`,
+  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon.)
 
 What it does is compared by `mob_probe.py -k placing`.
 
@@ -157,11 +158,13 @@ included, and stops at one it has no word for - and at one that overrides what i
 
 Left out, and why:
 
-- the game events of the same place (`STEP`, `SWIM`, `FLAP`): nothing here listens to vibrations;
+- of the game events of the same place (`STEP`, `SWIM`, `SPLASH`, `HIT_GROUND`, `BOUNCE`, `FLAP`: `Body::step_from`, `Body::happened`,
+  posted by `Game::tell_step` and `tell_move` whether or not anybody hears the sound - `game-events.md`) the `FLAP` of what flaps by
+  the count of its ticks: nothing here that does so flies;
 - who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
   nobody rides;
 - what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is
-  heard in vanilla, and flies nowhere here; what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
+  heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - three questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
   ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them, and whoever moves

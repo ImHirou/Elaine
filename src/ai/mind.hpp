@@ -31,8 +31,10 @@ struct Self {
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
     // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
     const float* search_malus = nullptr;
-    world::Who who;                                                       // who it is to a collision shape that asks
-    u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;             // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
+    world::Who who;                                            // who it is to a collision shape that asks
+    u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;  // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
+    bool has_home = false;                                     // Creaking.getHomePos() is there: the heart it is bound to...
+    i32 home[3] = {0, 0, 0};  // ...and which block that is: what its search goes no further from (kNavCreaking)
     double eye_y() const { return y + static_cast<double>(eye_height); }  // getEyeY()
 };
 
@@ -58,7 +60,7 @@ struct Nav {
     bool can_float = false, can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool below_surface = false;  // canPathToTargetsBelowSurface
     bool avoid_sun = false;      // GroundPathNavigation.avoidSun: a path ends where the sky is over it (RestrictSunGoal)
-    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, a frog's
+    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, a frog's, a creaking's
     bool has_path_to = false;    // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
     // It walks and swims, and has searched: water costs it nothing from then on, whatever its type's malus says
     // (AmphibiousNodeEvaluator.prepare sets it, and done() gives back the other two alone).

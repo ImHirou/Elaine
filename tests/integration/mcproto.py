@@ -89,6 +89,7 @@ ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item enti
 HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
 FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
 CUSHION_DATA = _constants("entities.hpp", "cushion")
+CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
 SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnimationType ids: SWING["kWhack"]
@@ -112,9 +113,14 @@ SNIFFER_DATA = _constants("entities.hpp", "sniffer")      # ...of a sniffer: SNI
 ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
+EYE_DATA = _constants("entities.hpp", "eye_of_ender")     # ...of an eye that was thrown: EYE_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+TRIDENT_DATA = _constants("entities.hpp", "thrown_trident")   # ...of a trident, beside an arrow's own: TRIDENT_DATA["kIdLoyalty"], ["kIdFoil"]
+CLOUD_DATA = _constants("entities.hpp", "area_effect_cloud")  # ...of a cloud: its radius, whether it waits, its particle
+ITEM_SPAWNER_DATA = _constants("entities.hpp", "ominous_item_spawner")  # ...of what hangs over a trial spawner's players: its stack
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
 FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FIREBALL_DATA["kItemStack"]
+ROCKET_DATA = _constants("entities.hpp", "firework_rocket_entity")    # ...of a firework rocket: its stack, whom it is attached to, whether it was shot at an angle
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
@@ -126,6 +132,8 @@ ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the
 ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
+DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
+CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
@@ -141,6 +149,7 @@ ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
 STEP_SOUNDS = set(STEP.values())
+GAME_EVENT = _constants("static_ids.hpp", "game_event")   # minecraft:game_event ids: GAME_EVENT["kBlockPlace"]
 DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
@@ -571,6 +580,10 @@ class Client:
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
+        self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
+        self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
+        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -589,6 +602,7 @@ class Client:
         self.cracks: dict[int, tuple] = {}
         self.crack_log: list[tuple] = []       # (entity id, (x, y, z), stage as it came: 255 = none)
         self.block_entity_data: list[tuple] = []   # ((x, y, z), block entity type, its update tag)
+        self.books_opened: list[int] = []      # every open_book: the hand, 0 the main one
         self.sign_editor = None                # ((x, y, z), front): the sign whose editor the server opened last
         self.transient_blocks: list[tuple] = []  # add_transient_block: ((x, y, z), state)
         self.explosions: list[dict] = []
@@ -633,6 +647,10 @@ class Client:
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        # The boss bars on its screen, in the order they came (BossHealthOverlay.events): by UUID {name, progress, color,
+        # overlay, flags}; and every boss_event, as (operation, UUID, what it said). They outlive a respawn.
+        self.bars: dict = {}
+        self.bar_log: list[tuple] = []
         # Its experience as the server has said it (set_experience: handleSetExperience ->
         # LocalPlayer.setExperienceValues): (how far into its level, all of it, its level); every such packet.
         self.xp = None
@@ -765,7 +783,7 @@ class Client:
         low, sections = (0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
         if not 0 <= y - low < sections * 16:
             return BLOCK["kVoidAir"]
-        held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
+        held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
     def send_together(self, *packets: tuple) -> None:
@@ -812,6 +830,8 @@ class Client:
                 self.apply_tick_packet(name, r)
             elif name in HEALTH_PACKETS:
                 self.apply_health_packet(name, r)
+            elif name == "boss_event":
+                self.apply_boss_packet(r)
             elif name == "debug/entity_value":
                 eid, sub, value = read_debug_entity_value(r)
                 r.done()
@@ -926,6 +946,32 @@ class Client:
             self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
         r.done()
+
+    def apply_boss_packet(self, r: Reader) -> None:
+        """handleBossUpdate (ClientboundBossEventPacket): the bar's UUID, the operation, what that one says -
+        BossHealthOverlay's Handler, whose bars are a LinkedHashMap: one that is told to change a bar it does not have
+        throws, one that is told to remove such a bar does nothing. (A server here tells nobody either.)"""
+        bar, op = r.uuid(), r.varint()
+        said: dict = {}
+        if op in (0, 3):
+            said["name"] = r.nbt()
+        if op in (0, 2):
+            said["progress"] = r.f32()
+        if op in (0, 4):
+            said["color"], said["overlay"] = BAR_COLORS[r.varint()], BAR_OVERLAYS[r.varint()]
+        if op in (0, 5):
+            said["flags"] = r.u8()      # 1 darkens the screen, 2 plays music, 4 makes fog
+        r.done()
+        if op == 0:
+            assert bar not in self.bars, f"boss_event adds a bar that is there: {said}"
+            self.bars[bar] = said
+        else:
+            assert bar in self.bars, f"boss_event {BAR_OPERATIONS[op]} of a bar the client does not have"
+            if op == 1:
+                del self.bars[bar]
+            else:
+                self.bars[bar] = self.bars[bar] | said
+        self.bar_log.append((BAR_OPERATIONS[op], bar, said))
 
     def apply_tick_packet(self, name: str, r: Reader) -> None:
         """handleTickingState / handleTickingStep: what the client's own TickRateManager is told."""
@@ -1352,6 +1398,10 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+# ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
+BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
+BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")
+BAR_OVERLAYS = ("progress", "notched_6", "notched_10", "notched_12", "notched_20")
 # ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
 START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
 UPDATE_LATENCY = 1 << 4     # ClientboundPlayerInfoUpdatePacket.Action's, alone
@@ -1388,14 +1438,25 @@ class ChunkCache(dict):
     def __init__(self):
         super().__init__()
         self._parsed = {}
+        self._lower = {}       # ...and of(): the chunks of a dimension that is less high
 
     def put(self, pos: tuple, packet: bytes) -> None:
         super().__setitem__(pos, packet)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
 
     def drop(self, pos: tuple) -> None:
         super().pop(pos, None)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
+
+    def of(self, pos: tuple, sections: int) -> dict:
+        """The chunk, of a dimension that is so many sections high."""
+        if sections == 24:
+            return self[pos]
+        if pos not in self._lower:
+            self._lower[pos] = parse_chunk(Reader(self.raw(pos)), sections)
+        return self._lower[pos]
 
     def raw(self, pos: tuple) -> bytes:
         return super().__getitem__(pos)
@@ -1416,8 +1477,8 @@ SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
-                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
-                "block_destruction", "test_instance_block_status"}
+                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
+                "block_destruction", "test_instance_block_status", "debug/event"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1715,6 +1776,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "open_sign_editor":    # ClientboundOpenSignEditorPacket: BlockPos, SignTextSlot (0 back, 1 front)
         pos = unpack_block_pos(r.u64())
         self.sign_editor = (pos, r.varint() == 1)
+    elif name == "open_book":           # ClientboundOpenBookPacket: InteractionHand
+        self.books_opened.append(r.varint())
     elif name == "add_transient_block":   # ClientboundAddTransientBlockPacket: BlockPos, the state's id
         pos = unpack_block_pos(r.u64())
         self.transient_blocks.append((pos, r.varint()))
@@ -1728,6 +1791,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         e["block_particles"] = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
         e["play_sound"] = r.bool()
         self.explosions.append(e)
+    elif name == "debug/event":
+        self.game_events.append(read_debug_event(r))
     elif name == "animate":   # ClientboundAnimatePacket: writeVarInt(id), writeByte(action)
         self.animations.append((r.varint(), r.u8()))
         r.done()
@@ -1736,15 +1801,25 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
         # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
-        # of the state.)
+        # of the state; a BLOCK_CRUMBLE's: likewise; a TRAIL's: where it flies to, its colour, in how many ticks.)
         particle = r.varint()
+        trail = None
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
         if particle == PARTICLE["kBlock"]:
             self.particle_blocks.append(r.varint())
-        r.bool(), r.bool()
+        if particle == PARTICLE["kBlockCrumble"]:
+            self.particle_crumbs.append(r.varint())
+        if particle == PARTICLE["kTrail"]:
+            trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
+        way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
+        shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
+        if trail:
+            self.particle_trails.append((self.particles[-1][1], *trail, *shown))
+        if way:
+            self.vibrations.append((self.particles[-1][1], *way))
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":
@@ -1886,11 +1961,12 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kParticle"], SERIALIZER["kParticles"]):
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).
-            # (An area effect cloud, which only a vanilla server has, shows one: that swirl as well, unless a tag says another.)
+            # (An area effect cloud shows one: that swirl as well, unless a tag says another - or a dragon's breath, whose option is
+            # a float: PowerParticleOption.)
             value = []
             for _ in range(1 if ser == SERIALIZER["kParticle"] else r.varint()):
                 kind = r.varint()
-                value.append((kind, r.u32()) if kind == EFFECT["kColouredParticle"] else (kind, None))
+                value.append((kind, r.u32() if kind == EFFECT["kColouredParticle"] else r.f32() if kind == PARTICLE["kDragonBreath"] else None))
         else:
             raise AssertionError(f"entity data of serializer {ser} is not known to the test client")
         assert index not in out, f"entity data {index} twice in one packet"
@@ -2319,6 +2395,22 @@ def debug_subscription_request(*names: str) -> bytes:
     from now on - a count (at most 32) and their registry ids. A server tells them to an operator only
     (ServerDebugSubscribers.hasRequiredPermissions), asked again with every use."""
     return varint(len(names)) + b"".join(varint(DEBUG_SUBSCRIPTION[n]) for n in names)
+
+
+def read_debug_event(r: Reader) -> tuple:
+    """ClientboundDebugEventPacket: a DebugSubscription.Event - the subscription's id, then its value; of `game_events` alone
+    here, a DebugGameEventInfo: the event's id in minecraft:game_event, and where it was as three doubles."""
+    assert r.varint() == DEBUG_SUBSCRIPTION["kGameEvents"], "a debug event of another subscription"
+    said = (r.varint(), (r.f64(), r.f64(), r.f64()))
+    r.done()
+    return said
+
+
+def read_vibration(r: Reader) -> tuple:
+    """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
+    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
+    assert r.varint() == 0, "a vibration on its way to no block"
+    return unpack_block_pos(r.u64()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:

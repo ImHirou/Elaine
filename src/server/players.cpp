@@ -251,6 +251,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         fall_on(pi, on, {b.landed_at[0], b.landed_at[1], b.landed_at[2]}, b.landed_distance, p.shift);
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
+    if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
 }
@@ -474,8 +475,8 @@ void Game::tick_players() {
             show_equipment(pi);
         }
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
-        // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
-        if (UNLIKELY(!maps_.empty() || maps_elsewhere_)) tick_maps(pi);
+        // Inventory.tick, of what ticks there: a map, a compass on a lodestone (and nothing, in a world that has neither).
+        if (UNLIKELY(!maps_.empty() || maps_elsewhere_ || item::patches().trackers() != 0)) tick_maps(pi);
         // (Asked here, for what this tick did with it: who is hit out of its bed by another's stays where that put it.)
         const std::array<double, 3>& began = players_[pi].first_good;
         players_[pi].goes_back = ents_.x[pi] != began[0] || ents_.y[pi] != began[1] || ents_.z[pi] != began[2];
@@ -589,7 +590,7 @@ void Game::tick_camera(u32 pi) {
 
 // handleSpectatorAction: a spectator looks through what it clicked - if that is near enough and
 // can be picked (Entity.isPickable: what lives, a primed TNT, a falling block - no item, and no
-// player who is a spectator itself).
+// player who is a spectator itself, and no dragon: its parts can be - and left out: to look through one of those).
 void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || !p.spectator()) return;
@@ -597,7 +598,9 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     if (!a.has_entity) return;
     const u32 row = named_by(pi, a.entity_id);
     if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
-    if (ents_.type[row] == entity_type::kItem || (row < players_.size() && players_[row].spectator())) return;
+    if (ents_.type[row] == entity_type::kItem || ents_.type[row] == entity_type::kEnderDragon ||
+        (row < players_.size() && players_[row].spectator()))
+        return;
     set_camera(pi, row);
 }
 
@@ -677,11 +680,14 @@ void Game::update_swimming(u32 pi) {
 void Game::update_pose(u32 pi) {
     if (UNLIKELY(sleeping(pi))) return;  // getDesiredPose: SLEEPING before anything, and a fifth of a block fits in a bed
     // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water, and one that
-    // glides in the air. Either is as low as the other: where the one fits that is asked first, so does the one that is wanted.
+    // glides in the air, one whom a trident takes along spins ("isAutoSpinAttack() ? Pose.SPIN_ATTACK"). Any is as low as the
+    // others: where the one fits that is asked first, so does the one that is wanted.
     if (const u32 flags = ents_.shared_flags[pi];
-        UNLIKELY(flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying)))) {
+        UNLIKELY((flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying))) || spinning(pi))) {
         if (fits(pi, kSwimmingHeight))
-            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1 ? pose::kSwimming : pose::kFallFlying);
+            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1     ? pose::kSwimming
+                               : (flags >> shared_flag::kFallFlying) & 1 ? pose::kFallFlying
+                                                                         : pose::kSpinAttack);
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);

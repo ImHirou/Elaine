@@ -9,6 +9,7 @@
 //   itemAttackInteraction, damageStatsAndHearts                  ->  extra_knockback(), sweep_attack(), ...
 //   EnchantmentHelper.doPostAttackEffectsWithItemSource          ->  post_attack_effects()
 //   MaceItem (canSmashAttack, getAttackDamageBonus, hurtEnemy)   ->  can_smash(), mace_bonus(), mace_hurt_enemy()
+//   Player.deflectProjectile                                    ->  deflect_projectile() (server/entities/wind_charges.cpp)
 //   PiercingWeapon.attack, ProjectileUtil.getHitEntitiesAlong,
 //   Player.stabAttack                                            ->  piercing_attack(), entities_along(), stab_attack()
 //   KineticWeapon.damageEntities                                 ->  kinetic_tick()
@@ -22,7 +23,6 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
 #include <cmath>
@@ -69,6 +69,9 @@ world::Aabb Game::box_of(u32 row) const {
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_box(row);
     if (UNLIKELY(hangs(row)))
         return hung_of(row)->box;  // (...and of what hangs by the way it faces: server/entities/hanging.cpp)
+    // (A wind charge's is about its middle: AbstractWindCharge.makeBoundingBox.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge))
+        return world::entity_box(ents_.x[row], ents_.y[row] - phys::kWindChargeDown, ents_.z[row], info.width, info.height);
     // (A baby is smaller: AgeableMob.DATA_BABY_ID, Zombie.DATA_BABY_ID -> refreshDimensions. So is a camel that lies, a
     // sniffer that digs, a goat that jumps far.)
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
@@ -83,19 +86,40 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
-void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                          u32 item, u32 block) {
-    if (UNLIKELY(!may_be_loud())) return;
+u32 Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
+                         u32 item, u32 block, const cb::LevelParticles::Vibration* vibration) {
+    if (UNLIKELY(!may_be_loud())) return 0;
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item, block});
+                                    static_cast<float>(dz), s, s, s, count, 0, item, block, nullptr, vibration});
+    u32 told = 0;
+    // (Of vibrations a tick may bring thousands: asked are those near its chunk, who are all that can be so near.)
+    const std::span<const u32> near = vibration ? players_near(chunk_of(x), chunk_of(z)).players : std::span<const u32>{};
+    for (u32 i = 0, n = static_cast<u32>(vibration ? near.size() : players_.size()); i < n; ++i) {
+        const u32 pi = vibration ? near[i] : i;
+        const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
+        const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
+        const double cz = static_cast<double>(floor_int(ents_.z[pi])) + 0.5 - z;
+        if (cx * cx + cy * cy + cz * cz < 32.0 * 32.0) out(pi).append(scratch_.data, scratch_.len), ++told;
+    }
+    return told;
+}
+
+// ServerLevel.sendParticles(option, overrideLimiter, alwaysShow, x, y, z, 1, 0, 0, 0, 0), both true, of a TrailParticleOption:
+// what is shown whatever a client's settings say goes to everyone within 512 blocks.
+void Game::send_trail(double x, double y, double z, const cb::LevelParticles::Trail& trail) {
+    if (UNLIKELY(!may_be_loud())) return;
+    scratch_.clear();
+    cb::LevelParticles pkt{gen::particle::kTrail, true, true, x, y, z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1};
+    pkt.trail = &trail;
+    write_packet(scratch_, s_.compression_threshold, pkt);
     for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
         const double cz = static_cast<double>(floor_int(ents_.z[pi])) + 0.5 - z;
-        if (cx * cx + cy * cy + cz * cz < 32.0 * 32.0) out(pi).append(scratch_.data, scratch_.len);
+        if (cx * cx + cy * cy + cz * cz < 512.0 * 512.0) out(pi).append(scratch_.data, scratch_.len);
     }
 }
 
@@ -158,10 +182,11 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || p.spectator()) return;
     acted(pi);
-    const u32 row = named_by(pi, a.id);
-    if (row == kNone) return;
+    // Level.getEntityOrPart: a dragon is hit where a part of it is, and is as far away as that.
+    u32 part = kNone, row = named_by(pi, a.id);
+    if (row == kNone && (row = part_named_by(pi, a.id, part)) == kNone) return;
     const ItemStack held = p.menu.inv.selected_item();
-    if (!within_attack_range(pi, held, box_of(row), 3.0)) return;
+    if (!within_attack_range(pi, held, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     // A weapon that stabs has its own packet (player_action STAB): a hit with it is none.
     if (item::piercing_of(held)) return;
     // (No client comes to this by itself: it cannot aim at itself, an item, an orb or an arrow - Entity.isPickable -, and
@@ -172,7 +197,7 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
         return;
     }
     if (cannot_attack_with(pi, held, 5)) return;
-    attack(pi, row);
+    attack(pi, row, part);
 }
 
 // ---------------------------------------------------------------------------- the hit
@@ -213,9 +238,10 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
     ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
     // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
-    if (!(p.impulse && p.impulse_y <= y)) p.impulse_y = y;
-    p.impulse = true;
-    p.impulse_grace = std::max<u8>(p.impulse_grace, 40);  // applyPostImpulseGraceTime(40)
+    if (p.impulse && p.impulse_y <= y)
+        begin_impulse(pi, p.impulse_x, p.impulse_y, p.impulse_z);
+    else
+        begin_impulse(pi, x, y, z);
     send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
     const u32 row = ents_.resolve(target);
     const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
@@ -269,16 +295,20 @@ bool Game::can_crit(u32 pi, u32 row) const {
     return !((ents_.shared_flags[pi] >> entity::shared_flag::kSprinting) & 1);
 }
 
-// Player.attack(entity).
-void Game::attack(u32 pi, u32 row) {
+// Player.attack(entity). `part`: which of a dragon's parts that is (EnderDragonPart) - which is no LivingEntity: no hit of it
+// is a critical one, no hearts fly off it, what throws the hit back throws the part, which moves nobody, and a sword sweeps what
+// is about the part. What the weapon does for having hit, it does to the dragon (itemAttackInteraction: parentMob).
+void Game::attack(u32 pi, u32 row, u32 part) {
     Player& p = players_[pi];
     const u32 type = ents_.type[row];
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
     // spawn protection's (ArmorStand), of which there is none, and what hangs, which is taken down by it.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return;
-    float base = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
-    const ItemStack weapon = p.menu.inv.selected_item();  // getWeaponItem
+    // "isAutoSpinAttack() ? autoSpinAttackDmg : (float) getAttributeValue(Attributes.ATTACK_DAMAGE)"
+    const bool spins = UNLIKELY(spinning(pi));
+    float base = spins ? p.spin.damage : static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
+    const ItemStack weapon = weapon_item(pi);  // getWeaponItem
     const DamageSource source = attack_source(pi, weapon);
     const float scale = attack_strength(pi, 0.5f);
     const item::Hit who{type, entity_type::kPlayer, entity_type::kPlayer};
@@ -286,6 +316,7 @@ void Game::attack(u32 pi, u32 row) {
     const float magic = scale * (item::enchanted_damage(weapon, who, base) - base);
     base = base * hit::damage_scale(scale);
     p.attack_reset = p.ticks;  // onAttack: resetOnlyAttackStrengthTicker
+    if (UNLIKELY(deflect_projectile(pi, row))) return;
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
     if (base > 0.0f || magic > 0.0f) {
         const bool full = scale > 0.9f;
@@ -295,7 +326,8 @@ void Game::attack(u32 pi, u32 row) {
             knock = true;
         }
         base = base + mace_bonus(pi, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
-        const bool crit = full && can_crit(pi, row);
+        const bool whole = LIKELY(part == kNone);   // (else: a part of a dragon)
+        const bool crit = full && whole && can_crit(pi, row);
         if (crit) base = base * 1.5f;
         const float total = base + magic;
         // isSweepAttack: a rested arm, on the ground, no faster than a walk, with a sword.
@@ -306,27 +338,33 @@ void Game::attack(u32 pi, u32 row) {
             // "(double) getSpeed() * 2.5": LivingEntity.speed, which Player.aiStep sets to its movement_speed
             const double most =
                 static_cast<double>(static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kMovementSpeed))) * 2.5;
-            sweep = speed2 < most * most && item::is_sword(weapon);
+            // (isSweepAttack asks what is in the main hand: "getItemInHand(InteractionHand.MAIN_HAND).is(ItemTags.SWORDS)")
+            sweep = speed2 < most * most && item::is_sword(p.menu.inv.selected_item());
         }
         const bool was_living = living(row);
         const float old_health = was_living ? health(row) : 0.0f;
         const double old[3] = {ents_.vx[row], ents_.vy[row], ents_.vz[row]};
-        const world::Aabb box = box_of(row);
+        const world::Aabb box = whole ? box_of(row) : dragon_part_box(row, part);
         const double middle[3] = {ents_.x[row], ents_.y[row] + (box.max[1] - box.min[1]) * 0.5, ents_.z[row]};
-        const i32 target_id = ents_.net_id(row);
+        const i32 target_id = ents_.net_id(row) + (whole ? 0 : static_cast<i32>(part) + 1);
         const entity::Handle target = ents_.handle(row);
-        const bool was_hurt = hurt(row, source, total);  // (rows may have moved: the target is its handle from here on)
+        // (Rows may move by it: the target is its handle from here on.)
+        const bool was_hurt = hurt_part(row, part, source, total);
         if (was_hurt) {
             // "getKnockback(entity, damageSource) + (knockbackAttack ? 0.5f : 0.0f)"
             const float back = item::enchanted_knockback(
                                    weapon, who, static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
                                2.0f;
-            extra_knockback(pi, ents_.resolve(target), back + (knock ? 0.5f : 0.0f), old);
-            if (sweep) sweep_attack(pi, target, box, base, source, scale);
+            extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back + (knock ? 0.5f : 0.0f), old);
+            // (The dragon itself is among those about its part - "nearby == entity" is asked of the part.)
+            if (sweep) sweep_attack(pi, whole ? target : 0, box, base, source, scale);
             attack_effects(pi, target_id, crit, sweep, full, false, magic);
-            item_attack_interaction(pi, target, was_living, source, true);
+            if (LIKELY(!spins))
+                item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
+            else
+                spin_interaction(pi, part == kNone ? target : 0, was_living, source);
             // damageStatsAndHearts: what it took, as hearts flying off - if it took more than a heart.
-            if (const u32 now = ents_.resolve(target); was_living && now != kNone) {
+            if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
                 const float dealt = old_health - health(now);
                 if (dealt > 2.0f)
                     send_particles(gen::particle::kDamageIndicator, middle[0], middle[1], middle[2],
@@ -389,6 +427,7 @@ void Game::living_in(const world::Aabb& box, std::vector<entity::Handle>& found)
         const u32 row = ents_.by_slot(slot);
         if (row == kNone || !living(row)) continue;
         if (row < np && (players_[row].spectator() || players_[row].dead)) continue;
+        if (out_of_sections(row, box)) continue;
         if (world::intersects(box, box_of(row))) found.push_back(ents_.handle(row));
     }
 }
@@ -415,14 +454,14 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         if (dx * dx + dy * dy + dz * dz >= 9.0) continue;  // "distanceToSqr(nearby) < 9.0"
-        const ItemStack weapon = players_[pi].menu.inv.selected_item();
+        const ItemStack weapon = weapon_item(pi);
         const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
         const float damage = item::enchanted_damage(weapon, who, sweep_damage) * scale;
         if (!hurt(row, source, damage)) continue;
         if ((row = ents_.resolve(h)) != kNone)
             knockback(row, kDefaultKnockback, static_cast<double>(phys::mth_sin(yaw)), static_cast<double>(-phys::mth_cos(yaw)));
         // EnchantmentHelper.doPostAttackEffects(level, nearby, source): with the attacker's weapon
-        post_attack_effects(h, source, &players_[pi].menu.inv.selected_item());
+        post_attack_effects(h, source, &weapon_item(pi));
     }
     const double dx = static_cast<double>(-phys::mth_sin(yaw)), dz = static_cast<double>(phys::mth_cos(yaw));
     const world::Aabb own = box_of(pi);
@@ -447,7 +486,7 @@ void Game::attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool ful
 // (Item.hurtEnemy, postHurtEnemy), its enchantments' and the victim's (POST_ATTACK), and - a stack
 // with a WEAPON component - its wear.
 void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
-                                   u32 slot) {
+                                   u32 slot, u32 part) {
     // (`slot`: where the stack that hit is - the main hand, or the off hand that holds a spear out.)
     bool item_hurt = false;
     if (target_lives) {
@@ -456,7 +495,8 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
         if (!with.empty() && with.info().kind == gen::item_kind::kMace) mace_hurt_enemy(pi, target);
         item_hurt = item::weapon_of(equipment(pi, slot)).is;
     }
-    if (apply) post_attack_effects(target, source, &equipment(pi, slot));
+    // (Of a hit on a part of a dragon they are done to the part: that is set alight, or slowed, and shows nothing of it.)
+    if (apply) post_attack_effects(part == kNone ? target : 0, source, &equipment(pi, slot));
     const ItemStack& held = equipment(pi, slot);
     if (!held.empty() && target_lives && item_hurt) {
         // ItemStack.postHurtEnemy: "getItem().postHurtEnemy(...); hurtAndBreak(weapon.itemDamagePerAttack(), attacker, MAINHAND)"
@@ -464,6 +504,14 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
         if (held.info().kind == gen::item_kind::kMace && can_smash(pi)) movers_[ents_.slot[pi]].body.fall_distance = 0;
         if (const item::Weapon w = item::weapon_of(held); w.is) wear(pi, slot, w.wear_per_attack);
     }
+}
+
+// ...and what the trident does that took the player into it (riptide), whichever hand that is in by now: its enchantments'
+// effects, and a use of it. `target`: 0 for a part of a dragon, as above.
+void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source) {
+    post_attack_effects(target, source, &weapon_item(pi));
+    if (!target_lives) return;
+    if (const item::Weapon w = item::weapon_of(weapon_item(pi)); w.is) wear_weapon_item(pi, w.wear_per_attack);
 }
 
 // EnchantmentHelper.doPostAttackEffectsWithItemSource(level, victim, source, weapon): the
@@ -550,6 +598,8 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
             add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
         }
+        // (SummonEntityEffect of lightning, channeling's, asks for a trident that was thrown: Game::trident_hit_entity runs it,
+        // which knows where whom it hit was if that is gone by now.)
         // ExplodeEffect (wind burst): for a dealer that has come down so far and neither flies nor glides
         // (EntityFlagsPredicate.isFlying is both), a burst of wind where the affected stands - it hurts nothing
         // and breaks nothing, and throws what is about, the dealer first of all, by the enchantment's level.
@@ -594,7 +644,7 @@ void Game::look_of(u32 pi, float yaw, double view[3]) const {
 // a spear reaches - everything its way passes through, or passes within the weapon's margin of
 // with nothing between, from the least of its reach to the most, which is further by how fast its
 // holder comes on. A block in the way ends it there; one nearer than the least reach ends it all.
-void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit) {
+void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit) {
     hit.clear();
     const Player& p = players_[pi];
     float least, most, margin;
@@ -632,26 +682,22 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::H
     }
     std::vector<entity::Handle>& near = stab_near_;
     living_in(area, near);
-    // (Primed TNT can be hit too - it is pushed -, and what hangs, which is taken down.)
+    // (What hangs can be hit too: it is taken down.)
     if (UNLIKELY(!hung_.empty()))
         for (const u32 slot : push_scratch_)  // (living_in has gathered who is there)
             if (const u32 row = ents_.by_slot(slot); row != kNone && hangs(row) && world::intersects(area, box_of(row)))
                 near.push_back(ents_.handle(row));
+    // (And primed TNT - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
+    // thing can.)
     for (const u32 slot : tnt_)
         if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row)))
             near.push_back(ents_.handle(row));
+    targets_in(area, [&](u32 row) { near.push_back(ents_.handle(row)); });
+    crystals_in(area, crystal_rows_);
+    for (const u32 row : crystal_rows_) near.push_back(ents_.handle(row));
     const entity::Handle self = ents_.handle(pi);
-    for (const entity::Handle h : near) {
-        if (h == self) continue;
-        const u32 row = ents_.resolve(h);
-        // PiercingWeapon.canHitEntity: not what nothing hurts, not what is dying; no marker
-        // (canBeHitByProjectile: isPickable); a player only where players may hurt players.
-        const entity::Cold* cold = ents_.cold(row);
-        if (cold && (cold->bits & entity::cold::kInvulnerable)) continue;
-        if (living(row) && dead_or_dying(row)) continue;
-        if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
-        if (row < players_.size() && !pvp_) continue;
-        const world::Aabb box = box_of(row);
+    // Whether the way of the spear meets this box.
+    const auto meets = [&](const world::Aabb& box) {
         double at[3];
         bool met = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
                    from[2] >= box.min[2] && from[2] < box.max[2];  // AABB.contains(from)
@@ -671,15 +717,33 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::H
                 met = world::clip_box(box, outside, towards, at);
             }
         }
-        if (met) hit.push_back(h);
+        return met;
+    };
+    for (const entity::Handle h : near) {
+        if (h == self) continue;
+        const u32 row = ents_.resolve(h);
+        if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) continue;  // (isPickable: its parts are, below)
+        // PiercingWeapon.canHitEntity: not what nothing hurts, not what is dying; no marker
+        // (canBeHitByProjectile: isPickable); a player only where players may hurt players.
+        const entity::Cold* cold = ents_.cold(row);
+        if (cold && (cold->bits & entity::cold::kInvulnerable)) continue;
+        if (living(row) && dead_or_dying(row)) continue;
+        if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
+        if (row < players_.size() && !pvp_) continue;
+        if (meets(box_of(row))) hit.push_back({h});
     }
+    parts_in(area, [&](u32 row, u32 part) {  // (EnderDragonPart: it lives whatever its dragon does, and nothing guards it)
+        if (meets(dragon_part_box(row, part))) hit.push_back({ents_.handle(row), part});
+    });
 }
 
 // Player.stabAttack(slot, target, baseDamage, dealsDamage, dealsKnockback, dismounts): one thing a
 // spear touched - by a stab, or held out. A stab is as hard as the arm is rested; a spear that is
 // held out is as hard as it came on. True: it did something to it.
-bool Game::stab_attack(u32 pi, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback) {
+bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals_damage, bool deals_knockback) {
     Player& p = players_[pi];
+    const entity::Handle target = touched.who;
+    const bool whole = LIKELY(touched.part == kNone);  // (else: a part of a dragon, as in attack())
     u32 row = ents_.resolve(target);
     if (row == kNone || (combat::kAttackable[ents_.type[row]] & combat::kNotAttackable)) return false;  // cannotAttack
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;  // (...skipAttackInteraction)
@@ -692,26 +756,28 @@ bool Game::stab_attack(u32 pi, u32 slot, entity::Handle target, float base, bool
         magic = magic * attack_strength(pi, 0.5f);
         base = base * hit::damage_scale(attack_strength(pi, 0.5f));
     }
+    // "if (dealsKnockback && deflectProjectile(target)) return true": and it is neither hurt nor thrown.
+    if (deals_knockback && UNLIKELY(deflect_projectile(pi, row))) return true;
     const float total = deals_damage ? base + magic : 0.0f;
     const bool was_living = living(row);
     const float old_health = was_living ? health(row) : 0.0f;
     const double old[3] = {ents_.vx[row], ents_.vy[row], ents_.vz[row]};
     const world::Aabb box = box_of(row);
     const double middle[3] = {ents_.x[row], ents_.y[row] + (box.max[1] - box.min[1]) * 0.5, ents_.z[row]};
-    const i32 target_id = ents_.net_id(row);
-    const bool was_hurt = deals_damage && hurt(row, source, total);
+    const i32 target_id = ents_.net_id(row) + (whole ? 0 : static_cast<i32>(touched.part) + 1);
+    const bool was_hurt = deals_damage && hurt_part(row, touched.part, source, total);
     if (deals_knockback) {
-        extra_knockback(pi, ents_.resolve(target), 0.4f, old);
+        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, 0.4f, old);
         const float back =
             item::enchanted_knockback(players_[pi].menu.inv.selected_item(), who,
                                       static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
             2.0f;
-        extra_knockback(pi, ents_.resolve(target), back, old);
+        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back, old);
     }
     if (!was_hurt && !deals_knockback) return false;  // (nor did it dismount anybody: nobody rides)
     attack_effects(pi, target_id, false, false, deals_damage, true, magic);
-    item_attack_interaction(pi, target, was_living, source, was_hurt, slot);
-    if (const u32 now = ents_.resolve(target); was_living && now != kNone) {
+    item_attack_interaction(pi, target, was_living, source, was_hurt, slot, touched.part);
+    if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
         const float dealt = old_health - health(now);
         if (dealt > 2.0f)
             send_particles(gen::particle::kDamageIndicator, middle[0], middle[1], middle[2],
@@ -731,7 +797,7 @@ void Game::piercing_attack(u32 pi) {
     if (!stab || cannot_attack_with(pi, weapon, 5)) return;
     const float damage = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
     const proto::Swing how = weapon.attack_swing();
-    std::vector<entity::Handle>& hits = stab_hits_;  // (kept: a spear held out asks every tick)
+    std::vector<Touched>& hits = stab_hits_;  // (kept: a spear held out asks every tick)
     entities_along(pi, weapon, hits);
     bool hit_something = false;
     for (usize i = 0; i < hits.size(); ++i)
@@ -765,8 +831,10 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
     const double coming = along(players_[pi].known);  // getMotion: "getKnownSpeed().scale(20.0)"
     const float base = static_cast<float>(ents_.attrs.base(ents_.slot[pi], attr::kAttackDamage));
     const u32 slot = hand == 0 ? equip::kMainhand : equip::kOffhand;
-    std::vector<entity::Handle>& hits = stab_hits_;
+    std::vector<Touched>& hits = stab_hits_;
     entities_along(pi, stack, hits);
+    // "if (otherEntity instanceof EnderDragonPart part) otherEntity = part.parentMob": a dragon is touched once, and whole.
+    for (Touched& t : hits) t.part = kNone;
     // Condition.test, for a player (of whom all of the speeds is asked: "entityFactor" 1).
     const auto passes = [&](const combat::Condition& c, double relative) {
         return c.max_duration_ticks >= 0 && used <= c.max_duration_ticks && coming >= static_cast<double>(c.min_speed) &&
@@ -774,7 +842,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
     };
     bool affected = false;
     for (usize i = 0; i < hits.size(); ++i) {
-        const entity::Handle h = hits[i];
+        const entity::Handle h = hits[i].who;
         Player& p = players_[pi];
         // wasRecentlyStabbed / rememberStabbedEntity: by the game's time, which stands while the game does.
         auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
@@ -794,7 +862,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
         const bool deals_knockback = passes(k->knockback, relative), deals_damage = passes(k->damage, relative);
         if (!deals_knockback && !deals_damage) continue;  // (and whom it would unseat rides nothing)
         const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k->damage_multiplier)));
-        affected |= stab_attack(pi, slot, h, damage, deals_damage, deals_knockback);
+        affected |= stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback);
     }
     if (affected) entity_event(pi, 2);  // EntityEvent.KINETIC_HIT: its client and the others' sound the hit
 }
@@ -804,8 +872,8 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
 // water and fed (or creative), the stack wears, the holder tires and is thrown the way it looks,
 // along the ground.
 void Game::post_piercing_attack(u32 pi) {
-    if (LIKELY(!players_[pi].menu.inv.selected_item().enchanted())) return;
-    const ItemStack weapon = players_[pi].menu.inv.selected_item();
+    if (LIKELY(!weapon_item(pi).enchanted())) return;
+    const ItemStack weapon = weapon_item(pi);  // "user.getWeaponItem()"
     for (u32 i = 0; i < combat::kLungesCount; ++i) {
         const combat::Lunge& e = combat::kLunges[i];
         if (!item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;

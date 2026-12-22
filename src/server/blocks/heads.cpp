@@ -18,7 +18,7 @@
 // What is NOT here:
 //   * a head's profile is not looked up (26.x: neither does a vanilla server - the client resolves it);
 //   * a dragon's and a piglin's head move by the client's own count of ticks while `powered`;
-//   * a banner on a map (MapItem.useOn), on a shield or copied at a crafting table, the loom.
+//   * a banner on a map (MapItem.useOn: server/items/maps.cpp), on a shield or copied at a crafting table, the loom.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -73,12 +73,14 @@ void Game::show_decor(BlockPos pos) {
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (!shown_gadget(kind)) return;
-    if (kind == block_kind::kBrushable) return show_brushable(pos);  // server/blocks/brushing.cpp
-    if (game_master_kind(kind)) return show_game_master(pos);        // server/blocks/game_master.cpp
-    if (kind == block_kind::kBeacon) return show_beacon(pos);        // server/blocks/beacons.cpp
-    if (kind == block_kind::kVault) return show_vault(pos);          // server/blocks/vaults.cpp
-    if (kind == block_kind::kSpawner) return show_spawner(pos);      // server/blocks/spawners.cpp
-    if (kind == block_kind::kEndGateway) return show_gateway(pos);   // server/blocks/portal_blocks.cpp
+    if (kind == block_kind::kBrushable) return show_brushable(pos);         // server/blocks/brushing.cpp
+    if (game_master_kind(kind)) return show_game_master(pos);               // server/blocks/game_master.cpp
+    if (kind == block_kind::kBeacon) return show_beacon(pos);               // server/blocks/beacons.cpp
+    if (kind == block_kind::kVault) return show_vault(pos);                 // server/blocks/vaults.cpp
+    if (kind == block_kind::kSpawner) return show_spawner(pos);             // server/blocks/spawners.cpp
+    if (kind == block_kind::kTrialSpawner) return show_trial_spawner(pos);  // server/blocks/trial_spawners.cpp
+    if (kind == block_kind::kEndGateway) return show_gateway(pos);          // server/blocks/portal_blocks.cpp
+    if (kind == block_kind::kCreakingHeart) return show_heart(pos);         // server/blocks/creaking_hearts.cpp
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);

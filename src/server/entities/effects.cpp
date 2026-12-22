@@ -18,9 +18,10 @@
 //     when it is gone for good (weaving, wind charged).
 //
 // An effect that has no consequence on this server is kept, ticked, shown and saved all the same:
-// the omens (no raid, no trial spawner - and no village for a bad omen to become one in), hero of
-// the village, luck (no loot table here has bonus rolls), oozing (a slime has no size here: none
-// is made), and what only a client makes something of (night vision, nausea, darkness).
+// the raid omen (no raid; a bad omen would become one in a village, and becomes a trial omen where a
+// trial spawner sees its holder: server/blocks/trial_spawners.cpp), hero of the village, luck (no loot table here has bonus
+// rolls), oozing (a slime has no size here: none is made), and what only a client makes something of (night vision, nausea,
+// darkness).
 //
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>
@@ -78,6 +79,16 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
 
 // LivingEntity.canBeAffected, and the two that answer every addEffect with no.
 bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !((fx::kImmune[ents_.type[row]] >> effect) & 1); }
+
+// "!effects.stream().noneMatch(entity::canBeAffected)": can what is of this type be affected by one of these at the least? By
+// LivingEntity.canBeAffected and what overrides it alone - a wither and a dragon, who have no effect that is added, answer it as
+// anybody does (AreaEffectCloud.serverTick: an instant one is none that is added).
+bool Game::can_be_affected_by(u32 type, u64 effects) {
+    u64 immune = fx::kImmune[type];
+    for (const fx::Refused& r : fx::kRefused)
+        if (UNLIKELY(r.type == type)) immune = r.effects;
+    return (effects & ~immune) != 0;
+}
 
 // Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
 // and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
@@ -278,8 +289,9 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
 }
 
 // MobEffect.applyInstantaneousEffect(level, source, owner, mob, amplifier, scale): what a potion
-// does with an instant effect - at once, and by `scale`. `owner`: who drank or threw it (a slot).
-void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot) {
+// does with an instant effect - at once, and by `scale`. `direct`: the source - what broke, a cloud, who drank it -,
+// `owner`: who threw it, or drank it (slots; kNone: there is none).
+void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 direct, u32 owner) {
     const u8 kind = fx::kInfo[effect].kind;
     if (kind != fx::kKindHeal && kind != fx::kKindHarm) {  // MobEffect's own: "applyEffectTick(level, mob, amplification)"
         apply_effect_tick(row, entity::Effect{1, static_cast<u8>(effect), static_cast<u8>(amplifier)});
@@ -292,8 +304,11 @@ void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale
     } else {
         const i32 n = static_cast<i32>(scale * static_cast<double>(java_shl(6, amplifier)) + 0.5);
         // "if (source == null) magic() else indirectMagic(source, owner)"
-        DamageSource by = entity::damage_of(owner_slot == kNone ? dmg::kMagic : dmg::kIndirectMagic);
-        if (owner_slot != kNone) by.cause = by.direct = owner_slot;
+        DamageSource by = entity::damage_of(direct == kNone ? dmg::kMagic : dmg::kIndirectMagic);
+        if (direct != kNone) {
+            by.direct = direct;
+            by.cause = owner == kNone ? entity::kNoEntity : owner;
+        }
         hurt(row, by, static_cast<float>(n));
     }
 }
@@ -335,7 +350,7 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
     for (const item::EffectInstance& i : given) {
         const entity::Effect e = entity::Effect::of(i).scaled(scale);
         if (fx::kInfo[e.effect].instantaneous)
-            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self);
+            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self, self);
         else
             add_effect(pi, e);
     }
@@ -357,6 +372,7 @@ bool Game::death_protection(u32 row, const DamageSource& source) {
         }
     if (hand == item::equip::kCount) return false;
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, hand));  // (the game's own, which nothing else holds)
+    if (row < players_.size()) use_vibration(row, stack, events::kItemInteractFinish);  // protectionItem.causeUseVibration
     stack.shrink(1);
     if (row < players_.size())
         touch_inventory(row);
@@ -531,16 +547,11 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
             // WindChargedMobEffect: "level.explode(mob, null, AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR, x,
             // y + bbHeight / 2, z, 3.0f + random.nextFloat() * 2.0f, false, TRIGGER, GUST_EMITTER_SMALL,
             // GUST_EMITTER_LARGE, WeightedList.of(), BREEZE_WIND_CHARGE_BURST)" - a burst that hurts nothing,
-            // breaks nothing and throws what is about.
+            // breaks nothing and throws what is about, but for who flies: a breeze's (server/entities/wind_charges.cpp), by
+            // whoever dies here.
             const float strength = 3.0f + random_float() * 2.0f;
-            const Blast wind{1.0f,
-                             false,
-                             false,
-                             false,
-                             false,
-                             gen::particle::kGustEmitterSmall,
-                             gen::particle::kGustEmitterLarge,
-                             gen::sound::kEntityBreezeWindBurst};
+            Blast wind = wind_blast(1.0f, gen::sound::kEntityBreezeWindBurst);
+            wind.by_source = true;
             explode(ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height / 2.0f), ents_.z[row], strength,
                     ents_.slot[row], &wind);
             break;

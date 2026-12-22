@@ -63,7 +63,7 @@ ALWAYS_INLINE void look_around(World& w, const Kind& k, const Motion& m) {
     w.wet = (w.near & world::Dimension::kFluids) != 0;
 }
 ALWAYS_INLINE Aabb box_of(const Kind& k, const double pos[3]) {
-    return world::entity_box(pos[0], pos[1], pos[2], k.width, k.height);
+    return world::entity_box(pos[0], pos[1] - k.box_down, pos[2], k.width, k.height);
 }
 
 // World::walls_in: the boxes of who is a wall in `area`. (Only where there is anybody of the sort: the caller has asked.)
@@ -163,7 +163,10 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     double height[2] = {0, 0};
     bool any = false;
     b.eyes_in_water = false;
-    if (UNLIKELY(w.wet)) {
+    // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
+    // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
+    const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
+    if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
         const Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
         const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
@@ -364,7 +367,7 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
         }
         after[1] = (gravity_back - cur[1]) * drag * restitution;
     }
-    if (bounced) b.sync_position = true;  // (Block.bounceOn, GameEvent.BOUNCE: nothing listens)
+    if (bounced) b.sync_position = true, b.happened |= kBounced;  // (Block.bounceOn: Game::fall_on)
     m.vel[0] = after[0], m.vel[1] = after[1], m.vel[2] = after[2];
 }
 
@@ -855,7 +858,8 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
         const BlockState s = block_at(w, on_pos(w, m, b, 0.2f));
         const u16 flags = material(s).flags;
         if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully) b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
-        if (UNLIKELY(flags & gp::kStepTold) && !k.carefully) {                                      // RedStoneOreBlock.stepOn
+        if (UNLIKELY(flags &
+                     gp::kStepTold)) {  // RedStoneOreBlock, SculkSensorBlock.stepOn: whether it minds who sneaks is its own
             const BlockXyz under = on_pos(w, m, b, 0.2f);
             b.stepped = true, b.stepped_at[0] = under.x, b.stepped_at[1] = under.y, b.stepped_at[2] = under.z;
         }
@@ -962,11 +966,12 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 
 // Entity.applyMovementEmissionAndPlaySound from "if (moveDist > nextStep && !supportingState.isAir())" on: it has come
 // as far as its next step. Is there anything to hear of it? In the air there is not, and the step stays due until it
-// comes down. (Entity.processFlappingMovement, of what is in the air: nothing that moves here is heard to flap.)
+// comes down. (Entity.processFlappingMovement, of what is in the air: fly(), below.)
 //
 // Two blocks are asked, the one it stands on and the one a fifth of a block below its feet, and only the second is
 // heard: a mob on a carpet is heard on what the carpet lies on, and one on a trapdoor with nothing under it takes its
-// step unheard. (What lies on that block is a player's to ask, as it is played: Game::play_player_step.)
+// step unheard. The other is what a game event tells of (Body::step_from). (What lies on that block is a player's to ask, as it
+// is played: Game::play_player_step.)
 // A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
 // for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat, an ocelot and a fox that
 // stalk, none of which has a mind here, "isSwimming()" of a drowned that wants to, a cat or an ocelot that sprints under
@@ -987,13 +992,16 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
         const double speed = std::sqrt(x * x * 0.20000000298023224 + y * y + z * z * 0.20000000298023224);
         b.swim_volume = std::min(1.0f, static_cast<float>(speed) * 0.35f);
     };
+    b.step_from = walks_on(standing) ? standing : Body::kNoStep;  // "emission.emitsEvents()", of the block a hair below it alone
     if (walks_on(on)) {
         b.heard = kHeardStep;
         b.step_on = on;
         b.step_at[0] = at.x, b.step_at[1] = at.y, b.step_at[2] = at.z;
         // Player.playStepSound: "if (isInWater()) { waterSwimSound(); playMuffledStepSound(onState); }"
         if (UNLIKELY(k.player) && b.in_water) b.heard = kHeardWade, stroke();
-    } else if (!walks_on(standing)) {
+    } else if (b.step_from != Body::kNoStep) {
+        b.heard = kHeardNothing;
+    } else {
         if (!b.in_water) return;
         b.heard = kHeardSwim;
         stroke();
@@ -1018,12 +1026,24 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
         b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
         b.landed_distance = b.fall_distance;
     }
+    if (UNLIKELY(b.fall_distance > 0) && LIKELY(k.lands)) {
+        b.happened |= kHitGround;
+        b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
+    }
     b.fall_distance = 0;
 }
 
 // Entity.applyMovementEmissionAndPlaySound, down to where a step is due: the way it went (`mv`, `len2` its square) counts -
 // without its height, but on what is climbed. (The block is looked up for that alone: with no height the two are one.)
 // Of who sneaks on the ground, nothing: Player.getMovementEmission, "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE".
+//
+// ...and Entity.processFlappingMovement of who flaps its wings by the way it flies (Chicken.isFlapping, onFlap), in the air.
+NOINLINE void fly(const World& w, const Motion& m, Body& b, double len2) {
+    b.fly_dist = b.fly_dist + static_cast<float>(std::sqrt(len2) * 0.6000000238418579);
+    if (!(b.fly_dist > b.next_flap) || !world::is_air(block_at(w, on_pos(w, m, b, 1.0e-5f)))) return;
+    b.next_flap = b.fly_dist + b.flap_speed / 2.0f;
+    b.happened |= kFlapped;
+}
 ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Body& b, const double mv[3], double len2) {
     if (!k.steps || (UNLIKELY(k.carefully) && b.on_ground)) return;
     if (len2 > 0) {
@@ -1032,6 +1052,7 @@ ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Bod
         b.move_dist = b.move_dist + static_cast<float>(way * 0.6000000238418579);
     }
     if (UNLIKELY(b.move_dist > b.next_step)) step_due(w, k, m, b, mv[1]);
+    if (UNLIKELY(k.flaps)) fly(w, m, b, len2);
 }
 
 // Player.canFallAtLeast: with its feet that far on there is nothing under them, so deep.
@@ -1345,11 +1366,105 @@ void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, floa
     m.vel[2] = m.vel[2] + known[2];
 }
 
-void deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+namespace {
+
+// Entity.calculateViewVector, and Vec3.toVector3f of it.
+void view_of(float x_rot, float y_rot, float out[3]) {
+    const double x = static_cast<double>(x_rot * 0.017453292f), y = static_cast<double>(-y_rot * 0.017453292f);
+    const float y_cos = mth_cos(y), y_sin = mth_sin(y), x_cos = mth_cos(x), x_sin = mth_sin(x);
+    out[0] = y_sin * x_cos, out[1] = -x_sin, out[2] = y_cos * x_cos;
+}
+
+// org.joml.Math.cosFromSin(sin, angle), of doubles and of floats: the root, and its sign by where the angle is.
+template <class T>
+T cos_from_sin(T sin, T angle, T half_pi, T pi, T two_pi) {
+    const T root = std::sqrt(T{1} - sin * sin), a = angle + half_pi;
+    T b = a - std::trunc(a / two_pi) * two_pi;
+    if (b < T{0}) b = two_pi + b;
+    return b >= pi ? -root : root;
+}
+
+// Vector3f.rotateAxis(angle, x, y, z), as rotateAxisInternal has it. (About an axis of the world, which is a case of its own
+// there, that is the same turn but for the last bit.)
+void rotate_axis(float v[3], float angle, const float axis[3]) {
+    const float half = angle * 0.5f;
+    const float sin = static_cast<float>(std::sin(static_cast<double>(half)));
+    const float qx = axis[0] * sin, qy = axis[1] * sin, qz = axis[2] * sin;
+    const float qw = cos_from_sin(sin, half, 1.5707964f, 3.1415927f, 6.2831855f);
+    const float w2 = qw * qw, x2 = qx * qx, y2 = qy * qy, z2 = qz * qz, zw = qz * qw, xy = qx * qy, xz = qx * qz, yw = qy * qw,
+                yz = qy * qz, xw = qx * qw;
+    const float x = v[0], y = v[1], z = v[2];
+    v[0] = (w2 + x2 - z2 - y2) * x + (-zw + xy - zw + xy) * y + (yw + xz + xz + yw) * z;
+    v[1] = (xy + zw + zw + xy) * x + (y2 - z2 + w2 - x2) * y + (yz + yz - xw - xw) * z;
+    v[2] = (xz - yw + xz - yw) * x + (yz + yz + xw + xw) * y + (z2 - y2 - x2 + w2) * z;
+}
+
+}  // namespace
+
+void crossbow_way(float x_rot, float y_rot, float angle, float way[3]) {
+    float view[3], up[3];
+    view_of(x_rot, y_rot, view);
+    view_of(x_rot - 90.0f, y_rot, up);  // Entity.calculateUpVector
+    // "new Quaternionf().setAngleAxis((double) (angle * 0.017453292f), up.x, up.y, up.z)"
+    const double half = static_cast<double>(angle * 0.017453292f) * 0.5, sin = std::sin(half);
+    const double cos = cos_from_sin(sin, half, 1.5707963267948966, 3.141592653589793, 6.283185307179586);
+    const float x = static_cast<float>(static_cast<double>(up[0]) * sin),
+                y = static_cast<float>(static_cast<double>(up[1]) * sin),
+                z = static_cast<float>(static_cast<double>(up[2]) * sin), w = static_cast<float>(cos);
+    // "viewVec.toVector3f().rotate(upQuaternion)": Quaternionf.transform, whose fma is a product and a sum (joml.useMathFma:
+    // off).
+    const float xx = x * x, yy = y * y, zz = z * z, ww = w * w, xy = x * y, xz = x * z, yz = y * z, xw = x * w, zw = z * w,
+                yw = y * w;
+    const float k = 1.0f / (xx + yy + zz + ww);
+    way[0] = (xx - yy - zz + ww) * k * view[0] + (2.0f * (xy - zw) * k * view[1] + 2.0f * (xz + yw) * k * view[2]);
+    way[1] = 2.0f * (xy + zw) * k * view[0] + ((yy - xx - zz + ww) * k * view[1] + 2.0f * (yz - xw) * k * view[2]);
+    way[2] = 2.0f * (xz - yw) * k * view[0] + (2.0f * (yz + xw) * k * view[1] + (zz - xx - yy + ww) * k * view[2]);
+}
+
+void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]) {
+    const auto cross = [](const float a[3], const float b[3], float out[3]) {
+        const float x = a[1] * b[2] + -a[2] * b[1], y = a[2] * b[0] + -a[0] * b[2], z = a[0] * b[1] + -a[1] * b[0];
+        out[0] = x, out[1] = y, out[2] = z;
+    };
+    float v[3] = {static_cast<float>(to[0]), static_cast<float>(to[1]), static_cast<float>(to[2])};
+    const float scale =
+        1.0f /
+        static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + (v[1] * v[1] + v[2] * v[2]))));  // Vector3f.normalize
+    for (float& c : v) c = c * scale;
+    static constexpr float kUp[3] = {0, 1, 0};
+    float right[3], up[3] = {v[0], v[1], v[2]};
+    cross(v, kUp, right);
+    if (!(static_cast<double>(right[0] * right[0] + (right[1] * right[1] + right[2] * right[2])) > 1.0E-7)) {
+        float own[3];
+        view_of(x_rot - 90.0f, y_rot, own);
+        cross(v, own, right);
+    }
+    rotate_axis(up, 1.5707964f, right);
+    for (u32 a = 0; a < 3; ++a) way[a] = v[a];
+    rotate_axis(way, angle * 0.017453292f, up);
+}
+
+void riptide(float x_rot, float y_rot, float strength, double push[3]) {
+    float xd = -mth_sin(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    float yd = -mth_sin(static_cast<double>(x_rot * 0.017453292f));
+    float zd = mth_cos(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    const float dist = std::sqrt(xd * xd + yd * yd + zd * zd);  // Mth.sqrt
+    xd = xd * (strength / dist);
+    yd = yd * (strength / dist);
+    zd = zd * (strength / dist);
+    push[0] = static_cast<double>(xd), push[1] = static_cast<double>(yd), push[2] = static_cast<double>(zd);
+}
+
+float deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+    const double every[3] = {power, power, power};
+    return deflect_reverse(m, rot, every, drawn);
+}
+
+float deflect_reverse(Motion& m, float rot[2], const double power[3], float drawn) {
     const float rotation = 170.0f + drawn * 20.0f;
-    const double scale = -power * 0.5;
-    m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = m.vel[a] * (-power[a] * 0.5);
     if (std::isfinite(rot[0] + rotation)) rot[0] = rot[0] + rotation;
+    return rotation;
 }
 
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
@@ -1381,13 +1496,52 @@ void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
 
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
     m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
-    // updateRotation: from where it was turned as the tick began (xRotO, yRotO) - which is where it is turned still.
-    const float pitch = lerp_rotation(rot[1], pitch_of(m.vel)), yaw = lerp_rotation(rot[0], yaw_of(m.vel));
-    set_rot(rot, yaw, pitch);
+    turn_along(m.vel, rot);  // (from where it was turned as the tick began - xRotO, yRotO -: which is where it is turned still)
     apply_effects_from_blocks(w, k, m, b, from);
 }
 
+void turn_along(const double vel[3], float rot[2]) {
+    const float pitch = lerp_rotation(rot[1], pitch_of(vel)), yaw = lerp_rotation(rot[0], yaw_of(vel));
+    set_rot(rot, yaw, pitch);
+}
+
+void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f) {
+    if (!straight) {
+        // "setDeltaMovement(getDeltaMovement().multiply(horizontalAcceleration, 1.0, horizontalAcceleration).add(0.0, 0.04,
+        // 0.0))"
+        const double faster = b.horizontal_collision ? 1.0 : 1.15;
+        m.vel[0] = m.vel[0] * faster + 0.0, m.vel[1] = m.vel[1] * 1.0 + 0.04, m.vel[2] = m.vel[2] * faster + 0.0;
+    }
+    rocket_look(w, m, f);
+}
+
+void rocket_look(World& w, const Motion& m, Flight& f) {
+    look_around(w, kRocket, m);
+    look_along(w, m, m.vel, f);
+}
+
+void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]) {
+    const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    move(w, kRocket, m, b, movement[0], movement[1], movement[2]);
+    apply_effects_from_blocks(w, kRocket, m, b, old_pos);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = movement[a];  // "setDeltaMovement(movement)"
+}
+
+Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f) {
+    const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    if (shot_base_tick(w, kRocket, m, b) == Fate::kGone) return Fate::kGone;
+    rocket_begin(w, m, b, straight, f);
+    rocket_move(w, m, b, old_pos);
+    turn_along(m.vel, rot);
+    return Fate::kStays;
+}
+
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
+
+Fate still_tick(World& w, const Kind& k, Motion& m, Body& b) {
+    look_around(w, k, Motion{{m.pos[0], m.pos[1], m.pos[2]}, {0, 0, 0}});  // (its velocity takes it nowhere)
+    return base_tick(w, k, m, b);
+}
 
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f) {
     throwable_begin(w, k, m, b, f);
@@ -1400,7 +1554,7 @@ void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Fl
     // applyInertia, in water as of its last base tick: faster along the way it goes by its power, then the drag.
     double way[3] = {m.vel[0], m.vel[1], m.vel[2]};
     normalize(way);  // Vec3.normalize
-    const double inertia = static_cast<double>(b.in_water ? 0.8f : 0.95f);
+    const double inertia = static_cast<double>(b.in_water ? k.liquid_inertia : k.inertia);
     for (u32 a = 0; a < 3; ++a) m.vel[a] = (m.vel[a] + way[a] * power) * inertia;
     look_around(w, k, m);  // (for the velocity it moves by: the power has added to it)
     look_along(w, m, m.vel, f);
@@ -1422,13 +1576,16 @@ void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from
 }
 
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
-    look_around(w, kArrow, m);
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    const bool physics = LIKELY(!b.no_physics);  // "boolean physicsEnabled = !isNoPhysics()"
+    // (One without looks at no block on its way: its base tick alone reads any, where that ends.)
+    look_around(w, kArrow,
+                physics ? m : Motion{{m.pos[0] + movement[0], m.pos[1] + movement[1], m.pos[2] + movement[2]}, {0, 0, 0}});
     // "if (!blockState.isAir() && physicsEnabled)": inside the collision shape of the block it is in
     // (VoxelShape.toAabbs, each AABB.contains: its lower faces count, its upper do not), it is in the ground.
     const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
     const BlockState in = block_at(w, {bx, by, bz});
-    if (UNLIKELY(!world::is_air(in))) {
+    if (UNLIKELY(!world::is_air(in)) && physics) {
         bool dynamic = false;
         const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
         for (const world::Box& box : world::collision_boxes(in, dynamic)) {
@@ -1443,8 +1600,10 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         }
     }
     if (a.shake > 0) --a.shake;
-    if (b.in_water) b.fire_ticks = std::min(0, b.fire_ticks);  // "if (isInWaterOrRain()) clearFire()"
-    if (a.in_ground) {
+    // "if (isInWaterOrRain()) clearFire()" - of the rain, where the blocks' effects do not say so already (apply_effects).
+    if (b.in_water || (UNLIKELY(!physics) && b.fire_ticks > 0 && w.rains_at != nullptr && in_rain(w, kArrow, m)))
+        b.fire_ticks = std::min(0, b.fire_ticks);
+    if (a.in_ground && physics) {
         ArrowTick tick = ArrowTick::kInGround;
         // "if (lastState != blockState && shouldFall()) startFalling(); else tickDespawn();" - the block it is
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
@@ -1459,7 +1618,7 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
             m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
             m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
             a.life = 0;
-        } else if (++a.life >= 1200) {  // tickDespawn
+        } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
             tick = ArrowTick::kGone;
         }
         ++a.in_ground_time;
@@ -1470,12 +1629,19 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
     a.in_ground_time = 0;
     // In water: "applyInertia(getWaterInertia())" - of its velocity; this tick's way is the one it had.
     if (UNLIKELY(b.in_water)) {
-        const double inertia = static_cast<double>(0.6f);
+        const double inertia = static_cast<double>(a.water_inertia);
         m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
     }
-    // "setXRot(lerpRotation(getXRot(), xRot)); setYRot(lerpRotation(getYRot(), yRot))"
-    const float pitch = lerp_rotation(rot[1], pitch_of(movement)), yaw = lerp_rotation(rot[0], yaw_of(movement));
+    // "setXRot(lerpRotation(getXRot(), xRot)); setYRot(lerpRotation(getYRot(), yRot))" - without physics "Mth.atan2(-movement.x,
+    // -movement.z)"
+    const double came[3] = {-movement[0], movement[1], -movement[2]};
+    const float pitch = lerp_rotation(rot[1], pitch_of(movement)), yaw = lerp_rotation(rot[0], yaw_of(physics ? movement : came));
     set_rot(rot, yaw, pitch);
+    if (UNLIKELY(!physics)) {  // "setPos(originalPosition.add(movement)); applyEffectsFromBlocks()": none, of such a one
+        for (u32 axis = 0; axis < 3; ++axis) f.from[axis] = m.pos[axis], f.to[axis] = m.pos[axis] + movement[axis];
+        f.block = {};
+        return ArrowTick::kFlies;
+    }
     look_along(w, m, movement, f);
     return ArrowTick::kFlies;
 }
@@ -1507,9 +1673,19 @@ Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a) {
         const double inertia = static_cast<double>(0.99f);
         m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
     }
-    if (!a.in_ground && !b.no_gravity)  // applyGravity
+    if (!a.in_ground && !b.no_gravity && LIKELY(!b.no_physics))  // applyGravity
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -kArrow.gravity, m.vel[2] = m.vel[2] + 0.0;
     return base_tick(w, a.in_ground ? kArrowInGround : kArrow, m, b);
+}
+
+void trident_drawn(Motion& m, const double eye[3], i32 loyalty) {
+    const double by = static_cast<double>(loyalty);
+    double way[3];  // "currentOwner.getEyePosition().subtract(position())"
+    for (u32 a = 0; a < 3; ++a) way[a] = eye[a] + -m.pos[a];
+    m.pos[1] = m.pos[1] + way[1] * 0.015 * by;
+    const double accel = 0.05 * by;
+    normalize(way);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = m.vel[a] * 0.95 + way[a] * accel;
 }
 
 Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng) {
@@ -1739,8 +1915,11 @@ namespace {
 
 // Chicken.aiStep, behind LivingEntity's: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
 // 0.6, 1.0))" - what is left of the tick's fall is cut, every tick it is in the air.
-ALWAYS_INLINE void flutter(const Kind& k, Motion& m, const Body& b) {
-    if (LIKELY(k.fall_kept == 1.0) || b.on_ground || !(m.vel[1] < 0.0)) return;
+ALWAYS_INLINE void flutter(const Kind& k, Motion& m, Body& b) {
+    if (LIKELY(k.fall_kept == 1.0)) return;
+    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Mth.clamp(flapSpeed, 0.0f, 1.0f)"
+    b.flap_speed = std::clamp(b.flap_speed + (b.on_ground ? -1.0f : 4.0f) * 0.3f, 0.0f, 1.0f);
+    if (b.on_ground || !(m.vel[1] < 0.0)) return;
     m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept, m.vel[2] = m.vel[2] * 1.0;
 }
 
@@ -1816,6 +1995,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     leg.z_first = std::fabs(d[0]) < std::fabs(d[2]);
     if (b.no_physics) {  // (a spectator: Entity.move sets its position, and no more)
         own = {};
+        for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];  // (it does not travel by itself: its way ends where it is)
         b.vertical_collision_below = false;
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
         return false;
@@ -1877,7 +2057,8 @@ namespace {
 
 // LivingEntity.travelFallFlying, of one that looks that way: what it falls by takes it ahead, the more so the flatter it lies,
 // and up where it looks up (updateFallFlyingMovement); no ground slows it. (Math.cos is the C library's here: its last bit.)
-void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
+// Returns what a wall in its way hurts by (handleFallFlyingCollisions): nought or less for nothing.
+float travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
     const float lean = pitch * 0.017453292f, turn = -yaw * 0.017453292f;  // getLookAngle: Entity.calculateViewVector
     const float y_cos = mth_cos(static_cast<double>(turn)), y_sin = mth_sin(static_cast<double>(turn));
     const float x_cos = mth_cos(static_cast<double>(lean));
@@ -1898,6 +2079,8 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
     m.vel[0] = x * 0.9900000095367432, m.vel[1] = y * 0.9800000190734863, m.vel[2] = z * 0.9900000095367432;
     look_around(w, k, m);  // (it may go faster than it came)
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    if (LIKELY(!b.horizontal_collision)) return 0.0f;
+    return static_cast<float>((goes - std::sqrt(m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2])) * 10.0 - 3.0);
 }
 
 // LivingEntity.aiStep of a ServerPlayer, from the velocity it cuts off down to travel(Vec3.ZERO) - Player.travel - and
@@ -1905,6 +2088,7 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
 // velocity, the ground and the way that counts stay as the travel made them.
 void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, float yaw, float pitch) {
     for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];
+    own.wall = 0.0f, own.beside = false;
     // "if (is(EntityTypes.PLAYER)) { if (movement.horizontalDistanceSqr() < 9.0E-6) { dx = 0.0; dz = 0.0; } }"
     if (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 9.0e-6) m.vel[0] = m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
@@ -1957,7 +2141,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
             how.movement_efficiency = 1.0;                   // Player.getBlockSpeedFactor: no block slows who flies or glides
         if (k.flies) t.in_water = false, t.lava_height = 0;  // isAffectedByFluids: "!abilities.flying"
         if (own.glides && !fluid && !b.climbs) {
-            travel_fall_flying(w, how, moved, t, yaw, pitch);
+            own.wall = travel_fall_flying(w, how, moved, t, yaw, pitch);
         } else {
             look_around(w, how, moved);
             travel_alone(w, how, moved, t, nullptr, 0.0f);
@@ -1967,7 +2151,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
         if (k.flies) moved.vel[1] = m.vel[1] * 0.6;
     }
     for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a], own.at[a] = moved.pos[a];
-    own.on_ground = t.on_ground;
+    own.on_ground = t.on_ground, own.beside = t.horizontal_collision;
     b.vertical_collision_below = t.vertical_collision_below;
     b.move_dist = t.move_dist, b.next_step = t.next_step;
     // It came down right where it is, of which its client has not said a word yet (it was put there): that block it stands on.
@@ -1977,9 +2161,10 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
         for (u32 a = 0; a < 3; ++a) b.support[a] = t.support[a];
     }
     if (UNLIKELY(t.heard)) {
-        b.heard = t.heard, b.step_on = t.step_on, b.swim_volume = t.swim_volume;
+        b.heard = t.heard, b.step_on = t.step_on, b.swim_volume = t.swim_volume, b.step_from = t.step_from;
         for (u32 a = 0; a < 3; ++a) b.step_at[a] = t.step_at[a], own.heard_at[a] = moved.pos[a];
     }
+    b.happened |= t.happened & kBounced;  // (at own.at)
 }
 
 }  // namespace
@@ -2034,6 +2219,7 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
         if (UNLIKELY(k.flies)) b.stuck[0] = b.stuck[1] = b.stuck[2] = 0;
     } else {
         own = {};
+        for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];  // (it does not travel by itself: its way ends where it is)
         b.vertical_collision_below = false;
         for (u32 a = 0; a < 3; ++a) m.vel[a] = b.stuck[a] = 0;
     }
@@ -2105,7 +2291,9 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
     for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
-    k.steps = proto::gen::steps::kRows[type].heard;
+    k.steps = proto::gen::steps::kRows[type].told;
+    k.lands = proto::gen::steps::kRows[type].lands;
+    k.flaps = type == proto::gen::entity_type::kChicken;
     k.step_length = proto::gen::steps::kRows[type].next;
     return k;
 }
@@ -2138,7 +2326,8 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
         x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
         !same_bits(x.lava_height, y.lava_height) || x.fire_ticks != y.fire_ticks || x.fire_immune != y.fire_immune ||
         x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished ||
-        x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire)
+        x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire || x.happened != y.happened ||
+        x.flap_speed != y.flap_speed)
         return false;
     // (Its eyes in water are a state it may rest in - whether it holds its breath there is its keeper's to say.)
     if (((x.hurts ^ y.hurts) & ~kEyesInWater) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
@@ -2164,6 +2353,7 @@ bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id
     for (u32 t = 1; t <= 4; ++t) {
         ticked.needs_sync = kept.needs_sync = false;
         if (item_tick(w, real, ticked, tick_count + t, id, drew, &random) == Fate::kGone || random) return false;
+        if (UNLIKELY(ticked.stepped)) return false;  // (what it lies on is told of it in every tick: Block.stepOn)
         kept.needs_sync = item_rest_tick(guess.vel[0], guess.vel[1], guess.vel[2],
                                          static_cast<u32>(static_cast<i32>(tick_count + t) + id) & 3, rest);
         if (!same_state(real, ticked, guess, kept)) return false;

@@ -245,6 +245,82 @@ TEST(Packets, RenameItemLayout) {
     EXPECT_FALSE(r1.ok);
 }
 
+// ServerboundSelectBundleItemPacket: "readVarInt(), readVarInt()" - the slot, and which of the bundle's stacks; -1 is five bytes.
+TEST(Packets, BundleItemSelectedLayout) {
+    const u8 bytes[] = {0x24, 0x02, 0x80, 0x80, 0x80, 0x80, 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F};
+    Reader r(bytes, sizeof bytes);
+    const auto picked = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(picked.slot, 36);
+    EXPECT_EQ(picked.index, 2);
+    const auto none = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(none.slot, INT32_MIN);
+    EXPECT_EQ(none.index, -1);
+    EXPECT_TRUE(r.done());
+    sb::BundleItemSelected::decode(r);
+    EXPECT_FALSE(r.ok);
+    // "if (this.selectedItemIndex < 0 && this.selectedItemIndex != -1) throw new IllegalArgumentException(...)"
+    for (const i32 wrong : {-2, INT32_MIN}) {
+        u8 b[16] = {0x24};
+        Reader bad(b, static_cast<usize>(put_varint(b + 1, static_cast<u32>(wrong)) - b));
+        sb::BundleItemSelected::decode(bad);
+        EXPECT_FALSE(bad.ok) << wrong;
+    }
+}
+
+// ServerboundEditBookPacket: a VarInt, at most a hundred strings of at most 1024 characters, an optional string of at most 32.
+TEST(Packets, EditBookLayout) {
+    const u8 bytes[] = {0x28, 0x02, 0x02, 'h', 'i', 0x00, 0x01, 0x03, 'O', 0xC3, 0xA9};
+    Reader r(bytes, sizeof bytes);
+    const auto book = sb::EditBook::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(book.slot, 40);
+    ASSERT_EQ(book.pages, 2u);
+    EXPECT_EQ(book.page[0], "hi");
+    EXPECT_EQ(book.page[1], "");
+    EXPECT_TRUE(book.has_title);
+    EXPECT_EQ(book.title, "O\xC3\xA9");
+    const u8 plain[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00, 0x00};
+    Reader r0(plain, sizeof plain);
+    const auto none = sb::EditBook::decode(r0);
+    EXPECT_TRUE(r0.done());
+    EXPECT_EQ(none.slot, -1);
+    EXPECT_EQ(none.pages, 0u);
+    EXPECT_FALSE(none.has_title);
+    // A page and a title too long by one character, a page too many, fewer pages than none: they do not decode.
+    const auto reads = [](u32 pages, u32 page_chars, u32 title_chars) {
+        std::vector<u8> b = {0x00};
+        const auto text = [&](u32 chars) {
+            u8 n[8];
+            b.insert(b.end(), n, put_varint(n, chars));
+            b.insert(b.end(), chars, 'a');
+        };
+        u8 n[8];
+        b.insert(b.end(), n, put_varint(n, pages));
+        for (u32 i = 0; i < std::min(pages, 101u); ++i) text(page_chars);
+        b.push_back(1);
+        text(title_chars);
+        Reader in(b.data(), b.size());
+        sb::EditBook::decode(in);
+        return in.done();
+    };
+    EXPECT_TRUE(reads(100, 1024, 32));
+    EXPECT_FALSE(reads(1, 1025, 32));
+    EXPECT_FALSE(reads(1, 1024, 33));
+    EXPECT_FALSE(reads(101, 1, 1));
+    EXPECT_FALSE(reads(~0u, 1, 1));
+}
+
+// ClientboundOpenBookPacket: InteractionHand.STREAM_CODEC, an id.
+TEST(Packets, OpenBookLayout) {
+    u8 buf[32];
+    const cb::OpenBook book{1};
+    const usize n = static_cast<usize>(book.encode(buf) - buf);
+    EXPECT_LE(n, book.bound());
+    Reader r(buf, n);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_TRUE(r.done());
+}
+
 // A block position as BlockPos.STREAM_CODEC writes it (x:26 | z:26 | y:12), big-endian, into `p`.
 static u8* pos_bytes(u8* p, i32 x, i32 y, i32 z) {
     const u64 v = (static_cast<u64>(x & 0x3FFFFFF) << 38) | (static_cast<u64>(z & 0x3FFFFFF) << 12) | static_cast<u64>(y & 0xFFF);
@@ -586,6 +662,23 @@ TEST(Packets, MapItemDataLayoutIsTheJars) {
         EXPECT_EQ(r.u8v(), 126u);  // startY
         EXPECT_EQ(r.varint(), 6u);
         for (const u8 c : colors) EXPECT_EQ(r.u8v(), c);
+        EXPECT_TRUE(r.done());
+    }
+    {  // a mark with a name (Optional<Component>: a tag without one of its own)
+        const u8 name[] = {8, 0, 2, 'H', 'i'};
+        const cb::MapItemData::Decoration named[2] = {{10, 1, 2, 8, name}, {11, 3, 4, 8, {}}};
+        Reader r = encoded({7, 0, false, true, named, 0, 0, 0, 0, {}});
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 10u);
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        for (const u8 b : name) EXPECT_EQ(r.u8v(), b);
+        EXPECT_EQ(r.varint(), 11u);
+        r.bytes(3);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.u8v(), 0u);
         EXPECT_TRUE(r.done());
     }
     {  // neither: "no marks" is a false, "no colours" a width of 0
@@ -1344,6 +1437,60 @@ TEST(Packets, TickingLayoutsAreTheJars) {
     EXPECT_EQ(body_hex(cb::TickingStep{300}), "ac02");
 }
 
+TEST(Packets, BossEventLayoutsAreTheJars) {
+    using cb::BossEvent;
+    const Uuid id{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};
+    const std::vector<u8> name = {8, 0, 2, 'h', 'i'};  // a string tag without a name: "hi"
+    u8 buf[128];
+    // What every operation begins with: ClientboundBossEventPacket.write - writeUUID(id), writeEnum(operation.getType()).
+    const auto body = [&](const BossEvent& e, u32 type) {
+        u8* end = e.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), e.bound());
+        Reader r(buf, static_cast<usize>(end - buf));
+        EXPECT_EQ(r.uuid(), id);
+        EXPECT_EQ(r.varint(), type);
+        return r;
+    };
+    const auto named = [&](Reader& r) {
+        for (const u8 b : name) EXPECT_EQ(r.u8v(), b);
+    };
+    {  // AddOperation.write: the name, writeFloat(progress), writeEnum(color), writeEnum(overlay), writeByte(encodeProperties)
+        Reader r = body({id, BossEvent::kAdd, name, 0.25f, 6, 4, BossEvent::kDarken | BossEvent::kFog}, 0);
+        named(r);
+        EXPECT_EQ(r.f32(), 0.25f);
+        EXPECT_EQ(r.varint(), 6u);
+        EXPECT_EQ(r.varint(), 4u);
+        EXPECT_EQ(r.u8v(), 5);
+        EXPECT_TRUE(r.done());
+    }
+    // What the others do not say is not written, whatever stands in the struct.
+    const auto of = [&](BossEvent::Operation operation) {
+        return BossEvent{id, operation, name, 0.75f, 3, 2, BossEvent::kMusic};
+    };
+    EXPECT_TRUE(body(of(BossEvent::kRemove), 1).done());
+    {
+        Reader r = body(of(BossEvent::kProgress), 2);
+        EXPECT_EQ(r.f32(), 0.75f);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kName), 3);
+        named(r);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kStyle), 4);
+        EXPECT_EQ(r.varint(), 3u);
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = body(of(BossEvent::kProperties), 5);
+        EXPECT_EQ(r.u8v(), 2);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 TEST(Packets, SignLayoutsAreTheJars) {
     // ClientboundOpenSignEditorPacket: BlockPos, SignTextSlot (ByteBufCodecs.idMapper: 0 the back, 1 the front).
     EXPECT_EQ(body_hex(cb::OpenSignEditor{4, -60, -13, true}),
@@ -1503,6 +1650,43 @@ TEST(Packets, AttackInteractAnimateAndParticlesLayouts) {
     }
 }
 
+// VibrationParticleOption, behind its particle's id: a PositionSource - its type in minecraft:position_source_type, 0 for
+// `block`, and a block's place - and the ticks it takes. ClientboundDebugEventPacket: a subscription's id and its value, of
+// game_events a DebugGameEventInfo: the event's id, and three doubles.
+TEST(Packets, VibrationParticleAndDebugEventLayouts) {
+    const cb::LevelParticles::Vibration way{-3, 70, 12, 300};
+    cb::LevelParticles pkt{58, false, false, 0.5, -59.25, 8.5, 0, 0, 0, 0, 0, 0, 1, 0};
+    pkt.vibration = &way;
+    u8 buf[96];
+    usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 58u);
+    EXPECT_EQ(r.varint(), 0u);  // PositionSourceType.BLOCK
+    EXPECT_EQ(r.be64(), (static_cast<u64>(-3 & 0x3FFFFFF) << 38) | (12ull << 12) | 70ull);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_FALSE(r.boolean());
+    EXPECT_FALSE(r.boolean());
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.25);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(r.f32(), 0.0f);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
+
+    const cb::DebugGameEvent said{15, 200, -1.5, 64.25, 3.0};
+    len = static_cast<usize>(said.encode(buf) - buf);
+    EXPECT_LE(len, said.bound());
+    Reader d(buf, len);
+    EXPECT_EQ(d.varint(), 15u);
+    EXPECT_EQ(d.varint(), 200u);
+    EXPECT_EQ(d.f64(), -1.5);
+    EXPECT_EQ(d.f64(), 64.25);
+    EXPECT_EQ(d.f64(), 3.0);
+    EXPECT_TRUE(d.done());
+}
+
 // ItemParticleOption (ItemStackTemplate.STREAM_CODEC: the item's id, the count, a DataComponentPatch - how many
 // components are added, how many removed) stands behind its particle's id, before the two booleans
 // (ParticleTypes.STREAM_CODEC: the type, then the type's own).
@@ -1557,6 +1741,34 @@ TEST(Packets, ParticlesOfABlockLayout) {
         EXPECT_EQ(r.varint(), 0u);
         EXPECT_TRUE(r.done());
     }
+}
+
+// TrailParticleOption.STREAM_CODEC, in the same place: "Vec3.STREAM_CODEC" - three doubles, where it flies to -,
+// "ByteBufCodecs.INT"
+// - its colour - and "ByteBufCodecs.VAR_INT": the ticks it takes.
+TEST(Packets, ParticlesOfATrailLayout) {
+    const cb::LevelParticles::Trail trail{-3.25, -57.5, 1.0e7, 16545810, 300};
+    cb::LevelParticles pkt{77, true, true, 0.5, -59.3, 8.5, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1};
+    pkt.trail = &trail;
+    u8 buf[160];
+    const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 77u);
+    EXPECT_EQ(r.f64(), -3.25);
+    EXPECT_EQ(r.f64(), -57.5);
+    EXPECT_EQ(r.f64(), 1.0e7);
+    EXPECT_EQ(r.be32(), 16545810u);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_TRUE(r.boolean());  // overrideLimiter
+    EXPECT_TRUE(r.boolean());  // alwaysShow
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.3);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(r.f32(), 0.0f);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
 }
 
 TEST(Packets, ChunkBatchReceivedLayout) {
@@ -1802,6 +2014,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     };
     check(id::kAcceptTeleportation, Widest().var(7).raw(32), sb::AcceptTeleportation::decode);
     check(id::kAttack, Widest().var(7), sb::Attack::decode);
+    check(id::kBundleItemSelected, Widest().var(7).var(1), sb::BundleItemSelected::decode);
     check(id::kChangeGameMode, Widest().var(1), sb::ChangeGameMode::decode);
     check(id::kChatAck, Widest().var(1), sb::ChatAck::decode);
     check(id::kChatCommand, Widest().text(32767), sb::ChatCommand::decode);
@@ -1829,6 +2042,10 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);
     check(id::kDebugSubscriptionRequest, debug, [](Reader& r) { r.ok &= sb::DebugSubscriptionRequest::decode(r, 32).ok; });
+    Widest book;
+    book.var(40).var(100);
+    for (u32 i = 0; i < 100; ++i) book.text(1024);
+    check(id::kEditBook, book.raw(1).text(32), sb::EditBook::decode);
     check(id::kInteract, Widest().var(1).var(1).raw(6, 0x05).var(1).raw(1), sb::Interact::decode);  // (bit 2: a long scale)
     check(id::kKeepAlive, Widest().raw(8), [](Reader& r) { r.be64(); });
     check(id::kMovePlayerPos, Widest().raw(25), sb::MovePlayer::decode_pos);

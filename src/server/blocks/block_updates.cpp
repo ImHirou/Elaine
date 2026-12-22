@@ -10,7 +10,8 @@
 //   Level.destroyBlock / removeBlock, Block.dropResources / popResource, ServerLevel.levelEvent
 //   ServerLevel.tick (tickTime, then blockTicks.tick), tickBlock; LevelTicks is world/ticks.hpp
 //   (the fluids' ticks, which run next, and what a fluid does are server/blocks/fluids.cpp)
-//   ServerChunkCache.tickChunks, ServerLevel.tickChunk, Level.getBlockRandomPos (random ticks)
+//   ServerChunkCache.tickChunks, ServerLevel.tickChunk, Level.getBlockRandomPos (random ticks; what
+//   falls and freezes ahead of them is server/precipitation.cpp, lightning server/lightning.cpp)
 // and, for the blocks that have a part in any of it:
 //   SnowyBlock, SpreadingSnowyBlock (grass, mycelium), NyliumBlock, ChangeOverTimeBlock /
 //   WeatheringCopper, BuddingAmethystBlock, AmethystClusterBlock, BaseTorchBlock, WallTorchBlock,
@@ -33,8 +34,6 @@
 // What is NOT here:
 //   * comparators (Level.updateNeighbourForOutputSignal, affectNeighborsAfterRemoval of the
 //     containers), redstone wire's updateIndirectNeighbourShapes: there are none;
-//   * tickPrecipitation and tickThunder (ice, snow layers, lightning): the weather has its cycle
-//     (server/weather.cpp) and takes from the sky's light, and that is all it does so far;
 //   * game rules: random-tick-speed is a setting, blocks and entities always drop.
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -109,7 +108,11 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     if (const u32 portal = world::block_of(static_cast<BlockState>(gen::block::kNetherPortal));
         UNLIKELY((old_block == portal) != (new_block == portal)))
         portal_block_changed(pos, new_block == portal);
-    if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron)) note_cauldron(pos.x >> 4, pos.z >> 4);
+    if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron))
+        sky_chunks_.add(pos.x >> 4, pos.z >> 4, SkyChunks::kCauldron);
+    // ...and where the lightning rods are, by chunk (server/lightning.cpp).
+    if (UNLIKELY(now.kind == block_kind::kLightningRod && was.kind != block_kind::kLightningRod))
+        note_rod(pos.x >> 4, pos.z >> 4);
     // A block entity that went with the old block: its entry stays (dead, and empty) until the
     // menus that are open on it have been closed.
     u32 gone_kind = block_kind::kPlain, gone = 0;
@@ -120,6 +123,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
         (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
     const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
+    if (UNLIKELY(ear_kind(now.kind)) && old_block == new_block) ear_state_changed(pos);  // (does it listen still? again?)
     if (goes) tag_goes(pos);
     if (goes && world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...
@@ -152,8 +156,12 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             if (spill) pop_furnace_experience(furnaces_[gone], pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
         } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit || gadget_kind(gone_kind) ||
                    gone_kind == block_kind::kMovingPiston) {
+            // CreakingHeartBlockEntity.preRemoveSideEffects: its creaking falls to pieces with it.
+            if (UNLIKELY(gone_kind == block_kind::kCreakingHeart) && spill) remove_protector(gone, nullptr);
             // Nothing to spill, nobody to tell: gone at once. (PistonMovingBlockEntity.preRemoveSideEffects is its
             // finalTick, which finds another block where it was and only ends.)
+            // (SculkShriekerBlockEntity.preRemoveSideEffects: one that shrieks is answered at once.)
+            if (UNLIKELY(gone_kind == block_kind::kSculkShrieker) && spill) shrieker_gone(gone, old, pos);
             free_block_entity(gone_kind, gone);
             gone_kind = block_kind::kPlain;
         }
@@ -219,15 +227,17 @@ bool Game::remove_block(BlockPos pos) {
     return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(world_.block(pos.x, pos.y, pos.z))));
 }
 
-// Level.destroyBlock(pos, dropResources, null, updateLimit): the block breaks by itself - whoever
+// Level.destroyBlock(pos, dropResources, `by`, updateLimit): the block breaks by itself - whoever
 // is near sees and hears it, it drops what its loot table gives no tool and nobody (Block.dropResources:
 // server/items/loot.cpp), and is gone.
-bool Game::break_block(BlockPos pos, bool drop, i32 limit) {
+bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::is_air(state)) return false;
     spawn_destroy_particles(pos, state);
     if (drop) drop_resources(state, pos);
-    return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit);
+    if (!set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit)) return false;
+    game_event(events::kBlockDestroy, pos, by, state);
+    return true;
 }
 
 // Block.spawnDestroyParticles(level, pos, state): whoever is near sees and hears a block break
@@ -329,8 +339,10 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kJukebox:
         case block_kind::kBrewingStand:
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
+        case block_kind::kCreakingHeart:
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
-        case block_kind::kLectern: lectern_gone(old, pos); break;  // server/blocks/lecterns.cpp
+        case block_kind::kLectern: lectern_gone(old, pos); break;        // server/blocks/lecterns.cpp
+        case block_kind::kSculkSensor: sensor_removed(old, pos); break;  // server/blocks/sculk_sensors.cpp
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
             update_neighbour_for_output_signal(pos, world::block_of(old));
             shelf_removed(old, info, pos);
@@ -610,6 +622,9 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/blocks/speleothems.cpp
         case block_kind::kPotentSulfur: return potent_sulfur_update(state, pos);            // server/blocks/geysers.cpp
         case block_kind::kBell: return bell_update(state, info, pos, dir);                  // server/blocks/bells.cpp
+        case block_kind::kCreakingHeart:  // CreakingHeartBlock.updateShape: it looks in a tick whether it has its logs
+            schedule_tick(pos, state, 1);
+            return state;
         case block_kind::kFire:
         case block_kind::kSoulFire: return fire_update_shape(state, pos);  // server/blocks/fire.cpp
         default: return shaped_update(state, info, pos, dir, neighbour);   // server/blocks/block_shapes.cpp
@@ -663,6 +678,7 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kFire:
         case block_kind::kSoulFire: fire_placed(state, pos, old); break;                // server/blocks/fire.cpp
         case block_kind::kPotentSulfur: potent_sulfur_placed(state, pos); break;        // server/blocks/geysers.cpp
+        case block_kind::kSculkSensor: sensor_placed(state, pos, old); break;           // server/blocks/sculk_sensors.cpp
         default: redstone_placed(state, world::block_info_of(state), pos, old); break;  // server/redstone/redstone.cpp
     }
 }
@@ -864,6 +880,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kCauldron: tick_cauldron(state, pos); break;            // server/blocks/cauldrons.cpp
         case block_kind::kFire: tick_fire(state, pos); break;                    // server/blocks/fire.cpp
         case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;       // server/blocks/sculk.cpp
+        case block_kind::kCreakingHeart: tick_heart_block(state, pos); break;    // server/blocks/creaking_hearts.cpp
+        case block_kind::kSculkSensor: tick_sensor(state, pos); break;           // server/blocks/sculk_sensors.cpp
+        case block_kind::kSculkShrieker: tick_shrieker(state, pos); break;       // server/blocks/sculk_shriekers.cpp
         default: tick_redstone(state, world::block_info_of(state), pos); break;  // server/redstone/redstone.cpp
     }
 }

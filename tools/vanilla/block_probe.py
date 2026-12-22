@@ -52,7 +52,9 @@ clicked, opened and shut - the event of its lid, what hangs on its side and lies
 it - broken by a hand, by a command, by a piston, placed by a dispenser: what it drops as, with what it holds; and what
 pistons push: an item on a block that goes up, before one that goes sideways, on honey and on slime, under an arm
 that is drawn in, and a player before a piston's face and on its block (a bot stands where the server has it: its
-moves, as the other is told them, are the server's own). Last, TNT on five sides of a block of redstone.
+moves, as the other is told them, are the server's own). Lightning: a bolt on a rod that
+stands, lies and hangs, on one that has weathered, on copper, on copper stairs and on waxed copper; and the fire it
+lights on easy and on normal. Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -130,7 +132,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "portal", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -143,9 +145,14 @@ ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter"
 TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kFallingBlock"]
 
 
+GAME_EVENTS = {v: k[1:] for k, v in mc.GAME_EVENT.items() if k != "kCount"}
+WARDEN_SOUNDS = {v for k, v in mc.SOUND.items() if k.startswith("kEntityWarden")}
+
+
 class Watcher(Prober):
     # (open_screen, container_close: read by the bot itself, to know the menu it has open - compared by nobody)
-    logged = WORLD | ENTITY | {"disconnect", "system_chat", "open_screen", "container_close", "test_instance_block_status"}
+    logged = WORLD | ENTITY | {"disconnect", "system_chat", "open_screen", "container_close", "test_instance_block_status",
+                               "debug/event", "level_particles", "update_mob_effect"}
 
     def __init__(self, port: int, name: str):
         super().__init__(port, name)
@@ -182,7 +189,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         bot.begin(lock)
 
     def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False,
-             shown=False, said=False):
+         shown=False, said=False, events=None, heard=False):
         """What a frozen game makes of `action` is tick 0; then `ticks` ticks, one by one.
         `until(blocks)`: go on (at most `ticks`) until the block changes B has seen in this
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
@@ -194,7 +201,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         (a loot table with a chance in it) - the items on the ground are not compared. `shown`: a step about what a
         block entity is and what a block hatches - what the bots are shown of block entities is compared, the
         stacks on the ground with all they carry, a sound that is named, and the mobs that appeared. `said`: what the bots
-        are told in their chat, and the answers of a test instance block, are compared too."""
+        are told in their chat, and the answers of a test instance block, are compared too. `events`: where a block entity
+        is that says all it does by level events: when is counted from the first of those. The blocks it changes are told
+        with the next loop's changes - in the tick it did it in, or the next, as the bot's mark falls -, so of them a tick more or
+        less is none. And mobs come by themselves in such a step, on both sides by chance: what is more than twelve
+        blocks from there is not compared (they come twenty-four from a player). `heard`: a step about what is told
+        to whoever listens: the game events a bot is told of (the debug subscription `game_events`: an operator who asked is
+        told of each that somebody was near enough to hear - which, in which block, in which tick), the vibrations on their way
+        (their particle: from where, to which block, in how many ticks), what sculk is heard to do and the darkness a shriek
+        brings."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
@@ -207,7 +222,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         if action:
             action()
         lock.sync()
-        if about is None and not loose:
+        if heard:
+            # Each tick with the loop behind it: what a block entity changed is shown in the next, which may be one of a game
+            # that stands or the next tick's (Lockstep.tick) - and here the tick is what is asked.
+            for ran in range(ticks):
+                for bot in (a, b):
+                    bot.tick = ran + 1
+                lock.run(1)
+        elif about is None and not loose:
             # Tick by tick: what is read up to the mark that arms tick n + 1 is tick n's.
             for ran in range(ticks):
                 for bot in (a, b):
@@ -225,7 +247,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
         ended[0], ended[1] = len(a.log), len(b.log)
-        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown, "said": said,
+        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown, "said": said, "events": list(events) if events else None, "heard": heard,
                       "A before": between[0], "B before": between[1],
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
@@ -2531,6 +2553,303 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-6, 0, 1), at(5, 0, 8), "minecraft:grass_block")))
         speed(rest_speed)
 
+    # ---- what listens (server/vibrations.cpp, server/blocks/sculk_sensors.cpp, sculk_shriekers.cpp): B is an operator and is told
+    # of every game event that somebody was near enough to hear; the bots stand still, but for what a step has them do. What the
+    # console breaks (`destroy`: Level.destroyBlock) is an event with nobody behind it.
+    def listen() -> None:
+        console(f"op {name_b}")
+        console("gamerule minecraft:random_tick_speed 0")
+        idle(3)
+        b.c.send("debug_subscription_request", mc.debug_subscription_request("kGameEvents"))
+        idle(3)
+
+    def deafen() -> None:
+        b.c.send("debug_subscription_request", mc.debug_subscription_request())
+        console(f"gamerule minecraft:random_tick_speed {rest_speed}")
+        console(f"deop {name_b}")
+        idle(3)
+
+    def beat(n: int) -> None:
+        lock.sync()     # (what the bots sent is in, and done)
+        for _ in range(n):
+            lock.run(1)
+
+    def summon(what: str, x: int, y: int, z: int, tag: str = "") -> None:
+        console("summon minecraft:{} {} {} {}{}".format(what, at(x, 0, 0)[0] + 0.5, at(0, y, 0)[1], at(0, 0, z)[2] + 0.5, tag))
+
+    def stand(x: int, y: int, z: int) -> None:
+        summon("armor_stand", x, y, z)
+
+    def to(x: int, y: int, z: int) -> None:
+        console("tp {} {} {} {}".format(name_b, at(x, 0, 0)[0] + 0.5, at(0, y, 0)[1], at(0, 0, z)[2] + 0.5))
+
+    def smash(pos: tuple) -> None:
+        console(f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:air destroy")
+
+    def clear(at) -> None:
+        # (Quietly: `fill ... replace` tells nobody. The sensors go first, and what is on its way with them.)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=!minecraft:player]"), fill(at(-12, 1, -6), at(12, 6, 14), "minecraft:air"),
+                             fill(at(-12, 0, -6), at(12, 0, 14), "minecraft:grass_block")))
+
+    section("sculk_sensors")
+    if console and wanted():
+        at = place(94)
+        listen()
+        hotbar("kSculkSensor", "kGlass", "kWhiteWool", "kCalibratedSculkSensor", "kAmethystBlock")
+        step("B sets a sculk sensor: it does not hear itself", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=6, heard=True)
+        step("B sets glass two blocks from it: it clicks for thirty ticks and is deaf for ten", ticks=50, heard=True,
+             action=lambda: (b.select(1), b.use(at(2, 0, 3))))
+        step("B breaks the glass, and sets another while it clicks: the second is not heard", ticks=50, heard=True,
+             action=lambda: (b.dig(at(2, 1, 3)), beat(4), b.use(at(2, 0, 3))))
+        step("the console sets glass about, unheard", ticks=6, heard=True,
+             action=lambda: [setblock(at(*p), "minecraft:glass") for p in ((-1, 1, 5), (3, 1, 3), (0, 1, 7), (0, 1, 11), (0, 2, 11), (4, 1, 3))])
+        step("...and breaks two of them in one tick: the nearer is taken", ticks=50, heard=True,
+             action=lambda: (smash(at(0, 1, 7)), smash(at(-1, 1, 5))))
+        step("...one eight blocks off: heard", ticks=50, heard=True, action=lambda: smash(at(0, 1, 11)))
+        step("...and one a block higher: not", ticks=20, heard=True, action=lambda: smash(at(0, 2, 11)))
+        step("B sets glass and breaks another, as far from it, in one tick: the higher frequency", ticks=50, heard=True,
+             action=lambda: (b.select(1), b.dig(at(2, 1, 3)), b.use(at(-2, 0, 3))))
+        step("B sets wool: nobody hears it", ticks=20, heard=True, action=lambda: (b.select(2), b.use(at(1, 0, 3))))
+        step("the console breaks glass behind the wool: nor that", ticks=20, heard=True, action=lambda: smash(at(3, 1, 3)))
+        step("B breaks the wool: nor that", ticks=20, heard=True, action=lambda: b.dig(at(1, 1, 3)))
+        step("the console breaks the next behind it, with nothing between now", ticks=50, heard=True, action=lambda: smash(at(4, 1, 3)))
+        step("the console sets a comparator to it, and wire", ticks=6, heard=True,
+             action=lambda: (setblock(at(1, 1, 3), "minecraft:comparator[facing=west]"), setblock(at(2, 1, 3), "minecraft:redstone_wire")))
+        step("a block breaks: the comparator gives the frequency", ticks=50, heard=True, action=lambda: smash(at(-2, 1, 3)))
+        step("...and a door that opens: another", ticks=50, heard=True,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:oak_trapdoor"), lock.sync(), b.use(at(-2, 1, 3))))
+        step("the console takes the sensor as it clicks", ticks=12, heard=True,
+             action=lambda: (smash(at(-2, 1, 3)), beat(4), setblock(at(0, 1, 3), "minecraft:air")))
+        clear(at)
+        step("the console sets a sensor in water: it clicks unheard", ticks=50, heard=True,
+             action=lambda: (fill(at(-2, 1, 1), at(5, 1, 5), "minecraft:glass"), fill(at(-1, 1, 2), at(4, 1, 4), "minecraft:air"),
+                             setblock(at(0, 1, 3), "minecraft:sculk_sensor[waterlogged=true]"), setblock(at(3, 1, 3), "minecraft:glass"),
+                             lock.sync(), smash(at(3, 1, 3))))
+        clear(at)
+        step("an armor stand falls onto one, and stands there: it hears it again and again", ticks=120, heard=True,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:sculk_sensor"), lock.sync(),
+                             stand(0, 3, 3)))
+        clear(at)
+        step("the console sets two sensors out of each other's hearing, and amethyst beside the first", ticks=6, heard=True,
+             action=lambda: (setblock(at(-4, 1, 3), "minecraft:sculk_sensor"), setblock(at(-3, 1, 3), "minecraft:amethyst_block"),
+                             setblock(at(5, 1, 3), "minecraft:sculk_sensor"), setblock(at(-7, 1, 3), "minecraft:glass")))
+        step("glass breaks before the first: the amethyst rings, and the second hears that", ticks=70, heard=True, action=lambda: smash(at(-7, 1, 3)))
+        clear(at)
+        # A comparator that nothing reads anew gives what its tag says: the signal at the back of a calibrated sensor.
+        step("B sets a calibrated sensor", lambda: (b.select(3), b.use(at(0, 0, 3))), ticks=6, heard=True)
+        step("glass breaks before it: it clicks for ten ticks", ticks=40, heard=True,
+             action=lambda: (setblock(at(0, 1, 9), "minecraft:glass"), lock.sync(), smash(at(0, 1, 9))))
+        step("...sixteen blocks from it: heard", ticks=40, heard=True,
+             action=lambda: (setblock(at(0, 1, 19), "minecraft:glass"), lock.sync(), smash(at(0, 1, 19))))
+        for back in ("north", "south"):
+            z = 2 if back == "north" else 4
+            for signal in (12, 13):
+                step(f"{signal} from the {back} of one that looks away from it: a block that breaks", ticks=40, heard=True,
+                     # (One after another: in which order several of one tick are told is a hash set's.)
+                     action=lambda: (setblock(at(0, 1, z), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
+                                     setblock(at(0, 1, 3), f"minecraft:calibrated_sculk_sensor[facing={'south' if back == 'north' else 'north'}]"), lock.sync(),
+                                     setblock(at(0, 1, z), f"minecraft:comparator[facing={back},powered=true]{{OutputSignal:{signal}}}"), lock.sync(),
+                                     setblock(at(3, 1, 3), "minecraft:glass"), lock.sync(), smash(at(3, 1, 3))))
+        clear(at)
+        deafen()
+
+    # What tells whom: one thing after another beside a sensor, and what B is told of it. (The sensor is deaf for most of them:
+    # that somebody is near enough is all that is asked.)
+    section("sculk_events")
+    if console and wanted():
+        at = place(96)
+        listen()
+        hotbar("kStone", "kLever", None, None, None, None, None, None, "kOakDoor")
+        b.give(40, "kSnowball", 16)
+        for slot, item in ((2, "kWaterBucket"), (3, "kFlintAndSteel"), (5, "kShears"), (6, "kIronHelmet"), (7, "kShield")):
+            b.give(36 + slot, item, 1)      # (one: a stack of more is refused)
+        step("the console sets a sensor", lambda: setblock(at(0, 1, 5), "minecraft:sculk_sensor"), ticks=6, heard=True)
+        step("B pulls a lever twice", ticks=8, heard=True,
+             action=lambda: (b.select(1), b.use(at(1, 0, 3)), beat(1), b.use(at(1, 1, 3)), beat(1), b.use(at(1, 1, 3))))
+        step("B presses a button of stone, which comes out again", ticks=30, heard=True,
+             action=lambda: (setblock(at(-1, 1, 3), "minecraft:stone_button[face=floor]"), lock.sync(), b.use(at(-1, 1, 3))))
+        step("B sets a door, opens and shuts it", ticks=8, heard=True,
+             action=lambda: (b.select(8), b.use(at(2, 0, 3)), beat(1), b.use(at(2, 1, 3)), beat(1), b.use(at(2, 1, 3))))
+        step("B breaks the door", ticks=8, heard=True, action=lambda: b.dig(at(2, 1, 3)))
+        for name, block, times in (("a fence gate", "oak_fence_gate", 2), ("a trapdoor", "oak_trapdoor", 2), ("a note block", "note_block", 1),
+                                   ("a daylight detector", "daylight_detector", 1), ("a bell", "bell[facing=south]", 1),
+                                   ("a cake", "cake", 1), ("a composter", "composter", 1), ("a lit candle", "candle[lit=true]", 1),
+                                   ("a decorated pot", "decorated_pot", 1), ("a comparator", "comparator", 1),
+                                   ("a chiseled bookshelf", "chiseled_bookshelf[facing=north]", 1), ("a respawn anchor", "respawn_anchor", 1),
+                                   ("a sweet berry bush", "sweet_berry_bush[age=3]", 1), ("a copper golem statue", "copper_golem_statue", 1)):
+            step(f"B uses {name}, with nothing in the hand", ticks=6, heard=True, chance=True,
+                 action=lambda: (b.give(44, None), b.select(8), setblock(at(1, 1, 2), f"minecraft:{block}"), lock.sync(),
+                                 *(against(at(1, 1, 2), NORTH) for _ in range(times))))
+        for name, block in (("a chest", "chest"), ("a barrel", "barrel"), ("a shulker box", "shulker_box"), ("an ender chest", "ender_chest"),
+                            ("a furnace", "furnace")):
+            step(f"B opens and shuts {name}", ticks=12, heard=True, chance=True,
+                 action=lambda: (setblock(at(1, 1, 2), f"minecraft:{block}"), lock.sync(), b.use(at(1, 1, 2)), beat(2),
+                                 b.close()))
+        idle(12)                                        # (the berries of a while ago land where they may: they are heard to)
+        console("kill @e[type=minecraft:item]")
+        idle(6)
+        step("the console takes what is there", lambda: setblock(at(1, 1, 2), "minecraft:air"), ticks=6, heard=True)
+        step("B empties a bucket of water, and the console takes it", ticks=4, heard=True,
+             action=lambda: (b.select(2), b.look(0.0, 60.0), b.c.send("use_item", mc.varint(0) + mc.varint(900) + struct.pack(">ff", 0.0, 60.0)),
+                             lock.sync(), fill(at(-6, 1, 0), at(6, 2, 10), "minecraft:air replace minecraft:water"), b.look(0.0, 0.0)))
+        step("B lights the ground, and TNT", ticks=4, heard=True,
+             action=lambda: (b.select(3), b.use(at(1, 0, 2)), beat(1), setblock(at(-1, 1, 2), "minecraft:tnt"), lock.sync(), b.use(at(-1, 1, 2))))
+        step("the TNT burns down, and goes off", ticks=90, heard=True, chance=True,
+             action=lambda: (setblock(at(4, 0, 7), "minecraft:water"),      # (in water it breaks nothing: which blocks go is chance)
+                             console("tp @e[type=minecraft:tnt] {} {} {}".format(at(4, 0, 0)[0] + 0.5, at(0, 0, 0)[1], at(0, 0, 7)[2] + 0.5))))
+        step("the console puts out the fire, and lays grass", ticks=6, heard=True,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:air"), fill(at(-3, 0, -3), at(5, 0, 8), "minecraft:grass_block")))
+        step("B throws a snowball at a stone before it", ticks=14, heard=True,
+             action=lambda: (setblock(at(0, 2, 2), "minecraft:stone"), lock.sync(), b.select(4), b.look(0.0, 0.0),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(901) + struct.pack(">ff", 0.0, 0.0))))
+        step("B shears a sheep, and hits it", ticks=8, heard=True, chance=True,
+             action=lambda: (setblock(at(0, 2, 2), "minecraft:air"),
+                             summon("sheep", 1, 1, 2, ' {NoAI:1b,Silent:1b,Tags:["heard"]}'), beat(3),
+                             b.select(5), b.c.send("interact", mc.interact(_newest(b, "kSheep"))), beat(1),
+                             b.c.send("attack", mc.varint(_newest(b, "kSheep")))))
+        step("...and the console kills it", ticks=30, heard=True, chance=True, action=lambda: console("kill @e[tag=heard]"))
+        step("B puts a helmet on, by its use", ticks=6, heard=True,
+             action=lambda: (b.select(6), b.c.send("use_item", mc.varint(0) + mc.varint(902) + struct.pack(">ff", 0.0, 0.0))))
+        step("B holds a shield up, and lets it down", ticks=6, heard=True,
+             action=lambda: (b.select(7), b.c.send("use_item", mc.varint(0) + mc.varint(903) + struct.pack(">ff", 0.0, 0.0)), beat(2),
+                             b.action(6)))
+        # From here on a shrieker is who is near enough: it hears none of this, so nothing of one step is left to the next (what a
+        # sensor makes of a drop that lands somewhere is chance). Sixteen kinds of event, each by what is always the same.
+        step("a shrieker stands where the sensor did", ticks=4, action=lambda: setblock(at(0, 1, 5), "minecraft:sculk_shrieker"))
+        step("B holds the shield up, and throws it away", ticks=6, heard=True, chance=True,
+             action=lambda: (b.c.send("use_item", mc.varint(0) + mc.varint(904) + struct.pack(">ff", 0.0, 0.0)), beat(2), b.action(5)))
+        console("kill @e[type=minecraft:item]")
+        idle(2)
+        step("the console sets a piston beside a block of redstone, a stone before it, and takes the redstone", ticks=12, heard=True,
+             action=lambda: (setblock(at(-3, 1, 5), "minecraft:stone"), setblock(at(-3, 1, 6), "minecraft:piston[facing=north]"), lock.sync(),
+                             setblock(at(-3, 1, 7), "minecraft:redstone_block"), beat(4),
+                             setblock(at(-3, 1, 7), "minecraft:air")))
+        use_item = lambda n, pitch=0.0: b.c.send("use_item", mc.varint(0) + mc.varint(n) + struct.pack(">ff", 0.0, pitch))
+        step("the console hangs a string between two hooks, and takes it", ticks=14, heard=True,
+             action=lambda: (setblock(at(-4, 1, 2), "minecraft:stone"), setblock(at(0, 1, 2), "minecraft:stone"), lock.sync(),
+                             setblock(at(-3, 1, 2), "minecraft:tripwire_hook[facing=east]"), lock.sync(),
+                             setblock(at(-1, 1, 2), "minecraft:tripwire_hook[facing=west]"), lock.sync(),
+                             setblock(at(-2, 1, 2), "minecraft:tripwire"), beat(2), setblock(at(-2, 1, 2), "minecraft:air")))
+        step("an armor stand comes down on slime, and is thrown up", ticks=40, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:slime_block"), lock.sync(), stand(2, 5, 6)))
+        step("...another into the water", ticks=20, heard=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), setblock(at(2, 1, 6), "minecraft:air"), lock.sync(),
+                             setblock(at(3, 0, 6), "minecraft:water"), lock.sync(), stand(3, 4, 6)))
+        step("a chicken comes down, and beats its wings", ticks=20, heard=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), setblock(at(3, 0, 6), "minecraft:grass_block"), lock.sync(),
+                             summon("chicken", 1, 8, 5, " {Silent:1b}")))
+        step("B lets a pig out of its egg, and the console kills both", ticks=4, heard=True, chance=True,
+             action=lambda: (console("kill @e[type=minecraft:chicken]"), b.give(36, "kPigSpawnEgg", 1), b.select(0), b.use(at(1, 0, 2)), lock.sync(),
+                             console("kill @e[type=minecraft:pig]")))
+        step("B fills a bucket with water", ticks=4, heard=True,
+             action=lambda: (setblock(at(0, 0, 1), "minecraft:water"), b.give(36, "kBucket", 1), b.look(0.0, 60.0), lock.sync(), use_item(905, 60.0),
+                             lock.sync(), b.look(0.0, 0.0), setblock(at(0, 0, 1), "minecraft:grass_block")))
+        idle(25)                                        # (what the two left lands where it may, and is in the way)
+        console("kill @e[type=minecraft:item]")
+        idle(6)
+        water = {"kPotionContents": b"\x01" + mc.varint(0) + b"\x00" + mc.varint(0) + b"\x00"}     # (minecraft:water: no colour, nothing more)
+        step("B fills a bottle, and empties one onto dirt", ticks=4, heard=True,
+             action=lambda: (setblock(at(0, 0, 1), "minecraft:water"), b.give(36, "kGlassBottle", 1), b.look(0.0, 60.0), lock.sync(), use_item(907, 60.0),
+                             lock.sync(), b.look(0.0, 0.0), setblock(at(0, 0, 1), "minecraft:grass_block"), setblock(at(1, 0, 2), "minecraft:dirt"),
+                             b.give(36, "kPotion", 1, water), lock.sync(), b.use(at(1, 0, 2)), lock.sync(), setblock(at(1, 0, 2), "minecraft:grass_block")))
+        step("a bottle of water breaks on a campfire, and puts it out", ticks=20, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:campfire"), lock.sync(),
+                             summon("splash_potion", 2, 5, 6, ' {Item:{id:"minecraft:splash_potion",count:1,components:'
+                                    '{"minecraft:potion_contents":"minecraft:water"}}}')))
+        step("a dispenser fills a bottle, and empties it", ticks=16, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:air"), lock.sync(), setblock(at(-2, 0, 5), "minecraft:water"), lock.sync(),
+                             setblock(at(-2, 1, 5), 'minecraft:dispenser[facing=down]{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1}]}'), lock.sync(),
+                             setblock(at(-2, 2, 5), "minecraft:redstone_block"), beat(6), setblock(at(-2, 2, 5), "minecraft:air"), lock.sync(),
+                             setblock(at(-2, 0, 5), "minecraft:dirt"), beat(6), setblock(at(-2, 2, 5), "minecraft:redstone_block")))
+        step("the console takes the dispenser", ticks=4,
+             action=lambda: (setblock(at(-2, 2, 5), "minecraft:air"), lock.sync(), setblock(at(-2, 1, 5), "minecraft:air"), lock.sync(),
+                             setblock(at(-2, 0, 5), "minecraft:grass_block")))
+        step("B blows a horn, and takes something else into the hand", ticks=4, heard=True,
+             action=lambda: (b.give(36, "kGoatHorn", 1), lock.sync(), use_item(908), lock.sync(), b.select(8), lock.sync(), b.select(0)))
+        step("B puts a crystal on obsidian", ticks=4, heard=True,
+             action=lambda: (setblock(at(1, 0, 2), "minecraft:obsidian"), b.give(36, "kEndCrystal", 1), lock.sync(), b.use(at(1, 0, 2))))
+        step("...which is killed", ticks=4, heard=True, action=lambda: console("kill @e[type=minecraft:end_crystal]"))
+        step("a dragon that only hangs there is killed", ticks=4, heard=True,
+             action=lambda: (setblock(at(1, 0, 2), "minecraft:grass_block"), summon("ender_dragon", 2, 5, 3, " {NoAI:1b,Silent:1b}"), beat(2),
+                             console("kill @e[type=minecraft:ender_dragon]")))
+        step("B has a record played, and takes it out", ticks=6, heard=True, chance=True,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:jukebox"), b.give(36, "kMusicDisc13", 1), lock.sync(), b.use(at(1, 1, 2)), beat(45),
+                             b.select(8), b.use(at(1, 1, 2))))
+        console("kill @e[type=minecraft:item]")
+        idle(2)
+        step("B has trousers on, and has none again", ticks=4, heard=True,
+             action=lambda: (b.give(7, "kIronLeggings", 1), lock.sync(), b.give(7, None)))
+        step("B drinks a bucket of milk", ticks=4, heard=True,      # (by its own ticks, which are loops: over with the action)
+             action=lambda: (b.give(36, "kMilkBucket", 1), b.select(0), use_item(906), *(lock.sync() for _ in range(40))))
+        step("sand comes down from three blocks up, and an armor stand", ticks=30, heard=True,
+             action=lambda: (setblock(at(3, 4, 5), "minecraft:sand"),
+                             stand(2, 3, 6)))
+        clear(at)
+        deafen()
+
+    # A shrieker shrieks for a player alone, and one that may summon warns: the darkness, and from the second warning on what is
+    # heard of the warden, nearer each time. (B's count of them is asked for with /data: /warden_spawn_tracker is not ours.)
+    section("sculk_shriekers")
+    if console and wanted():
+        at = place(98)
+        listen()
+        hotbar("kSculkShrieker", "kStone")
+        b.give(38, "kSnowball", 16)
+        console("difficulty easy")
+        idle(3)
+        count = lambda: b.c.send("chat_command", mc.mc_str("data get entity @s warden_spawn_tracker.warning_level"))
+        step("B sets a shrieker, and steps on it: it shrieks, and warns nobody", ticks=100, heard=True, said=True,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), to(0, 2, 3), *(lock.sync() for _ in range(8)),
+                             to(0, 1, 0), count()))     # (a player's own tick goes on in a game that stands)
+        step("an armor stand on it: nothing", ticks=20, heard=True,
+             action=lambda: stand(0, 3, 3))
+        # (What /tp takes somewhere is "on the ground" until it moves, and an item at rest moves every fourth tick, by its id: it asks
+        # the shrieker at once, hanging over it, or when it has come down. Either is over with the action.)
+        step("a stone that B threw comes down on it: it shrieks for B", ticks=20, heard=True, chance=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), b.select(1), b.action(5), lock.sync(),
+                             console("tp @e[type=minecraft:item] {} {} {}".format(at(0, 0, 0)[0] + 0.5, at(0, 2, 0)[1], at(0, 0, 3)[2] + 0.5)), beat(8)))
+        step("...and is over", ticks=100, about=[at(0, 1, 3)], action=lambda: console("kill @e[type=minecraft:item]"))
+        step("a snowball of B's lands by a sensor: the shrieker hears that click, for B", ticks=110, heard=True,
+             action=lambda: (setblock(at(1, 1, 5), "minecraft:sculk_sensor"), setblock(at(0, 2, 6), "minecraft:stone"), b.select(2), b.look(0.0, 0.0),
+                             lock.sync(), b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 0.0))))
+        step("the console takes the sensor and the stone", ticks=4,
+             action=lambda: (setblock(at(1, 1, 5), "minecraft:air"), lock.sync(), setblock(at(0, 2, 6), "minecraft:air")))
+        step("the console sets one that may summon, and a sensor beside it", ticks=6, heard=True,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
+                             setblock(at(0, 1, 3), "minecraft:sculk_shrieker[can_summon=true]"), setblock(at(3, 1, 3), "minecraft:sculk_sensor")))
+        step("glass breaks by itself: the sensor clicks, and the shrieker is still", ticks=50, heard=True,
+             action=lambda: (setblock(at(5, 1, 3), "minecraft:glass"), lock.sync(), smash(at(5, 1, 3))))
+        console("gamerule minecraft:spawn_wardens false")
+        idle(3)
+        step("B sets a stone, and no warden may come: it shrieks and warns nobody", ticks=100, heard=True, said=True,
+             action=lambda: (b.select(1), b.use(at(1, 0, 1)), beat(1), count()))
+        console("gamerule minecraft:spawn_wardens true")
+        idle(3)
+        for time_ in ("first", "second", "third"):
+            step(f"B breaks and sets the stone: the {time_} warning", ticks=230, heard=True, said=True,
+                 action=lambda: (b.dig(at(1, 1, 1)), beat(12), count()))
+            step(f"...and it is put back unheard ({time_})", lambda: setblock(at(1, 1, 1), "minecraft:stone"), ticks=2, heard=True)
+        # A warden comes up where a block has a whole top with nothing on it, five blocks about: slabs leave it no room (but where
+        # the two stand, who are in its way). None comes here before it has a mind (docs/conventions/game-events.md).
+        setblock(at(1, 1, 1), "minecraft:air")
+        floor = (((-5, -2), (2, -2)), ((4, -2), (5, -2)), ((-5, -1), (5, -1)), ((-5, 0), (-1, 0)), ((1, 0), (5, 0)), ((-5, 1), (5, 8)))
+        for (x0, z0), (x1, z1) in floor:
+            console("fill {} {} {} {} {} {} minecraft:stone_slab keep".format(*at(x0, 1, z0), *at(x1, 1, z1)))
+        setblock(at(1, 2, 1), "minecraft:stone")
+        idle(3)
+        step("...the fourth, and no room for a warden: it is heard", ticks=110, heard=True, said=True, chance=True,
+             action=lambda: (b.dig(at(1, 2, 1)), beat(12), count()))
+        step("it is asked for: there is none", ticks=4, said=True,
+             action=lambda: b.c.send("chat_command", mc.mc_str("data get entity @e[type=minecraft:warden,limit=1] Health")))
+        for (x0, z0), (x1, z1) in floor:
+            console("fill {} {} {} {} {} {} minecraft:air replace minecraft:stone_slab".format(*at(x0, 1, z0), *at(x1, 1, z1)))
+        console("difficulty peaceful")
+        console(f"effect clear {name_b}")
+        console(f"effect clear {name_a}")
+        clear(at)
+        deafen()
+
     # ---- the big dripleaf and the eyeblossom (server/blocks/dripleaf.cpp)
     section("dripleaf")
     if console and wanted():
@@ -3227,6 +3546,102 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              console("kill @e[type=minecraft:zombified_piglin]")))
         speed(rest_speed)
 
+    # ---- the trial spawner (server/blocks/trial_spawners.cpp). When it looks for players goes by the world's own time - every
+    # twentieth tick -, so a step that waits for that is long enough for any, and ends where nothing happens for twenty ticks
+    # and more: what a step sees is counted from its first event. What it makes is put where its tag says, does nothing, and
+    # drops nothing (a bee); its rewards are of a table of one thing.
+    section("trial")
+    if console and wanted():
+        at = place(93)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
+        speed(0)
+        for line in ("difficulty easy", "gamerule minecraft:spawn_mobs true", f"op {name_b}"):
+            console(line)
+        idle(3)
+        x0, y0, z0 = at(0, 0, 0)
+        trial = at(0, 1, 5)
+        key = 'loot_tables_to_eject:[{weight:1,data:"minecraft:spawners/trial_chamber/key"}],'
+
+        def makes(mob: str, dx: int, dz: int, numbers: str, more: str = "") -> str:
+            where = f"Pos:[{x0 + dx + 0.5}d,{float(y0 + 1)}d,{z0 + dz + 0.5}d]"
+            return ("{" + numbers + key + 'spawn_potentials:[{weight:1,data:{entity:{id:"minecraft:' + mob + '",NoAI:1b,' + where + "}" + more + "}}]}")
+        bees = lambda numbers, dx=2: makes("bee", dx, 5, numbers)     # noqa: E731
+        mode = lambda bot, m: console(f"gamemode {m} {bot}")    # noqa: E731
+        gone = lambda kind: console(f"kill @e[type=minecraft:{kind}]")  # noqa: E731
+        asks = lambda path="": b.c.send("chat_command", mc.mc_str("data get block {} {} {} ".format(*trial) + path))    # noqa: E731
+        step("a trial spawner of bees, A and B in creative: it has something to make, and waits", ticks=25, shown=True, events=trial,
+             action=lambda: setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" +
+                                     bees("total_mobs:2f,simultaneous_mobs:1f,ticks_between_spawn:30,") + "}"))
+        step("B plays in survival: found, and forty ticks later a bee - and no second", ticks=130, shown=True, events=trial,
+             action=lambda: mode(name_b, "survival"))
+        step("the bee is killed: the second, thirty ticks later", ticks=60, shown=True, events=trial, action=lambda: gone("bee"))
+        step("...and that: beaten, open in two seconds, a key in three, shut", ticks=130, shown=True, events=trial, action=lambda: gone("bee"))
+        step("B in creative again: it rests, and waits", ticks=220, shown=True, events=trial, action=lambda: mode(name_b, "creative"))
+        step("one that makes nothing for one player and a bee for two; both play", ticks=100, shown=True, events=trial,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(trial, "minecraft:air"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" +
+                                      bees("total_mobs:0f,total_mobs_added_per_player:1f,") + "}"),
+                             mode(name_a, "survival"), mode(name_b, "survival")))
+        step("its bee is killed: a key for each", ticks=160, shown=True, events=trial, action=lambda: gone("bee"))
+        # Seen, and not seen: a wall with the spawner behind it, of what a look goes through and what it does not.
+        step("A in creative; a wall of stone between B and a trial spawner: it waits", ticks=30, shown=True, events=trial,
+             action=lambda: (console("kill @e[type=minecraft:item]"), mode(name_a, "creative"), setblock(trial, "minecraft:air"), lock.sync(),
+                             fill(at(-1, 1, 3), at(1, 4, 3), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + bees("total_mobs:1f,ticks_between_spawn:1000,") + "}")))
+        for wall, seen in (("minecraft:oak_leaves", False), ("minecraft:soul_sand", False), ("minecraft:oak_slab[type=top]", True),
+                           ("minecraft:glass", True)):
+            step(f"...of {wall}: {'seen' if seen else 'not'}", ticks=90 if seen else 30, shown=True, events=trial,
+                 action=lambda wall=wall: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(),
+                                           fill(at(-1, 1, 3), at(1, 4, 3), wall), lock.sync(),
+                                           setblock(trial, "minecraft:trial_spawner{normal_config:" +
+                                                    bees("total_mobs:1f,ticks_between_spawn:1000,") + "}")))
+        step("the wall is gone; a bee that would come behind a stone the spawner does not see past: none", ticks=90, shown=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(), fill(at(-1, 1, 3), at(1, 4, 3), "minecraft:air"),
+                             fill(at(1, 1, 4), at(1, 3, 6), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + bees("total_mobs:1f,") + "}")))
+        step("the stone is gone: there it is", ticks=30, shown=True, events=trial, action=lambda: fill(at(1, 1, 4), at(1, 3, 6), "minecraft:air"))
+        # What stops one in the middle of it.
+        for off, on in (("gamerule minecraft:spawn_mobs false", "gamerule minecraft:spawn_mobs true"),
+                        ("gamerule minecraft:spawner_blocks_work false", "gamerule minecraft:spawner_blocks_work true"),
+                        ("difficulty peaceful", "difficulty easy")):
+            step(f"{off}: it waits", ticks=30, shown=True, events=trial, action=lambda off=off: console(off))
+            step(f"{on}: found again", ticks=30, shown=True, events=trial, action=lambda on=on: console(on))
+        # Ominous. A stone over B's head, so that what hangs there hangs in one place.
+        ominous = makes("zombie", -2, 5, "total_mobs:1f,ticks_between_spawn:100000,", ',equipment:{loot_table:"minecraft:equipment/trial_chamber_melee",slot_drop_chances:0f}')
+        ominous = ominous.replace("{", '{items_to_drop_when_ominous:"minecraft:spawners/trial_chamber/key",', 1)
+        step("a trial spawner with another config for the ominous, B near it: a bee", ticks=90, shown=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), gone("bee"), lock.sync(), setblock(at(0, 4, 0), "minecraft:stone"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{target_cooldown_length:300,normal_config:" + bees("total_mobs:1f,") +
+                                      ",ominous_config:" + ominous + "}")))
+        step("B has a bad omen: it is ominous, its bee gone, its clients told", ticks=22, shown=True, events=trial,
+             action=lambda: console(f"effect give {name_b} minecraft:bad_omen 1000 1 true"))
+        step("...what hangs over B, a key, falls", ticks=292, shown=True, events=trial)
+        step("...and nobody is there: B in creative", ticks=4, loose=True, action=lambda: (mode(name_b, "creative"), console("kill @e[type=minecraft:item]")))
+        # The wrong numbers of a tag, and what is left of it. (What is no mob is never drawn: it would stay as it is.)
+        wrong = ('{spawn_range:500,total_mobs:-1f,simultaneous_mobs:3f,ticks_between_spawn:-5,spawn_potentials:[{weight:-1,data:{entity:{id:"pig"}}},'
+                 '{weight:2,data:{entity:{id:"pig"},custom_spawn_rules:{block_light_limit:16},equipment:{slot_drop_chances:1f}}},{weight:0,data:{entity:{id:"No"}}},'
+                 '{weight:1,data:{entity:{id:"cow"},equipment:{loot_table:"a",slot_drop_chances:{head:1f,nose:2f}}}}],loot_tables_to_eject:5}')
+        step("a tag with numbers no codec lets through: the rest of it is kept", ticks=3, said=True, events=trial,
+             action=lambda: (setblock(trial, "minecraft:air"), lock.sync(),
+                             setblock(trial, "minecraft:trial_spawner{normal_config:" + wrong + ',ominous_config:"minecraft:trial_chamber/none",'
+                                      "required_player_range:0,target_cooldown_length:-1,total_mobs_spawned:-3,spawn_data:{entity:{},custom_spawn_rules:{sky_light_limit:99}}}"),
+                             lock.sync(), asks("normal_config"), lock.sync(), asks("ominous_config"), lock.sync(), asks("required_player_range"),
+                             lock.sync(), asks("target_cooldown_length"), lock.sync(), asks("total_mobs_spawned"), lock.sync()))
+        for path in ("minecraft:trial_chamber/slow_ranged/stray/ominous", "trial_chamber/breeze/normal"):
+            step(f"...one that names {path}", ticks=3, said=True, shown=True, events=trial,
+                 action=lambda path=path: (setblock(trial, "minecraft:air"), lock.sync(),
+                                           setblock(trial, f'minecraft:trial_spawner{{normal_config:"{path}"}}'), lock.sync(), asks("normal_config")))
+        b.give(36, "kPigSpawnEgg", 1)
+        idle(3)
+        step("B's pig egg on it: both its configs make pigs", ticks=4, said=True, shown=True, events=trial,
+             action=lambda: (b.select(0), b.use(trial, face=NORTH, cursor=(0.5, 0.5, 0.0)), lock.sync(), asks("normal_config"), lock.sync(),
+                             asks("ominous_config")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-3, 1, 0), at(3, 4, 6), "minecraft:air"), console("kill @e[type=!player]"), console(f"effect clear {name_b}"),
+                             mode(name_a, "creative"), mode(name_b, "creative"), console("gamerule minecraft:spawn_mobs false"),
+                             console(f"deop {name_b}")))
+        speed(rest_speed)
+
     # ---- the portals as blocks (server/blocks/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a
     # command sets with no frame; an eye into a frame, the twelfth into a ring of them; a gateway that cools down.
     section("portal")
@@ -3268,6 +3683,93 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: setblock(at(2, 3, 4), "minecraft:end_gateway{Age:2390L,exit_portal:[I;1,2,3],ExactTeleport:1b}"))
         step("the console clears the place", ticks=6, loose=True, action=lambda: setblock(at(2, 3, 4), "minecraft:air"))
 
+    # ---- the creaking heart as a block (server/blocks/creaking_hearts.cpp), on a peaceful server, where it makes no creaking: its
+    # logs, the hour, what a hand places and what it leaves. When it looks about by itself is drawn (`about`: that it does is
+    # compared). What it makes and holds is mob_probe.py's, part creaking.
+    section("hearts")
+    if console and wanted():
+        at = place(97)
+        hotbar("kCreakingHeart", "kPaleOakLog", "kStone")
+        mid, up, down = at(0, 2, 4), at(0, 3, 4), at(0, 1, 4)
+        step("the console sets a heart by day, and a comparator that reads it", ticks=6, shown=True,
+             action=lambda: (console("time set 6000"), setblock(at(0, 1, 5), "minecraft:stone"), setblock(mid, "minecraft:creaking_heart"),
+                             setblock(at(0, 2, 5), "minecraft:comparator[facing=north]")))
+        step("...a pale oak log under it", ticks=4, action=lambda: setblock(down, "minecraft:pale_oak_log"))
+        for log in ("pale_oak_log[axis=x]", "oak_log", "stripped_oak_wood"):
+            step(f"...{log} on it: nothing", ticks=4, action=lambda log=log: setblock(up, "minecraft:" + log))
+        step("...stripped pale oak wood: it sleeps", ticks=4, action=lambda: setblock(up, "minecraft:stripped_pale_oak_wood"))
+        step("it looks about, and sleeps on", ticks=60, about=[mid])
+        step("by night it wakes", ticks=40, about=[mid], action=lambda: console("time set 18000"))
+        step("in the morning it sleeps", ticks=40, about=[mid], action=lambda: console("time set 23500"))
+        step("its upper log gone: it is uprooted", ticks=40, about=[mid], action=lambda: setblock(up, "minecraft:air"))
+        step("...another there, by night: awake", ticks=4, action=lambda: (console("time set 13000"), setblock(up, "minecraft:pale_oak_wood")))
+        step("the console sets one with its logs there: awake with the next tick", ticks=4, shown=True,
+             action=lambda: (setblock(mid, "minecraft:air"), lock.sync(), setblock(mid, "minecraft:creaking_heart[natural=true]")))
+        step("B breaks it", ticks=6, shown=True, action=lambda: b.dig(mid))
+        step("B places one between the logs, against the lower one", ticks=6, shown=True,
+             action=lambda: (b.select(0), b.use(down)))
+        step("the console destroys it: its resin", ticks=6, chance=True,
+             action=lambda: console("setblock %d %d %d minecraft:air destroy" % mid))
+        step("two logs from west to east, and B's heart against the side of one", ticks=6, shown=True,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:pale_oak_log[axis=x]"), setblock(at(3, 1, 2), "minecraft:pale_oak_log[axis=x]"),
+                             lock.sync(), b.select(0), against(at(1, 1, 2), EAST)))
+        step("...and one that has none, against the ground", ticks=6, shown=True, action=lambda: b.use(at(2, 0, 4)))
+        step("a hopper gives it nothing, a note block over it sounds as over wood", ticks=6,
+             action=lambda: (setblock(at(2, 2, 4), "minecraft:note_block"), lock.sync(), setblock(at(3, 2, 4), "minecraft:redstone_block")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("time set 6000"), fill(at(-1, 1, 1), at(4, 5, 7), "minecraft:air"),
+                             console("kill @e[type=minecraft:item]")))
+
+    # ---- lightning (server/lightning.cpp): what a bolt does to the blocks it comes down on. (Whom it hits: mob_probe.py, the part
+    # of that name. When it is seen again after its first two ticks is drawn, and nothing here is of those.)
+    section("lightning")
+    if console and wanted():
+        at = place(101)
+        near = lambda n: console(f"gamerule minecraft:fire_spread_radius_around_player {n}")
+
+        def strike(dx: int, dy: int, dz: int) -> None:
+            """A bolt on top of the block that is there."""
+            x, y, z = at(dx, dy, dz)
+            console(f"summon minecraft:lightning_bolt {x + 0.5} {y + 1} {z + 0.5}")
+
+        step("the console lays stone, and nothing lights a fire", ticks=4,
+             action=lambda: (near(0), fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:stone")))
+        # The power is there with the bolt's first tick and over with the eighth after it; the lamp beside it, four later.
+        step("a rod with a lamp beside it", ticks=4,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:lightning_rod"), setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
+        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
+        for name, facing in (("lies", "east"), ("lies across", "north"), ("hangs", "down")):
+            step(f"a rod that {name}", ticks=4,
+                 action=lambda facing=facing: setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"))
+            step(f"a rod that {name} is struck", lambda: strike(0, 1, 4), ticks=18)
+        step("a bolt that comes down beside a rod", lambda: strike(-2, 0, 4), ticks=12)
+        # (Copper that has weathered is as new when it is struck, and a rod is copper: it is another block then, whose onPlace asks
+        # for the tick that ends its power.)
+        step("a rod that has weathered, and waxed", ticks=4,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:oxidized_lightning_rod"), setblock(at(3, 1, 7), "minecraft:waxed_oxidized_lightning_rod")))
+        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
+        step("...and the waxed one", lambda: strike(3, 1, 7), ticks=18)
+        step("copper that has weathered, stairs of it, and waxed", ticks=4,
+             action=lambda: (setblock(at(-3, 1, 4), "minecraft:oxidized_copper"),
+                             setblock(at(-3, 1, 7), "minecraft:weathered_cut_copper_stairs[facing=east,half=top]"),
+                             setblock(at(-3, 1, 10), "minecraft:waxed_oxidized_copper")))
+        step("a bolt on the copper", lambda: strike(-3, 1, 4), ticks=6)
+        step("a bolt on the stairs", lambda: strike(-3, 1, 7), ticks=6)
+        step("a bolt on the waxed copper", lambda: strike(-3, 1, 10), ticks=6)
+        step("the console clears the place, and lays netherrack", ticks=6,
+             action=lambda: (fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"), fill(at(-2, 0, 3), at(2, 0, 7), "minecraft:netherrack")))
+        lit = at(0, 1, 5)
+        step("on normal, with nobody near enough for a fire: none", ticks=60, about=[lit],
+             action=lambda: (console("difficulty normal"), strike(0, 0, 5)))
+        step("on normal: a fire in its first tick", ticks=1, about=[lit], action=lambda: (near(128), strike(0, 0, 5)))
+        step("the bolt goes, and the fires", ticks=60, loose=True)
+        step("the console puts them out", ticks=6, loose=True, action=lambda: fill(at(-4, 1, 1), at(4, 3, 9), "minecraft:air"))
+        step("on easy: none in its first", ticks=1, about=[lit], action=lambda: (console("difficulty easy"), strike(0, 0, 5)))
+        step("...but when it is seen again", ticks=60, about=[lit], until=lambda blocks: lit in blocks)
+        step("the console clears the place again", ticks=60, loose=True,
+             action=lambda: (console("difficulty peaceful"), fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -3288,6 +3790,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     print(f"wrote {out_path}")
 
 
+def _newest(bot, kind: str) -> int:
+    """The entity of this kind that a bot was shown last."""
+    found = 0
+    for name, hexdata in bot.log:
+        if name == "add_entity":
+            r = mc.Reader(bytes.fromhex(hexdata))
+            eid = r.varint()
+            r.take(16)
+            if r.varint() == mc.ENTITY_TYPE[kind]:
+                found = eid
+    return found
+
+
 def _blocks(log: list) -> dict:
     out = {}
     for name, hexdata in log:
@@ -3301,6 +3816,13 @@ def _blocks(log: list) -> dict:
 
 
 # ----------------------------------------------------------------------------- diff
+
+def _anonymous(text):
+    """A message without who it is about: a UUID is drawn."""
+    if isinstance(text, dict):
+        return {k: _anonymous(v) for k, v in text.items() if k not in ("insertion", "uuid")}
+    return [_anonymous(v) for v in text] if isinstance(text, list) else text
+
 
 def _rel(pos, origin) -> tuple:
     return tuple(p - o for p, o in zip(pos, origin))
@@ -3333,6 +3855,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         rows = []
         items = []
         first = None               # when the first of the step's events that a tick sends came
+        first_event = None         # ...and the first of its level events (a step of `events`)
         timed = st.get("about") is None     # (a step about random ticks says what it is about)
         final: dict = {}           # for the steps that are about random ticks: what the blocks ended up as
         mobs: dict = {}            # (kind, cell) -> how many appeared there
@@ -3348,7 +3871,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 return
             if first is None:
                 first = ms
-            rows.append((kind, f"+{round((ms - first) / tick_ms)}t {text}", *chunk))
+            rows.append((kind, f"+{round((ms - (first if first_event is None else first_event)) / tick_ms)}t {text}", *chunk))
+
+        def far(pos) -> bool:
+            """Whether a place is out of what a step of `events` is about."""
+            at = st.get("events")
+            return bool(at) and max(abs(pos[0] - at[0]), abs(pos[2] - at[2])) > 12
 
         about = None if st.get("about") is None else {tuple(p) for p in st["about"]}
         follow = bool(st.get("follow"))
@@ -3418,8 +3946,18 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "level_event":
                 kind = r.i32()
                 where = mc.unpack_block_pos(r.u64())
+                # (Not the sparks of copper that lightning runs along: how far it does is drawn. A rod's say its axis.)
                 if about is None or tuple(where) in about:
-                    row(name, f"{kind} at {_rel(where, origin)} data {r.i32()} global {r.bool()}")
+                    data = r.i32()
+                    if (kind, data) == (3002, -1):
+                        continue
+                    said = f"{kind} at {_rel(where, origin)} data {data} global {r.bool()}"
+                    if st.get("events"):
+                        if far(where):      # (a sheep that came by itself eats grass)
+                            continue
+                        first_event = ms if first_event is None else first_event
+                        said = f"+{ms - first_event}t {said}"
+                    row(name, said)
             elif name == "block_event":
                 if st.get("shown"):     # (the lid of a shulker box: sent as its tick runs it, which is when it happens)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)
@@ -3427,15 +3965,34 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "add_transient_block":
                 pos = _rel(mc.unpack_block_pos(r.u64()), origin)
                 row(name, f"{pos} = {r.varint()}", ms)
+            elif name == "debug/event":
+                if st.get("heard"):
+                    event, where = mc.read_debug_event(r)
+                    if st.get("chance") and event == mc.GAME_EVENT["kHitGround"]:
+                        continue            # (what is dropped, wherever and whenever it lands)
+                    # (By its block: where something lands or steps is a matter of its own, compared by the probes of what moves.)
+                    rows.append((name, f"+{ms}t {GAME_EVENTS[event]} in {_rel(tuple(math.floor(v) for v in where), origin)}"))
+            elif name == "level_particles":
+                particle = r.varint()
+                if st.get("heard") and particle == mc.PARTICLE["kVibration"]:
+                    to, ticks = mc.read_vibration(r)
+                    r.take(2)
+                    where = tuple(math.floor(v) for v in (r.f64(), r.f64(), r.f64()))
+                    rows.append((name, f"+{ms}t a vibration from {_rel(where, origin)} to {_rel(to, origin)} in {ticks} ticks"))
+            elif name == "update_mob_effect":
+                if st.get("heard") and r.varint() == rec["ids"][who]:
+                    rows.append((name, f"+{ms}t effect {r.varint()}: {r.d[r.i:].hex()}"))
             elif name in ("system_chat", "test_instance_block_status"):
                 if st.get("said"):
                     text = r.nbt()
+                    if st.get("heard") or st["step"] == "it is asked for: one, whole":
+                        text = _anonymous(text)
                     # (what the console's commands say to the operators is not the section's; a block's place, said in
                     # a message, is counted from where the bots stand - as everything else is)
                     if isinstance(text, dict) and text.get("translate") == "chat.type.admin":
                         continue
-                    if isinstance(text, dict) and len(text.get("with", ())) == 3 and all(isinstance(v, int) for v in text["with"]):
-                        text = {**text, "with": list(_rel(text["with"], origin))}
+                    if isinstance(text, dict) and len(text.get("with", ())) >= 3 and all(isinstance(v, int) for v in text["with"][:3]):
+                        text = {**text, "with": [*_rel(text["with"][:3], origin), *text["with"][3:]]}
                     rows.append((name, json.dumps(text, sort_keys=True) +
                                  (f" overlay {r.bool()}" if name == "system_chat" else
                                   f" size {(r.varint(), r.varint(), r.varint()) if r.bool() else None}")))
@@ -3443,7 +4000,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if st.get("shown"):     # (a compound's entries come in the order of a hash map: sorted)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)
                     kind = r.varint()
-                    rows.append((name, f"{where} type {kind}: {json.dumps(_rel_pos(r.nbt(), origin), sort_keys=True)}"))
+                    tag = _rel_pos(r.nbt(), origin)
+                    if isinstance(tag, dict) and "next_mob_spawns_at" in tag:   # (a trial spawner's: a tick of that world's own time)
+                        tag["next_mob_spawns_at"] = "a tick"
+                    rows.append((name, f"{where} type {kind}: {json.dumps(tag, sort_keys=True)}"))
             elif name == "sound":
                 sound = r.varint() - 1
                 if sound < 0:           # a sound that is named (a head on a note block): its name, and no fixed range
@@ -3468,7 +4028,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # ...nor a brush on what gives nothing: a stroke a tenth tick of its holder's, which are not the game's.
                 if sound == mc.SOUND["kItemBrushBrushingGeneric"]:
                     continue
-                if sound in mc.SOUND.values() and (source == 4 or follow):
+                if st.get("heard") and sound in WARDEN_SOUNDS:     # (where a warden is heard to come from is drawn)
+                    row(name, f"{sound} source {source}")
+                elif sound in mc.SOUND.values() and (source == 4 or follow):
                     row(name, f"{sound} source {source} at {pos}")
             elif name == "sound_entity":
                 if st.get("shown"):     # (a sound that is an entity's - a ghastling's: which sound, not whose id)
@@ -3480,6 +4042,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 r.take(16)
                 etype = r.varint()
                 pos = (r.f64(), r.f64(), r.f64())
+                if far(pos):
+                    kinds.pop(eid, None)
+                    continue
                 velocity = tuple(round(v, 4) for v in mc.read_lp_vec3(r))
                 r.take(3)
                 data = r.varint()
@@ -3579,6 +4144,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             rows.append(("items on the ground", str(sorted(items))))
         # A falling block is told where it began twice when it is seen from its first tick: once with the
         # entity, once as a value that changed. Either server does; which comes first is not the point.
+        if st.get("heard"):     # (each of its ticks has loops of a game that stands behind it, by which a tracker's turns come)
+            rows = [r for r in rows if r[0] not in ("move_entity_pos", "move_entity_pos_rot", "set_entity_motion", "entity_position_sync")]
         out[st["step"]] = rows
     return out
 
@@ -3616,9 +4183,24 @@ def _streams(rows: list) -> tuple:
     return blocks, appear, each
 
 
+def _slipped(ref: list, ours: list) -> list:
+    """Ours, of a step of `events`: a block change that is what vanilla's is, a tick sooner or later, is vanilla's (see step)."""
+    if len(ref) != len(ours):
+        return ours
+    out = []
+    for x, y in zip(ref, ours):
+        if x[0] == y[0] == "block":
+            (tx, _, what_x), (ty, _, what_y) = x[1].partition(" "), y[1].partition(" ")
+            if what_x == what_y and abs(int(tx[1:-1]) - int(ty[1:-1])) <= 1:
+                y = x
+        out.append(y)
+    return out
+
+
 def diff(path_ref: str, path_ours: str) -> int:
     ref, ours = json.load(open(path_ref)), json.load(open(path_ours))
     different = 0
+    by_events = {st["step"] for st in ref["steps"] if st.get("events")}
     for who in ("A", "B"):
         print(f"################ what {who} is told (left: {path_ref}, right: {path_ours})")
         left, right = _normalise(ref, who), _normalise(ours, who)
@@ -3630,6 +4212,8 @@ def diff(path_ref: str, path_ours: str) -> int:
             notes = [r[1] for r in x + y if r[0] == "  (not compared)"]
             x = [r for r in x if r[0] != "  (not compared)"]
             y = [r for r in y if r[0] != "  (not compared)"]
+            if step in by_events:
+                y = _slipped(x, y)
             same = _streams(x) == _streams(y)
             print(f"== {step}: {'same' if same else 'DIFFERENT'} ({len(x)} / {len(y)} rows)")
             different += not same

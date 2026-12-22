@@ -283,6 +283,34 @@ TEST(Patches, APatchIsLookedAtForTheFirstTimeOnce) {
     EXPECT_FALSE(item::patches().first_look(was));
 }
 
+// While no patch has a lodestone_tracker nobody's stacks are looked through for one: counted by the patch, not by the stack.
+TEST(Patches, TheOnesThatTrackALodestoneAreCounted) {
+    const u32 before = item::patches().trackers();
+    const auto made = [](bool tracked) {
+        item::PatchBuilder patch;
+        const u8 nowhere[] = {0, tracked};
+        patch.set(comp::kLodestoneTracker, nowhere);
+        item::PatchId id = 0;
+        EXPECT_EQ(patch.build(id), Verdict::kOk);
+        return ItemStack(gen::item::kCompass, 1, id);
+    };
+    ItemStack one = made(true), same = made(true), other = made(false);
+    EXPECT_EQ(item::patches().trackers(), before + 2);
+    one = {};
+    EXPECT_EQ(item::patches().trackers(), before + 2);
+    same = {};
+    EXPECT_EQ(item::patches().trackers(), before + 1);
+    other = {};
+    EXPECT_EQ(item::patches().trackers(), before);
+    const u8 one_less[] = {1};
+    item::PatchBuilder plain;
+    plain.set(comp::kDamage, one_less);
+    item::PatchId id = 0;
+    ASSERT_EQ(plain.build(id), Verdict::kOk);
+    const ItemStack worn(gen::item::kIronSword, 1, id);
+    EXPECT_EQ(item::patches().trackers(), before);
+}
+
 TEST(Patches, LaterEntryWinsAndRemovalBeatsValue) {
     // Vanilla reads the entries into a map: values first, removals after.
     Read r = read_patch(untrusted_patch({{comp::kDamage, vi(1)}, {comp::kDamage, vi(2)}}));
@@ -753,7 +781,8 @@ TEST(Components, StacksInStacks) {
     expect_kept(comp::kBundleContents, vi(1) + bundle, vi(1) + bundle_kept);
     {
         Bytes deep = vi(1) + stones;  // ...and one that goes deeper than any real one: not followed
-        for (u32 i = 0; i < 12; ++i) deep = vi(1) + vi(it::kBundle) + vi(1) + trusted_patch({{comp::kBundleContents, deep}});
+        for (u32 i = 0; i < item::kMaxPatchDepth + 1; ++i)
+            deep = vi(1) + vi(it::kBundle) + vi(1) + trusted_patch({{comp::kBundleContents, deep}});
         EXPECT_EQ(read_value(comp::kBundleContents, deep), Verdict::kUnsupported);
     }
     // pot_decorations: back, left, right, front.
@@ -1368,20 +1397,21 @@ TEST(ComponentCodec, WhatLiesDeepIsReadOnce) {
     EXPECT_EQ(read_value(comp::kLock, wire, &again), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kLock, ninth), Verdict::kUnsupported);
 
-    // Stacks in stacks: a patch in eight others is read, one in nine is not - a lock between them or none.
+    // Stacks in stacks: a patch in so many others is read, one in one more is not - a lock between them or none.
+    constexpr u32 kDeep = item::kMaxPatchDepth;
     const std::string bottom = "[{slot:0,item:{id:stone,components:{damage:1}}}]";
-    ASSERT_EQ(stored(comp::kContainer, boxes(7, bottom), wire), Verdict::kOk);
+    ASSERT_EQ(stored(comp::kContainer, boxes(kDeep - 1, bottom), wire), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
     EXPECT_EQ(again, wire);
-    EXPECT_EQ(stored(comp::kContainer, boxes(8, bottom), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, boxes(kDeep, bottom), wire), Verdict::kUnsupported);
     const auto locked = [&](u32 above, u32 below) {
         return boxes(above, "[{slot:0,item:{id:chest,components:{lock:{components:{container:" + boxes(below, bottom) + "}}}}}]");
     };
-    ASSERT_EQ(stored(comp::kContainer, locked(3, 3), wire), Verdict::kOk);
+    ASSERT_EQ(stored(comp::kContainer, locked(kDeep / 2 - 1, kDeep / 2 - 1), wire), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
     EXPECT_EQ(again, wire);
-    EXPECT_EQ(stored(comp::kContainer, locked(4, 3), wire), Verdict::kUnsupported);
-    EXPECT_EQ(stored(comp::kContainer, locked(3, 4), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2, kDeep / 2 - 1), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2 - 1, kDeep / 2), wire), Verdict::kUnsupported);
 
     // An item in a text, whose name is a text that shows an item: four texts, as ever.
     ASSERT_EQ(stored(comp::kCustomName, names(3, "b"), wire), Verdict::kOk);

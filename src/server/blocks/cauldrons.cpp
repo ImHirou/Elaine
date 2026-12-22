@@ -7,21 +7,16 @@
 //   receiveStalactiteDrip, getAnalogOutputSignal), LavaCauldronBlock.getAnalogOutputSignal
 //   CauldronInteractions (bootStrap and its lambdas, fillBucket, emptyBucket, the three fill...Interactions,
 //   shulkerBoxInteraction, bannerInteraction, dyedItemIteration, isUnderWater), CauldronInteraction.Dispatcher.get
-//   ItemUtils.createFilledResult (Game::filled_result), ServerLevel.tickChunk and tickPrecipitation - of the latter
-//   what a cauldron is told - and Biome.getPrecipitationAt
+//   ItemUtils.createFilledResult (Game::filled_result)
 // What is in one does to an entity is physics' (phys::check_inside_leg: kInsideCauldron, kInsideLavaCauldron); what
 // drips into one is a stalactite's to say (server/blocks/speleothems.cpp).
 //
-// Which chunks the rain is asked about: vanilla draws a column in every chunk that ticks, and only a cauldron
-// under it does anything about it - so the chunks that may hold one are listed (when one is set, when a chunk comes
-// with one) and the others are not drawn for.
+// When rain or snow falls into one is server/precipitation.cpp's to say.
 //
 // What is NOT here:
-//   * the rest of tickPrecipitation: water that freezes and snow that lies down where it is cold;
-//   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX), game events.
+//   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX).
 #include "item/codec.hpp"
 #include "server/game.hpp"
-#include "worldgen/material.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -39,7 +34,6 @@ namespace {
 
 constexpr u32 kLevelEventDripLava = 1046, kLevelEventDripWater = 1047;  // LevelEvent.SOUND_POINTED_DRIPSTONE_DRIP_*_INTO_CAULDRON
 constexpr float kRainFillChance = 0.05f, kSnowFillChance = 0.1f;        // RAIN_FILL_CHANCE, POWDER_SNOW_FILL_CHANCE
-constexpr u32 kPotionWater = 0;                                         // Potions.WATER, as minecraft:potion has it
 
 // Which of the four blocks a state is of (the layered ones have three states: LEVEL, one to three).
 enum : u32 { kEmpty, kWater, kLava, kSnow };
@@ -74,26 +68,6 @@ item::PatchId retained(const ItemStack& s) {
     return s.patch();
 }
 
-// PotionContents.is(Potions.WATER), of the stack's potion_contents (as its StreamCodec has it: the potion first).
-bool is_water_potion(const ItemStack& stack) {
-    const item::Patches::Found f = item::effective(stack, comp::kPotionContents);
-    if (f.state != item::Patches::State::kSet || f.value.empty()) return false;
-    Reader r(f.value);
-    return r.u8v() != 0 && r.varint() == kPotionWater && r.ok;
-}
-// PotionContents.createItemStack(Items.POTION, Potions.WATER): the potion, no colour, no effects, no name.
-ItemStack water_bottle() {
-    ItemStack stack(gen::item::kPotion, 1);
-    u8 value[16];  // (put_varint stores eight bytes, whatever the number's length)
-    u8* p = value;
-    *p++ = 1;
-    p = put_varint(p, kPotionWater);
-    *p++ = 0, *p++ = 0, *p++ = 0;
-    const std::span<const u8> contents{value, static_cast<usize>(p - value)};
-    change_component(stack, comp::kPotionContents, &contents);
-    return stack;
-}
-
 // Items.BANNER (the sixteen that stand: a BannerItem's block), Items.DYED_SHULKER_BOX (every box but the plain one).
 bool is_banner(u32 item) {
     const u32 block = world::item_info(item).block;
@@ -104,7 +78,9 @@ bool is_banner(u32 item) {
 
 // LayeredCauldronBlock.lowerFillLevel: a level less - the empty cauldron after the first.
 void Game::lower_cauldron(BlockState state, BlockPos pos) {
-    set_block(pos, level_of(state) == 1 ? kEmptyCauldron : static_cast<BlockState>(state - 1));
+    const BlockState now = level_of(state) == 1 ? kEmptyCauldron : static_cast<BlockState>(state - 1);
+    set_block(pos, now);
+    game_event(events::kBlockChange, pos, kNone, now);
 }
 
 // What burns in a block that minds: powder snow is gone (PowderSnowBlock.entityInside: "level.destroyBlock(pos,
@@ -138,6 +114,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
         set_block(pos, full);
         sound(heard);
+        game_event(events::kFluidPlace, pos);
         return Used::kSuccess;
     };
     // fillBucket: all of it into the bucket, if the cauldron is full.
@@ -146,6 +123,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, ItemStack(bucket, 1));
         set_block(pos, kEmptyCauldron);
         sound(heard);
+        game_event(events::kFluidPickup, pos);
         return Used::kSuccess;
     };
     // isUnderWater: lava and snow go into no cauldron with water over it ("CONSUME").
@@ -157,10 +135,11 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         return under_water() ? Used::kConsume : fill(snow_cauldron(3), gen::sound::kItemBucketEmptyPowderSnow);
     switch (what) {
         case kEmpty:  // a bottle of water: the first level
-            if (item != gen::item::kPotion || !is_water_potion(held)) return Used::kPass;
+            if (item != gen::item::kPotion || !item::potion_facts(held).is_water()) return Used::kPass;
             filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
             set_block(pos, water_cauldron(1));
             sound(gen::sound::kItemBottleEmpty);
+            game_event(events::kFluidPlace, pos);
             return Used::kSuccess;
         case kLava:
             return item == gen::item::kBucket ? take(true, gen::item::kLavaBucket, gen::sound::kItemBucketFillLava) : Used::kPass;
@@ -182,16 +161,18 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
     }
     if (item == gen::item::kBucket) return take(level == 3, gen::item::kWaterBucket, gen::sound::kItemBucketFill);
     if (item == gen::item::kGlassBottle) {
-        filled_result(pi, hand, water_bottle());
+        filled_result(pi, hand, item::water_bottle());
         lower_cauldron(state, pos);
         sound(gen::sound::kItemBottleFill);
+        game_event(events::kFluidPickup, pos);
         return Used::kSuccess;
     }
     if (item == gen::item::kPotion) {
-        if (level == 3 || !is_water_potion(held)) return Used::kPass;
+        if (level == 3 || !item::potion_facts(held).is_water()) return Used::kPass;
         filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
         set_block(pos, static_cast<BlockState>(state + 1));  // "state.cycle(LEVEL)"
         sound(gen::sound::kItemBottleEmpty);
+        game_event(events::kFluidPlace, pos);
         return Used::kSuccess;
     }
     if (is_banner(item)) {  // bannerInteraction: one of them, without its last pattern
@@ -233,10 +214,13 @@ void Game::tick_cauldron(BlockState state, BlockPos pos) {
     const u32 dripped = stalactite_fluid(tip, nullptr);  // getCauldronFillFluidType
     const u32 what = content(state);
     if (dripped == fluid::kWater && (what == kEmpty || (what == kWater && level_of(state) < 3))) {
-        set_block(pos, what == kEmpty ? water_cauldron(1) : static_cast<BlockState>(state + 1));
+        const BlockState now = what == kEmpty ? water_cauldron(1) : static_cast<BlockState>(state + 1);
+        set_block(pos, now);
+        game_event(events::kBlockChange, pos, kNone, now);
         level_event(kLevelEventDripWater, pos, 0);
     } else if (dripped == fluid::kLava && what == kEmpty) {
         set_block(pos, kLavaCauldron);
+        game_event(events::kBlockChange, pos, kNone, kLavaCauldron);
         level_event(kLevelEventDripLava, pos, 0);
     }
 }
@@ -260,66 +244,6 @@ u32 Game::cauldron_output_signal(BlockState state) const {
 
 // ---------------------------------------------------------------------------- rain
 
-// A cauldron was set at `pos`, or a chunk came with one: its chunk is asked about the rain from now on.
-void Game::note_cauldron(i32 cx, i32 cz) {
-    for (const ChunkXz& c : rained_chunks_)
-        if (c.x == cx && c.z == cz) return;
-    rained_chunks_.push_back({cx, cz});
-}
-
-// A chunk that has just entered the world: does it hold a cauldron? (By its sections' palettes.)
-void Game::find_cauldrons(const world::Chunk& c) {
-    const auto is = [](BlockState s) { return world::block_info_of(s).kind == block_kind::kCauldron; };
-    for (u32 si = 0; si < c.sections_count; ++si) {
-        const world::Section& s = c.sections[si];
-        bool found = false;
-        if (s.bits == 0) {
-            found = is(s.single);
-        } else if (s.bits == world::Section::kDirectBits) {
-            for (u32 i = 0; i < world::Section::kVolume && !found; ++i) found = is(s.get(i));
-        } else {
-            const u16* refs = s.refs();
-            for (u32 i = 0; i < s.palette_len && !found; ++i) found = refs[i] && is(s.palette[i]);
-        }
-        if (found) return note_cauldron(c.x, c.z);
-    }
-}
-
-// ServerLevel.tickChunk, "iceandsnow", in the rain: random-tick-speed times a tick, one time in forty-eight, a
-// column of each chunk that is simulated is picked and what stands highest in it is told of what falls there
-// (tickPrecipitation: Block.handlePrecipitation, which only cauldrons have) - of the chunks that may hold one.
-// A chunk that is gone leaves the list here.
-void Game::tick_precipitation() {
-    if (LIKELY(rained_chunks_.empty()) || !raining()) return;
-    const u32 speed = static_cast<u32>(random_tick_speed_);
-    for (usize k = 0; k < rained_chunks_.size();) {
-        const ChunkXz at = rained_chunks_[k];
-        const world::Chunk* c = world_.find(at.x, at.z);
-        if (!c) {
-            rained_chunks_[k] = rained_chunks_.back();
-            rained_chunks_.pop_back();
-            continue;
-        }
-        ++k;
-        if (!world_.ticks_at_random(*c)) continue;  // (ServerLevel.tickChunk has both)
-        for (u32 i = 0; i < speed; ++i) {
-            if (random_int(48) != 0) continue;
-            const u32 lx = random_int(16), lz = random_int(16);
-            // getHeightmapPos(MOTION_BLOCKING, pos).below(): the highest block that stops what moves
-            const u32 top = c->motion_blocking.get(lx + lz * 16);
-            if (top == 0) continue;
-            const BlockPos below{at.x * 16 + static_cast<i32>(lx), world_.min_y() + static_cast<i32>(top) - 1,
-                                 at.z * 16 + static_cast<i32>(lz)};
-            const BlockState state = world_.block(below.x, below.y, below.z);
-            if (world::block_info_of(state).kind != block_kind::kCauldron) continue;
-            // Biome.getPrecipitationAt(belowPos), of the biome over it: none, or snow where it is cold, or rain
-            const u16 biome = biome_at(below.x, below.y + 1, below.z);
-            if (!worldgen::has_precipitation(biome)) continue;
-            handle_precipitation(state, below, !worldgen::warm_enough_to_rain(biome, below.x, below.y, below.z));
-        }
-    }
-}
-
 // CauldronBlock.handlePrecipitation, LayeredCauldronBlock's: now and then (shouldHandlePrecipitation: rain one
 // time in twenty, snow one in ten) an empty one has a level of what falls, and one that holds that a level more.
 void Game::handle_precipitation(BlockState state, BlockPos pos, bool snow) {
@@ -330,6 +254,9 @@ void Game::handle_precipitation(BlockState state, BlockPos pos, bool snow) {
         set_block(pos, snow ? snow_cauldron(1) : water_cauldron(1));
     else if (level_of(state) != 3 && (what == kSnow) == snow)
         set_block(pos, static_cast<BlockState>(state + 1));
+    else
+        return;
+    game_event(events::kBlockChange, pos);
 }
 
 }  // namespace server

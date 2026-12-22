@@ -17,7 +17,6 @@
 // which is how a click, a signal, wax, an axe and the weather on one half reach the other.
 //
 // What is NOT here:
-//   * game events (BLOCK_OPEN, BLOCK_CLOSE): nothing listens;
 //   * mobs that open doors (DoorBlock.setOpen with an entity), isPathfindable: no mob has a brain.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
@@ -163,10 +162,12 @@ bool Game::door_can_survive(BlockState state, const BlockInfo& info, BlockPos po
 bool Game::door_may_weather(BlockState state) const { return door_lower(state, world::block_info_of(state)); }
 
 // DoorBlock.playSound and its like: Level.playSound(player, pos, the type's sound, BLOCKS, 1, 0.9 .. 1) -
-// to everyone but `but`, whose client made the sound when it predicted the click.
+// to everyone but `but`, whose client made the sound when it predicted the click - and the game event that each of
+// the three posts beside it.
 void Game::open_sound(const BlockInfo& info, BlockPos pos, bool opening, u32 but) {
     const float pitch = random_float() * 0.1f + 0.9f;
     play_sound(info.alt[opening ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, pitch, but);
+    game_event(opening ? events::kBlockOpen : events::kBlockClose, pos, but);
 }
 
 // BlockBehaviour.useWithoutItem of the three: the main hand's click opens and shuts.

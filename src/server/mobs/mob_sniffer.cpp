@@ -20,7 +20,6 @@
 // What is NOT here:
 //   * the particles and the sound of digging, and the sound of searching: a client's own, off the state it is shown
 //     (emitDiggingParticles, playSearchingSound) - as is what event 63 starts;
-//   * the game event of its digging (ENTITY_ACTION: nothing listens);
 //   * leashes, of which it takes four, and what it could sit in: canSniff asks isLeashed() and isPassenger(), canDig
 //     isPassenger() alone - nothing is led here, and nothing rides.
 #include <algorithm>
@@ -109,6 +108,10 @@ void Behaviors::sniffer_to(T& t, u8 state) {
 // block its head is at, and it is heard. False: it is gone.
 bool Game::sniffer_before(u32 slot, u32& row) {
     if (LIKELY(ents_.state(row) != sniffer::kDigging)) return true;
+    // emitDiggingParticles: "if (tickCount % 10 == 0) gameEvent(ENTITY_ACTION, getHeadBlock(), Context.of(this))"
+    if (UNLIKELY(listeners_.any()) && tick_count(row) % 10 == 0)
+        game_event(events::kEntityAction, head_block(ents_.x[row], ents_.y[row], ents_.z[row], ents_.pitch[row], ents_.yaw[row]),
+                   row);
     if (ents_.cold(row)->drop_seed_at != tick_count(row)) return true;
     const BlockPos head = head_block(ents_.x[row], ents_.y[row], ents_.z[row], ents_.pitch[row], ents_.yaw[row]);
     loot::Drop drops[loot::kMaxDrops];

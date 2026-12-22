@@ -159,6 +159,8 @@ bool file_missing() { return t_error == ERROR_FILE_NOT_FOUND || t_error == ERROR
 // (winpthreads': SetThreadDescription where the system has it.)
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
 
+void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     static_assert(sizeof(std::atomic<u32>) == sizeof(u32));
     // Whole milliseconds, and never none: a wait of zero would be a loop that burns a core.

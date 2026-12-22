@@ -109,7 +109,7 @@ MILESTONES = [
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
     ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides (a detector rail feels nothing), lightning on a rod, and what a dispenser does with an item besides "
+     "not there: what rides (a detector rail feels nothing), and what a dispenser does with an item besides "
      "shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
@@ -138,7 +138,7 @@ SYSTEMS = [
     ("x", "The sound of a block being placed, for the others (`sound`)"),
     (" ", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
     ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
-    (" ", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
+    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
     (" ", "Experience orbs: a furnace's stored experience, ores blown up by a player's TNT"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),
     (" ", "What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates"),

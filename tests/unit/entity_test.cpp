@@ -141,6 +141,10 @@ struct Client {
                 } while (r.ok && (b & 0x80) && shift < 70);
                 EXPECT_EQ(b & 0x80, 0) << "a VarLong of more than ten bytes";
                 into[accessor] = static_cast<double>(static_cast<i64>(v));
+            } else if (ser == ed::serializer::kParticle) {  // ParticleTypes.STREAM_CODEC: its type, and - of those a cloud has
+                                                            // here - four bytes: a colour, a power
+                const double kind = r.varint();
+                into[accessor] = kind * 4294967296.0 + static_cast<double>(r.be32());
             } else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
                 into[accessor] = ser * 100.0 + r.varint() - 1.0;
             else if (ser == ed::serializer::kDirection ||  // Direction.STREAM_CODEC: its id (kept with its serializer too)
@@ -150,7 +154,15 @@ struct Client {
                      ser == ed::serializer::kPaintingVariant ||
                      ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
-            else if (ser == ed::serializer::kOptionalComponent) {  // a name: here the byte array heavy_name makes, by its length
+            else if (ser ==
+                     ed::serializer::kOptionalBlockPos) {  // whether there is one, then a packed position (all near nought)
+                const bool there = r.boolean();
+                const u64 at = there ? r.be64() : 0;
+                const i64 x = static_cast<i64>(at) >> 38, z = static_cast<i64>(at << 26) >> 38,
+                          y = static_cast<i64>(at << 52) >> 52;
+                into[accessor] = there ? ser * 1e9 + static_cast<double>(x * 1000000 + y * 1000 + z) : ser * -1e9;
+            } else if (ser ==
+                       ed::serializer::kOptionalComponent) {  // a name: here the byte array heavy_name makes, by its length
                 ASSERT_TRUE(r.boolean());
                 ASSERT_EQ(r.u8v(), 7);
                 const u32 bytes = r.be32();
@@ -540,7 +552,7 @@ TEST(EntityStore, SeatsGiveTheLowestFree) {
 }
 
 TEST(EntityStore, RoomIsWhatIsLeftAboveTheSeats) {
-    // (Not tried at the edge itself: that is sixteen million rows. What is counted is.)
+    // (Sixteen million rows. At the edge itself a table that ends sooner is tried: ATableThatIsFullSaysSo.)
     Store s{500};
     Store::Moves mv;
     EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
@@ -598,6 +610,112 @@ TEST(EntityStore, SoManyRestAndNoMore) {
     for (u32 i = 0; i <= Store::kMostResting; ++i) ASSERT_EQ(made_and_gone(), i);
     for (u32 i = 0; i < 100; ++i) ASSERT_EQ(made_and_gone(), i);
     EXPECT_EQ(s.slot_count(), Store::kMostResting + 1);
+}
+
+// A client numbers a dragon's parts itself, the dragon's id and one to eight: they are nobody else's, ever, and name the dragon.
+TEST(EntityStore, ADragonTakesNineSlotsInARow) {
+    Store s{3};
+    Store::Moves mv;
+    const auto make = [&](u32 type) { return s.net_id(s.create(type, false, Uuid{5, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    const auto part_of = [&](i32 id) -> std::pair<i32, u32> {
+        u32 part = 99;
+        const u32 row = s.dragon_of_part(id, part);
+        return {row == entity::kNone ? 0 : s.net_id(row), part};
+    };
+    const u32 whole = s.room();
+    ASSERT_EQ(make(et::kPig), 4);
+    const i32 dragon = make(et::kEnderDragon);
+    ASSERT_EQ(dragon, 5);
+    ASSERT_EQ(make(et::kCow), 14);
+    EXPECT_EQ(s.room(), whole - 11);
+    EXPECT_EQ(s.slot_count(), 14u);  // (the seats among them)
+    const entity::Handle h = s.handle(s.by_net_id(dragon));
+    for (u32 k = 0; k < entity::kDragonParts; ++k) {
+        const i32 id = dragon + 1 + static_cast<i32>(k);
+        EXPECT_EQ(s.by_net_id(id), entity::kNone);
+        EXPECT_EQ(part_of(id), (std::pair<i32, u32>{dragon, k}));
+    }
+    // Nobody else's number is a part: not the dragon's own, nor its neighbours', nor what no client was told.
+    for (const i32 id : {dragon, dragon - 1, dragon + 9, dragon + 10, 0, 1, -1, INT32_MIN, INT32_MAX})
+        EXPECT_EQ(part_of(id).first, 0) << id;
+
+    // Gone, the nine rest together: what is made meanwhile, or when they have rested, is given none of them.
+    gone(dragon);
+    EXPECT_EQ(s.resolve(h), entity::kNone);
+    EXPECT_EQ(part_of(dragon + 3).first, 0);
+    EXPECT_EQ(s.room(), whole - 11);  // (eleven that no pig may have)
+    EXPECT_EQ(make(et::kEnderDragon), 15);
+    s.clock_ms += Store::kRestMs;
+    EXPECT_EQ(make(et::kPig), 24);
+    // ...and the next dragon has them again, under a new generation.
+    EXPECT_EQ(make(et::kEnderDragon), dragon);
+    EXPECT_NE(s.handle(s.by_net_id(dragon)), h);
+    EXPECT_EQ(part_of(dragon + 8), (std::pair<i32, u32>{dragon, 7}));
+    // A player takes the first row behind the players: whose it was is moved, and is a dragon with its parts as before.
+    s.create(et::kPlayer, true, Uuid{5, 2}, 0, 0, 0, 0, 0, mv, 1);
+    EXPECT_EQ(part_of(dragon + 1), (std::pair<i32, u32>{dragon, 0}));
+    EXPECT_EQ(part_of(3).first, 0);  // (its seat, and the pig's number below)
+}
+
+// A dragon a tick, made and gone: the table grows by those that rest, and no further.
+TEST(EntityStore, SoManyDragonsRestAndNoMore) {
+    Store s;
+    Store::Moves mv;
+    const auto made_and_gone = [&] {
+        const u32 row = s.create(et::kEnderDragon, false, Uuid{5, 3}, 0, 0, 0, 0, 0, mv), slot = s.slot[row];
+        s.destroy(row, mv);
+        return slot;
+    };
+    const u32 most = Store::kMostResting / entity::kDragonSlots + 1;
+    for (u32 i = 0; i < most; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    for (u32 i = 0; i < 20; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    EXPECT_EQ(s.slot_count(), most * entity::kDragonSlots);
+}
+
+// Whoever makes something asks full() first, and is given a slot whenever that said no: to the last of them, whatever rests.
+TEST(EntityStore, ATableThatIsFullSaysSo) {
+    constexpr u32 kSeats = 3, kMost = 40;
+    Store s{kSeats, 0, kMost};
+    Store::Moves mv;
+    const auto make = [&](u32 type) { return s.net_id(s.create(type, false, Uuid{6, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    std::vector<i32> pigs, dragons;
+    for (u32 i = 0; i < 3; ++i) dragons.push_back(make(et::kEnderDragon));  // 3 + 27 slots: ten are left
+    EXPECT_EQ(s.room(), 10u);
+    pigs.push_back(make(et::kPig));
+    // Nine are left, which a fourth dragon would take whole.
+    EXPECT_FALSE(s.full());
+    pigs.push_back(make(et::kPig));
+    // Eight are: a pig would have room, but who asks may be about to make a dragon.
+    EXPECT_EQ(s.room(), 8u);
+    EXPECT_TRUE(s.full());
+    // A dragon that is gone leaves its nine to a dragon, though they have not rested - and to nobody else.
+    gone(dragons[1]);
+    EXPECT_FALSE(s.full());
+    EXPECT_EQ(s.room(), 8u);
+    for (u32 i = 0; i < 8; ++i) {
+        ASSERT_FALSE(s.full()) << i;
+        pigs.push_back(make(et::kPig));
+        EXPECT_LE(pigs.back(), static_cast<i32>(kMost));
+    }
+    EXPECT_EQ(s.room(), 0u);
+    EXPECT_TRUE(s.full());
+    EXPECT_EQ(s.slot_count(), kMost);
+    // A pig that is gone leaves room for one, at once: the one slot that there is.
+    const entity::Handle was = s.handle(s.by_net_id(pigs[4]));
+    gone(pigs[4]);
+    ASSERT_FALSE(s.full());
+    EXPECT_EQ(make(et::kEnderDragon), dragons[1]);
+    EXPECT_TRUE(s.full());  // (room for a pig, none for a dragon)
+    EXPECT_EQ(s.room(), 1u);
+    EXPECT_EQ(make(et::kPig), pigs[4]);
+    EXPECT_EQ(s.resolve(was), entity::kNone);
+    EXPECT_TRUE(s.full());
+    EXPECT_EQ(s.room(), 0u);
+    EXPECT_EQ(s.slot_count(), kMost);
+    // A player has a seat whatever else there is.
+    EXPECT_EQ(s.slot[s.create(et::kPlayer, true, Uuid{6, 2}, 0, 0, 0, 0, 0, mv, 2)], 2u);
 }
 
 TEST(EntityStore, AHandleNamesItsDimension) {
@@ -1108,6 +1226,41 @@ TEST(Tracker, HowFastSomebodyWhoGlidesGoesIsTold) {
     w.store.vx[b] = 0;
     w.ticks(4);
     EXPECT_EQ(take(w.client(a).log), Log{});
+}
+
+TEST(Tracker, ACloudIsToldByWhatDiffersFromANewOne) {
+    // AreaEffectCloud.defineSynchedData: a radius of three, not waiting, a swirl that is white. What differs is told to who
+    // comes, and what changes to who is there: `kRadius` a FLOAT, `kWaiting` a BOOLEAN, `kParticle` a PARTICLE.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    const auto cloud = [&](double x) {
+        const u32 e = w.add(et::kAreaEffectCloud, x, 64, 0.5);
+        w.store.fuse[e] = std::bit_cast<i32>(Store::kCloudRadius);
+        return e;
+    };
+    const u32 plain = cloud(4.5), own = cloud(8.5);
+    w.store.set_cloud_radius(own, 2.5f);
+    w.store.set_cloud_waits(own, true);
+    w.store.set_cloud_particle(own, {28, 0xFF, 0x38, 0x5D, 0xC6});
+    w.tick();
+    namespace aec = ed::area_effect_cloud;
+    constexpr double kSwirl = 28 * 4294967296.0 + 0xFF385DC6u, kBreath = 15 * 4294967296.0 + 0x3F800000u;
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{}));
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.5}, {aec::kWaiting, 1.0}, {aec::kParticle, kSwirl}}));
+    w.ticks(3);
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());  // nothing changed: nothing is said
+    w.store.set_cloud_radius(own, 2.0f);
+    w.store.set_cloud_waits(own, false);
+    w.store.set_cloud_particle(plain, {15, 0x3F, 0x80, 0, 0});
+    w.tick();
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.0}, {aec::kWaiting, 0.0}, {aec::kParticle, kSwirl}}));
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{aec::kParticle, kBreath}}));
+    w.store.set_cloud_radius(own, 2.0f);  // the same: not dirty
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());
 }
 
 TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
@@ -1973,6 +2126,73 @@ TEST(Tracker, WhatHangsIsShownWithTheWayItFacesAndWhatItShows) {
     EXPECT_EQ(w.view(a, full).item.count, 0u);
 }
 
+// AbstractArrow.PIERCE_LEVEL: whoever comes to see an arrow is told how many it goes through, if that is any, and whoever sees it
+// that it goes through no more (Tracker::put_data; a byte, and what a tag says of it may be less than nought).
+TEST(Tracker, AnArrowSaysHowManyItGoesThrough) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kArrow, 2, 64, 2), piercing = w.add(et::kArrow, 2, 64, 3);
+    w.store.set_arrow_pierce(piercing, 4);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), 4);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.count(ed::abstract_arrow::kPierceLevel), 0u);
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 4);
+    w.store.set_arrow_pierce(piercing, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 0);
+    w.store.set_arrow_pierce(piercing, -5);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), -5);
+}
+
+// ThrownTrident.ID_LOYALTY and ID_FOIL: how hard it is drawn back and whether it shines, each told where it is not nought - and
+// no colour, which an arrow has in the same column -; and that it goes through everything by now (FLAG_NOPHYSICS).
+TEST(Tracker, ATridentSaysWhetherItComesBackAndShines) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kTrident, 2, 64, 2), loyal = w.add(et::kTrident, 2, 64, 3);
+    w.store.fuse[plain] = w.store.fuse[loyal] = 0;
+    w.store.set_trident(loyal, 127, true);
+    EXPECT_EQ(w.store.trident_loyalty(loyal), 127);
+    EXPECT_TRUE(w.store.trident_foil(loyal));
+    w.tick();
+    namespace trident = ed::thrown_trident;
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdLoyalty), 0u);
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdFoil), 0u);
+    EXPECT_EQ(w.view(a, loyal).data.at(trident::kIdLoyalty), 127);
+    EXPECT_EQ(w.view(a, loyal).data.at(trident::kIdFoil), 1);
+    // One of the two changes: that one is told.
+    w.store.set_trident(plain, 3, false);
+    w.store.set_arrow_flag(plain, entity::shot::kNoPhysics, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.at(trident::kIdLoyalty), 3);
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdFoil), 0u);
+    EXPECT_EQ(w.view(a, plain).data.at(ed::abstract_arrow::kIdFlags), entity::shot::kNoPhysics);
+}
+
+// A firework rocket: the stack it is shown as, always (its class's default is another object); whom it is attached to, as the
+// id and one (OPTIONAL_UNSIGNED_INT); whether it was shot at an angle.
+TEST(Tracker, ARocketSaysWhomItPullsAlong) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kFireworkRocket, 2, 64, 2), held = w.add(et::kFireworkRocket, 0, 64, 0);
+    for (const u32 e : {plain, held}) w.store.fuse[e] = 0, w.store.set_thrown_item(e, item::ItemStack(it::kFireworkRocket, 3));
+    w.store.set_attached_to(held, static_cast<u32>(w.store.net_id(a)));
+    w.tick();
+    namespace rocket = ed::firework_rocket_entity;
+    EXPECT_EQ(w.view(a, plain).item, (Stack{it::kFireworkRocket, 3}));
+    EXPECT_EQ(w.view(a, plain).data.count(rocket::kAttachedToTarget), 0u);
+    EXPECT_EQ(w.view(a, plain).data.count(rocket::kShotAtAngle), 0u);
+    EXPECT_EQ(w.view(a, held).data.at(rocket::kAttachedToTarget),
+              ed::serializer::kOptionalUnsignedInt * 100.0 + w.store.net_id(a));
+    w.store.set_arrow_flag(plain, entity::shot::kAtAngle, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.at(rocket::kShotAtAngle), 1.0);
+    EXPECT_EQ(w.view(a, held).data.count(rocket::kShotAtAngle), 0u);
+}
+
 TEST(Tracker, ItemEntitiesCarryTheirStack) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10);
@@ -2275,6 +2495,48 @@ TEST(Tracker, AGoatIsShownByItsVoiceAndItsHorns) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(loud_id)).data,
               (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+}
+
+TEST(Tracker, ACreakingIsShownByWhatItMayDoAndWhereItsHeartIs) {
+    // Creaking.CAN_MOVE, IS_ACTIVE and IS_TEARING_DOWN are booleans - it is made able to move, after nobody, whole - and HOME_POS
+    // is an OPTIONAL_BLOCK_POS, empty of one that no heart made. Each is told when it changes, and to who comes to see it.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    EXPECT_EQ(ed::creaking::kCanMove, 16u);
+    EXPECT_EQ(ed::creaking::kIsActive, 17u);
+    EXPECT_EQ(ed::creaking::kIsTearingDown, 18u);
+    EXPECT_EQ(ed::creaking::kHomePos, 19u);
+    const auto home = [](i32 x, i32 y, i32 z) {
+        return ed::serializer::kOptionalBlockPos * 1e9 + x * 1000000.0 + y * 1000.0 + z;
+    };
+    const u32 plain = w.add(et::kCreaking, 2, 64, 2), bound = w.add(et::kCreaking, 4, 64, 2);
+    w.store.set_creaking_home(bound, {-7, 63, 9});
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, bound).data, (std::map<u32, double>{{ed::creaking::kHomePos, home(-7, 63, 9)}}));
+    w.store.set_creaking(bound, entity::creaking::kFrozen, true);
+    w.store.set_creaking(bound, entity::creaking::kActive, true);
+    w.tick();
+    const std::map<u32, double> looked_at = {
+        {ed::creaking::kCanMove, 0.0}, {ed::creaking::kIsActive, 1.0}, {ed::creaking::kHomePos, home(-7, 63, 9)}};
+    EXPECT_EQ(w.view(a, bound).data, looked_at);
+    // What is said twice is told once.
+    take(w.client(a).log);
+    w.store.set_creaking(bound, entity::creaking::kFrozen, true);
+    w.store.set_creaking_home(bound, {-7, 63, 9});
+    w.tick();
+    EXPECT_TRUE(take(w.client(a).log).empty());
+    w.store.set_creaking(plain, entity::creaking::kTearingDown, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{ed::creaking::kIsTearingDown, 1.0}}));
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), bound_id = w.store.net_id(bound);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(bound_id)).data, looked_at);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::creaking::kIsTearingDown, 1.0}}));
 }
 
 TEST(Tracker, WhatWasTurnedAsItWasMadeAppearsTurned) {

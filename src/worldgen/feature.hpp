@@ -26,6 +26,7 @@
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
+#include "worldgen/end_spikes.hpp"
 #include "worldgen/java_hash.hpp"
 #include "worldgen/noise.hpp"
 #include "worldgen/region.hpp"
@@ -46,7 +47,6 @@ struct FeatureWork {
     std::vector<Pos> waiting;     // FeaturePlacer.positions: what is still to go through a placement...
     std::vector<u16> waiting_at;  // ...and which (modifierIndices)
     std::vector<Pos> made;        // modifiedPositions: what the placement at hand made
-    std::vector<u64> tested;      // OreFeature.doPlace: the blocks of its box an ore has looked at
 
     // A tree (tree.cpp). What it set, as TreeFeature.place keeps it - in sets with a Java HashSet's order...
     JavaHashSet roots, trunks, foliage, decorations;
@@ -135,8 +135,11 @@ class Decorator {
     // FeaturePlacer.place: a placed feature (a row of kPlaced) at an origin. `top`: the feature of
     // a biome it is placed as, or none for one a feature is made of. True: something was placed.
     bool place(u32 placed, FeatureRandom& random, Pos origin, const Top* top);
-    // PlacementModifier.modify: the positions `at` becomes, added to `out`.
+    // PlacementModifier.modify: the positions `at` becomes, added to `out`. And of those that make one of it or none, which are
+    // most: `at` itself moved, or gone. (kMany: it is no such, and nothing was done.)
     void modify(const ft::Modifier& modifier, FeatureRandom& random, Pos at, const Top* top, std::vector<Pos>& out);
+    enum class Carried : u8 { kGone, kOn, kMany };
+    Carried carry(const ft::Modifier& modifier, FeatureRandom& random, Pos& at, const Top* top);
 
     // For stands and tests. only: per feature of a biome - a place in kStepPlaced - whether it is
     // placed at all (nothing: every one that is ported). record: where the features of the
@@ -160,6 +163,14 @@ class Decorator {
 
     // Feature.place: a feature (a row of kFeatures) at an origin, with nothing placed before it.
     bool place_feature(u32 feature, FeatureRandom& random, Pos at);
+
+    // The end's that no biome places, but the dragon's fight and a gateway that finds its exit (end_feature.cpp;
+    // server/end/fight.cpp, server/portals.cpp).
+    bool place_end_podium(bool active, Pos origin);
+    bool place_end_gateway(const i32* exit, bool exact, Pos origin);
+    bool place_end_island_at(i64 seed, Pos origin);
+    void place_spike_pillar(const EndSpike& spike);
+    void place_spike_top(const EndSpike& spike);
 
   private:
     bool place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin);
@@ -205,7 +216,6 @@ class Decorator {
     bool place_column_cluster(const ft::ColumnCluster& cluster, FeatureRandom& random, Pos origin);
     // The end's (end_feature.cpp).
     bool place_end_island(FeatureRandom& random, Pos origin);
-    bool place_end_gateway(const ft::Feature& gateway, Pos origin);
     bool place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin);
     bool place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos origin);
     bool place_end_platform(Pos origin);
