@@ -942,9 +942,13 @@ class Game {
         i32 gx = 0, gz = 0;
         // What lives: are the attributes its tick reads its own (else: its type's, and a Kind
         // that was made once), and has one changed that its tick is to look at
-        // (LivingEntity.refreshDirtyAttributes)? Both are attribute_changed()'s to set.
+        // (LivingEntity.refreshDirtyAttributes) - which: what follows of the most health it may have, or the
+        // most absorption, follows where that changed and nowhere else? Both are attribute_changed()'s to set.
+        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4;
         bool own_physics = false;
-        bool attr_update = false;
+        u8 attr_update = 0;
+        // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
+        bool effects_queued = false;
         u64 retry = 0;  // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
@@ -1674,6 +1678,7 @@ class Game {
     void effects_of_the_dead(u32 row, bool killed);
     void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
     bool tick_effects(u32 row);
+    void queue_effects(u32 row);
     void tick_untickable_effects();
     void update_dirty_effects();
     void send_active_effects(u32 pi);

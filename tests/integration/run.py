@@ -5789,6 +5789,20 @@ def attributes_come_with_a_tag(srv: Server):
     assert health('attributes:[{id:"minecraft:max_health",base:4d}],Health:9f') == "4.0f"
     assert health('attributes:[{id:"minecraft:max_health",base:-60d}],Health:9f') == "1.0f"      # no attribute is less than its least
 
+    # The hits it has in store: as many as the tag says, though the most is none (internalSetAbsorptionAmount) - whatever other
+    # attribute changes (onAttributeUpdated asks which it was), until a blow is taken off them (setAbsorptionAmount: held to
+    # the most). Where the most itself changes they are cut to it.
+    for tag in ("kept", "cut"):
+        summon(f'{{Tags:["{tag}"],NoAI:1b,AbsorptionAmount:8f}}', f"{8.5 if tag == 'kept' else 12.5} -60 12.5")
+    said("attribute @e[tag=kept,limit=1] minecraft:max_health base set 20")
+    said("attribute @e[tag=cut,limit=1] minecraft:max_absorption base set 3")
+    step_game(a, 2)
+    store = lambda tag: data(f"@e[tag={tag},limit=1]", "AbsorptionAmount")      # noqa: E731
+    assert (store("kept"), store("cut")) == ("8.0f", "3.0f"), (store("kept"), store("cut"))
+    said("damage @e[tag=kept,limit=1] 1")
+    assert (store("kept"), data("@e[tag=kept,limit=1]", "Health")) == ("0.0f", "10.0f"), store("kept")
+    run_command(a, "kill @e[type=pig]")
+
     # An entity of another size is not moved as one here: refused, as a baby is. A size of one is none.
     for scale in ('[{id:"minecraft:scale",base:2d}]', '[{id:"minecraft:scale",base:0.5d}]',
                   '[{id:"minecraft:scale",base:1d,modifiers:[{id:"probe:big",amount:1d,operation:"add_value"}]}]'):
@@ -6010,6 +6024,30 @@ def effects_are_given_and_taken(srv: Server):
     assert said("effect give @e[type=pig] instant_damage").get("translate") == "commands.effect.give.success.single"
     settle(a, b, ticks=10)
     assert a.entities[pig].data[D_HEALTH][1] == 4.0, a.entities[pig].data
+
+
+@test()
+def what_nothing_moves_has_its_effects_a_tick_at_a_time(srv: Server):
+    """LivingEntity.tickEffects, of a bat, which nothing here moves: of three effects - one of its tag's, two of a command's -
+    each has lost ten ticks when ten have gone by, and so has one that is given it when it has none any more."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    THREE = ("speed", "jump_boost", "slow_falling")
+    run_command(a, f'summon bat {x + 3} {y} {z} {{Tags:["bat"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
+    for effect in THREE[1:]:
+        assert said_one(a, f"effect give @e[tag=bat] {effect} 20")["translate"] == "commands.effect.give.success.single"
+
+    def left(*effects: str) -> list:
+        return [_entity_tag(a, "@e[tag=bat,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
+
+    assert left(*THREE) == ["400"] * 3, left(*THREE)
+    step_game(a, 10)
+    assert left(*THREE) == ["390"] * 3, left(*THREE)
+    # (Taken off and given another before the next tick: it is waited for already.)
+    run_command(a, "effect clear @e[tag=bat]")
+    run_command(a, "effect give @e[tag=bat] speed 20")
+    step_game(a, 10)
+    assert left("speed") == ["390"], left("speed")
 
 
 @test()

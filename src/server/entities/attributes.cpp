@@ -22,6 +22,7 @@
 // here - equipment_changed - and what an effect gives in server/entities/effects.cpp: effect_modifiers.)
 #include <algorithm>
 #include <bit>
+#include <utility>
 
 #include "item/combat.hpp"
 #include "item/tool.hpp"
@@ -85,13 +86,16 @@ phys::AttributeValues Game::physics_values(u32 slot) const {
 void Game::attribute_changed(u32 row, u32 a) {
     const u32 slot = ents_.slot[row];
     if (ents_.attrs.to_sync(slot)) ents_.flags[row] |= entity::flag::kAttrSync;
+    const u8 update = a == attr::kMaxHealth       ? Mover::kMostHealth
+                      : a == attr::kMaxAbsorption ? Mover::kMostAbsorption
+                                                  : Mover::kOther;
     if (row < players_.size()) {
         // What ServerPlayer.updatePlayerAttributes keeps - every tick, in vanilla - is looked at
         // again. (Nothing here moves a player; its health is held to what it may have with its
         // next tick: tick_player_health.)
         if (a == attr::kBlockInteractionRange || a == attr::kEntityInteractionRange || a == attr::kWaypointTransmitRange)
             dirty_[row] |= kAttrDirty;
-        if ((a == attr::kMaxHealth || a == attr::kMaxAbsorption) && slot < movers_.size()) movers_[slot].attr_update = true;
+        if (update != Mover::kOther && slot < movers_.size()) movers_[slot].attr_update |= update;
         return;
     }
     const bool physics = (kPhysics >> a) & 1;
@@ -103,9 +107,10 @@ void Game::attribute_changed(u32 row, u32 a) {
         if (physics)
             mv.own_physics = !(physics_values(slot) == phys::default_attributes(ents_.type[row]));
         else
-            mv.attr_update = true;
+            mv.attr_update |= update;
         wake(slot);
     } else if (!physics) {
+        if (slot < movers_.size()) movers_[slot].attr_update |= update;
         attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: looked at when the entities tick
     }
 }
@@ -121,19 +126,19 @@ void Game::attributes_loaded(u32 row) {
 void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(health, 0.0f, max_health(row))); }
 
 // LivingEntity.refreshDirtyAttributes at the end of an entity's tick, of what onAttributeUpdated
-// does about the attributes there are here: "if (getHealth() > getMaxHealth()) setHealth(max)".
-// (A health that is less stays what it is: raising the most a mob may have heals nothing.)
+// does about each attribute that changed: of MAX_HEALTH "if (getHealth() > getMaxHealth()) setHealth(max)".
+// (A health that is less stays what it is: raising the most a mob may have heals nothing.) Of MAX_ABSORPTION the same,
+// and only of that: what a tag gives of it (AbsorptionAmount) over the most, which is nought without the effect, stays until
+// the first blow is taken off it (set_absorption).
 void Game::refresh_attributes(u32 row) {
     const u32 slot = ents_.slot[row];
-    if (slot < movers_.size()) movers_[slot].attr_update = false;
+    const u8 changed = slot < movers_.size() ? std::exchange(movers_[slot].attr_update, u8{0}) : u8{0};
     mind_attributes(row);
-    const float most = max_health(row);
-    if (health(row) > most) set_health(row, most);
-    // "else if (attribute.is(Attributes.MAX_ABSORPTION)) { if (getAbsorptionAmount() > max) setAbsorptionAmount(max); }"
-    if (const float held = ents_.absorption(row); UNLIKELY(held != 0.0f)) {
-        const float limit = static_cast<float>(ents_.attrs.value(slot, attr::kMaxAbsorption));
-        if (held > limit) ents_.set_absorption(row, limit);
-    }
+    if (changed & Mover::kMostHealth)
+        if (const float most = max_health(row); health(row) > most) set_health(row, most);
+    if (changed & Mover::kMostAbsorption)
+        if (const float most = static_cast<float>(ents_.attrs.value(slot, attr::kMaxAbsorption)); ents_.absorption(row) > most)
+            ents_.set_absorption(row, most);
 }
 
 // What lives and has no tick here: its first tick's look at its speed, and the refresh above,

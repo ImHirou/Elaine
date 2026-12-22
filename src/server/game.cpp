@@ -1228,7 +1228,7 @@ void Game::respawn(u32 pi) {
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.born = entity_tick_;
-    mv.attr_update = false;
+    mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.climbed = 0;
