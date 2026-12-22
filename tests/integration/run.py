@@ -19071,6 +19071,24 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     assert on_it() == [-59.0, -59.0], on_it()
     run_command(a, "kill @e[type=tnt]")
     run_command(a, "kill @e[type=minecart]")
+    # ...as it was turned: the head of a pig that looks at Alice for her carrot does so still, though the pig faces west
+    # (Entity.teleportRelative -> snapTo: its yaw and its pitch, and nothing of its head). She is a block to its east and two
+    # to its south: 26.6 degrees from south, nineteen of 256.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    go_to(a, 5, 32)
+    give(a, 45, I["kCarrot"])
+    run_command(a, f"summon pig 4.5 -59.1875 30.5 {{{NO_SPEED},Rotation:[90f,0f]}}")
+    (pig,) = of_type(a, "kPig").values()
+    until(a, lambda _: pig.head == -19, ticks=80)
+    run_command(a, "tick freeze")
+    assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation[0]") == "90.0f"
+    mark = len(a.entity_log)
+    hit((4, -60, 30))
+    collect(a, ticks=6)
+    assert pig.pos == (4.5, -59.0, 30.5) and pig.head == -19, (pig.pos, pig.head)
+    assert "rotate_head" not in [name for name, eid, _ in a.entity_log[mark:] if eid == pig.id], a.entity_log[mark:]
+    run_command(a, "tick unfreeze")
+    run_command(a, "kill @e[type=pig]")
     # The twelve, each side's middle frame the last: the nine inside it are the end portal.
     for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
         x0, z0 = 8 + 12 * n, 4

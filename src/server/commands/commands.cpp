@@ -765,7 +765,9 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
-    set_head_yaw(row, ents_.yaw[row]);
+    // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
+    // leaves its head as it was - but for a player: ServerPlayer.teleportRelative goes through connection.teleport.)
+    if (LIKELY(row < players_.size() || lands || moves)) set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
     // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
     const bool player = row < players_.size();

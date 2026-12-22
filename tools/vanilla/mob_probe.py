@@ -1341,6 +1341,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             click(CELL, "kEnderEye")
             state = asked(tag)
             facts[what] = state and [v - o for v, o in zip(state["pos"], (X, Y, Z))]
+        # (One that looks at B for its carrot, a block and two from it: its head is turned as it was, whatever the rest of it is.)
+        SLOW = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        begin()
+        lock.console(f"setblock {at((10, 0, 9))} minecraft:end_portal_frame")
+        b.give(45, "kCarrot")
+        known = len(a.added)
+        put("pig", 10.5, 0.8125, 9.5, SLOW + ",Rotation:[0f,0f]")
+        lock.run(20)
+        a.absorb()
+        (pig,) = new_of("kPig", known)
+        looked = a.heads.get(pig)
+        click((10, 0, 9), "kEnderEye")
+        lock.sync()
+        a.absorb()
+        facts["where a pig looks that B leads, before and behind it"] = looked, a.heads.get(pig)
+        b.give(45, None)
         out.append(("an eye goes in under somebody", facts))
 
         # ---- who is a wall: a shulker while it lives, as far as it is open, and a boat
@@ -1356,7 +1372,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     facts[f"{who}, tick {tick:2d}"] = at_ if not state or who not in tags else (at_, state["vel"], state["ground"], state["fall"])
             out.append((name, facts))
 
-        SLOW, STICK = ',attributes:[{id:"minecraft:movement_speed",base:0d}]', ',Item:{id:"minecraft:stick",count:1}'
+        STICK = ',Item:{id:"minecraft:stick",count:1}'
         begin()
         lifts = put("shulker", 4.5, 0.0, 3.5, ",NoAI:1b,AttachFace:0b,Peek:100b")
         pig = put("pig", 4.5, 1.0, 3.5, SLOW)
