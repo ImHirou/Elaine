@@ -632,6 +632,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
+    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
     const u32 target = bullet_target(slot);
     if (target == kNone) s.has_target = false;  // "if (finalTarget == null) this.finalTarget = null"
     if (target != kNone && alive(target) && !(target < np && players_[target].spectator())) {
@@ -665,6 +666,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
         entities_told(slot);
         if (!is_shot(slot)) return;
     }
+    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, true)) return;
     // "if (hitResult != null && isAlive() && hitResult.getType() != MISS) hitTargetOrDeflectSelf(hitResult)"
     if (victim != 0) {
         const u32 hit = ents_.resolve(victim);

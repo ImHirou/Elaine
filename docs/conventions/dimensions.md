@@ -364,8 +364,12 @@ is put.
 - **`Entity.setAsInsidePortal` and `handlePortal` are `Game::set_inside_portal` and `handle_portals`.** A portal's
   block tells whoever is in it (`portal_entity_inside`); the process - which portal, where, for how long - is a row
   of `in_portal_`, and the cooldown the entity's own (`portal_cooldown`: in its saved bytes, in a player's file,
-  in `login` and `respawn`). Players are run before `tick_players` in every loop - a frozen game too, as a
-  player's tick is its connection's - and everything else before `tick_entities`. The three game rules a portal
+  in `login` and `respawn`), set to what its type has (`entity_type::Info::portal_delay`: ten ticks of a player, two of
+  what flies, three hundred of most). Players are run before `tick_players` in every loop - a frozen game too, as a
+  player's tick is its connection's - and everything else before `tick_entities`, but for what flies, which a portal
+  takes in the middle of its tick (`by_portal`), and for what never comes to `handlePortal` (`handles_portal`: a marker, a
+  display, a picture) and so is not in the list. (A falling block's is behind its move as well, and here a tick later:
+  one that touches a portal and lands in one tick lands.) The three game rules a portal
   asks are constants (a survival player waits 80 ticks in the nether's, a creative one none, everything may
   enter), and so is the border (29999984).
 - **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an

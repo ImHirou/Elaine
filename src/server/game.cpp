@@ -321,7 +321,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
-            if (UNLIKELY(!in_portal_.empty())) handle_portals(false);  // Entity.baseTick begins with handlePortal
+            if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that
             // picks an item up, in this loop or in one of a game that stands - counts the ticks
@@ -351,7 +351,7 @@ void Game::run() {
         }
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
-        if (UNLIKELY(!in_portal_.empty())) handle_portals(true);  // (a player's own tick, in a game that stands too)
+        if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so

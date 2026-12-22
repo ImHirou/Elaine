@@ -242,6 +242,7 @@ void Game::tick_fireball(u32 slot, u32 row) {
         entities_told(slot);
         if (!is_shot(slot)) return;
     }
+    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
     // "if (hitResult.getType() != MISS && isAlive()) hitTargetOrDeflectSelf(hitResult)"
     if (target != 0)
         shot_hit_entity(slot, target, at);

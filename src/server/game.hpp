@@ -2343,8 +2343,11 @@ class Game {
     void set_portal_cooldown(u32 row);
     InPortal* in_portal(u32 row);
     InPortal& watch_portal(u32 row);
+    void drop_portal(u32 i);
     i32 portal_transition_time(u32 row, PortalKind kind) const;
+    bool handle_portal(u32 i);
     void handle_portals(bool players);
+    bool by_portal(u32 slot, bool inside);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);
@@ -3329,8 +3332,12 @@ class Game {
     std::vector<CameAcross> came_across_;
     base::ByteBuf cross_scratch_;
     // What stands in a portal or waits for one's cooldown (handle_portals), and what a portal moves within this
-    // dimension, until its place is there (place_locals).
+    // dimension, until its place is there (place_locals). Where in that list an entity is, by its slot (kNone: nowhere) -
+    // which is in_portal()'s to ask: one that is gone leaves its place there until the list is next walked - and how many
+    // of the list are players (whose slots are their seats).
     std::vector<InPortal> in_portal_;
+    std::vector<u32> portal_at_;
+    u32 portal_players_ = 0;
     struct Local {
         entity::Handle who = 0;
         Arrival arrival;

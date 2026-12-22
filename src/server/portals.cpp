@@ -37,9 +37,6 @@ namespace entity_type = proto::gen::entity_type;
 
 namespace {
 
-constexpr i32 kPlayerDelay = 10;  // Player.getDimensionChangingDelay
-constexpr i32 kEntityDelay =
-    300;  // Entity.getDimensionChangingDelay ("firstPassenger instanceof ServerPlayer": nothing rides here)
 // GameRules.PLAYERS_NETHER_PORTAL_DEFAULT_DELAY and PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, as they are made: the two
 // rules are not ones this server can be set (docs/status.md), nor is ALLOW_ENTERING_NETHER_USING_PORTALS, which is true.
 constexpr i32 kNetherDelay = 80, kNetherCreativeDelay = 0;
@@ -451,9 +448,11 @@ void Game::after_arrival(u32 row, const Placed& at) {
 
 // ---------------------------------------------------------------------------- portals: who is in one
 
-// Entity.setPortalCooldown
+// Entity.setPortalCooldown: "portalCooldown = getDimensionChangingDelay()" - ten ticks of a player and of what is ridden on
+// wheels or in a hull, two of what flies, three hundred of anything else. (Entity's own asks its first passenger, where
+// that is a player: nothing rides here.)
 void Game::set_portal_cooldown(u32 row) {
-    ents_.make_cold(row).portal_cooldown = row < players_.size() ? kPlayerDelay : kEntityDelay;
+    ents_.make_cold(row).portal_cooldown = entity_type::kInfo[ents_.type[row]].portal_delay;
     watch_portal(row);
 }
 
@@ -463,18 +462,35 @@ i32 Game::portal_cooldown(u32 row) const {
 }
 
 Game::InPortal* Game::in_portal(u32 row) {
-    const entity::Handle who = ents_.handle(row);
-    for (InPortal& st : in_portal_)
-        if (st.who == who) return &st;
-    return nullptr;
+    const u32 slot = ents_.slot[row], i = slot < portal_at_.size() ? portal_at_[slot] : kNone;
+    return i != kNone && in_portal_[i].who == ents_.handle(row) ? &in_portal_[i] : nullptr;
 }
 
 // It has a cooldown or a portal's process to count: handle_portal runs for it from here on.
 Game::InPortal& Game::watch_portal(u32 row) {
     if (InPortal* st = in_portal(row)) return *st;
+    const u32 slot = ents_.slot[row];
+    if (slot >= portal_at_.size()) portal_at_.resize(std::max(slot + 1, ents_.slot_count()), kNone);
+    // (Whoever had the slot before and is gone may be in the list yet: it finds itself no more, and is dropped as the
+    // list is walked.)
+    portal_at_[slot] = static_cast<u32>(in_portal_.size());
+    portal_players_ += slot < ents_.seats();
     InPortal& st = in_portal_.emplace_back();
     st.who = ents_.handle(row);
     return st;
+}
+
+// ...and has none any more, or is gone: the last of the list takes its place there.
+void Game::drop_portal(u32 i) {
+    const auto place = [&](u32 of) -> u32& { return portal_at_[static_cast<u32>(in_portal_[of].who) & entity::kMaxEntities]; };
+    const u32 last = static_cast<u32>(in_portal_.size()) - 1;
+    portal_players_ -= (static_cast<u32>(in_portal_[i].who) & entity::kMaxEntities) < ents_.seats();
+    if (place(i) == i) place(i) = kNone;  // (else its slot is another's by now, which has a place of its own)
+    if (i != last) {
+        if (place(last) == last) place(last) = i;
+        in_portal_[i] = in_portal_[last];
+    }
+    in_portal_.pop_back();
 }
 
 // Entity.setAsInsidePortal(portal, pos): the entity in `row` had its box in a block of a portal of `kind` at
@@ -487,8 +503,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
     if (kind == PortalKind::kEnd && row < players_.size() && dimension_ == kEndDimension && !players_[row].seen_credits)
         return show_end_credits(row);
     if (portal_cooldown(row) > 0) {  // "if (isOnPortalCooldown()) { setPortalCooldown(); return; }"
-        ents_.make_cold(row).portal_cooldown = row < players_.size() ? kPlayerDelay : kEntityDelay;
-        watch_portal(row);
+        set_portal_cooldown(row);
     } else {
         InPortal& st = watch_portal(row);
         if (!st.process || st.kind != kind) {  // a new PortalProcessor(portal, pos)
@@ -518,52 +533,75 @@ i32 Game::portal_transition_time(u32 row, PortalKind kind) const {
     return players_[row].abilities().flags & Abilities::kInvulnerable ? kNetherCreativeDelay : kNetherDelay;
 }
 
-// Entity.handlePortal, of everything that has a cooldown or a process - a player's with its own tick
-// (`players`), the others' with the entities' (Entity.baseTick begins with it).
+// Entity.handlePortal, of the one at `i` in the list: its cooldown, then the portal it is in. True: that takes it.
+bool Game::handle_portal(u32 i) {
+    // (What it does may add to the list, and take the entity out of the world: by copy.)
+    InPortal st = in_portal_[i];
+    const u32 row = ents_.resolve(st.who);
+    // processPortalCooldown - a player's: "if (!isChangingDimension) super.processPortalCooldown()", so what it came with
+    // counts from when its client has answered for where it is.
+    if (const i32 left = portal_cooldown(row); left > 0 && !(row < players_.size() && players_[row].changing_dimension))
+        ents_.make_cold(row).portal_cooldown = left - 1;
+    bool goes = false;
+    if (st.process) {
+        // PortalProcessor.processPortalTeleportation(level, entity, canUsePortal(false))
+        if (st.inside) {
+            st.inside = false;
+            goes = can_use_portal(row) && ++st.time >= portal_transition_time(row, st.kind);
+        } else {
+            st.time = std::max(st.time - 4, 0);  // decayTick
+        }
+        if (!goes && st.time <= 0) st.process = false;  // "else if (portalProcess.hasExpired()) portalProcess = null"
+    }
+    in_portal_[i] = st;
+    if (goes) {
+        set_portal_cooldown(row);
+        go_through_portal(row, st);
+        return true;
+    }
+    if (!st.process && portal_cooldown(row) <= 0) drop_portal(i);
+    return false;
+}
+
+// ...of everything that has a cooldown or a process: a player's with its own tick (`players`), the others' with the
+// entities', at the head of the pass (Entity.baseTick begins with it) - but for what flies, which has it in the middle of
+// its tick (by_portal).
 void Game::handle_portals(bool players) {
-    for (usize i = 0; i < in_portal_.size();) {
-        const u32 row = ents_.resolve(in_portal_[i].who);
+    for (u32 i = 0; i < in_portal_.size();) {
+        const entity::Handle who = in_portal_[i].who;
+        const u32 slot = static_cast<u32>(who) & entity::kMaxEntities;
+        if ((slot < ents_.seats()) != players) {
+            ++i;
+            continue;
+        }
+        const u32 row = ents_.resolve(who);
         if (row == kNone) {
-            in_portal_[i] = in_portal_.back();
-            in_portal_.pop_back();
+            drop_portal(i);
             continue;
         }
         // (A player that a command has just sent on is out of this level: its next tick is the other one's.)
         // Nor does anything of what is no player count where its chunk does not tick: it has no tick there (passed_by).
-        if ((row < players_.size()) != players || (players && (dirty_[row] & kLeaving)) ||
-            (!players && UNLIKELY(!ticks_where_it_is(row)))) {
-            ++i;
-            continue;
-        }
-        // (What it does may add to the list, and take the entity out of the world: by index, and by copy.)
-        InPortal st = in_portal_[i];
-        if (i32 left = portal_cooldown(row); left > 0) ents_.make_cold(row).portal_cooldown = left - 1;  // processPortalCooldown
-        bool goes = false;
-        if (st.process) {
-            // PortalProcessor.processPortalTeleportation(level, entity, canUsePortal(false))
-            if (st.inside) {
-                st.inside = false;
-                goes = can_use_portal(row) && ++st.time >= portal_transition_time(row, st.kind);
-            } else {
-                st.time = std::max(st.time - 4, 0);  // decayTick
-            }
-            if (!goes && st.time <= 0) st.process = false;  // "else if (portalProcess.hasExpired()) portalProcess = null"
-        }
-        in_portal_[i] = st;
-        if (goes) {
-            ents_.make_cold(row).portal_cooldown = row < players_.size() ? kPlayerDelay : kEntityDelay;  // setPortalCooldown
-            go_through_portal(row, st);
-            // (Wherever it is now - here, or on its way - the list is walked on by who it holds.)
-            if (i < in_portal_.size() && in_portal_[i].who == st.who) ++i;
-            continue;
-        }
-        if (!st.process && portal_cooldown(row) <= 0) {
-            in_portal_[i] = in_portal_.back();
-            in_portal_.pop_back();
-            continue;
-        }
-        ++i;
+        const bool waits =
+            players ? (dirty_[row] & kLeaving) != 0
+                    : (slot < movers_.size() && movers_[slot].kind == gen::physics::kMoverShot) || !ticks_where_it_is(row);
+        if (!waits) handle_portal(i);
+        // (Wherever it is now - here, on its way, or in the list no more - that is walked on by who it holds.)
+        if (i < in_portal_.size() && in_portal_[i].who == who) ++i;
     }
+}
+
+// ...of what flies, where its tick has it: behind the way it went and what the blocks there did to it, and ahead of what it
+// hit at the end of that (ThrowableProjectile.tick and AbstractHurtingProjectile.tick: "applyEffectsFromBlocks();
+// super.tick()"; AbstractArrow.stepMoveAndHit and ShulkerBullet.tick, of one that is `inside` a portal in this tick - their
+// base tick's comes at the end of an arrow's, at the head of a bullet's). True: it is not here any more, or a portal that
+// leads to this very dimension moves it a loop later (arrive_here) - and it has hit nothing on this side.
+bool Game::by_portal(u32 slot, bool inside) {
+    const InPortal* st = in_portal(ents_.by_slot(slot));
+    if (LIKELY(!st) || (inside && !st->inside)) return false;
+    const entity::Handle who = st->who;
+    if (!handle_portal(static_cast<u32>(st - in_portal_.data()))) return false;
+    if (ents_.resolve(who) == kNone) return true;
+    return std::any_of(locals_.begin(), locals_.end(), [&](const Local& l) { return l.who == who; });
 }
 
 // "TeleportTransition transition = portalProcess.getPortalDestination(level, this); if (transition != null)

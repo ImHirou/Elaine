@@ -17328,6 +17328,76 @@ def a_nether_portal_leads_to_the_nether_and_back():
 
 
 @test()
+def what_flies_goes_through_a_portal_ahead_of_the_wall_behind_it(srv: Server):
+    """A step of what flies tells the blocks it went through, and then a portal among them takes it - before what it hit at
+    the end of that step is asked, which is only of what is still there (ThrowableProjectile.tick: applyEffectsFromBlocks,
+    super.tick - Entity.handlePortal -, isAlive(); AbstractArrow.stepMoveAndHit the same). So a pearl that comes to a nether
+    portal and to the wall right behind it in one tick lands in the nether, and brings its owner there. And what flies is
+    let be by the portals for two ticks (Projectile.getDimensionChangingDelay, where most have three hundred): landing in
+    the first tick after its portal it hands its owner a cooldown - a player's, ten -, in the sixth none. An arrow goes
+    the same way; one that is in the ground as a portal is lit about it stays, for its tick comes to no handlePortal."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    # ---- the nether's side: a portal at (4..5, 70..72, 5), a wall two blocks behind it, another nine behind that. (What
+    # flies comes out as far behind the middle of this portal as it was behind the other's: half a block, at the wall there.)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 5.5 90 8.5"))
+    crossed(b, said=False)
+    for line in ("fill 3 89 7 7 89 10 stone", "fill 3 69 5 6 73 5 obsidian", "fill 4 70 5 5 72 5 air",
+                 "fill 2 66 14 8 75 14 stone", "fill 2 66 7 8 75 7 stone"):
+        run_command(b, line)
+    got = run_command(b, "setblock 4 70 5 fire")["blocks"]
+    assert got.get((5, 72, 5)) == mc.BLOCK["kNetherPortal"], got
+    # ---- this side: the frame, and the wall that touches it. An arrow lies in the frame before that is lit.
+    run_command(a, "tp @s 44.5 -60 36.5", ticks=6)
+    run_command(a, "fill 40 -61 40 43 -57 40 obsidian")
+    run_command(a, "fill 41 -60 40 42 -58 40 air")
+    run_command(a, "fill 39 -61 41 44 -56 41 stone")
+    run_command(a, "summon arrow 41.5 -59.5 40.5 {Motion:[0.0d,-1.0d,0.0d]}")
+    settle(a, ticks=6)
+    (lies,) = of_type(a, "kArrow")
+    got = run_command(a, "setblock 42 -60 40 fire")["blocks"]
+    assert got.get((41, -60, 40)) == mc.BLOCK["kNetherPortal"], got
+
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+
+    def thrown() -> int:
+        """The cooldown Alice comes to the nether with, brought by a pearl that meets portal and wall in its first tick:
+        from 39.9, a block and a half a tick, to 41 - the portal is a quarter of a block about 40.5."""
+        a.order = []
+        srv.console(f"summon ender_pearl 42.0 -58.9 39.9 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,0.0d,1.5d]}}")
+        got = crossed(a, said=False)            # (nothing moves her here before that: `crossed` looks)
+        assert a.respawns[-1]["dimension"] == "minecraft:the_nether" and abs(got["teleport"]["pos"][0] - 5.0) < 0.1, got
+        return a.respawns[-1]["portal_cooldown"]
+
+    # From 6.0 to the wall at 7 in one tick, the first of the two.
+    assert thrown() == 10
+    settle(a, b)
+    cross_over(a, "execute in minecraft:overworld run tp @s 44.5 -60 36.5")
+    # ...and to the one at 14, with the near one gone, in six (1.47 + 1.46 + 1.44 + 1.43 + 1.41 + 1.40 are 8.6).
+    run_command(b, "fill 2 66 7 8 75 7 air")
+    assert thrown() == 0
+
+    # ---- an arrow, the same way; and the one that lies in the portal lies there.
+    settle(a, b)
+    cross_over(a, "execute in minecraft:overworld run tp @s 44.5 -60 36.5")
+    settle(a, b, ticks=4)
+    assert list(of_type(a, "kArrow")) == [lies] and not of_type(b, "kArrow")
+    srv.console("summon arrow 42.0 -58.9 39.9 {Motion:[0.0d,0.0d,1.5d]}")
+    pass_ticks((a, b), lambda got: len(of_type(b, "kArrow")) == 1)
+    assert list(of_type(a, "kArrow")) == [lies], of_type(a, "kArrow")
+
+
+@test()
 def the_end_portal_leads_to_the_end_and_home(srv: Server):
     """EndPortalBlock.getPortalDestination: into the end, on a platform of obsidian that is made anew for
     whoever comes - five by five under (100, 49, 0), three layers of air over it - facing west; and out of
