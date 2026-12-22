@@ -33,6 +33,9 @@
 // chunk is the same bytes, however it came about.
 #pragma once
 
+#include <immintrin.h>
+
+#include <bit>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -138,6 +141,53 @@ class Region {
     bool set_block(i32 x, i32 y, i32 z, u16 state, u32 flags = 3);
     // The block alone (BulkSectionAccess: ensureCanWrite, then the section itself). False as above.
     bool put_raw(i32 x, i32 y, i32 z, u16 state);
+    // Of the blocks along x from (x, y, z) on those `run` has a bit of, as raw and put_raw would take them one by one: what
+    // `becomes` makes of a block's state, or kStays. How many it made something of. (A row holds a state or two: that is how
+    // often `becomes` is asked. Whoever keeps a log of what is set has them set one by one: logged().)
+    static constexpr u32 kStays = ~0u;
+    template <class F>
+    u32 replace_row(i32 x, i32 y, i32 z, u32 run, F&& becomes) {
+        const u32 up = static_cast<u32>(y - min_y_);
+        u32 count = 0;
+        while (run != 0) {
+            // Those of one chunk.
+            const i32 chunk_x = (x + std::countr_zero(run)) >> 4, begin = chunk_x * 16 - x, end = begin + 16;
+            u32 left = (begin >= 0 ? run >> begin : run << -begin) & 0xFFFF;
+            run = end >= 32 ? 0 : run & (~0u << end);
+            const u32 slot = slot_of(chunk_x, z >> 4), section = slot * sections_ + (up >> 4);
+            if (slot == kNoSlot || up >= height_) continue;
+            u16* states = flat_[section];
+            if (!states) {
+                const world::Section& packed = chunks_[slot]->sections[up >> 4];
+                if (packed.uniform() && becomes(packed.single) == kStays) continue;
+                states = spread(section);
+            }
+            __m256i* const row = reinterpret_cast<__m256i*>(states + ((up & 15) << 8 | (static_cast<u32>(z) & 15) << 4));
+            const __m256i have = _mm256_loadu_si256(row);
+            __m256i made = have;
+            while (left != 0) {
+                const u16 state =
+                    states[((up & 15) << 8 | (static_cast<u32>(z) & 15) << 4) + static_cast<u32>(std::countr_zero(left))];
+                const __m256i same = _mm256_cmpeq_epi16(have, _mm256_set1_epi16(static_cast<i16>(state)));
+                const u32 mine = _pext_u32(static_cast<u32>(_mm256_movemask_epi8(same)), 0x55555555u) & left;
+                left &= ~mine;
+                const u32 to = becomes(state);
+                if (to == kStays) continue;
+                const __m256i bit =
+                    _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, -32768);
+                const __m256i here = _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16(static_cast<i16>(mine)), bit), bit);
+                made = _mm256_blendv_epi8(made, _mm256_set1_epi16(static_cast<i16>(to)), here);
+                const i32 blocks = std::popcount(mine);
+                non_air_[section] =
+                    static_cast<u16>(non_air_[section] + blocks * (i32{!world::is_air(to)} - i32{!world::is_air(state)}));
+                count += static_cast<u32>(blocks);
+                dirty_[slot] |= 1u << (up >> 4);
+            }
+            _mm256_storeu_si256(row, made);
+        }
+        return count;
+    }
+    bool logged() const { return log_ != nullptr || trace_ != nullptr; }
     // WorldGenRegion.ensureCanWrite, for what asks before it does anything.
     bool can_write(i32 x, i32 z) const { return slot_of(x >> 4, z >> 4) != kNoSlot; }
 

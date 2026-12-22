@@ -15,6 +15,8 @@
 #include "worldgen/beard.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
+#include "worldgen/feature.hpp"
+#include "worldgen/generator.hpp"
 #include "worldgen/material.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -326,6 +328,42 @@ TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {
         }
     }
     EXPECT_GT(carved, 30u);
+}
+
+// An ore for which nothing is drawn block by block is laid by rows - but for whoever keeps a log of what is set, who has it
+// done one block after the other: how the golden decorations are held to vanilla's.
+TEST(WorldgenWays, AnOreByRowsIsTheOreByBlocks) {
+    for (const u32 preset : {settings::preset::kOverworld, settings::preset::kNether}) {
+        NoiseGenerator generator(kSeed, 0, preset);
+        const NoiseWorld world(kSeed, preset);
+        const auto spread = std::make_unique<RegionWork>();
+        const auto work = std::make_unique<FeatureWork>();
+        for (const auto& [x0, z0] : {std::pair{0, 0}, {404, -1200}, {-3000, 88}}) {
+            std::unique_ptr<world::GenChunk> made[2][16];
+            u64 log = 0;
+            for (const u32 which : {0u, 1u}) {
+                world::GenChunk* area[16];
+                for (u32 i = 0; i < 16; ++i) {
+                    made[which][i] = std::make_unique<world::GenChunk>();
+                    area[i] = made[which][i].get();
+                }
+                generator.make_bases(x0, z0, {}, area);
+                Region region(*spread, world, area, x0, z0, 4, 4);
+                if (which == 1) region.set_log(&log);
+                for (i32 i = 0; i < 4; ++i) {
+                    region.begin(x0 + 1 + (i & 1), z0 + 1 + (i >> 1));
+                    Decorator(region, *work).decorate();
+                }
+                region.commit();
+            }
+            EXPECT_NE(log, 0u);
+            for (u32 i = 0; i < 16; ++i)
+                for (u32 si = 0; si < made[0][i]->sections_count; ++si)
+                    for (u32 at = 0; at < 4096; ++at)
+                        ASSERT_EQ(made[0][i]->sections[si].get(at), made[1][i]->sections[si].get(at))
+                            << "preset " << preset << ", area " << x0 << ", " << z0 << ", chunk " << i << ", section " << si;
+        }
+    }
 }
 
 }  // namespace
