@@ -2866,6 +2866,9 @@ What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Gam
 - its own tick, which is a loop of the server and goes on while the game is frozen, is the base
   ticks and `applyEffectsFromBlocks` over the legs its packets made;
 - the ground is where the client says, to everything but that velocity and the steps that are heard;
+- its pose is asked where its client has it (`Game::update_pose`). **Vanilla asks behind that travel**, where the body has fallen to,
+  before it is put back (`Player.tick`): who is in a block with room under it - put there by a command, or off its mount - lies there
+  or crouches some ticks later, to whoever sees it and to its own client, and here does not (`ride_probe.py`: "a stone over it");
 - its tick ends with it where it began (`tickPlayer`: `absSnapTo(firstGoodX, ...)`; `Player::first_good`),
   or where a command, a portal or a pearl has put it since, which tell the connection so
   (`Game::reset_position`). A chorus fruit does not, nor does whoever rises from its bed in its own tick:

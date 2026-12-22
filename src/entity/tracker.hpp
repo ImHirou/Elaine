@@ -90,6 +90,10 @@ class Tracker {
     // is not loaded yet is not one of those (PlayerChunkSender.isPending): set_pending_chunks and set_cameras are
     // to be as of now.
     void appear(u32 player, base::ByteBuf* const* outs);
+    // ChunkMap.addEntity again, of any other: whoever is to see it is shown it as it is made, where here the level's next tick
+    // does that. Who gets on it before then is to know what that is: what it is told of it alone - its effects - would be of
+    // nobody.
+    void show_now(u32 player, u32 e, base::ByteBuf& out);
     // A player's client took an entity away that it sees, and was wrong to: it is shown it anew.
     void show_again(u32 player, u32 e, base::ByteBuf& out);
 

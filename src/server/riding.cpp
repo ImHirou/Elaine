@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "base/log.hpp"
+#include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/pickup.hpp"
@@ -82,6 +83,11 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         const entity::Handle self = ents_.handle(row), on = ents_.handle(vehicle);
         stop_riding(row);
         if ((row = ents_.resolve(self)) == kNone || (vehicle = ents_.resolve(on)) == kNone) return false;
+    }
+    if (row < players_.size() &&
+        UNLIKELY(!tracker_.sees(row, vehicle))) {  // (made in this very tick, or in a chunk still to come)
+        prepare_tracker();
+        tracker_.show_now(row, vehicle, out(row));
     }
     ents_.set_pose(row, gen::pose::kStanding);
     // addPassenger: "if (passenger instanceof Player && !(getFirstPassenger() instanceof Player)) list.add(0, passenger)"
@@ -255,7 +261,7 @@ u32 Game::controlled_vehicle(u32 row) const {
 // ---------------------------------------------------------------------------- where it sits
 
 // Entity.getPassengerRidingPosition(passenger): the vehicle's place and the point of its class (getPassengerAttachmentPoint).
-// (Nothing here is scaled: LivingEntity.getScale is one, and the size of a young one is in its points.)
+// (LivingEntity.getScale is one here, and the size of a young one is in its points.)
 void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
     const u32 type = ents_.type[vehicle];
     const gr::Row& v = rides_as(type);
@@ -307,7 +313,18 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
         case gr::kSeatCart:
             if (r.flags & gr::kLowInCarts) break;  // LOWERED_PASSENGER_ATTACHMENT: its floor
             [[fallthrough]];
-        default: phys::passenger_point(young ? v.young : v.grown, place, 1.0f, yaw, seat);
+        default: {
+            // Its points go with its size (EntityDimensions.scale: "attachments.scale(...)"): a salmon's and a pufferfish's, a
+            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs has a box of its own
+            // (DIGGING_DIMENSIONS), which says of no point: its top.
+            const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
+                                : UNLIKELY(jumps_small(vehicle)) ? 0.7f
+                                                                 : 1.0f;
+            phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
+            const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
+            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
+                seat[1] = static_cast<double>(size_of(vehicle).height);
+        }
     }
     at[0] = ents_.x[vehicle] + seat[0], at[1] = ents_.y[vehicle] + seat[1], at[2] = ents_.z[vehicle] + seat[2];
 }

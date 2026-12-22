@@ -319,6 +319,13 @@ void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
     s_.flags[player] &= static_cast<u16>(~flag::kMoved);
 }
 
+void Tracker::show_now(u32 player, u32 e, base::ByteBuf& out) {
+    find_hiding();
+    if (sees(player, e) || !in_range(player, e)) return;
+    pair(player, e, out);
+    drop_bundles();  // (as behind appear)
+}
+
 void Tracker::show_again(u32 player, u32 e, base::ByteBuf& out) {
     if (!sees(player, e)) return;
     unpair(player, e, out);

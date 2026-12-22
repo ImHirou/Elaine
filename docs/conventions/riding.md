@@ -140,7 +140,8 @@ is `entity_position_sync`. A vehicle is shown as far as the farthest of all who 
 client is sent `set_passengers` by `start_riding` and `stop_riding`, and is told of its mount what a mount's own client would be: its
 effects (`tell_effects`, `effect_to_riders`) and all of its attributes, of which whoever merely sees it is told few (`Tracker::set_cameras`,
 `tell_own_attributes`; vanilla tells everybody). Like anybody it is told nothing of what it is not shown yet: who joins on a horse, or comes
-from another dimension on it, sits there before the chunk under it has been sent, and has all of that with the horse itself.
+from another dimension on it, sits there before the chunk under it has been sent, and has all of that with the horse itself. And what is
+made and ridden in one tick is shown to who gets on it there and then (`Tracker::show_now`), as vanilla shows it to everybody.
 
 ## Whom it touches
 
@@ -163,7 +164,7 @@ touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its 
 
 | Question | A table | A hook |
 |---|---|---|
-| Where who sits on it sits | `seat`, the points | `horse_stand_anim`; `boat_turns_rider` behind it |
+| Where who sits on it sits | `seat`, the points - which go with its size, where a pose or a state gives it another one (`Game::seat_of`: a pufferfish, a lid) | `horse_stand_anim`; `boat_turns_rider` behind it |
 | How many, and when none | `room`, `eyes` | `boat_eyes_in_water`, `mount_eyes_in_lava` |
 | Who steers | `driver` | - |
 | Where one gets off | `exit` | `cart_direction` |
@@ -200,8 +201,9 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   each as far from it as it was (`teleport_riders`); whoever steers it is told where to as its own client would be (`tell_riders`). A
   place that is no `TeleportTransition` - where one sits, where one gets off, what a block that grew pushes up - passes `rides_on`.
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`, "What crosses"):
-  `cross_entity` keeps them as they sit, and then `riders_cross` has everybody get off, as vanilla does, and go from there - each as far from
-  where the vehicle goes as it was put from it, and so whoever looks through it (`Arrival::beside`). Who rides uses no portal: the vehicle does.
+  `cross_entity` notes who sits on whom (`seats_in`), `riders_cross` has everybody get off, as vanilla does, and only then is the record
+  written: each goes from where it was put, as far from where the vehicle goes as that is from the vehicle, and is made there (`read_group`
+  with a place), to sit on it with its next tick - and so goes whoever looks through it (`Arrival::beside`). Who rides uses no portal: the vehicle does.
 - Who lies down to sleep, becomes a spectator, eats a chorus fruit, or is a shulker that goes elsewhere gets off first.
 
 ## Tests and probes

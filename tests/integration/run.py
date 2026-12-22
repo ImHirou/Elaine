@@ -22119,7 +22119,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([15, 1]), kept[:2]
+        assert kept[:2] == bytes([16, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -25254,6 +25254,24 @@ def a_mob_gets_on_a_mob(srv: Server):
     assert math.dist(_lies(a, HEN), top) < 1e-6, (_lies(a, HEN), top)      # (it has no weight: NoAI)
 
 
+@test(gamemode="survival")
+def who_sits_on_what_changes_its_size_sits_as_high_as_that_is(srv: Server):
+    """An entity's points go with its size (EntityDimensions.scale: "attachments.scale(...)"): who sits on a salmon or on a pufferfish sits as high
+    as that one is - on a new one half as high as its type (Pufferfish.getScale: 0.5, 0.7, 1) -, and a shulker's lid lifts who sits on it
+    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)")."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    wants = {"pufferfish": 0.35, "pufferfish,PuffState:0": 0.35, "pufferfish,PuffState:1": 0.49, "pufferfish,PuffState:2": 0.7,
+             "salmon": 0.4, 'salmon,type:"small"': 0.2, 'salmon,type:"large"': 0.6, "shulker": 1.0, "shulker,Peek:100b": 2.0}
+    for n, what in enumerate(wants):
+        kind, _, tag = what.partition(",")
+        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Tags:[on{n}]')}]"
+        run_command(a, f"summon {kind} {x + 2 * n - 8} {y} {z + 4} {{{STILL},{more}}}")
+    step_game(a, 24)
+    sits = {what: round(_lies(a, f"@e[tag=on{n},limit=1]")[1] - y, 5) for n, what in enumerate(wants)}
+    assert sits == wants, sits
+
+
 @test()
 def who_a_tag_has_ride_comes_along(srv: Server):
     """EntityType.loadEntityRecursive, ServerLevel.tryAddFreshEntityWithPassengers: /summon makes whoever `Passengers` names, each on whom it
@@ -25720,6 +25738,9 @@ def who_sits_on_what_goes_to_another_dimension(srv: Server):
     (pig,), (hen_,), (bat,) = (of_type(b, kind).values() for kind in kinds)
     assert [e.uuid for e in (pig, hen_, bat)] == uuids and pig.passengers == [hen_.id] and hen_.passengers == [bat.id], (pig.passengers, hen_.passengers)
     assert tuple(pig.spawned[0]) == (40.5, 90.0, 40.5), pig.spawned
+    # (Each is made where its own transition has it, as far from the pig as it was put from it: the hen to the right of that - which looks
+    # south -, the bat to the right of the hen. They sit there with the pig's next tick, and to who sees them from the first.)
+    assert hen_.spawned[0] == (39.5, 90.0, 40.5) and bat.spawned[0] == (38.5, 90.0, 40.5), (hen_.spawned, bat.spawned)
     # The hen comes home, with the bat; the pig stays there.
     reaches(a, f"execute in minecraft:overworld run tp {hen} {x + 4} {y} {z}", (b,))
     pass_ticks((a, b), lambda _: of_type(a, "kChicken") and of_type(a, "kBat") and not of_type(b, "kChicken"))
@@ -25797,6 +25818,14 @@ def a_rider_is_told_what_its_mount_is(srv: Server):
     assert list(a.effects[pig.id]) == [FAST], a.effects
     _gets_off(a, b)
     assert a.effects[pig.id] == {} and SPEED not in seen.attributes and pig.id not in b.effects, (a.effects, seen.attributes, b.effects)
+    # What is made, ridden and put under an effect in one tick is there for its rider's client by then: a level shows somebody new there
+    # and then (ChunkMap.addEntity).
+    a.send_together(*[("chat_command", mc.mc_str(line)) for line in (
+        f'summon cow {SPAWN[0]} {SPAWN[1]} {SPAWN[2] + 4} {{{STILL},Tags:["new"]}}', "ride @s mount @e[tag=new,limit=1]",
+        "effect give @e[tag=new] minecraft:jump_boost 1000 0")])
+    collect(a, ticks=4, teleports=[])
+    (cow,) = of_type(a, "kCow")
+    assert a.rides() == cow and list(a.effects[cow]) == [mc.EFFECT["kJumpBoost"]], (a.rides(), cow, a.effects)
 
 
 @test(gamemode="survival")
@@ -29229,7 +29258,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([15, 1])
+            assert f.read(2) == bytes([16, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)

@@ -83,16 +83,23 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     Arrival a = arrival;
     a.from = static_cast<u8>(dimension_);
     if (a.kind != Arrival::kExact) describe_arrival(row, a);
-    // What goes is it, and whoever sits on it and is no player: one record, as they sit.
+    // What goes is it, and whoever sits on it and is no player: one record of them all, of who sits on whom now, and of each as
+    // it is when everybody has got off ("newEntity.restoreFrom(this)" stands behind ejectPassengers).
     std::vector<u32> all;
     group_of(slot, all);
-    cross_scratch_.clear();
-    write_group(slot, cross_scratch_);
+    const std::vector<u32> on = seats_in(all);
     std::vector<entity::Handle> holders;
     if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
-    const bool with_player = UNLIKELY(is_vehicle(row)) && riders_cross(slot, dimension, a);
+    const u32 player = UNLIKELY(is_vehicle(row)) ? riders_cross(slot, dimension, a) : kNone;
+    cross_scratch_.clear();
+    write_group(all, on, cross_scratch_);
     take_spectators(ents_.handle(ents_.by_slot(slot)), dimension, a);  // Entity.teleportSpectators
-    if (LIKELY(!with_player)) {
+    if (UNLIKELY(player != kNone)) {
+        Departure& d = *departure_of(ents_.by_slot(player));
+        d.vehicle.resize(17);
+        put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
+        d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+    } else {
         const u32 to = owner_of(dimension);
         if (!crossing_[to]) {
             crossing_[to] = std::make_unique<Crossers>();
@@ -118,8 +125,8 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
 // through it. A player goes as a player does, by its connection's own way, and what it rides is not to be there without it, nor
 // lost on the way. So the first of them has that with it, with everybody else who rides it and is no player - as its file has
 // what it rides (PlayerData::vehicle): whatever becomes of the one becomes of the other -, and each of them is sent to where
-// that goes (Arrival::rides). The record is in cross_scratch_. True: a player has it.
-bool Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
+// that goes (Arrival::rides). Who has it, by its slot; kNone: no player goes with it.
+u32 Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
     std::vector<u32> riders;
     ents_.riding.indirect(slot, riders);  // (each of them before those on it)
     std::vector<Uuid> mounts;
@@ -127,7 +134,7 @@ bool Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
     Arrival a = arrival;
     a.clock = static_cast<u8>(dimension_), a.wrote = time_;
     a.root = ents_.uuid[ents_.by_slot(slot)];
-    bool with_player = false;
+    u32 player = kNone;
     eject_passengers(ents_.by_slot(slot));
     for (usize i = 0; i < riders.size(); ++i) {
         eject_passengers(ents_.by_slot(riders[i]));
@@ -138,16 +145,11 @@ bool Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
             take_spectators(ents_.handle(row), dimension, a);
             continue;
         }
-        a.rides = true, a.carries = !with_player, a.beside = false;
+        a.rides = true, a.carries = player == kNone, a.beside = false;
         a.mount = mounts[i];
-        if (!mark_leaving(row, dimension, a) || with_player) continue;
-        with_player = true;
-        std::vector<u8>& has = departure_of(row)->vehicle;
-        has.resize(17);
-        put_uuid(put_u8(has.data(), record::kEntitiesVersion), a.mount);
-        has.insert(has.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+        if (mark_leaving(row, dimension, a) && player == kNone) player = riders[i];
     }
-    return with_player;
+    return player;
 }
 
 // Entity.calculatePassengerTransition, and what PositionMoveRotation.calculateAbsolute makes of that: where somebody will be who

@@ -568,6 +568,21 @@ TEST(RidingTold, NothingIsSaidOfAMountWhoseChunkIsStillToCome) {
     EXPECT_LT(first(cbid::kAddEntity), first(cbid::kUpdateAttributes));
 }
 
+// ChunkMap.addEntity shows somebody new to whoever is to see it there and then. Here the level's next tick does - but to who gets
+// on it before that, whose client is told of it what nobody else's is.
+TEST(RidingTold, WhoGetsOnWhatIsNewIsShownItFirst) {
+    Field f;
+    const u32 a = f.player(0.5), b = f.player(1.5);
+    f.tick(a);
+    const entity::Handle pig = f.add(et::kPig, 2.5);
+    f.t.show_now(a, f.row(pig), *f.outs[a]);
+    f.t.show_now(a, f.row(pig), *f.outs[a]);
+    EXPECT_TRUE(f.t.sees(a, f.row(pig)));
+    EXPECT_FALSE(f.t.sees(b, f.row(pig)));
+    EXPECT_EQ(count(f.tick(a), cbid::kAddEntity), 1u) << "once, and not again with the tick";
+    EXPECT_TRUE(f.t.sees(b, f.row(pig)));
+}
+
 // ---------------------------------------------------------------------------- the packets
 
 TEST(RidingPackets, SetPassengersIsTheVehicleAndAllWhoSitOnIt) {

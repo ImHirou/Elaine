@@ -838,6 +838,8 @@ class Game {
     // What rides nothing, with everybody who sits on it and on those: kept, sent and taken out of the world as one.
     void group_of(u32 slot, std::vector<u32>& out) const;  // ...it, then they, each behind what it sits on; no players
     void write_group(u32 slot, base::ByteBuf& out);
+    std::vector<u32> seats_in(const std::vector<u32>& all) const;  // ...of each, whom of them it sits on: by its place among them
+    void write_group(const std::vector<u32>& all, const std::vector<u32>& on, base::ByteBuf& out);
     bool read_group(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
     void take_group(u32 slot);
     u32 only_player_on(u32 slot);
@@ -3897,7 +3899,7 @@ class Game {
     proto::BlockPos tallest_block(proto::BlockPos around, i32 dist, bool allow_bedrock) const;
     // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
-    bool riders_cross(u32 slot, u32 dimension, const Arrival& arrival);
+    u32 riders_cross(u32 slot, u32 dimension, const Arrival& arrival);
     void arrive_mounted();
     bool mount_is_coming(const Traveller& t);
     void sit_again(u32 pi, const Departure& d);

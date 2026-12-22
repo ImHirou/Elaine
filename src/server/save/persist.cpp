@@ -652,23 +652,65 @@ void Game::group_of(u32 slot, std::vector<u32>& out) const {
 // nothing goes a thousand deep to write or to read it. A player is in its own file (saveAsPassenger: getEncodeId is null), and
 // nobody sits on one.
 void Game::write_group(u32 slot, base::ByteBuf& out) {
-    write_entity(slot, out);
-    if (LIKELY(ents_.riding.passengers(slot).empty())) return out.commit(put_u8(out.reserve(1), 0));
+    if (LIKELY(ents_.riding.passengers(slot).empty())) {
+        write_entity(slot, out);
+        return out.commit(put_u8(out.reserve(1), 0));
+    }
     std::vector<u32> all;
     group_of(slot, all);
+    write_group(all, seats_in(all), out);
+}
+
+// ...with who sits on whom as it was asked before (seats_in): by now they may all have got off (Game::cross_entity).
+void Game::write_group(const std::vector<u32>& all, const std::vector<u32>& on, base::ByteBuf& out) {
+    write_entity(all[0], out);
     out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(all.size() - 1)));
     for (usize i = 1; i < all.size(); ++i) {
-        usize on = i - 1;  // (as a rule the one before it, or near that)
-        for (const u32 vehicle = ents_.riding.vehicle(all[i]); all[on] != vehicle;) --on;
-        out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(on)));
+        out.commit(put_varint(out.reserve(kVarIntMaxBytes), on[i]));
         write_entity(all[i], out);
     }
 }
+
+std::vector<u32> Game::seats_in(const std::vector<u32>& all) const {
+    std::vector<u32> on(all.size(), 0);
+    for (usize i = 1; i < all.size(); ++i) {
+        on[i] = static_cast<u32>(i - 1);  // (as a rule the one before it, or near that)
+        for (const u32 vehicle = ents_.riding.vehicle(all[i]); all[on[i]] != vehicle;) --on[i];
+    }
+    return on;
+}
+
+namespace {
+
+// What an entity's record begins with (Game::write_entity): where it was, how it moved and how it was turned. (`r` is a copy: the
+// record is still to be read.)
+struct Head {
+    double at[3] = {0, 0, 0}, v[3] = {0, 0, 0};
+    float yaw = 0, pitch = 0;
+};
+Head head_of(Reader r) {
+    Head h;
+    r.u8v(), r.varint(), r.uuid();
+    for (double& d : h.at) d = r.f64();
+    for (double& d : h.v) d = r.f64();
+    h.yaw = r.f32(), h.pitch = r.f32();
+    return h;
+}
+Seat seat_from(const Head& vehicle, const Head& who) {
+    Seat s;
+    for (u32 a = 0; a < 3; ++a) s.at[a] = who.at[a] - vehicle.at[a], s.v[a] = who.v[a];
+    s.turned[0] = who.yaw - vehicle.yaw, s.turned[1] = who.pitch - vehicle.pitch;
+    s.yaw = who.yaw, s.pitch = who.pitch;
+    return s;
+}
+
+}  // namespace
 
 // ...made again (EntityType.loadEntityRecursive): the vehicle, then who sits on it, each as it is read ("passenger.startRiding(
 // entity, true, false)"). What cannot be made in this world - a monster, in peace - is not, and nor is who sat on it. Of one that
 // is here already whoever sat on it and is not stands by itself: nobody is lost for it.
 bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
+    const Head first = at ? head_of(r) : Head{};
     if (!read_entity(r, version, at, slot, ahead)) return false;
     if (version < 8) return true;
     const u32 riders = r.varint();
@@ -685,8 +727,13 @@ bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ah
     for (u32 i = 0; i < riders; ++i) {  // (as many as there are bytes for, whatever it says)
         const u32 on = r.varint();
         if (!r.ok || on > i) return r.ok = false;
+        // From another dimension it is made where its own transition has it, as far from what it sits on as it was put from that
+        // in getting off (Entity.calculatePassengerTransition), and sits there with that one's next tick: this is where it is
+        // first shown to who sees it come.
+        Placed place;
+        if (at) place = behind(seat_from(first, head_of(r)), *at);
         u32 who;
-        if (!read_entity(r, version, nullptr, who, ahead)) return false;
+        if (!read_entity(r, version, at ? &place : nullptr, who, ahead)) return false;
         const There vehicle = there[on];
         if (who != kNone && !vehicle.made && !vehicle.twin) {
             remove_entity(who, true);
@@ -696,7 +743,6 @@ bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ah
         if (who == kNone || !vehicle.made) continue;
         if (const u32 its = ents_.resolve(vehicle.who); its != kNone) start_riding(ents_.by_slot(who), its, true, false);
     }
-    if (at && slot != kNone) position_passengers(ents_.by_slot(slot));  // (their records have them where they came from)
     return true;
 }
 
@@ -1063,6 +1109,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
             if (UNLIKELY(entity::is_horse(type))) horse_made(slot);
+            if (UNLIKELY(type == entity_type::kPufferfish)) ents_.make_cold(row);  // (Game::summon)
         }
         if (slot == kNone) return true;
         // Its attributes, before what a tag said of it: its health is held to what they allow.

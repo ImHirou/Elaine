@@ -1079,6 +1079,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     }
     if (UNLIKELY(entity::is_horse(type))) horse_made(slot);               // server/mobs/mob_horse.cpp
     if (UNLIKELY(type == entity_type::kZombieVillager)) draw_trade(row);  // (ZombieVillager.defineSynchedData)
+    if (UNLIKELY(type == entity_type::kPufferfish))
+        ents_.make_cold(row);  // (as it is made it is half its type's size: has_own_size)
     return slot;
 }
 
