@@ -238,10 +238,42 @@ a young one of a type whose young have no size here (a horse: `Game::can_be_baby
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
-(a villager's trades); `UUID` and passengers are not read, and "Spawn eggs" below lists the keys
-that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
+(a villager's trades); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
+(`/summon`, a spawner: `Game::summon`'s `named`), passengers are not read, and "Spawn eggs" below lists
+the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
 with its chunk.
+
+### Who an entity is (`entity/identity.hpp`, `Store::find`)
+
+A row moves, a slot is another's when its entity is gone, and a handle names nobody after a chunk has been away. What an
+entity keeps of another beyond that - who shot it, who hurt it, whom a bullet is after - vanilla keeps as an
+`EntityReference`: the object it was found to be, and its UUID, by which it is looked for again when the object is gone from
+the level or was never found. Here that is `entity::Ref` (a UUID, a handle, whether it is anybody) and `Game::referred`:
+the handle if it resolves, else whoever has the UUID now. So an arrow whose skeleton is in the next chunk to load is that
+skeleton's as soon as it is there, and a player who left and came back is the one. Nobody is told when somebody comes:
+whoever asks, asks again. `Game::entity_with` is `ServerLevel.getEntity(UUID)`; a player whose death is over
+(`flag::kGone`) is nobody to either, as a removed entity is to vanilla, and what is in another dimension is nobody here
+(`docs/conventions/dimensions.md`, "Ids and handles").
+
+The way from a UUID to its entity is an index, and the question is who pays for it. Vanilla enters every entity in a hash map
+as it is added and takes it out as it goes; here entities come and go by the thousand - items, orbs, arrows - and a second
+without a lookup is the rule. So `entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
+
+- Nobody asks: there is none, and an entity that is made costs one branch.
+- Somebody asked: what is made is entered (a hash and a store into a flat table of 4-byte entries: the slot, eight bits of the
+  hash). What goes is not taken out: an entry is believed if whoever is in its slot has the UUID that was asked for.
+- Half full of those and of the gone, it is made anew with at least four buckets for every entity there is - or given up,
+  if nobody has asked since the last time.
+
+What was weighed against it, for ten thousand entities - by counting, not by a clock (`bench 'entity: '` times what was
+built): a walk over the UUIDs is 160 KB for each who asks, and an arrow whose shooter is not here asks each tick it flies; an
+index that every entity enters and leaves is a hash and a store or two, twice for each, for ever; one of what lives alone
+leaves out what a selector, a camera and a tag's `Owner` may name; one made in every tick that somebody asks in is ten
+thousand hashes a tick for as long as one arrow flies.
+
+A UUID is in a level once (`PersistentEntitySectionManager.addEntityUuid`): `/summon` refuses a second, a spawner waits
+again, and a record in a chunk of one that is here already is passed over with a word in the log.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -301,8 +333,7 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
-`last_hurt_by_player` and how long that is remembered, `current_impulse_context_reset_grace_time`,
-`current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+`current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
 a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
@@ -328,10 +359,10 @@ is one varint. The same is done for a young one an egg makes of a mob of its kin
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
 egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
-dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet; an arrow
-does (`AbstractArrow`'s constructor, of the stack it is picked up as: a name, custom data, `Projectile`'s
-`can_break`), and a lingering potion's cloud (`AreaEffectCloud`: the potion's contents and duration scale) -
-those two are not done: a named arrow flies nameless here.
+dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
+lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
+(`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
+`Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
 
 The middle click on a mob (`pick_item_from_entity`, `Mob.getPickResult`) gives its egg -
 `SpawnEggItem.byId`, which the generator turns round into `kSpawnEggOf` - and on an armor stand
@@ -768,11 +799,11 @@ lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), opt
 - The locator bar (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a
   player walk). (`update_attributes` is sent, and compared: "Attributes", above - with what a
   viewer is not told of another's left out of both recordings.)
-- Vanilla 26.x simulates a player's movement on the server as well as on the client. From that it
-  knows a player stands on the ground before the client says so, and it infers jumps, which
-  viewers get as `set_entity_motion`. We take the on-ground flag from the client's packets and
-  never give a player a velocity - visible in the stream as one `entity_position_sync` arriving
-  with the client's first packet instead of right after the join, and no motion packet on a jump.
+- Vanilla 26.x simulates a player's movement on the server as well as on the client, and so do we as
+  far as its velocity goes ("A player's body"): a jump is told to its viewers as `set_entity_motion`.
+  What vanilla knows from that and we do not is the ground: there a player stands on it before its
+  client says so, here the flag is that of the client's packets - visible in the stream as one
+  `entity_position_sync` arriving with the client's first packet instead of right after the join.
 - Movement checks: vanilla refuses a 12-block step, we pass it on.
 
 ### Mobs and AI
@@ -1018,7 +1049,9 @@ else's inventory and from the screens a block opens - a chest, a furnace, a craf
   as synchronized data), plus three timers kept beside the table by slot: created, aged from,
   pick-up from. Items of one kind within half a block merge after 40 ticks, are picked up by a
   player whose box (grown by 1 / 0.5) touches them, and expire after 6000 ticks - `ItemEntity`'s
-  rules. "Which items can this player reach" is asked by every player every tick, so items have
+  rules. One that lies there for somebody (`Cold::taker`, `Owner` in its tag: what `/give` had no
+  room for) nobody else picks up, and it merges with none that is not that one's too.
+  "Which items can this player reach" is asked by every player every tick, so items have
   a grid of their own with cells the size of the question (`BasicGrid<1>`: 2 blocks; the
   tracker's cells are 64). With no items in the world the pass is skipped.
 - **A dropped item is thrown**, as `LivingEntity.createItemStackToDrop` throws it: from 0.3
@@ -1346,9 +1379,10 @@ twice the radius by how much of them the centre can see (`world::clip_hits`, the
 shapes again) - each as large as it is now, a calf as a calf -, the blocks. What a block drops is
 its loot table, run for no tool and with what set the explosion off as the entity that broke it
 (stone: cobblestone; glass: nothing; glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining").
-TNT in the blast goes off on a short fuse instead of dropping; players get their push in the
-`explode` packet, which is where a client takes it from; items, primed TNT and mobs get theirs as
-velocity (`Entity.push`), an item its damage first (five points of health), and an armor stand in reach is broken, what it wears left where it stood
+TNT in the blast goes off on a short fuse instead of dropping. Whatever is in reach gets its push as
+velocity (`Entity.push`) behind its hit - an item its damage first (five points of health) -, and players
+in the `explode` packet too, which is where a client takes it from: what it is told next, for it was
+hurt, has the push in it. An armor stand in reach is broken, what it wears left where it stood
 (`Game::hurt_armor_stand`) - one that nobody sees is passed by (`ArmorStand.ignoreExplosion`).
 
 ### What it costs
@@ -2533,8 +2567,10 @@ latter, and one cache miss an item was two thirds of the pass.
   swims, hangs, climbs or flops (`gen_physics.OWN_MOVEMENT`) - are not moved at all.
 - What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
   game's, by what `phys` says of the tick: "Health and damage".
-- A player is moved by its client. It pushes the mobs it walks into, and is not pushed back
-  here (vanilla gives it a velocity that its viewers are told).
+- A player is moved by its client. It and the mobs it walks into push each other: what it gets is a
+  velocity, which its viewers are told ("A player's body"). Players do not push each other here.
+  Vanilla has them do so every tick, and tells whoever sees them each new velocity: a crowd that
+  stands in itself would pay a look at the grid, a travel and a packet a viewer for each of them.
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
@@ -2618,8 +2654,9 @@ runs the tables with their draws written down.
 
 A player (`ServerPlayer.die`): its death message - `CombatTracker.getDeathMessage` over the hits
 it took since its fight began: the killing hit's type, who and what did it, a named item in a
-hand, the kill credit of a player's hit in the last hundred ticks, and for a fall where it fell
-from (`FallLocation`: what it last climbed, water, or nowhere) and who knocked it off - goes to
+hand, the kill credit (`getKillCredit`: the player whose hit it still remembers, in whichever
+dimension that one is by now, or else what hurt it last), and for a fall where it fell from
+(`FallLocation`: what it last climbed, water, or nowhere) and who knocked it off - goes to
 its own client (`player_combat_kill`, the death screen) and to everyone; what it carried falls
 (`Inventory.dropAll`; a spectator keeps its own); event 3; and after twenty ticks it is out of
 the level (`flag::kGone`: `Tracker::vanish`, nobody sees it and it sees nobody, it is in no grid).
@@ -2670,16 +2707,36 @@ the dying.
 A player is moved by its client. Vanilla 26.x also lets every player's body travel by itself each
 tick (`Player.getMoveSimulationType`, `LivingEntity.travel` with no input) and then puts it back
 where the client had it (`ServerGamePacketListenerImpl.tickPlayer`); what stays of that is a
-velocity of the server's own. This server does not do that, and takes what vanilla takes from it
-by rule (`Game::on_move`, `Game::tick_player_body`, `phys::player_moved`, `phys::player_tick`):
+velocity of the server's own. So does this server (`phys::player_tick`), by the physics a mob
+travels by - walls, ice, slime, fluids, ladders, cobwebs - and, for one that glides or flies, by
+the formulas of those. The velocity is the entity table's, as anybody's is, and there is one:
+
+- a hit, a push, a blast, a piston and a geyser change it, and it dies away from there: a second
+  hit halves what is left of the first. A player is told what the tracker finds in the next tick
+  (`Game::mark_hurt`), so what threw it among the entities has been through one travel by then - 0.4
+  up is told as 0.3136, 2.475 along the grass as 1.351 -, and what did so between two ticks, in a
+  packet or a command, has not;
+- a packet that goes up from the ground is a jump (`phys::player_moved`): 0.42 up, told to whoever
+  sees it. Whether it stood is a flag of the server's own body, so a second one before that is down
+  again is none, and costs nothing;
+- who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
+  under it: that travel is a handful of compares, and asks nothing of the world;
+- no axis of it goes faster than 63 blocks a tick, and what is no number is nought
+  (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
+
+What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Game::tick_player_body`,
+`phys::player_moved`, `phys::player_tick`):
 
 - a fall is its packets' (`handleMovePlayer` -> `doCheckFallDamage`: down is further, up is over,
   "on the ground" ends it - in a packet that names no place too), and is over on something to
   climb (`handleOnClimbable`), in water, in a cobweb, half as long in lava;
 - its own tick, which is a loop of the server and goes on while the game is frozen, is the base
   ticks and `applyEffectsFromBlocks` over the legs its packets made;
-- the ground is where the client says; honey is asked about the velocity that travel would have
-  left a body that moved as its client did.
+- the ground is where the client says, to everything but that velocity and the steps that are heard.
+
+Left out: what one that glides runs into (`fly_into_wall`), and its velocity told with every update
+of it; the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
+had taken it, which is from where its client has it here.
 
 ### Compared with vanilla
 
@@ -2689,18 +2746,16 @@ and a return bring to the one it happens to and to one who watches. They are the
 - which of a loot table's draws come up: vanilla draws them from a sequence by the world's seed and
   the table's name (`RandomSequences`), here they are the game's. And an item a death made is
   shown at once there, here with the tick's other entities - a row that moves a step, at times;
-- the velocity of a player. Vanilla sends what its own travel made of it - 0.42 up when a client
-  leaves the ground, and after a hit whatever that body was doing - where ours sends that of a
-  body at rest (`Game::rest_velocity`: -0.0784, as a vanilla server has it of one that stands);
 - `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
   says it stands where the server's own body does not. A movement check, and not here;
 - the saturation a client is told, in these two sections: a peaceful world - the one the other
   sections are played in - adds a point of it every twentieth tick a player has had, which is as
   many as each server took. (Hunger has sections of its own: "Hunger and eating".) For both, the
   probe puts the difficulty up and the regeneration of health off, on either server;
-- two positions in one loop are a kick on a vanilla server; here they are two legs. And vanilla
-  takes no move at all of a client that has not said its level is there (`player_loaded`), for
-  sixty ticks at most; here only the dead do not move.
+- vanilla takes no move at all of a client that has not said its level is there (`player_loaded`), for
+  sixty ticks at most; here only the dead do not move. (A client that says twice where it is in one
+  tick of its own - between two `client_tick_end` - is cut off by both. How many of a client's ticks
+  one loop of the server reads is another matter: each is a leg.)
 
 A player's ticks are loops: the probe sends what belongs together in one write and waits for what
 it expects, never for a number of ticks.
@@ -2794,18 +2849,13 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 
 - of an entity it merely sees a client is told fewer attributes here ("Attributes"): a vanilla
   server tells everyone the attack speed of whoever changes weapon;
-- a player's velocity as *others* are told it: vanilla's own body of it stands with a tick of
-  gravity in it, or has jumped; and the blocks vanilla sends again to one that hits from the air
-  (`forceSendPlayerSupportBlocks`);
+- the blocks vanilla sends again to one that hits from the air (`forceSendPlayerSupportBlocks`);
 - what the tracker tells in one tick comes entity by entity in an order that is each server's own;
 - a pig on a vanilla server grunts and, now and then, hops: its own doing is left out, and a hop
   in the very tick of a hit shows as a difference - run it again.
 
 ### What differs, and what is not there
 
-- **A player's own velocity.** The server moves no player, so one that is thrown back is thrown
-  from rest (`Game::rest_velocity`) where vanilla halves what its body of the player was moving
-  by, and the attacker has nothing to lose "0.6 of". A client that stood still is told the same.
 - **A mob's speed, to a spear held out**, is what it moves by - its velocity, none of it downward
   on the ground - where vanilla has where it was a tick ago (`Entity.lastKnownSpeed`).
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
@@ -2835,7 +2885,10 @@ what the tick asks of the player (a heal of so much, a hit of starvation) and le
 the game. The expressions are vanilla's, in float; `tests/unit/food_test.cpp` walks every branch.
 
 It is ticked where `ServerPlayer.doTick` ticks it - after the body's tick, before the client is
-told its health (`Game::tick_player_health`): first what the player is using (`tick_use`), then a
+told its health (`Game::tick_player_health`). What the player is using comes in the middle of the
+body's tick (`tick_use`, as `LivingEntity.tick` has it: behind the base tick and the effects, before
+the body travels - a draught of harming throws who drinks it, a chorus fruit takes its eater away);
+behind it what it may not use yet (`tick_cooldowns`), then a
 peaceful world's regeneration (`ServerPlayer.tickRegeneration`: by the player's own `tickCount`),
 then `FoodData.tick`. A player's ticks are the server's loops, frozen game or not. `set_health`
 goes out when the health, the food, or *whether there is any saturation* is another than the
@@ -2900,12 +2953,7 @@ nothing and starves, on normal, easy and hard, and comes back; after every step 
 are read (`/data get`), and every `set_health` is compared with its saturation. Section
 `difficulty`: `/difficulty` and the game rule, every answer. They are the same, but for:
 
-- a jump. A vanilla server moves a player's body by itself as well (see "A player's body"), and
-  that body is in the air for some ticks after a jump whatever the client says: a second packet
-  "up from the ground" within them is no jump there. Here the client's word is taken. A client
-  cannot jump again before it has landed; a bot can, so the probe lets a while pass;
-- the velocity a jump has on a vanilla server (0.42 up, told to the others) and the blocks under
-  a player that are sent again: both of that same body, both in "Health and damage";
+- the blocks under a player that are sent again ("Health and damage");
 - a peaceful world heals by the player's `tickCount` and FoodData by a timer of its own: how
   the two fall together is each run's chance, so of that step only "healed whole" is compared.
 
@@ -3008,9 +3056,10 @@ makes something of. Splash and lingering potions and tipped arrows want things t
 beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
 a brain.
 
-A player's body is not moved by the server (see "A player's body"): its levitation, its jump and
-its slow fall are its client's, which has been told the effects and the attributes it computes
-them from; the server only counts no fall under the two that reset it.
+Where a player goes its client says (see "A player's body"): its levitation, its jump and its slow
+fall are its client's, which has been told the effects and the attributes it computes them from.
+The server's own travel of the body has them too, for the velocity it leaves; and no fall is counted
+under the two that reset it.
 
 ### Compared with vanilla
 
@@ -3025,8 +3074,8 @@ server), which of two effects comes first (the map's order: sorted), what a husk
 `swing_probe.py`: `eat` - a golden apple and an enchanted one, a potion with a custom effect in it,
 a potion of harming, a stew, an ominous bottle, honey under poison, milk under three effects, a
 totem; `mine` - stone under haste V, glass under mining fatigue II; `hit` - strength, weakness, a
-blind fist from the air, bane of arthropods on a spider. They are the same but for one step: after
-a potion of harming a vanilla server plays the footstep of the body it moves by itself.
+blind fist from the air, bane of arthropods on a spider. They are the same - the footstep, too, of
+whom a potion of harming throws: that of its own body's travel ("A player's body").
 
 What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
 server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).
@@ -3202,6 +3251,16 @@ candidates come from the indexes there are - the living by cell, primed TNT, fal
 one that was missing: what no tick moves (what flies or swims in a way of its own: `OWN_MOVEMENT`) was in no index at
 all, and is in `still_grid_` now, entered and left where such an entity is made, moved by a
 command, and removed.
+
+### Whose it is
+
+Who shot it is a reference (`Shot::owner_uuid`, with the handle in the entity table, where the tracker takes the id a client
+is told from): `Game::shot_owner` finds whoever has the UUID, a mob as well as a player, whenever it is asked ("Who an entity
+is"). The hit is that one's - who is blamed, who is gone for, what the difficulty makes of it -, and of an arrow whose shooter
+is nowhere the arrow's own. A bounce keeps the reference, not whom it finds ("`this.owner`"). A pearl asks for its owner
+among the dead too (`findOwnerIncludingDeadPlayer`: one that died takes its pearls with it), and takes one that is no player
+along as well, unhurt. Not as vanilla: who is in another dimension is nobody here but to a pearl (`Game::pull_owner`), and an
+arrow that lies in the ground does not ask again, so that who comes to see it may be told of nobody.
 
 ### What it does
 

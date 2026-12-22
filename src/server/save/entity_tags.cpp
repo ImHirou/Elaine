@@ -222,6 +222,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.data.push_back(nbt::kCompound);
         c.data.insert(c.data.end(), data.bytes().begin(), data.bytes().end());
     }
+    out.has_uuid = uuid_of(tag.get("UUID"), out.uuid);  // (whether the entity takes it, its maker says: Game::summon)
     // ---- LivingEntity, Mob, AgeableMob
     if (info.living) {
         // LivingEntity.readAdditionalSaveData: its attributes, then its health - which is held to
@@ -252,6 +253,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.has_hurt_by = true;
         }
         out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
+        // "lastHurtByPlayer = EntityReference.read(input, "last_hurt_by_player"); lastHurtByPlayerMemoryTime =
+        // input.getIntOr("last_hurt_by_player_memory_time", 0)". (Below nought is over, as nought is.)
+        out.hurt_by_player.some = uuid_of(tag.get("last_hurt_by_player"), out.hurt_by_player.id);
+        out.hurt_by_player_time = std::max(number(tag, "last_hurt_by_player_memory_time", 0), 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
             out.health = health.as_float();
             out.has_health = true;
@@ -450,6 +455,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
+        c.has_taker = uuid_of(tag.get("Owner"), c.taker);  // (`Thrower` is asked by advancements alone: not kept)
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
@@ -522,6 +528,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_in_ground = flag(tag, "inGround");
             out.arrow_crit = flag(tag, "crit");
             if (const nbt::Tag damage = tag.get("damage"); damage.numeric()) out.arrow_damage = damage.as_double();
+            if (kind == kShotSpectral) out.arrow_duration = number(tag, "Duration", kSpectralDuration);  // SpectralArrow's
             // Pickup.LEGACY_CODEC (Codec.BYTE): the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
             const nbt::Tag pickup = tag.get("pickup");
             out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
@@ -550,7 +557,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
                    c.horse || c.temper || c.last_pose_tick || (husk && out.in_love > 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
-                   !equipment::default_drop_chances(c.drop_chance);
+                   !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.horse_variant || !c.unread.empty()) out.has_cold = true;
     return true;
 }
@@ -615,17 +622,18 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 scute_time = t.scute_time;
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
-    // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
-    // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
+    // Who hurt it (LivingEntity.lastHurtByMob, lastHurtByPlayer): looked for by the UUID when it is asked for, not now - its
+    // chunk may be the next to come. And since when, in its own ticks: of which it has had none (Entity.tickCount is nought
+    // as it is read).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = java_sub(tick_count(row) - 1, t.hurt_by_ticks);
-        if (t.has_hurt_by)
-            for (u32 other = 0; other < ents_.size(); ++other)
-                if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {
-                    v.by_mob = ents_.handle(other);
-                    break;
-                }
+        const bool was_at_rest = v.at_rest();
+        v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
+        v.by_mob = {t.hurt_by, 0, t.has_hurt_by};
+        v.by_player = t.hurt_by_player, v.by_player_time = t.hurt_by_player_time;
+        // (What nothing ticks has its counters looked at beside the others' ticks from then on, as from a hit: hurt_living.)
+        if (was_at_rest && !v.at_rest() && movers_[slot].kind == proto::gen::physics::kMoverNone)
+            vitals_pending_.push_back(ents_.handle(row));
     }
     const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.anger_end,
                              t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at,    t.lifetime};
@@ -660,7 +668,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
-    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    if (c.portal_cooldown > 0) watch_portal(row);  // (it counts down from its next tick on: handle_portals)
+    if (healthy) c.health = health;                // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
@@ -681,7 +690,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) c.love_until = next_pass() + static_cast<u64>(t.in_love);
+        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) {
+            c.love_until = next_pass() + static_cast<u64>(t.in_love);
+            count_apart(row);
+        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
@@ -716,7 +728,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
     shot_owner(slot);  // (found now, if it is here: who comes to see the projectile is told whose it is)
     if (s.kind == kShotBullet) {
-        s.has_target = t.bullet_has_target, s.target_uuid = t.bullet_target, s.target = 0;
+        s.target = {t.bullet_target, 0, t.bullet_has_target};
         s.dir = t.bullet_dir, s.steps = t.bullet_steps;
         for (u32 a = 0; a < 3; ++a) s.steer[a] = t.bullet_steer[a];
         t.item = {};
@@ -732,7 +744,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     t.item = {};
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
-    s.base_damage = t.arrow_damage;
+    s.base_damage = t.arrow_damage, s.glow = t.arrow_duration;
     s.arrow.life = t.arrow_life, s.arrow.shake = static_cast<u8>(t.arrow_shake);
     s.arrow.in_ground = t.arrow_in_ground;
     s.arrow.has_last_state = t.arrow_has_block, s.arrow.last_state = t.arrow_block;
@@ -742,11 +754,19 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
 
 // SummonCommand.createEntity with a tag: the entity `tag` describes, at this place, looking along
 // `yaw` unless the tag says otherwise. kNone, and `why`, where the tag asks for what this server
-// cannot do; nothing was made then.
-u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw) {
+// cannot do; nothing was made then. `named`: where EntityType.loadEntityRecursive makes the entity (/summon, a
+// spawner) it has the tag's `UUID`, if there is one - and a second of a UUID is not added
+// (ServerLevel.tryAddFreshEntityWithPassengers): kNone, and `why` is empty. An egg's and a hive's bee have one of their own.
+u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw, bool named) {
     namespace gp = proto::gen::physics;
     EntityTag read;
     if (!read_entity_tag(type, tag, read, why)) return kNone;
+    named = named && read.has_uuid;
+    const Uuid its_own = read.uuid;
+    if (named && ents_.find(its_own) != kNone) {
+        why.clear();
+        return kNone;
+    }
     u32 slot;
     if (type == entity_type::kItem && !read.item.empty()) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
@@ -766,8 +786,26 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         if (type == entity_type::kTnt) ents_.set_fuse(ents_.by_slot(slot), read.fuse);
         if (is_shot(slot)) apply_shot_tag(slot, read);
     }
+    if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
     apply_entity_tag(slot, std::move(read));
     return slot;
+}
+
+// LivingEntity.addAdditionalSaveData: "last_hurt_by_player" and how long it is that player's, "last_hurt_by_mob" and how
+// long ago that was, each where it has one - of the second while it counts (Game::last_hurt_by_mob).
+void Game::write_hurt_by(u32 row, nbt::Writer& w) const {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size()) return;
+    const entity::Vitals& v = movers_[slot].vitals;
+    if (v.by_player.some) {
+        put_uuid(w, "last_hurt_by_player", v.by_player.id);
+        w.put_int("last_hurt_by_player_memory_time", v.by_player_time);
+    }
+    if (!v.by_mob.some) return;
+    const i32 ago = java_sub(tick_count(row), v.by_mob_tick);
+    if (ago > 100) return;
+    put_uuid(w, "last_hurt_by_mob", v.by_mob.id);
+    w.put_int("ticks_since_last_hurt_by_mob", ago);
 }
 
 // Entity.load's "Pos": "read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)" - what has no three numbers is (0, 0, 0) - held to
@@ -847,6 +885,9 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_villager_tag(row, w, false);
+    write_hurt_by(row, w);
+    if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
+        w.put_int("Duration", shots_[slot].glow);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);
@@ -864,6 +905,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
     if (c->power != 0.1) w.put_double("acceleration_power", c->power);
+    if (c->has_taker) put_uuid(w, "Owner", c->taker);  // (an item's; what flies has its owner in its record)
     if (!c->tags.empty()) {
         w.begin_list("Tags", nbt::kString, static_cast<u32>(c->tags.size()));
         for (const std::string& t : c->tags) w.put_string(t);

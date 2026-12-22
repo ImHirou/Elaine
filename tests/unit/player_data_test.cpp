@@ -429,6 +429,22 @@ TEST(PlayerData, APearlLosesItsWholeTurnsAndAPlayerDoesNot) {
     EXPECT_EQ(back.pearls[0].yaw, -5.0f);
 }
 
+// Who is hit by an arrow whose effect is over before it began has that effect until the next tick, and may leave before it:
+// what is written then is read again.
+TEST(PlayerData, AnEffectOfLessThanNoTimeSpoilsNoFile) {
+    namespace fx = entity::fx;
+    PlayerData d;
+    d.effects.push_back(
+        {{-5, static_cast<u8>(fx::kPoison), 1, 0}, {{std::numeric_limits<i32>::min(), static_cast<u8>(fx::kPoison), 0, 0}}});
+    PlayerData back;
+    ASSERT_TRUE(read_player(written(d), back));
+    ASSERT_EQ(back.effects.size(), 1u);
+    EXPECT_EQ(back.effects[0].now.duration, -5);
+    EXPECT_FALSE(back.effects[0].now.remaining());
+    ASSERT_EQ(back.effects[0].hidden.size(), 1u);
+    EXPECT_EQ(back.effects[0].hidden[0].duration, std::numeric_limits<i32>::min());
+}
+
 // A file of before there was experience says nothing of it: the player has none. And what is no
 // experience is no file.
 TEST(PlayerData, AnOlderFileHasNoExperience) {

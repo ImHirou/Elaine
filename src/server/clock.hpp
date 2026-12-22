@@ -66,16 +66,20 @@ Move move_to_marker(Clock& c, u32 clock, std::string_view marker);
 // The clock a dimension's `/time` means (DimensionType.defaultClock); ~0u: none.
 u32 default_clock(u32 dimension_type);
 
-// Level.updateSkyBrightness in the overworld: how many levels the sky's light is down by at this
-// time of the overworld's clock, under this much rain and thunder (Level.rainLevel, thunderLevel).
-// Under a clear sky 0 by day and 11 in the middle of the night; a noon of full rain is 3, of a
-// thunderstorm 5.
-i32 sky_darken(i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f);
-// EnvironmentAttributes.SUN_ANGLE in the overworld, in degrees: 0 at noon, on round the day (a daylight detector
-// reads the hour off it).
-float sun_angle(i64 overworld_ticks);
-// EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE in the overworld: how likely a random tick is to crack a
-// turtle's egg at this time of the overworld's clock - certain for a while before dawn, rare by day.
-float turtle_egg_hatch_chance(i64 overworld_ticks);
+// What a dimension of this type (reg::dimension_type) has of the overworld's clock is what its timelines read off
+// it: the day runs in the overworld alone (dimension::Type::has_day). In the nether and the end none of
+// these three changes with the hour.
+//
+// Level.updateSkyBrightness: how many levels the sky's light is down by at this time of the overworld's
+// clock, under this much rain and thunder (Level.rainLevel, thunderLevel: none but where there is weather).
+// In the overworld under a clear sky 0 by day and 11 in the middle of the night; a noon of full rain is 3,
+// of a thunderstorm 5. In the end always 0, in the nether always 11.
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f);
+// EnvironmentAttributes.SUN_ANGLE, in degrees: 0 at noon, on round the day (a daylight detector reads the hour
+// off it) - and always where there is no day.
+float sun_angle(u32 dimension_type, i64 overworld_ticks);
+// EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: how likely a random tick is to crack a turtle's egg at this time
+// of the overworld's clock - certain for a while before dawn, rare by day, and rare always where there is no day.
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks);
 
 }  // namespace server

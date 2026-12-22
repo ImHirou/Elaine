@@ -57,7 +57,10 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
 - **A dimension's own.** How dark a monster wants it is the dimension type's (`spawning::kMonsterLight`): in the nether up to
   seven of a block's light, in the end any light there is but none of a block's. The draw of thirty-two against the sky's
   light is no dimension's own and stays in all of them: under the end's open sky, which is fifteen, it refuses fifteen
-  places in thirty-two. The 24 blocks about the world's spawn are kept free in the dimension it is in, and in no other. A
+  places in thirty-two. What a place is worth to a monster that would walk to it (`spawn_walk_value`: the darker, the
+  better) has the dimension's ambient light in it: under that sky, as bright at the overworld's midnight as at its noon,
+  an enderman is put, whose class asks nothing, and no zombie - not by a spawner either, unless it has rules of its own.
+  The 24 blocks about the world's spawn are kept free in the dimension it is in, and in no other. A
   column with nothing in it is tried at the bottom of the world, which is no place: a nether of nothing (the tests') spawns
   nothing.
 - **The area** (`SpawnArea`) is `DistanceManager.naturalSpawnChunkCounter`: the chunks within eight of a player's,

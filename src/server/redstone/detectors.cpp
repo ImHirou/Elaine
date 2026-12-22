@@ -341,7 +341,7 @@ void Game::update_daylight_detector(BlockState state, BlockPos pos) {
     if (inverted) {
         target = 15 - target;
     } else if (target > 0) {
-        float angle = sun_angle(clocks_[reg::world_clock::kOverworld].total_ticks) * 0.017453292f;
+        float angle = sun_angle(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks) * 0.017453292f;
         const float offset = angle < 3.1415927f ? 0.0f : 6.2831855f;
         angle = angle + (offset - angle) * 0.2f;
         // Math.round(float): the floor of the value and a half

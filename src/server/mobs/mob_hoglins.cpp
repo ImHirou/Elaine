@@ -161,7 +161,7 @@ void Game::hoglin_throw(u32 row, u32 target) {
     const double c = static_cast<double>(phys::mth_cos(static_cast<double>(angle)));
     const double s = static_cast<double>(phys::mth_sin(static_cast<double>(angle)));
     const double vertical = power * static_cast<double>(random_float()) * 0.5;
-    mark_hurt(target);  // "target.syncVelocity = true" (and what a player stands with: Game::mark_hurt)
+    mark_hurt(target);  // "target.syncVelocity = true"
     push(target, sx * c + sz * s, vertical, sz * c - sx * s);
 }
 

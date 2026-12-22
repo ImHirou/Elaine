@@ -1409,7 +1409,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.goat.screaming.hurt", "entity.goat.screaming.death",
           # (a frog - server/mobs/mob_frog.cpp, behaviors_water.cpp, behaviors_jump.cpp - and what the tests hear of it)
           "entity.frog.ambient", "entity.frog.eat", "entity.frog.lay_spawn", "entity.frog.long_jump", "entity.frog.step",
-          "entity.frog.tongue"]
+          "entity.frog.tongue",
+          # (a player that goes into water, to the others; its steps and strokes are gen_steps')
+          "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item"]

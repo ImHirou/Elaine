@@ -639,6 +639,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Rotation")
     run("data get entity @e[tag=nope,limit=1]")
     run("kill @e[tag=probe]")
+    # A UUID that a tag gives (one that no vanilla server has seen): the entity has it, a command finds it by it, and no
+    # second one of it is added - nor one of a player's; three ints are no UUID.
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("a pig of " + name_a)))
+    given, his = "[I;%d,%d,%d,%d]" % ints, "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+    found = "%s-%s-%s-%s-%s" % re.fullmatch("(.{8})(.{4})(.{4})(.{4})(.{12})", mc.offline_uuid("a pig of " + name_a)).groups()
+    run(f'summon pig ~ ~ ~3 {{Tags:["probe"],NoAI:1b,UUID:{given}}}')
+    run(f"data get entity {found} Tags")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{given}}}")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{his}}}")
+    run('summon cow ~ ~ ~5 {Tags:["probe"],NoAI:1b,UUID:[I;1,2,3]}')
+    run("kill @e[tag=probe]")
+    # Whom an entity has in mind is who has the UUID, here or not (EntityReference): who hurt it, whom an item is for.
+    run('summon pig ~ ~ ~3 {Tags:["probe"],NoAI:1b,last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:1000000,'
+        "last_hurt_by_mob:[I;5,6,7,8],ticks_since_last_hurt_by_mob:3}")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_player")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_mob")
+    run("kill @e[tag=probe]")
+    run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:[I;1,2,3,4]}')
+    run("data get entity @e[tag=probe,limit=1] Owner")
+    run("kill @e[tag=probe]")
     run('summon armor_stand ~ ~ ~3 {Tags:["probe"],ShowArms:1b,NoBasePlate:1b,Invisible:1b,Pose:{Head:[10f,20f,30f],Body:[0f,0f,0f]},'
         'equipment:{head:{id:"diamond_helmet",components:{damage:5}},mainhand:{id:"stone",count:3}}}')
     run("data get entity @e[tag=probe,limit=1] Pose")
@@ -1651,6 +1671,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     back(b)
     run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
     dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
+    dies(f"damage {name_b} 1 minecraft:mob_attack by {hog}", f"damage {name_b} 100 minecraft:lava")          # ...put down to the pig
     dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")
     run("kill @e[tag=dp]", ticks=25)
     dies("kill @s", bot=a)                            # the creative die of this too
@@ -1852,8 +1873,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             run(f"data get entity {name_b} {key}")
 
     def b_moves(what: str, places: list, upto=None) -> None:
-        """B's packets, one a loop of its server (two places in one loop are a kick on a vanilla
-        server): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
+        """B's packets, each a tick of its own (two places in one tick of a client's are a kick: `_pongs`
+        ends it): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
         places again and again, until that holds after a round of them - looked at when what the
         round brought has had two loops to come."""
         def go():
@@ -1909,9 +1930,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B sprints no more", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(2) + mc.varint(0)))
     b_moves("...walks: nothing", there_and_back)
     b_moves("...jumps", [(0.0, 1.0, False), (0.0, 0.0, True)])
-    # (A vanilla server moves a player's body by itself too, and that one is in the air for a while
-    # after a jump whatever its client says: ours takes the client's word. A bot's jump is no jump
-    # a client could make - so the next one comes when that body has come down.)
+    # (The server lets a player's body travel by itself too, and that one is in the air for seven loops of a jump whatever its
+    # client says: a second one within them is none, and costs nothing. A bot's jump is over sooner than any client's - so the
+    # next one comes when that body has come down.)
     step("...a while passes", None, ticks=1, loops=40)
     b_moves("...goes up while it is in the air: no jump", [(0.0, 1.0, False), (0.0, 2.0, False), (0.0, 0.0, True)])
     hunger()
@@ -3096,10 +3117,6 @@ def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
             return [("  (not compared)", "the blocks under a player, sent again")], []
         blocks.update(near)
         return [], []
-    if name == "set_entity_motion" and st["step"].startswith("B clicks"):
-        # (A vanilla server adds the push of a blast to the motion of a player it hurt, and shows that to its viewers
-        # twice - hurt, and pushed. Game::explode puts a player's push in the packet of the blast alone.)
-        return [("  (not compared)", "the motion of a player that a blast pushed")], []
     if name == "explode":
         centre, radius, _count = rel((r.f64(), r.f64(), r.f64())), r.f32(), r.i32()
         knocked = tuple(round(v, 6) for v in (r.f64(), r.f64(), r.f64())) if r.bool() else None
@@ -3424,9 +3441,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     continue
                 if key == "commands.data.entity.query" and re.fullmatch(r"/data get entity \S+", st["step"]):
                     # An entity as a whole: the entries this server writes are compared, the others listed.
-                    # (A player's Motion: vanilla's stands under one tick of gravity, ours is not moved by the server.)
-                    # ...and what it carries depends on which of the dropped items flew its way.)
-                    compared = ENTITY_KEYS - ({"Motion", "Inventory"} if st["step"].endswith(" @s") else set())
+                    # (What a player carries depends on which of the dropped items flew its way.)
+                    compared = ENTITY_KEYS - ({"Inventory"} if st["step"].endswith(" @s") else set())
                     entries = _entries(_plain(value["with"][-1]))
                     rows.append((name, key + " " + ", ".join(f"{k}: {v}" for k, v in sorted(entries.items()) if k in compared)))
                     rows.append(("  (not compared)", "entries " + " ".join(sorted(k for k in entries if k not in compared))))

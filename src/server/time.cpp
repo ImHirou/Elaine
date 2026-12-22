@@ -77,7 +77,7 @@ void Game::hear_clocks(std::span<const u8> record) {
 }
 
 void Game::update_sky_brightness() {
-    sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
+    sky_darken_ = sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
 }
 
 // createFullSyncPacket, for someone who joins.

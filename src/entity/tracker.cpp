@@ -849,7 +849,8 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
             data = s_.block_state[e];
         } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
                             s_.type[e] == entity_type::kSmallFireball)) {
-            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
+            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
+                data = static_cast<u32>(s_.net_id(owner));
         }
         write_packet(bundles_, threshold_,
                      cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw,

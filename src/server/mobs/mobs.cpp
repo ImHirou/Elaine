@@ -49,6 +49,7 @@
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -238,7 +239,6 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
-    s.max_fall = max_fall_of(slot, row);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
@@ -265,7 +265,11 @@ ai::NavEnv Game::nav_env() {
             (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
             [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
             this,
-            sea_level_};
+            sea_level_,
+            [](void* game, u32 slot) {
+                const Game& g = *static_cast<const Game*>(game);
+                return g.max_fall_of(slot, g.ents_.by_slot(slot));
+            }};
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
@@ -329,15 +333,11 @@ void Game::think(MobTick& t) {
     ++m.no_action_time;
     // The two selectors, targets first: on the mob's even ticks - by its id - and on its first they look
     // (GoalSelector.tick), on the others only the goals that ask for every tick are ticked.
-    const u64 tick_count = entity_tick_ - movers_[t.slot].born + 1;
+    const u64 tick_count = tick_count_in_turn(t.slot);
     const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
     const Layout& lay = layout();
-    const u64 target_before = m.target;
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
-        // A target taken in this tick is one the goals' paths of this tick know of (getMaxFallDistance is asked
-        // when a path is made): a golem that finds one jumps off a drop of five to it at once.
-        if (sel == 0 && UNLIKELY(m.target != target_before)) t.self.max_fall = max_fall_of(t.slot, t.row);
         if (count == 0) continue;
         Host host{t, first, sel ? 0u : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
@@ -495,7 +495,10 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
 // chunk that asks in a tick, however many mobs of it ask. A list is made of the players' rows and of the chunk each
 // is in, and of nothing else, so it stands until one of these changes: Game::move_simulation is told of every such chunk
 // (a walk over a border, a teleport, a pearl in the middle of the entities' tick), and seat_player and drop_player_row
-// change the rows. Each of them says so (forget_near).
+// change the rows. Whether there is anybody at all is of the game modes besides, and of who is in the level
+// (set_game_mode, player_gone, take_out, show_end_credits). Each of them says so (forget_near): the first to ask in a loop
+// may be a player's step, in the middle of the packets - and a "yes" that the next packet, or the portal it steps into,
+// made untrue would have despawn_check find nobody, take everybody for infinitely far, and remove every mob there is.
 Game::Near Game::players_near(i32 cx, i32 cz) {
     if (UNLIKELY(near_tick_ != tick_)) {
         near_tick_ = tick_;
@@ -525,6 +528,20 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
     return {{near_players_.data() + cell.first, cell.count}, cell.within8};
+}
+
+// Mob.checkDespawn's first question - "level().getDifficulty() == Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()":
+// discard() - of the monsters that have no mind here. What thinks is asked in its turn of every pass (despawn_check);
+// nobody comes to these, whether something moves them or not, so they are looked for once, as the first pass behind the
+// change begins. (One that would come later is not made: can_spawn. And a game that stands still takes nobody, as
+// vanilla's: ServerLevel.tick asks "isEntityFrozen" first.)
+void Game::take_monsters() {
+    turned_peaceful_ = false;
+    constexpr u8 kMonster = gen::spawning::kMob | gen::spawning::kPeaceful;
+    // (From the last row down: what comes into the place of one that goes was behind it, and has been asked.)
+    for (u32 row = ents_.size(); row-- > players_.size();)
+        if ((gen::spawning::kTypes[ents_.type[row]].flags & kMonster) == gen::spawning::kMob && !mind_of(ents_.slot[row]))
+            remove_entity(ents_.slot[row]);
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
@@ -657,10 +674,12 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
 }
 
 // LevelReader.getLightLevelDependentMagicValue(pos): "v = getMaxLocalRawBrightness(pos) / 15f; curved = v / (4 - 3 *
-// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought.
+// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought, the nether's a
+// tenth, the end's a quarter: so much is left of the brightness of a place without any light.
 float Game::light_magic(BlockPos pos) const {
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
-    return v / (4.0f - 3.0f * v);
+    const float curved = v / (4.0f - 3.0f * v);
+    return curved + type_of(kDimensions[dimension_]).ambient_light * (1.0f - curved);
 }
 
 // ---------------------------------------------------------------------------- what the game tells a mind
@@ -951,20 +970,25 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
             if (calm == ents_.type[row]) return;
     }
     entity::Vitals& v = vitals_of(row);
-    v.by_mob = ents_.handle(by);
+    v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);
 }
 
 // LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
-// (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)").
-u32 Game::last_hurt_by_mob(u32 row) const {
+// (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)"). One that is
+// not here is nobody until it is: vanilla keeps the reference of such a one past the hundred ticks, and drops it with the
+// tick that finds it - so nobody after them is looked for. (One that is found dead is dropped here, where vanilla's next
+// tick would: a player that comes back from it is not who did it any more.)
+u32 Game::last_hurt_by_mob(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return kNone;
-    const entity::Vitals& v = movers_[slot].vitals;
-    if (LIKELY(v.by_mob == 0)) return kNone;
-    const u32 by = ents_.resolve(v.by_mob);
-    if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
-    return java_sub(tick_count(row), v.by_mob_tick) > 100 ? kNone : by;
+    entity::Vitals& v = movers_[slot].vitals;
+    if (LIKELY(!v.by_mob.some) || java_sub(tick_count(row), v.by_mob_tick) > 100) return kNone;
+    const u32 by = referred(v.by_mob);
+    if (by == kNone || !living(by)) return kNone;  // (getLivingEntity: what a tag named and does not live is nobody)
+    if (health(by) > 0.0f) return by;
+    v.by_mob = {};
+    return kNone;
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.
@@ -1104,8 +1128,10 @@ bool Game::sees_sky(BlockPos pos) const {
 // the clock they share with the overworld says.
 bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
 
-// EnvironmentAttributes.MONSTERS_BURN where there is a day: what its timeline says (gen::mobs::kBurnFrom).
+// EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so
+// (gen::mobs::kBurnFrom) - never in the end, under whose sky it is as bright as on any day.
 bool Game::monsters_burn() const {
+    if (!type_of(kDimensions[dimension_]).has_day) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
@@ -1122,9 +1148,11 @@ float Game::effective_difficulty(BlockPos) const {
     scale = scale + global;
     float local = 0.0f;
     local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first.
+    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
+    // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    const float moon = kMoon[((total % 192000) + 192000) % 192000 / 24000];
+    const bool phases = type_of(kDimensions[dimension_]).has_moon;
+    const float moon = kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0];
     local = local + hit::clamp(moon * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;
