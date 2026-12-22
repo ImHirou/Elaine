@@ -312,7 +312,7 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               back; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; hanging_test.cpp: where what hangs on a block is, and how large;
               bucketed_test.cpp: what those who go into a bucket are one of; fishing_test.cpp: when something bites, and open
-              water; mount_test.cpp: how long a mount runs, a camel's back, a strider's floor; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
+              water; jockeys_test.cpp: who comes on whom, as pure facts; leash_test.cpp: a lead's pull and a home; mount_test.cpp: how long a mount runs, a camel's back, a strider's floor; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
               bundle_test.cpp: what goes into a bundle and what a click makes of one; clouds_test.cpp: what a cloud, a thrown
               potion and a dispenser go by; creaking_test.cpp: how far a creaking goes from its heart, what hides it;
               end_test.cpp: the end's fight as tables and arithmetic; ender_eye_test.cpp: how an eye flies and where to;

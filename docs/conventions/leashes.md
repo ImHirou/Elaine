@@ -62,7 +62,7 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 
 ## What is not there
 
-- **A llama's caravan**, and a wandering trader's llamas, which it leads from the start.
+- A wandering trader's llamas, which it leads from the start: there is no trader. (A llama's caravan is `mob_llama.cpp`'s: it asks `Game::leashed`.)
 - **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
 - A bee that is let go of as it goes into its hive.
 
