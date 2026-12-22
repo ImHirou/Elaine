@@ -52,6 +52,12 @@ bool Game::can_be_baby(u32 type) {
            type == entity_type::kAxolotl || type == entity_type::kSulfurCube;
 }
 
+// Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
+// and a zombie horse "return false".
+bool Game::grows_up(u32 type) {
+    return can_be_baby(type) && type != entity_type::kSkeletonHorse && type != entity_type::kZombieHorse;
+}
+
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
 PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
@@ -157,7 +163,7 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.age = age;
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
-    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
+    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row])) {
         c.grows_at = c.grows_entered = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });

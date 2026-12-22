@@ -182,6 +182,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
     if (UNLIKELY(entity::villager_data_of(ents_.type[row]) != entity::kNoData)) finalize_villager_kind(row);
+    if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, *group);  // (server/mobs/mob_horse.cpp)
     finalize_animal(row, *group);
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
     finalize_bucketed(row, false);                     // (an axolotl's variant, a salmon's size: server/items/mob_buckets.cpp)

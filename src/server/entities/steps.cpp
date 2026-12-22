@@ -23,8 +23,8 @@
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
 //
 // Left out:
-//   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and whoever is ridden: a horse's
-//     gallop, the rider's part in a stroke (getControllingPassenger);
+//   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and the rider's part in a stroke
+//     (getControllingPassenger);
 //   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
@@ -104,7 +104,13 @@ void Game::play_step(u32 row, phys::Body& b) {
     // this tick already, of a mob that thinks - or it is silent (Entity.playSound: "if (!isSilent())"). How loud it is says
     // whether the list will do: a warden's step, at ten, is heard far beyond it, and asked of everybody. (A block's step is
     // `how.volume` of the block's volume, which is one at the most: gen_steps.py looks.) Amethyst counts with nobody there.
-    const float loud = stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
+    const i32 gallops = !stroke && UNLIKELY(how.how == steps::kHorse) && !(gen::state::kHolds[b.step_on] & gen::state::kLiquid)
+                            ? horse_gallops(row)  // (counted whether anybody hears it or not)
+                            : 0;
+    // SkeletonHorse.getSwimSound, playSwimSound: under water it walks, and is heard to - as loud as that is, whatever its way.
+    const bool wades = stroke && UNLIKELY(ents_.type[row] == entity_type::kSkeletonHorse) && b.on_ground;
+    const u32 wading = wades ? horse_wades(row) : 0;
+    const float loud = wades ? 0.3f : stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
     const bool unheard = (cold && (cold->bits & entity::cold::kSilent)) ||
                          (loud <= kNearVolume && players_near(chunk_of(x), chunk_of(z)).players.empty());
     const u32 id = world::block_of(b.step_on);
@@ -116,7 +122,10 @@ void Game::play_step(u32 row, phys::Body& b) {
     const bool young = cold && is_small(row, *cold);
     if (stroke) {
         // Entity.playSwimSound: "playSound(getSwimSound(), volume, 1.0f + (random.nextFloat() - random.nextFloat()) * 0.4f)"
-        play(young && how.swim_young ? how.swim_young : how.swim, loud, 1.0f + (random_float() - random_float()) * 0.4f);
+        play(wading                    ? wading
+             : young && how.swim_young ? how.swim_young
+                                       : how.swim,
+             loud, 1.0f + (random_float() - random_float()) * 0.4f);
         return;
     }
     const world::BlockInfo& block = world::block_info_of(b.step_on);
@@ -140,6 +149,19 @@ void Game::play_step(u32 row, phys::Body& b) {
             const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
             const bool snowed = world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kSnow));
             const world::BlockInfo& type = snowed ? world::block_info_of(above) : block;
+            if (gallops) {
+                // With somebody on it: five steps of its hooves on wood, then every third a gallop (Horse.playGallopSound: and
+                // one time in ten its breath), and nothing of the two between.
+                if (gallops > 5 && gallops % 3 == 0) {
+                    play(gen::sound::kEntityHorseGallop, type.sound_volume * how.volume, type.sound_pitch);
+                    if (ents_.type[row] == entity_type::kHorse && random_int(10) == 0)
+                        play(young ? gen::sound::kEntityBabyHorseBreathe : gen::sound::kEntityHorseBreathe,
+                             type.sound_volume * 0.6f, type.sound_pitch);
+                } else if (gallops <= 5) {
+                    play(steps::kHorseStepWood, type.sound_volume * how.volume, type.sound_pitch);
+                }
+                break;
+            }
             const u32 sound = one_of(steps::kHorseWood, type.place_sound) ? steps::kHorseStepWood : young ? how.other : how.sound;
             play(sound, type.sound_volume * how.volume, type.sound_pitch);
             break;

@@ -313,6 +313,30 @@ GOALS = {
                                     "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
                                     "digest": {ENTITY_ + "monster.Strider$StriderGoToLavaGoal": "35450040378a",
                                                "MoveToBlockGoal": "82c14b21f458"}},
+    # ---- what is a horse (server/mobs/mob_horse.cpp). MountPanicGoal is a PanicGoal of one that no mob steers
+    # ("!isMobControlled() && super.shouldPanic()"). RunAroundLikeCrazyGoal: one that is not tame runs with whoever sits on it,
+    # and throws them or takes to them. RandomStandGoal: now and then it rears.
+    "AbstractHorse$MountPanicGoal": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "canContinueToUse"},
+                                     "digest": {ENTITY_ + "animal.equine.AbstractHorse$MountPanicGoal": "7c0d22f23433", "PanicGoal": "8038361f7b17"}},
+    "RunAroundLikeCrazyGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "tick"},
+                               "digest": {"RunAroundLikeCrazyGoal": "6082d70bd55e"}},
+    "RandomStandGoal": {"flags": "", "every_tick": True, "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick"},
+                        "digest": {"RandomStandGoal": "ef020968ef34"}},
+    # ...a skeleton horse's, of one that is a trap (`late`: setTrap adds it and takes it away): somebody comes near, and it is four
+    # horsemen
+    "SkeletonTrapGoal": {"flags": "", "declares": {"canUse", "tick"}, "digest": {ENTITY_ + "animal.equine.SkeletonTrapGoal": "a8b2213f5ca6"}},
+    # ...and a llama's (server/mobs/mob_llama.cpp): behind the one before it, where the first of them is led; a HurtByTargetGoal
+    # that is over once it has spat; a NearestAttackableTargetGoal of a wolf, over a quarter of the way it sees.
+    "LlamaFollowCaravanGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "stop", "tick"},
+                               "digest": {"LlamaFollowCaravanGoal": "84031da9241c"}},
+    "Llama$LlamaHurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                    "digest": {ENTITY_ + "animal.equine.Llama$LlamaHurtByTargetGoal": "2669f3b80417",
+                                               "target.HurtByTargetGoal": "c367db0579e8", "target.TargetGoal": "49958e882dbb"}},
+    "Llama$LlamaAttackWolfGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                  "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
+                                             "target.NearestAttackableTargetGoal": "038d5a069099",
+                                             "target.TargetGoal": "49958e882dbb"}},
+    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "leashes: a wandering trader leads its llamas by them"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -321,7 +345,7 @@ GOALS = {
 # The goals that end in RangedAttackMob.performRangedAttack, and the classes whose own Game::perform_ranged_attack
 # calls (server/mobs/mobs.cpp): a mob with one of the goals has one of the classes, or the generator stops.
 RANGED_GOALS = {"RangedAttackGoal", "RangedBowAttackGoal"}
-RANGED_ATTACKERS = {"AbstractSkeleton", "SnowGolem"}
+RANGED_ATTACKERS = {"AbstractSkeleton", "SnowGolem", "Llama"}
 
 
 def goal_id(cls: str) -> str:
@@ -379,8 +403,12 @@ PORTED_MIND = {
 #                 "strider" (lava there; and to one that is in lava nothing else will do: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
+#     offspring_lines  the lines getBreedOffspring begins with, of a class that asks its partner first what the two make
+#     branches    {method: {a line that branches: (the method it asks, what that answers)}}: a method that is read past its first
+#                 label, and the question that every class whose goals it adds answers so
 #     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
 #                 ("half",) of a class that has none: LivingEntity.getAgeScale, half of all three
+#                 or ("scaled", its type's times that, eyes and all) of a class whose own are no more than that
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
@@ -400,7 +428,6 @@ PATROLS = "left out: patrols"
 NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
                   "that has another answer than Mob's has one")
 RIDES = "left out: riding"
-HORSES = "left out: a horse's - none of them thinks yet, and a camel does not run it"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -422,6 +449,23 @@ RAIDER_GOALS = PATROL_GOALS + [
     ("goal", 3, "PathfindToRaidGoal", "", {}),
     ("goal", 4, "Raider$RaiderMoveThroughVillageGoal", "1.0499999523162842d, 1", {}),
     ("goal", 5, "Raider$RaiderCelebration", "this", {}),
+]
+# Llama.registerGoals; TraderLlama's begins with it.
+LLAMA_GOALS = [
+    ("goal", 0, "FloatGoal", "", {}),
+    ("goal", 1, "RunAroundLikeCrazyGoal", "1.2d", {"speed": 1.2}),
+    ("goal", 2, "LlamaFollowCaravanGoal", "2.0999999046325684d", {"speed": 2.0999999046325684}),
+    ("goal", 3, "RangedAttackGoal", "1.25d, 40, 20.0f", {"speed": 1.25, "interval": 40, "radius": 20.0}),
+    ("goal", 3, "PanicGoal", "1.2d", {"speed": 1.2}),
+    ("goal", 4, "BreedGoal", "1", {"speed": 1.0}),
+    ("goal", 5, "TemptGoal", "1.25d, &Llama.lambda$registerGoals$0, 0", {"speed": 1.25, "items": "#llama_tempt_items"}),
+    ("goal", 6, "FollowParentGoal", "1", {"speed": 1.0}),
+    ("goal", 7, "WaterAvoidingRandomStrollGoal", "0.7d", {"speed": 0.7}),
+    ("goal", 8, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+    ("goal", 9, "RandomLookAroundGoal", "", {}),
+    ("target", 1, "Llama$LlamaHurtByTargetGoal", "", {"alert": False}),
+    # (super(llama, Wolf.class, 16, false, true, "!((Wolf) target).isTame()"))
+    ("target", 2, "Llama$LlamaAttackWolfGoal", "", {"target": "Wolf", "interval": 16, "must_see": False, "must_reach": True}),
 ]
 PORTED_MOBS = {
     "PathfinderMob": {
@@ -1207,50 +1251,63 @@ PORTED_MOBS = {
     # ---- a camel (server/mobs/mob_camel.cpp), and what it is of a horse. The goals of a horse, its rearing and its taming
     # wait for the horses: no class that thinks runs them - a camel's registerGoals is empty, it cannot rear, and
     # it says it is tamed.
+    # server/mobs/mob_horse.cpp: what is every horse's, and the horse. (A camel is an AbstractHorse with goals, a pose and a brain of
+    # its own: mob_camel.cpp. What riding is, is server/riding.cpp's: docs/conventions/riding.md.)
     "AbstractHorse": {
         "class": ENTITY + "animal.equine.AbstractHorse",
         "interval": 400, "volume": 0.8, "food": "#horse_food",
+        # (RandomStandGoal is every one's that rears: what does not - a llama, a camel - has a registerGoals of its own.)
+        "branches": {"registerGoals": {"if (!this.canPerformRearing()) goto L137;": ("canPerformRearing", "return 1;")}},
+        "goals": [
+            ("goal", 1, "RunAroundLikeCrazyGoal", "1.2d", {"speed": 1.2}),
+            ("goal", 2, "BreedGoal", "1, AbstractHorse.class", {"speed": 1.0}),
+            ("goal", 4, "FollowParentGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "WaterAvoidingRandomStrollGoal", "0.7d", {"speed": 0.7}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("goal", 9, "RandomStandGoal", "", {}),
+            # (addBehaviourGoals)
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "AbstractHorse$MountPanicGoal", "1.2d", {"speed": 1.2}),
+            ("goal", 3, "TemptGoal", "1.25d, &AbstractHorse.lambda$addBehaviourGoals$0, 0",
+             {"speed": 1.25, "items": "#horse_tempt_items"}),
+        ],
+        "lambdas": {"lambda$addBehaviourGoals$0": "return i.is(ItemTags.HORSE_TEMPT_ITEMS);"},
         "declares": {
-            "registerGoals": HORSES, "addBehaviourGoals": HORSES, "defineSynchedData": "ported", "getFlag": "ported",
-            "setFlag": "ported", "isTamed": HORSES, "getOwnerReference": HORSES, "setOwner": HORSES, "setTamed": "ported",
+            "registerGoals": "ported", "addBehaviourGoals": "ported", "defineSynchedData": "ported", "getFlag": "ported",
+            "setFlag": "ported", "isTamed": "ported", "getOwnerReference": "ported", "setOwner": "ported", "setTamed": "ported",
             "onElasticLeashPull": "left out: leashes", "supportQuadLeash": "left out: leashes",
             "getQuadLeashOffsets": "left out: leashes", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
-            "setBred": "ported", "canUseSlot": "ported", "equipBodyArmor": HORSES,
-            "canDispenserEquipIntoSlot": "ported", "getTemper": "ported", "setTemper": "ported",
-            # (isPushable: "!isVehicle()" - where LivingEntity's asks "isAlive()" too, and that it climbs nothing.)
-            "modifyTemper": HORSES, "isPushable": "left out: a horse that dies is still pushed",
-            "eating": HORSES, "causeFallDamage": "ported",
-            "getInventorySize": "left out: its inventory", "createInventory": "left out: its inventory",
-            "getEquipSound": HORSES,
-            # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
-            "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
-            "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": RIDES,
-            "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": HORSES,
-            "getSoundVolume": "engine", "getAmbientSoundInterval": "engine",
-            "openCustomInventoryScreen": "left out: its inventory", "fedFood": "ported", "handleEating": HORSES,
-            "doPlayerRide": RIDES, "isImmobile": "ported", "isFood": "engine", "moveTail": "client",
-            "dropEquipment": "left out: its inventory", "aiStep": "ported",
+            "setBred": "ported", "canUseSlot": "ported", "equipBodyArmor": "ported",
+            "canDispenserEquipIntoSlot": "ported", "getTemper": "ported", "setTemper": "ported", "modifyTemper": "ported",
+            "isPushable": "elsewhere",      # (gen_physics.PUSHED_ANYHOW, Game::pushable)
+            "eating": "ported", "causeFallDamage": "ported", "getInventorySize": "ported", "createInventory": "ported",
+            "getEquipSound": "ported", "hurtServer": "ported", "canPerformRearing": "ported", "getEatingSound": "ported",
+            "getAngrySound": "ported", "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": "ported",
+            "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": "ported",
+            "getSoundVolume": "engine", "getAmbientSoundInterval": "engine", "openCustomInventoryScreen": "ported",
+            "fedFood": "ported", "handleEating": "ported", "doPlayerRide": "ported", "isImmobile": "ported", "isFood": "engine",
+            "moveTail": "client", "dropEquipment": "ported", "aiStep": "ported",
             # (Of a young one whose tag says Bred: setBred has no other caller. "navigation.createPath(mommy, 0)", and the
             # path is dropped: what is left of it is where a path that is made again would go - targetPos -, and a count
             # of its being stuck that begins anew.)
             "followMommy": "left out: nobody follows the path it makes, and only a tag has one make it",
-            "canEatGrass": "ported",
-            # (tick: a mouth shuts thirty ticks after it was opened, and what rears comes down when its count is out - told by
-            # the server too; a camel does neither. The rest is a client's: a tail, and the sizes all of it is drawn with.)
-            "tick": HORSES, "mobInteract": "ported", "openMouth": HORSES, "setEating": "ported",
-            "setStanding": HORSES, "clearStanding": "ported", "getAmbientStandSound": HORSES, "standIfPossible": HORSES,
-            "makeMad": HORSES, "tameWithName": HORSES, "tickRidden": RIDES, "getRiddenRotation": RIDES, "addPassenger": RIDES,
-            "getRiddenInput": RIDES, "getRiddenSpeed": RIDES, "executeRidersJump": RIDES, "playJumpSound": RIDES,
-            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "canMate": HORSES, "canParent": "ported",
-            "isMobControlled": RIDES, "getBreedOffspring": "engine", "setOffspringAttributes": HORSES,
-            "setOffspringAttribute": HORSES, "createOffspringAttribute": HORSES, "getEatAnim": "client", "getStandAnim": "client",
-            "getMouthAnim": "client", "onPlayerJump": RIDES, "canJump": RIDES, "handleStartJump": RIDES, "handleStopJump": RIDES,
-            "spawnTamingParticles": "client", "handleEntityEvent": "client", "positionRider": RIDES, "generateMaxHealth": HORSES,
-            "generateJumpStrength": HORSES, "generateSpeed": HORSES, "onClimbable": "elsewhere",
-            "getSlot": "left out: its inventory", "getControllingPassenger": RIDES, "getDismountLocationInDirection": RIDES,
-            "getDismountLocationForPassenger": RIDES, "randomizeAttributes": "engine", "finalizeSpawn": "ported",
-            "hasInventoryChanged": "left out: its inventory", "getAmbientStandInterval": HORSES,
-            "getPassengerAttachmentPoint": RIDES, "getInventoryColumns": "left out: its inventory",
+            "canEatGrass": "ported", "tick": "ported", "mobInteract": "ported", "openMouth": "ported", "setEating": "ported",
+            "setStanding": "ported", "clearStanding": "ported", "getAmbientStandSound": "ported", "standIfPossible": "ported",
+            "makeMad": "ported", "tameWithName": "ported", "tickRidden": "ported", "getRiddenRotation": "ported",
+            "addPassenger": "ported",
+            # (Whoever steers it moves it on its own client: canSimulateMovement is false here.)
+            "getRiddenInput": "client", "getRiddenSpeed": "client", "executeRidersJump": "client", "playJumpSound": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "canMate": "ported", "canParent": "ported",
+            "isMobControlled": "ported", "getBreedOffspring": "engine", "setOffspringAttributes": "ported",
+            "setOffspringAttribute": "ported", "createOffspringAttribute": "ported", "getEatAnim": "client", "getStandAnim": "client",
+            "getMouthAnim": "client", "onPlayerJump": "client", "canJump": "ported", "handleStartJump": "ported",
+            "handleStopJump": "ported", "spawnTamingParticles": "client", "handleEntityEvent": "client", "positionRider": "elsewhere",
+            "generateMaxHealth": "ported", "generateJumpStrength": "ported", "generateSpeed": "ported", "onClimbable": "elsewhere",
+            "getSlot": "left out: /item and /loot do not reach what an entity carries", "getControllingPassenger": "elsewhere",
+            "getDismountLocationInDirection": "elsewhere", "getDismountLocationForPassenger": "elsewhere",
+            "randomizeAttributes": "engine", "finalizeSpawn": "ported", "hasInventoryChanged": "ported",
+            "getAmbientStandInterval": "ported", "getPassengerAttachmentPoint": "elsewhere", "getInventoryColumns": "ported",
         },
     },
     "Camel": {
@@ -1412,6 +1469,155 @@ PORTED_MOBS = {
             "getLeashOffset": "client", "finalizeSpawn": "ported", "spawnJockey": "ported",
         },
     },
+    "Horse": {
+        "class": ENTITY + "animal.equine.Horse",
+        "ambient": "entity.horse.ambient", "offspring": "horse", "baby": ("scaled", 0.7),
+        "ambient_lines": ["if (!this.isBaby()) goto L13;", "goto L16;  // carrying SoundEvents.HORSE_AMBIENT_BABY"],
+        "offspring_lines": ["if (!(partner instanceof Donkey)) goto L33;",
+                            "baby = EntityTypes.MULE.create(level, EntitySpawnReason.BREEDING);", "if (baby == null) goto L31;",
+                            "this.setOffspringAttributes(partner, baby);"],
+        "declares": {
+            "randomizeAttributes": "ported", "defineSynchedData": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "setTypeVariant": "ported", "getTypeVariant": "ported",
+            "setVariantAndMarkings": "ported", "getVariant": "ported", "setVariant": "ported", "get": TO_STACK,
+            "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "getMarkings": "ported",
+            "playGallopSound": "ported", "getAmbientSound": "ported", "getDeathSound": "ported", "getEatingSound": "ported",
+            "getHurtSound": "ported", "getAngrySound": "ported", "mobInteract": "ported", "canMate": "ported",
+            "getBreedOffspring": "ported", "canUseSlot": "ported",
+            # (doHurtEquipment(source, damage, BODY): no armor of a horse wears - "damage_on_hurt": false of all of them.)
+            "hurtArmor": "left out: what a stack says that is made to wear, by its components (nothing a horse puts on does)",
+            "finalizeSpawn": "ported", "getDefaultDimensions": "engine",
+        },
+    },
+    "AbstractChestedHorse": {       # (its young: half of its type's size, by a field of each - babyDimensions)
+        "class": ENTITY + "animal.equine.AbstractChestedHorse",
+        "baby": ("half",),
+        "declares": {
+            "randomizeAttributes": "ported", "defineSynchedData": "ported", "createBaseChestedHorseAttributes": "engine",
+            "hasChest": "ported", "setChest": "ported", "getDefaultDimensions": "engine", "dropEquipment": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "getSlot": "left out: /item and /loot do not reach what an entity carries (a dispenser's chest does)",
+            "mobInteract": "ported", "equipChest": "ported", "getQuadLeashOffsets": "left out: leashes",
+            "playChestEquipsSound": "ported", "getInventoryColumns": "ported",
+        },
+    },
+    "Donkey": {
+        "class": ENTITY + "animal.equine.Donkey",
+        "ambient": "entity.donkey.ambient", "offspring": "donkey",
+        "offspring_lines": ["if (!(partner instanceof Horse)) goto L13;", "goto L16;  // carrying EntityTypes.MULE"],
+        "declares": {
+            "getAmbientSound": "engine", "getAngrySound": "ported", "getDeathSound": "elsewhere", "getEatingSound": "ported",
+            "getHurtSound": "elsewhere", "canMate": "ported", "playJumpSound": "ported", "getBreedOffspring": "ported",
+        },
+    },
+    "Mule": {
+        "class": ENTITY + "animal.equine.Mule",
+        "ambient": "entity.mule.ambient", "offspring": "mule",
+        "declares": {
+            "getAmbientSound": "engine", "getAngrySound": "ported", "getDeathSound": "elsewhere", "getEatingSound": "ported",
+            "getHurtSound": "elsewhere", "playJumpSound": "ported", "playChestEquipsSound": "ported", "getBreedOffspring": "engine",
+        },
+    },
+    "SkeletonHorse": {
+        "class": ENTITY + "animal.equine.SkeletonHorse",
+        "ambient": "entity.skeleton_horse.ambient", "offspring": "skeleton_horse", "baby": ("scaled", 0.7),
+        "ambient_lines": ["if (!this.isEyeInFluid(FluidTags.WATER)) goto L14;", "return SoundEvents.SKELETON_HORSE_AMBIENT_WATER;"],
+        # (AbstractHorse's, less its addBehaviourGoals: this one's is empty.)
+        "goals": [
+            ("goal", 1, "RunAroundLikeCrazyGoal", "1.2d", {"speed": 1.2}),
+            ("goal", 2, "BreedGoal", "1, AbstractHorse.class", {"speed": 1.0}),
+            ("goal", 4, "FollowParentGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "WaterAvoidingRandomStrollGoal", "0.7d", {"speed": 0.7}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("goal", 9, "RandomStandGoal", "", {}),
+        ],
+        "late": [("goal", 1, "SkeletonTrapGoal", "", {}, "skeletonTrapGoal")],
+        "declares": {
+            "createAttributes": "engine", "checkSkeletonHorseSpawnRules": "elsewhere", "randomizeAttributes": "ported",
+            "addBehaviourGoals": "ported", "getAmbientSound": "ported", "getDeathSound": "elsewhere", "getHurtSound": "elsewhere",
+            "getSwimSound": "ported", "playSwimSound": "engine", "playJumpSound": "ported", "getDefaultDimensions": "engine",
+            "aiStep": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "getWaterSlowDown": "elsewhere",        # (gen_physics)
+            "isTrap": "ported", "setTrap": "ported", "getBreedOffspring": "engine", "mobInteract": "ported", "canUseSlot": "ported",
+            "canAgeUp": "ported",
+        },
+    },
+    "ZombieHorse": {
+        "class": ENTITY + "animal.equine.ZombieHorse",
+        "ambient": "entity.zombie_horse.ambient", "food": "#zombie_horse_food", "offspring": "zombie_horse", "baby": ("scaled", 0.7),
+        "stays": False,
+        "goals": [
+            ("goal", 1, "RunAroundLikeCrazyGoal", "1.2d", {"speed": 1.2}),
+            ("goal", 2, "BreedGoal", "1, AbstractHorse.class", {"speed": 1.0}),
+            ("goal", 4, "FollowParentGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "WaterAvoidingRandomStrollGoal", "0.7d", {"speed": 0.7}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("goal", 9, "RandomStandGoal", "", {}),
+            # (addBehaviourGoals)
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 3, "TemptGoal", "1.25d, &ZombieHorse.lambda$addBehaviourGoals$0, 0", {"speed": 1.25, "items": "#zombie_horse_food"}),
+        ],
+        "lambdas": {"lambda$addBehaviourGoals$0": "return i.is(ItemTags.ZOMBIE_HORSE_FOOD);"},
+        "declares": {
+            "createAttributes": "engine", "interact": "ported", "removeWhenFarAway": "engine", "isMobControlled": "ported",
+            "randomizeAttributes": "ported", "generateZombieHorseJumpStrength": "ported", "generateZombieHorseSpeed": "ported",
+            "getAmbientSound": "engine", "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "getAngrySound": "ported",
+            "getEatingSound": "ported", "getBreedOffspring": "engine", "canFallInLove": "ported", "addBehaviourGoals": "ported",
+            "finalizeSpawn": "ported", "mobInteract": "ported", "canUseSlot": "ported", "canBeLeashed": "left out: leashes",
+            "isFood": "engine", "sunProtectionSlot": "ported", "getQuadLeashOffsets": "left out: leashes",
+            "getDefaultDimensions": "engine", "chargeSpeedModifier": "left out: no mob uses a spear yet", "canAgeUp": "ported",
+        },
+    },
+    "Llama": {      # server/mobs/mob_llama.cpp
+        "class": ENTITY + "animal.equine.Llama",
+        "ambient": "entity.llama.ambient", "food": "#llama_food", "offspring": "llama", "baby": ("scaled", 0.5),
+        "offspring_lines": ["baby = this.makeNewLlama();", "if (baby == null) goto L99;", "this.setOffspringAttributes(partner, baby);",
+                            "otherLlama = partner;",
+                            "babyStrength = this.random.nextInt(Math.max(this.getStrength(), otherLlama.getStrength())) + 1;",
+                            "if (this.random.nextFloat() >= 0.03f) goto L65;", "babyStrength += 1;",
+                            "return this.getBreedOffspring(v1, v2);"],
+        "goals": LLAMA_GOALS,
+        "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.LLAMA_TEMPT_ITEMS);"},
+        "declares": {
+            "isTraderLlama": "client", "setStrength": "ported", "setRandomStrength": "ported", "getStrength": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "registerGoals": "ported",
+            "createAttributes": "engine", "defineSynchedData": "ported", "getVariant": "ported", "setVariant": "ported",
+            "get": TO_STACK, "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "isFood": "engine",
+            "handleEating": "ported", "isImmobile": "ported", "finalizeSpawn": "ported", "canPerformRearing": "ported",
+            "getAngrySound": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getEatingSound": "ported", "playStepSound": "engine", "playChestEquipsSound": "ported",
+            "getInventoryColumns": "ported", "canUseSlot": "ported", "getMaxTemper": "ported", "canMate": "ported",
+            "getBreedOffspring": "ported", "makeNewLlama": "ported", "spit": "ported", "setDidSpit": "ported",
+            "causeFallDamage": "ported", "leaveCaravan": "ported", "joinCaravan": "ported", "hasCaravanTail": "ported",
+            "inCaravan": "ported", "getCaravanHead": "ported", "followLeashSpeed": "left out: leashes",
+            "supportQuadLeash": "left out: leashes", "followMommy": "left out: as AbstractHorse's", "canEatGrass": "ported",
+            "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "getLeashOffset": "left out: leashes",
+            "getDefaultDimensions": "engine", "getPassengerAttachmentPoint": "elsewhere",
+        },
+    },
+    "TraderLlama": {
+        "class": ENTITY + "animal.equine.TraderLlama",
+        # (makeNewLlama is what it has of its own in getBreedOffspring.)
+        "offspring": "trader_llama", "offspring_lines": None,
+        "goals": LLAMA_GOALS + [
+            ("goal", 1, "PanicGoal", "2.0d", {"speed": 2.0}),
+            ("target", 1, "TraderLlama$TraderLlamaDefendWanderingTraderGoal", "", {}),
+            ("target", 2, "NearestAttackableTargetGoal", "Zombie.class, 1, &TraderLlama.lambda$registerGoals$0",
+             {"target": "Zombie", "must_see": True, "not": "ZombifiedPiglin"}),
+            ("target", 2, "NearestAttackableTargetGoal", "AbstractIllager.class, 1", {"target": "AbstractIllager", "must_see": True}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": ["if (target.is(EntityTypes.ZOMBIFIED_PIGLIN)) goto L14;", "goto L15;  // carrying 1"]},
+        "declares": {
+            "isTraderLlama": "client", "makeNewLlama": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "registerGoals": "ported",
+            "setDespawnDelay": "left out: a wandering trader's (WanderingTraderSpawner), and none comes yet",
+            "doPlayerRide": "ported", "aiStep": "ported", "maybeDespawn": "ported", "canDespawn": "ported",
+            "isLeashedToWanderingTrader": "left out: leashes",
+            "isLeashedToSomethingOtherThanTheWanderingTrader": "left out: leashes", "finalizeSpawn": "ported",
+        },
+    },
     # server/mobs/mob_creaking.cpp: it stands still while a player looks at it, and is after whoever did. One that a creaking
     # heart made (server/blocks/creaking_hearts.cpp) no blow hurts, and it is gone with its heart. It has a Brain.
     "Creaking": {
@@ -1513,6 +1719,26 @@ def _methods(version: str, cls: str) -> dict[str, list[str]]:
     return out
 
 
+def _goal_methods(version: str, name: str) -> dict[str, list[str]]:
+    """_methods of a ported class - but a method of its `branches` whole, past its labels, without the lines that branch: what
+    each of those asks is answered as the entry says by every class it is run for."""
+    entry = PORTED_MOBS[name]
+    methods = _methods(version, entry["class"])
+    for method, asked in entry.get("branches", {}).items():
+        text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False).splitlines()
+        first = next(i for i, line in enumerate(text) if re.match(rf"^  (?! )(?:[\w.$<>\[\]?, ]+ )?{method}\(.*\) \{{$", line))
+        body = [line.strip() for line in text[first + 1:text.index("  }", first)] if not re.fullmatch(r"  L\d+:", line)]
+        if (branching := [line for line in body if line.startswith(("if ", "goto "))]) != list(asked):
+            die(f"gen_mobs.PORTED_MOBS[{name}].branches: {entry['class']}.{method} branches by {branching}")
+        for other, said in PORTED_MOBS.items():
+            for question, answer in asked.values():
+                answered = _methods(version, said["class"]).get(question) if question in said["declares"] else None
+                if answered is not None and answered != [answer] and method not in said["declares"]:
+                    die(f"{said['class']}.{question} reads {answered}, and {entry['class']}.{method} asks it: enter what it adds then")
+        methods[method] = [line for line in body if line not in asked]
+    return methods
+
+
 def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list[str]]) -> None:
     """What PORTED_MOBS says of a class - its food, its young, its sounds - against the method that says it."""
     where = f"gen_mobs.PORTED_MOBS[{die_at}]"
@@ -1530,7 +1756,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
     says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
     young = entry.get("offspring", "")
-    if ("offspring" in entry) != (f" EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
+    if "offspring_lines" in entry:
+        if methods.get("getBreedOffspring") != entry["offspring_lines"]:
+            die(f"{where}.offspring_lines: {entry['class']}.getBreedOffspring reads {methods.get('getBreedOffspring')}")
+    elif ("offspring" in entry) != (f" EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
         die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
     ambient = entry.get("ambient", "")
     if "ambient_lines" in entry:
@@ -1570,6 +1799,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
         _, scale, eye = entry["baby"]
         if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)", m.group(1)):
+            die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
+    elif "baby" in entry and entry["baby"][0] == "scaled":
+        # ("EntityTypes.HORSE.getDimensions().withAttachments(..).scale(0.7f)": where who rides one sits is gen_riding's.)
+        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.withAttachments\(.*\)\.scale\({entry['baby'][1]!r}f\)", m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif "baby" in entry and entry["baby"][0] == "half":
         # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
@@ -1666,7 +1899,7 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     # The classes a call may reach, the class itself first and then those above it as a "super." call reaches them
     # (each entered too): "super.registerGoals()" reads the next one's, "this.addBehaviourGoals()" the nearest to the
     # class that declares it.
-    chain = [(entry["class"], methods)]
+    chain = [(entry["class"], _goal_methods(version, die_at))]
 
     def above(level: int) -> int:
         if level + 1 == len(chain):
@@ -1675,7 +1908,7 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
             up = re.search(r" extends (\w+)", text.splitlines()[0])
             if not up or up.group(1) not in PORTED_MOBS:
                 die(f"{cls} calls a method of its superclass, which gen_mobs.PORTED_MOBS does not have")
-            chain.append((PORTED_MOBS[up.group(1)]["class"], _methods(version, PORTED_MOBS[up.group(1)]["class"])))
+            chain.append((PORTED_MOBS[up.group(1)]["class"], _goal_methods(version, up.group(1))))
         return level + 1
 
     def lines_of(method: str, start: int = 0) -> None:
@@ -1733,7 +1966,7 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     if entry.get("late"):
         ctor = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
         for _, _, cls, args, _, field in entry["late"]:
-            if f"this.{field} = new {cls}(this, {args});" not in ctor:
+            if f"this.{field} = new {cls}(this{args and ', ' + args});" not in ctor:
                 die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']} does not make its {field} as 'new {cls}(this, {args})'")
     return entry.get("goals", [])
 
@@ -2230,7 +2463,8 @@ inline constexpr unsigned char kFloor[] = {
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
-                   "GolemRandomStrollInVillageGoal") or melee:
+                   "GolemRandomStrollInVillageGoal", "RunAroundLikeCrazyGoal", "AbstractHorse$MountPanicGoal",
+                   "LlamaFollowCaravanGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)
@@ -2403,8 +2637,8 @@ inline constexpr unsigned char kFloor[] = {
         f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
-        elif baby[0] == "half":     # LivingEntity.getAgeScale: a half of all three
-            baby = tuple(f32(f32(t[key]) * 0.5) for key in ("width", "height", "eye_height"))
+        elif baby[0] in ("half", "scaled"):     # LivingEntity.getAgeScale: a half of all three; EntityDimensions.scale: of all three
+            baby = tuple(f32(f32(t[key]) * f32(0.5 if baby[0] == "half" else baby[1])) for key in ("width", "height", "eye_height"))
         # Its brain: the nearest class of its chain that makes one (makeBrain).
         brain = next((brain_of[c] for c in own if c in brain_of), None)
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):

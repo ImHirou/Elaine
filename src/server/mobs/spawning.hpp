@@ -56,6 +56,7 @@ struct SpawnGroup {
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
+    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

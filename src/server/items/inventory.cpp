@@ -9,6 +9,7 @@
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/blocks/enchanting.hpp"
+#include "server/mobs/pickup.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -27,6 +28,9 @@ constexpr u32 kNoLimit = 0x7FFFFFFF;  // Integer.MAX_VALUE where vanilla passes 
 constexpr u32 kContainerLimit = 99;   // Container.getMaxStackSize()
 
 constexpr i32 kInventorySlots = 36;  // addStandardInventorySlots: 27 + 9, the tail of every menu
+
+// HorseInventoryMenu: slot 0 is its saddle's, slot 1 its armour's.
+u32 gear_slot(i32 slot) { return slot == 0 ? equip::kSaddle : equip::kBody; }
 
 // InventoryMenu.SLOT_IDS: slots 5..8 are head, chest, legs, feet.
 u32 armor_slot(i32 slot) { return equip::kHead - static_cast<u32>(slot - menu_slot::kArmorFirst); }
@@ -163,7 +167,9 @@ i32 Menu::inventory_base() const {
         case Kind::kLectern: return 1;      // (LecternMenu has no inventory slots: slot_count)
         case Kind::kBeacon: return 1;       // BeaconMenu.INV_SLOT_START
         case Kind::kEnchantment: return 2;  // (EnchantmentMenu: its two, then the inventory's)
-        default: return 10;                 // CraftingMenu.INV_SLOT_START
+        case Kind::kMount:
+            return 2 + 3 * static_cast<i32>(rows_);  // AbstractMountInventoryMenu: SLOT_INVENTORY_START, INVENTORY_ROWS
+        default: return 10;                          // CraftingMenu.INV_SLOT_START
     }
 }
 
@@ -186,6 +192,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (kind_ == Kind::kLectern) return SlotKind::kBook;
     if (kind_ == Kind::kBeacon) return SlotKind::kPayment;
     if (kind_ == Kind::kEnchantment) return slot == 0 ? SlotKind::kEnchantItem : SlotKind::kLapis;
+    if (kind_ == Kind::kMount) return slot < 2 ? SlotKind::kGear : SlotKind::kPlain;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -216,6 +223,7 @@ ItemStack& Menu::at(i32 slot) {
         case Kind::kLectern: return c_.chest[0][slot];
         case Kind::kBeacon: return table_[0];
         case Kind::kEnchantment: return table_[slot];
+        case Kind::kMount: return slot < 2 ? c_.worn[gear_slot(slot)] : c_.chest[0][slot - 2];
         case Kind::kCrafting: return slot == 0 ? table_result_ : table_[slot - 1];
         default: return slot == inventory_base() - 1 ? table_result_ : table_[slot];  // a station: its inputs, its result
     }
@@ -232,7 +240,8 @@ i32 Menu::slot_of(u32 index) {
 u32 Menu::slot_limit(i32 slot) const {
     const SlotKind kind = kind_of(slot);
     // (EnchantmentMenu's first slot: "getMaxStackSize() { return 1; }")
-    return kind == SlotKind::kArmor || kind == SlotKind::kBottle || kind == SlotKind::kPayment || kind == SlotKind::kEnchantItem
+    return kind == SlotKind::kArmor || kind == SlotKind::kBottle || kind == SlotKind::kPayment ||
+                   kind == SlotKind::kEnchantItem || kind == SlotKind::kGear
                ? 1
                : kContainerLimit;
 }
@@ -267,6 +276,8 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
             return !(crafter() && slot < inventory_base() && (c_.crafter->disabled >> slot & 1));
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
+        case SlotKind::kGear:  // ...of the mount's
+            return s.equip_slot() == gear_slot(slot) && (c_.mount_slots >> gear_slot(slot) & 1) && pickup::fits(s, c_.mount_type);
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
         case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
         case SlotKind::kLapis: return s.item() == gen::item::kLapisLazuli;                // "itemStack.is(Items.LAPIS_LAZULI)"
@@ -281,7 +292,7 @@ bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
     if (kind_of(slot) == SlotKind::kShown) return false;
     // AnvilMenu.mayPickup: "(player.hasInfiniteMaterials() || player.experienceLevel >= cost) && cost > 0"
     if (kind_of(slot) == SlotKind::kCombined) return (cx.creative || cx.level >= anvil_cost_) && anvil_cost_ > 0;
-    if (kind_of(slot) != SlotKind::kArmor || cx.creative) return true;
+    if ((kind_of(slot) != SlotKind::kArmor && kind_of(slot) != SlotKind::kGear) || cx.creative) return true;
     // ArmorSlot: what carries an enchantment with the prevent_armor_change effect stays on. In
     // the vanilla data that is the curse of binding alone.
     const ItemStack& s = at(slot);
@@ -321,6 +332,12 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
         case SlotKind::kFuel:
         case SlotKind::kOutput: c_.furnace->set_item(static_cast<u32>(slot), std::move(s)); break;
         case SlotKind::kShown: break;
+        case SlotKind::kGear: {
+            const bool put_on = !s.empty();
+            at(slot) = std::move(s);
+            cx.fx.push_back(Effect::mount_gear(gear_slot(slot), put_on ? Effect::kGearOn : Effect::kGearOther));
+            break;
+        }
         case SlotKind::kStationIn:  // a SimpleContainer whose setChanged is the menu's slotsChanged
             at(slot) = std::move(s);
             station_changed(cx);
@@ -367,6 +384,7 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);      // SimpleContainer.removeItem: setChanged
     if (kind == SlotKind::kStationIn && !taken.empty()) station_changed(cx);  // ...of a station's inputs as well
     if ((kind == SlotKind::kEnchantItem || kind == SlotKind::kLapis) && !taken.empty()) enchant_changed(cx);
+    if (kind == SlotKind::kGear && !taken.empty()) cx.fx.push_back(Effect::mount_gear(gear_slot(slot), Effect::kGearOther));
     return taken;
 }
 
@@ -381,6 +399,8 @@ bool Menu::try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemS
             equip_hook(armor_slot(slot), taken, {}, cx);
         else if (kind == SlotKind::kOffhand)
             equip_hook(equip::kOffhand, taken, {}, cx);
+        else if (kind == SlotKind::kGear)
+            cx.fx.push_back(Effect::mount_gear(gear_slot(slot), Effect::kGearOff));
         set(slot, {}, cx);
     }
     return true;
@@ -664,6 +684,28 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
                 moved = false;
             }
             break;
+        case Kind::kMount: {
+            // AbstractMountInventoryMenu.quickMoveStack: what it wears and carries into the inventory, from the far end; what it
+            // may wear, and has nothing in the place of, onto it - and nowhere else; anything else into its chest, and what
+            // that has no room for to the other half of the inventory, which ends the move ("return ItemStack.EMPTY").
+            if (slot < base) {
+                moved = move_to(stack, base, end, true, cx);
+            } else if (may_place(1, stack) && at(1).empty()) {
+                moved = move_to(stack, 1, 2, false, cx);
+            } else if (may_place(0, stack) && at(0).empty()) {
+                moved = move_to(stack, 0, 1, false, cx);
+            } else {
+                moved = base > 2 && move_to(stack, 2, base, false, cx);
+                if (!moved) {
+                    slot < hotbar ? move_to(stack, hotbar, end, false, cx) : move_to(stack, base, hotbar, false, cx);
+                    if (at(slot).empty()) at(slot) = {};
+                    return {};
+                }
+            }
+            if (!moved) return {};
+            if (at(slot).empty()) set(slot, {}, cx);  // "slot.setByPlayer(ItemStack.EMPTY)": a gear slot hears of it
+            return clicked;                           // (whatever is left of it: "return clicked")
+        }
         case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
             if (slot == 2)
                 moved = move_to(stack, base, end, true, cx);

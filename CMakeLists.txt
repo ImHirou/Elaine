@@ -322,6 +322,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_camel.cpp
   src/server/mobs/mob_strider.cpp
   src/server/mobs/mob_horse.cpp
+  src/server/mobs/mob_llama.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
@@ -604,6 +605,7 @@ if(MC_TESTS)
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/pickup_test.cpp
+      tests/unit/horse_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
       tests/unit/bundle_test.cpp

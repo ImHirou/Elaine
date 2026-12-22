@@ -76,7 +76,8 @@ the class's aiStep            its own - Game::own_step, for the ticks a class co
                                 of whoever may pick something up: Mob.aiStep's burnUndead (#burn_in_daylight: a draw
                                 a tick in the light) and what lies by it (pick_up_loot), then what its class does
                                 behind its tick (Spider: is it at a wall; a husk's drowningTracker - it may be
-                                another now, and gone; a horse mends and grazes)
+                                another now, and gone; a horse mends, grazes,
+                                comes down from its hind legs)
 every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no flag is ever disabled)
 ```
 
@@ -517,10 +518,23 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
 - **What is a class's and what is its body's.** What a mob does for being a horse is entered as `AbstractHorse` and
-  asked by its class bit (`horse_step`, `horse_immobile`, `can_parent`: `mob_camel.cpp`). What is of a camel's body -
-  the size of its pose, that it holds still, its fall, its tag - is asked by type (`entity::is_camel`), because a camel
-  husk has it and no mind. Whoever enters the next horse reads the places that ask `is_camel`: `Cold::horse` is told and
-  saved for those two alone.
+  asked by its class bit (`horse_step`, `horse_immobile`, `can_parent`: `mob_horse.cpp`); what is of its body and its tag by
+  its type (`entity::is_horse`). What is of a camel's body - the size of its pose, that it holds still, its tag - is asked by
+  type too (`entity::is_camel`), because a camel husk has it and no mind.
+- **A horse and its kin** (`mob_horse.cpp`): one file for the classes below `AbstractHorse`, whose methods ask the type where a
+  class says otherwise (`voice_of`, `meal_of`, `rears`, `randomize_horse`). What its class counts is `HorseOwn`, and is counted
+  of one that rests too (`mob_after`): how long it grazes, stands on its hind legs, has its mouth open - and how far up it is
+  (`stand_anim`), which nobody is told and its rider's seat goes by. What it is born with is pure (`mobs/horses.hpp`). Two
+  animals of other types may be a pair (`Game::may_mate`: a horse and a donkey) and what comes of them is a third's
+  (`horse_offspring_type`): the goals of breeding and of following ask `may_mate` and `same_class`, not the type.
+  Whatever has one rear asks `stand_if_possible`, which does nothing while a player steers it: it is no "effective AI" here then.
+  What one carries is its `Hold` (`renew_hold`: another one whenever its chest comes or goes), what a llama does beside that is
+  `mob_llama.cpp`: it spits once at who hit it (`LlamaOwn::did_spit` ends the goal that is after them), and walks behind the one before
+  it where the first is led - `Game::led`, `Game::anybody_led` are where a leash is asked for, and say no until there are any.
+- **A trap** (`SkeletonTrapGoal`) is a row that comes and goes (`late`, as a zombie's door): `Game::set_trap` is `SkeletonHorse.setTrap`,
+  and the row takes itself away in the middle of its own tick. A storm asks `skeleton_trap_at(pos, on_rod)`: the draw, and the horse.
+- **A `registerGoals` that branches** (`AbstractHorse`'s, by `canPerformRearing`) is read whole where its class is entered with
+  `branches`: the line, the method it asks, what that has to answer - and every ported class below it is held to that answer.
 - **A class that moves in a way of its own** is ported with its mind: a spider is out of `gen_physics.OWN_MOVEMENT`
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
@@ -530,7 +544,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
   wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
   `AbstractHorse` a camel's: worn by one that lives and is grown, taken from a dispenser by one that picks nothing up)
-  is entered in `wears_saddle` and in `equip_sound`; a horse, once it thinks, needs its `isTamed` there. Which of two
+  is entered in `wears_saddle` and in `equip_sound`; a horse's and its kin's go by whether it is tame (`can_use_slot`,
+  `dispense_equipment`). Which of two
   stacks it would rather have is pure (`mobs/pickup.hpp`), and what a class says of it a table:
   `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`, `kWearers`. What it
   takes it drops whole when it dies, and it stays (`keep_equipped`). It makes and removes entities: a row is read again

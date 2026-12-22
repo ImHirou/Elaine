@@ -10681,22 +10681,22 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
 
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What has no mind and rests - a horse - is come by by no pass over the entities; one that rested in a chunk that ticks
+    """What has no mind and rests - a panda - is come by by no pass over the entities; one that rested in a chunk that ticks
     no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
     very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
-    horse = "@e[type=horse,limit=1]"
+    panda = "@e[type=panda,limit=1]"
 
     def age() -> int:
-        return int(_entity_tag(a, horse, "Age"))
+        return int(_entity_tag(a, panda, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon horse 88.5 -60 8.5 {Age:1000,Tame:1b}")
-    until(a, lambda _: of_type(a, "kHorse"), ticks=1000)
+    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000}")
+    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
-    # She goes back, and a second later what is farther has left: the horse's chunk ticks no more.
+    # She goes back, and a second later what is farther has left: the panda's chunk ticks no more.
     run_command(a, "tp @s 8.5 -60 8.5")
     for _ in range(200):
         was = age()
@@ -10710,7 +10710,7 @@ def an_age_waits_once_a_pass(srv: Server):
     assert age() == was, "...and what no pass comes by goes on ageing"
     # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
     a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
-    said = run_command(a, f"data get entity {horse} Age", ticks=6)["said"]
+    said = run_command(a, f"data get entity {panda} Age", ticks=6)["said"]
     assert shown(said[-1]["with"][-1]) == str(was), (was, said)
 
 
@@ -17883,6 +17883,30 @@ def a_spear(srv: Server):
 
 
 @test(gamemode="survival")
+def a_spear_goes_past_what_nothing_hurts_yet(srv: Server):
+    """PiercingWeapon.canHitEntity leaves out what is invulnerable, for good or for a time (Entity.isInvulnerable): of two pigs in
+    one line the stab hits the one behind and not the one before it - and both, when that one's sixty ticks are over."""
+    a, b, ida, idb, far = fight_start(srv, "iron_spear")
+    x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    srv.console(f"tp @e[type=pig] {x} {y} {z + 3.6}")
+    hold(b, 0)
+    b.send("move_player_rot", struct.pack(">ffB", 0.0, 20.0, 1))
+    settle(a, b, ticks=30)
+    srv.console(f"summon pig {x} {y} {z + 2.6} {{NoAI:1b,invulnerable_time:60}}")
+    settle(a, b, ticks=2)
+    (near,) = set(of_type(a, "kPig")) - {far}
+    stabs = varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)        # ServerboundPlayerActionPacket.Action.STAB
+    b.send("player_action", stabs)
+    settle(a, b, ticks=4)
+    assert [event[0] for event in a.damage_events] == [far], a.damage_events
+    settle(a, b, ticks=60)
+    del a.damage_events[:]
+    b.send("player_action", stabs)
+    settle(a, b, ticks=4)
+    assert sorted(event[0] for event in a.damage_events) == sorted((near, far)), a.damage_events
+
+
+@test(gamemode="survival")
 def a_shield(srv: Server):
     """BLOCKS_ATTACKS (the shield's component; LivingEntity.applyItemBlocking): held up for a quarter
     of a second it takes what comes from before its holder - no hit is told, the block is heard,
@@ -20596,7 +20620,7 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon horse 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
+        got = run_command(a, "summon panda 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
         assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
@@ -36049,7 +36073,7 @@ def a_mob_comes_back_looking_ahead():
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
-    young, a chicken's egg and the tick it comes in."""
+    young, a chicken's egg and the tick it comes in, what a donkey carries."""
     world = tempfile.mkdtemp(prefix="world-animals-")
     srv = None
     try:
@@ -36066,6 +36090,8 @@ def animals_are_kept():
         run_command(a, f'summon chicken {x + 3} {y} {z} {{{NO_SPEED},EggLayTime:7000,Tags:["h"]}}')
         run_command(a, f'summon pig {x + 3} {y} {z + 3} {{{NO_SPEED},Age:-9000,AgeLocked:1b,Tags:["p"]}}')
         run_command(a, f'summon mooshroom {x + 6} {y} {z} {{{NO_SPEED},Type:"brown",Tags:["m"]}}')
+        run_command(a, f'summon donkey {x + 6} {y} {z + 3} {{{NO_SPEED},Tame:1b,ChestedHorse:1b,Items:[{{Slot:3b,id:"minecraft:stone",count:7}}],'
+                       'Tags:["d"]}')
         _use_on(a, cow, I["kWheat"])
         step_game(a, 10)
         assert _entity_tag(a, "@e[tag=c,limit=1]", "InLove") == "590"
@@ -36092,6 +36118,8 @@ def animals_are_kept():
         assert 6800 < int(_entity_tag(c, "@e[tag=h,limit=1]", "EggLayTime")) <= 7000
         assert _entity_tag(c, "@e[tag=p,limit=1]", "Age") == "-9000" and _entity_tag(c, "@e[tag=p,limit=1]", "AgeLocked") == "1b"
         assert _entity_tag(c, "@e[tag=m,limit=1]", "Type") == '"brown"'
+        assert [_entity_tag(c, "@e[tag=d,limit=1]", path) for path in ("Tame", "ChestedHorse", "Items[0].Slot", "Items[0].count")] == \
+            ["1b", "1b", "3b", "7"]
         (moo,) = of_type(c, "kMooshroom").values()
         assert moo.data[mc.MOOSHROOM_DATA["kType"]] == (mc.SERIALIZER["kInt"], 1), moo.data
         assert srv.stop() == 0, srv.read_log()
@@ -36127,8 +36155,8 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman",)      # (...ten of the plain's 515: one, some nights)
-ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow")
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse")      # (...ten and five of the plain's 515: one, some nights)
+ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
 @test(spawn_mobs="true")
@@ -38624,7 +38652,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
     sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
-    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young horse, makes
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young panda, makes
     nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
@@ -38695,7 +38723,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kHorse", {"Age": -100}))):
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kPanda", {"Age": -100}))):
         assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
@@ -44010,6 +44038,7 @@ def _ask_all(c: Client, lines: list) -> list:
 # a type of theirs: a key, and a value - said as a tag says it and as `/data get` shows it - that is neither what one is
 # made with nor what a tag without the key reads as. (Those that have no mind yet are asked when they have one.)
 ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
+HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
@@ -44022,6 +44051,14 @@ OWN_KEYS = {
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
     "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
+    # AbstractHorse's and Horse's
+    "horse": {**HORSES_KEYS, "Variant": "517"},
+    # ...AbstractChestedHorse's (what is in the chest: a_donkey_carries_what_is_put_into_its_chest); SkeletonHorse's; Llama's, and
+    # TraderLlama's
+    "donkey": {**HORSES_KEYS, "ChestedHorse": "1b"}, "mule": {**HORSES_KEYS, "ChestedHorse": "1b"},
+    "skeleton_horse": {**HORSES_KEYS, "SkeletonTrap": "1b", "SkeletonTrapTime": "123"}, "zombie_horse": HORSES_KEYS,
+    "llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "2", "Strength": "4"},
+    "trader_llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "3", "Strength": "5", "DespawnDelay": "1234"},
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
@@ -44044,7 +44081,7 @@ OWN_KEYS = {
                    "Johnny": "1b"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; AbstractHorse's and Horse's; Allay's; AbstractPiglin's and
+    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
@@ -44060,7 +44097,6 @@ OWN_KEYS = {
             "CollarColor": "4b"},
     "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
-    "horse": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]", "Variant": "517"},
     "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
     "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
@@ -46365,11 +46401,11 @@ def a_hoglin_minds_the_piglins(srv: Server):
 def a_hoglin_becomes_a_zoglin(srv: Server):
     """Outside the nether a hoglin counts (Hoglin.customServerAiStep: TimeInOverworld), and with its 301st tick it is a zoglin
     where it stood, heard: with its name and what it holds, sick for ten seconds, picking nothing up (ConversionParams.single(this,
-    true, false)); a young one a young one. One that is immune counts nothing, and one that does not think stands still."""
+    true, false)); a young one a young one, and safe for as long as it was. One that is immune counts nothing, and one that does not think stands still."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
     ids = {}
-    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stick"}},'), ("young", 4, "Age:-24000,"),
+    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stick"}},'), ("young", 4, "Age:-24000,invulnerable_time:500,"),
                           ("safe", -4, "IsImmuneToZombification:1b,"), ("still", 8, "NoAI:1b,")):
         ids[tag] = _mob(a, "kHoglin", f'summon hoglin {x} {y} {z + dz} {{{NO_SPEED},OnGround:1b,{more}TimeInOverworld:290,Tags:["{tag}"]}}').id
     step_game(a, 10)
@@ -46388,6 +46424,7 @@ def a_hoglin_becomes_a_zoglin(srv: Server):
     # (It is as it was made: its first tick is the next.)
     assert (kept("turns", "active_effects[0].id"), kept("turns", "active_effects[0].duration")) == ('"minecraft:nausea"', "200")
     assert kept("young", "IsBaby") == "1b" and zoglins[4].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+    assert kept("young", "invulnerable_time") == "489"      # (ConversionType.convertCommon: for as long yet as the hoglin was safe)
     assert not zoglins[0].data.get(mc.ZOGLIN_DATA["kBaby"], (0, False))[1], zoglins[0].data
 
 
@@ -46599,6 +46636,680 @@ def a_goat_rams(srv: Server):
     # (On ice more is left of the push of the tick before: three hundredths at the most, to the west.)
     assert -0.03 < seen[0] - thrown[0] < 2e-3 and all(abs(v - w) < 2e-3 for v, w in zip(seen[1:], thrown[1:])), (seen, thrown)
     assert 100 <= int(_memories(a, loud)["ram_cooldown_ticks"]) <= 300, _memories(a, loud)
+
+
+# ---- horses (server/mobs/mob_horse.cpp; compared by tools/vanilla/mob_probe.py, part horse, and ride_probe.py, part horses)
+
+HORSE_TAME, HORSE_STANDS, HORSE_MOUTH = 2, 32, 64      # AbstractHorse.DATA_ID_FLAGS
+RIDE_JUMP, OPEN_INVENTORY = 3, 5                        # ServerboundPlayerCommandPacket.Action
+
+
+def _horse_flags(e) -> int:
+    return e.data.get(D_HORSE, (BYTE, 0))[1]
+
+
+def _until_by(a: Client, what, ticks: int, by: int) -> bool:
+    """Whether `what` is so within so many ticks, asked every `by` of them."""
+    return any(step_game(a, by) is not None and what() for _ in range(ticks // by))
+
+
+def _hears_of(a: Client, name: str) -> list:
+    """(volume, pitch) of every such sound since the list was cleared."""
+    return [(round(s[3], 3), round(s[4], 3)) for s in a.sounds if s[0] == mc.SOUND[name]]
+
+
+def _events_of(a: Client, e, mark: int) -> list:
+    return [what for name, eid, what in a.entity_log[mark:] if name == "entity_event" and eid == e.id]
+
+
+def _look_into(a: Client, e) -> dict | None:
+    """A click of who sneaks on what one rides: the screen it opens, if it opens one."""
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    a.send("interact", mc.interact(e.id, 0, True))
+    a.send("player_input", bytes([0]))
+    settle(a)
+    return a.window
+
+
+def _sit_on(c: Client, e, teleports: list | None = None) -> None:
+    """The right button on what one may ride, with whatever is in the hand: its client is put where it sits, and says that it is
+    there."""
+    c.send("interact", mc.interact(e.id, 0))
+    collect(c, 3, teleports=[] if teleports is None else teleports)
+    assert c.rides() == e.id and e.passengers == [c.entity_id], (c.rides(), e.passengers, c.entity_log[-20:])
+
+
+@test()
+def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
+    """Whoever clicks a wild horse with an empty hand sits on it, and it runs (RunAroundLikeCrazyGoal): of its looks one in
+    twenty-five settles it. One whose temper is as bad as can be throws them, rears, is heard to be angry and is five points
+    better for it; one whose temper is as good as can be takes to them: hearts, and it is theirs. A thing in the hand that is
+    no food makes a wild horse angry, and nobody gets on."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    one = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:-5,{NO_SPEED},Tags:["one"]}}')
+    del a.sounds[:]
+    _use_on(a, one, I["kStick"])
+    assert not one.passengers and _horse_flags(one) == HORSE_STANDS and len(_hears_of(a, "kEntityHorseAngry")) == 1, (
+        one.passengers, one.data, a.sounds)
+    # On its hind legs for twenty ticks ("--standCounter <= 0").
+    assert _until(a, lambda: _horse_flags(one) == 0, 30) == 20, one.data
+    give(a, 36, 0, 0)
+    mark = len(a.entity_log)
+    del a.sounds[:]
+    _sit_on(a, one)
+    # ("nextInt(getMaxTemper()) < getTemper()": of less than nothing never.)
+    assert _until_by(a, lambda: not one.passengers, 1000, 10), "it throws nobody"
+    assert _events_of(a, one, mark) == [6] and len(_hears_of(a, "kEntityHorseAngry")) == 1, (a.entity_log[mark:], a.sounds)
+    assert _horse_flags(one) == HORSE_STANDS, one.data
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "Temper") == "0" and _entity_tag(a, "@e[tag=one,limit=1]", "Tame") == "0b"
+    run_command(a, "kill @e[tag=one]")
+    step_game(a, 80)        # (...and who was thrown gets on nothing for three seconds)
+    two = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:100,{NO_SPEED},Tags:["two"]}}')
+    mark = len(a.entity_log)
+    _sit_on(a, two)
+    assert _until_by(a, lambda: _horse_flags(two) & HORSE_TAME, 1000, 10), two.data
+    assert _events_of(a, two, mark) == [7] and a.rides() == two.id, (a.entity_log[mark:], two.passengers)
+    owner = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    assert _entity_tag(a, "@e[tag=two,limit=1]", "Owner") == f"[I; {', '.join(map(str, owner))}]"
+
+
+@test()
+def a_saddle_that_does_not_belong_there_steers_nothing(srv: Server):
+    """What a tag puts on one is there for all to see, but only what may wear it where it is has it on (Mob.isSaddled:
+    isEquippableInSlot): a donkey that nobody has tamed is as wild as without its saddle - it does not go where who sits on it
+    would, is theirs in the end as any is, and goes there then -, and a llama goes nowhere for one."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    worn = 'equipment:{saddle:{id:"minecraft:saddle",count:1}}'
+    wild = _mob(a, "kDonkey", f'summon donkey {x + 2} {y} {z} {{NoAI:1b,Tags:["wild"],{worn}}}')        # (it settles nothing)
+    assert wild.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")}, wild.equipment
+
+    def led(tag: str) -> bool:
+        """Whether it goes where its rider's client says that it is."""
+        collect(a, 2)
+        at = lambda: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[0]").rstrip("d"))      # noqa: E731
+        was = at()
+        a.send("move_vehicle", mc.move_vehicle(was + 0.1, y, z, 0.0, 0.0, True))
+        collect(a, 2)
+        assert at() == was or abs(at() - was - 0.1) < 1e-6, (was, at())
+        return at() != was
+
+    def next_one(tag: str) -> None:
+        """What she sits on is gone, and she has been on her feet for long enough to get on another."""
+        run_command(a, f"kill @e[tag={tag}]")
+        collect(a, 3)
+        step_game(a, 80)
+
+    _sit_on(a, wild)
+    assert not led("wild")
+    next_one("wild")
+    willing = _mob(a, "kDonkey", f'summon donkey {x + 2} {y} {z} {{OnGround:1b,Temper:100,{NO_SPEED},Tags:["willing"],{worn}}}')
+    _sit_on(a, willing)
+    assert _until_by(a, lambda: _horse_flags(willing) & HORSE_TAME, 1000, 10), willing.data
+    assert a.rides() == willing.id and led("willing"), a.rides()
+    next_one("willing")
+    llama = _mob(a, "kLlama", f'summon llama {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED},{worn},Tags:["llama"]}}')
+    _sit_on(a, llama)
+    assert not led("llama")
+
+
+@test()
+def a_horse_wears_what_its_screen_is_given(srv: Server):
+    """A click of who sneaks opens the screen of a tame horse (mount_screen_open: no columns, for it carries nothing) - and of a
+    wild one none: that one is made angry by what is in the hand. A saddle goes into the first place and nowhere else, an
+    armour into the second, each is heard twice (ArmorSlot.setByPlayer, then the slot itself), worn by the horse for all to
+    see and dropped for certain when it dies - and then the screen shuts."""
+    a, b = camel_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN
+    SADDLE, BODY = mc.EQUIPMENT_SLOT["kSaddle"], mc.EQUIPMENT_SLOT["kBody"]
+    wild = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z + 3} {{OnGround:1b,{NO_SPEED}}}")
+    give(a, 36, I["kSaddle"])
+    give(a, 37, I["kIronHorseArmor"])
+    give(a, 38, I["kStone"], 3)
+    hold(a, 0)
+    settle(a)
+    assert _look_into(a, wild) is None and _horse_flags(wild) == HORSE_STANDS, (a.window, wild.data)
+    tame = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED},Tags:["tame"]}}')
+    window = _look_into(a, tame)
+    assert window and (window["mount"], window["columns"], len(window["slots"])) == (tame.id, 0, 38), window
+    assert window["slots"][29:32] == [plain("kSaddle"), plain("kIronHorseArmor"), plain("kStone", 3)], window["slots"]
+    assert not tame.passengers
+    del a.sounds[:]
+    # The stone is taken up and offered to the saddle's place, which takes none.
+    menu_click(a, 31, 0, PICKUP)
+    menu_click(a, 0, 0, PICKUP)
+    settle(a)
+    assert a.window["slots"][0] is None and a.cursor == plain("kStone", 3), (a.window["slots"][:2], a.cursor)
+    menu_click(a, 31, 0, PICKUP)
+    menu_click(a, 29, 0, QUICK_MOVE)
+    menu_click(a, 30, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][:2] == [plain("kSaddle"), plain("kIronHorseArmor")], a.window["slots"]
+    assert a.window["slots"][29:32] == [None, None, plain("kStone", 3)], a.window["slots"]
+    assert _hears_of(a, "kEntityHorseSaddle") == [(1.0, 1.0)] * 2 and _hears_of(a, "kEntityHorseArmor") == [(1.0, 1.0)] * 2, a.sounds
+    step_game(a, 2)
+    settle(b)
+    assert b.entities[tame.id].equipment == {SADDLE: plain("kSaddle"), BODY: plain("kIronHorseArmor")}, b.entities[tame.id].equipment
+    assert _attribute(a, [tame], "armor get") == [5.0]
+    run_command(a, "kill @e[tag=tame]")
+    step_game(a, 2)
+    assert a.window is None, a.window
+    left = sorted(e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values())
+    assert left.count(I["kSaddle"]) == 1 and left.count(I["kIronHorseArmor"]) == 1, left
+
+
+@test()
+def a_horse_is_armoured_by_hand(srv: Server):
+    """The armour in a hand goes onto a tame horse that has none (AbstractHorse.equipBodyArmor), one of it, and a survivor has
+    it no more; onto one that has an armour no other goes: they sit on it instead, armour in hand."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    BODY = mc.EQUIPMENT_SLOT["kBody"]
+    one = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED}}}")
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s iron_horse_armor")
+    run_command(a, "give @s golden_horse_armor")
+    hold(a, 0)
+    del a.sounds[:]
+    _use_on(a, one, None)
+    step_game(a, 2)
+    assert one.equipment == {BODY: plain("kIronHorseArmor")} and not one.passengers, (one.equipment, one.passengers)
+    assert _hears_of(a, "kEntityHorseArmor") == [(1.0, 1.0)], a.sounds
+    assert server_menu(a)[36:38] == [None, plain("kGoldenHorseArmor")], a.slots[36:38]
+    hold(a, 1)
+    _sit_on(a, one)
+    assert one.equipment == {BODY: plain("kIronHorseArmor")}, one.equipment
+    assert server_menu(a)[37] == plain("kGoldenHorseArmor"), a.slots[36:38]
+
+
+@test()
+def a_horse_is_better_for_its_food(srv: Server):
+    """A wild horse's temper is three points better for wheat, whatever its health (AbstractHorse.handleEating), and it is seen
+    and heard to eat: its mouth is open for thirty ticks. One that is hurt mends by what the food is worth. A tame one that is
+    whole wants no wheat, and nothing is used up; a golden carrot has it in love. A foal grows by hay: three minutes of its
+    twenty - and not where its age is locked."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    still = f"OnGround:1b,{NO_SPEED}"
+    wild = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z - 4} {{{still},Tags:["wild"]}}')
+    tame = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z - 1} {{{still},Tame:1b,Tags:["tame"]}}')
+    hurt = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z + 2} {{{still},Tame:1b,Health:10f,Tags:["hurt"]}}')
+    foal = _mob(a, "kHorse", f'summon horse {x - 1} {y} {z + 3} {{{still},Age:-24000,Tags:["foal"]}}')
+    stays = _mob(a, "kHorse", f'summon horse {x - 1} {y} {z - 3} {{{still},Age:-24000,AgeLocked:1b,Temper:100,Tags:["stays"]}}')
+    change_mode(a, "gamemode survival")
+    for item, count in (("wheat", 9), ("sugar", 9), ("golden_carrot", 9), ("hay_block", 9)):
+        run_command(a, f"give @s {item} {count}")
+    left = lambda: [stack and stack[1] for stack in server_menu(a)[36:40]]      # noqa: E731
+    tag = lambda who, path: _entity_tag(a, f"@e[tag={who},limit=1]", path)      # noqa: E731
+    hold(a, 0)
+    del a.sounds[:]
+    _use_on(a, wild, None)
+    assert left() == [8, 9, 9, 9] and tag("wild", "Temper") == "3" and _horse_flags(wild) == HORSE_MOUTH, (a.slots[36:40], wild.data)
+    ((loud, high),) = _hears_of(a, "kEntityHorseEat")
+    assert loud == 1.0 and 0.8 <= high <= 1.2, a.sounds
+    assert _until(a, lambda: _horse_flags(wild) == 0, 40) == 30, wild.data
+    _use_on(a, tame, None)
+    assert left() == [8, 9, 9, 9] and _horse_flags(tame) == HORSE_TAME and not tame.passengers, (a.slots[36:40], tame.data)
+    hold(a, 1)
+    _use_on(a, hurt, None)
+    assert left() == [8, 8, 9, 9] and tag("hurt", "Health") in ("11.0f", "12.0f") and tag("hurt", "Temper") == "3"
+    hold(a, 2)
+    mark = len(a.entity_log)
+    _use_on(a, tame, None)
+    assert left() == [8, 8, 8, 9] and tag("tame", "InLove") == "600" and _events_of(a, tame, mark) == [18], a.entity_log[mark:]
+    # ...but not a wild one, which only thinks better of who has it. (Five points, of a hundred.)
+    _use_on(a, wild, None)
+    assert left() == [8, 8, 7, 9] and (tag("wild", "InLove"), tag("wild", "Temper")) == ("0", "8")
+    hold(a, 3)
+    was = int(tag("foal", "Age"))
+    _use_on(a, foal, None)
+    assert left() == [8, 8, 7, 8] and int(tag("foal", "Age")) == was + 3600 and tag("foal", "ForcedAge") == "0"
+    _use_on(a, stays, None)
+    assert left() == [8, 8, 7, 8] and tag("stays", "Age") == "-24000"
+
+
+@test()
+def two_horses_have_a_foal_that_is_like_them(srv: Server):
+    """Two tame horses in love have a foal (Horse.getBreedOffspring): small, wild, and with a health, a speed and a jump of
+    about the middle of theirs (AbstractHorse.createOffspringAttribute) - held to what a horse can be, though a command made
+    one of the two more than that. Two of which one is wild, or is not whole, have none."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+
+    def horse(tag: str, dx: float, dz: float, health: float, more: str):
+        return _mob(a, "kHorse", f'summon horse {x + dx} {y} {z + dz} {{OnGround:1b,{more},Tags:["{tag}"],attributes:['
+                    f'{{id:"minecraft:max_health",base:{health}d}},{{id:"minecraft:jump_strength",base:0.7d}},'
+                    f'{{id:"minecraft:movement_speed",base:0.2d}}]}}')
+
+    # Eleven blocks apart: neither pair finds the other's.
+    horse("one", 1, -1, 20, "Tame:1b,InLove:600,Variant:3")
+    horse("two", 3, 1, 90, "Tame:1b,InLove:600,Variant:3")
+    horse("wild", 12.5, -1, 20, "InLove:600")
+    horse("other", 12.5, 1, 20, "Tame:1b,InLove:600")
+    foals = lambda: [e for e in of_type(a, "kHorse").values() if e.data.get(mc.AGEABLE_DATA["kBaby"], (0, False))[1]]       # noqa: E731
+    assert _until_by(a, foals, 400, 5), "no foal in twenty seconds"
+    (foal,) = foals()
+    assert _entity_tag(a, _by_uuid(foal), "Tame") == "0b" and _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    # Of 20 and of 90, which counts as 30: 25, and half of ten and four and a half more to either side - and never over 30.
+    (health,), (jump,), (speed,) = (_attribute(a, [foal], f"{name} base get") for name in ("max_health", "jump_strength", "movement_speed"))
+    assert 17.7 <= health <= 30.0, health
+    # Of two that are alike it is within three twentieths of the range: of 0.6, and of 0.225.
+    assert 0.61 <= jump <= 0.79 and 0.166 <= speed <= 0.234, (jump, speed)
+    step_game(a, 100)
+    assert len(foals()) == 1 and _entity_tag(a, "@e[tag=other,limit=1]", "Age") == "0", foals()
+
+
+@test()
+def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
+    """A saddled horse with a player on it is turned as they look and half as far down (AbstractHorse.tickRidden), wants nothing
+    of its own - it does not rear - and is heard to jump when its rider lets go of the key (START_RIDING_JUMP): of no power it
+    does not, nor without a saddle. The inventory's key opens its screen, for who sits on it and nobody else."""
+    a, b = camel_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN
+    one = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,Temper:100,Tags:["one"]}}')
+    give(a, 36, 0, 0)
+    give(a, 37, I["kSaddle"])
+    hold(a, 0)
+    _sit_on(a, one)
+    jump = lambda power: (a.send("player_command", varint(a.entity_id) + varint(RIDE_JUMP) + varint(power)), settle(a))     # noqa: E731
+    del a.sounds[:]
+    jump(90)
+    assert _hears_of(a, "kEntityHorseJump") == [], a.sounds
+    a.send("player_command", varint(a.entity_id) + varint(OPEN_INVENTORY) + varint(0))
+    settle(a)
+    assert a.window and a.window["mount"] == one.id, a.window
+    # (Its screen is Alice's as long as she sits there: Bob's click opens none, and does not have him sit there too.)
+    assert _look_into(b, b.entities[one.id]) is None and one.passengers == [a.entity_id], (b.window, one.passengers)
+    menu_click(a, 2 + 27 + 1, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][0] == plain("kSaddle"), a.window["slots"]
+    a.send("container_close", varint(a.window["id"]))
+    a.window = None
+    del a.sounds[:]
+    jump(0)
+    assert _hears_of(a, "kEntityHorseJump") == [], a.sounds
+    jump(90)
+    assert _hears_of(a, "kEntityHorseJump") == [(0.4, 1.0)] and not _horse_flags(one) & HORSE_STANDS, (a.sounds, one.data)
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 0))
+    step_game(a, 4)
+    settle(a, b)
+    seen = b.entities[one.id]
+    assert (round(seen.yaw) % 360, round(seen.pitch), seen.head) == (90, 20, 64), (seen.yaw, seen.pitch, seen.head)
+    # It goes where her client takes it, and up as high as that has it jump (executeRidersJump): the server goes the same way, and
+    # finds nothing to put right.
+    from_x, from_y, from_z = one.pos
+    way = [(0.2, 0.42), (0.4, 0.75), (0.6, 1.0), (0.8, 1.17), (1.0, 1.25), (1.2, 1.25), (1.4, 1.17), (1.6, 1.0), (1.8, 0.75), (2.0, 0.42),
+           (2.2, 0.0)]
+    for dx, dy in way:
+        a.send("move_vehicle", mc.move_vehicle(from_x + dx, from_y + dy, from_z, -90.0, 0.0, dy == 0.0))
+        collect(a, 1)
+    settle(a, b)
+    assert not a.vehicle_moves and a.rides() == one.id, a.vehicle_moves
+    assert max(abs(p - q) for p, q in zip(seen.pos, (from_x + 2.2, from_y, from_z))) < 0.001, (seen.pos, one.pos)
+    # ...but not through a wall, nor eleven blocks in one: it is where it was, and she is told so.
+    a.send("move_vehicle", mc.move_vehicle(from_x + 14.0, from_y, from_z, -90.0, 0.0, True))
+    collect(a, 2)
+    assert len(a.vehicle_moves) == 1 and abs(a.vehicle_moves[0][0] - from_x - 2.2) < 0.001, a.vehicle_moves
+    # It is dead under her, and its screen would be gone with it.
+    run_command(a, "kill @e[tag=one]")
+    step_game(a, 25)
+    assert a.rides() is None and one.id not in a.entities, a.entity_log[-20:]
+
+
+D_CHEST, D_STRENGTH = mc.CHESTED_HORSE_DATA["kIdChest"], mc.LLAMA_DATA["kStrength"]
+
+
+@test()
+def a_donkey_carries_what_is_put_into_its_chest(srv: Server):
+    """A chest in the hand goes onto a tame donkey that has none (AbstractChestedHorse.equipChest): it is used up, heard, and seen on
+    it by all; onto a wild one it does not - that one is made angry. Its screen has five columns of three beside the two places of
+    what it wears; what is put there is saved with it, and lies where it died with the chest and what it wore. A dispenser puts one
+    on as well, unheard."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    still = f"OnGround:1b,{NO_SPEED}"
+    wild = _mob(a, "kDonkey", f"summon donkey {x + 2} {y} {z + 3} {{{still}}}")
+    tame = _mob(a, "kDonkey", f'summon donkey {x + 2} {y} {z} {{{still},Tame:1b,Tags:["tame"]}}')
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s chest 2")
+    run_command(a, "give @s stone 5")
+    run_command(a, "give @s saddle")
+    hold(a, 0)
+    del a.sounds[:]
+    _use_on(a, wild, None)
+    assert server_menu(a)[36] == plain("kChest", 2) and D_CHEST not in wild.data and _horse_flags(wild) == HORSE_STANDS, wild.data
+    assert len(_hears_of(a, "kEntityDonkeyAngry")) == 1, a.sounds
+    _use_on(a, tame, None)
+    assert server_menu(a)[36] == plain("kChest", 1) and tame.data[D_CHEST][1] is True and a.rides() is None, tame.data
+    ((loud, high),) = _hears_of(a, "kEntityDonkeyChest")
+    assert loud == 1.0 and 0.8 <= high <= 1.2, a.sounds
+    window = _look_into(a, tame)
+    assert window and (window["mount"], window["columns"], len(window["slots"])) == (tame.id, 5, 2 + 15 + 36), window
+    first = 2 + 15 + 27
+    assert window["slots"][first:first + 3] == [plain("kChest"), plain("kStone", 5), plain("kSaddle")], window["slots"]
+    menu_click(a, first + 1, 0, QUICK_MOVE)
+    menu_click(a, first + 2, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][:3] == [plain("kSaddle"), None, plain("kStone", 5)], a.window["slots"]
+    close_window(a)
+    assert _entity_tag(a, "@e[tag=tame,limit=1]", "Items[0].count") == "5" and _entity_tag(a, "@e[tag=tame,limit=1]", "Items[0].Slot") == "0b"
+    # The next chest is no use to it: she sits on it, the chest in her hand still.
+    _sit_on(a, tame)
+    assert server_menu(a)[36] == plain("kChest", 1)
+    run_command(a, "kill @e[tag=tame]")
+    step_game(a, 2)
+    left = sorted((e.data[D_ITEM][1][0], e.data[D_ITEM][1][1]) for e in of_type(a, "kItem").values())
+    assert [pair for pair in left if pair[0] in (I["kChest"], I["kStone"], I["kSaddle"])] == \
+        sorted([(I["kChest"], 1), (I["kStone"], 5), (I["kSaddle"], 1)]), left
+    # ---- a dispenser's: onto who has none; the next one is dropped, which is heard as anything is that it gives (level event 1000)
+    other = _mob(a, "kDonkey", f'summon donkey {math.floor(x) + 8.5} {y} {math.floor(z) + 0.5} {{{still},Tame:1b,Tags:["other"]}}')
+    del a.sounds[:]
+    gx, gy, gz = math.floor(x) + 6, math.floor(y), math.floor(z)
+    setblock(a, (gx, gy, gz), 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:chest",count:2}]}')
+    mark = len(a.level_events)
+    setblock(a, (gx, gy + 1, gz), "redstone_block")
+    step_game(a, 8)
+    assert other.data[D_CHEST][1] is True and not _hears_of(a, "kEntityDonkeyChest"), (other.data, a.sounds)
+    run_command(a, "kill @e[type=item]")
+    setblock(a, (gx, gy + 1, gz), "air")
+    step_game(a, 8)
+    setblock(a, (gx, gy + 1, gz), "redstone_block")
+    step_game(a, 8)
+    assert [e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values()] == [(I["kChest"], 1)], of_type(a, "kItem")
+    assert [what for what, at, *_ in a.level_events[mark:] if at == (gx, gy, gz) and what in (1000, 1001)] == [1000, 1000], (
+        a.level_events[mark:])
+
+
+@test(chunk_unload_seconds=1)
+def a_horses_screen_shuts_when_it_is_somewhere_else(srv: Server):
+    """The screen of what one rides is there while that is alive, here and within reach (AbstractMountInventoryMenu.stillValid):
+    it shuts when a command sends the donkey into another dimension, and when its owner goes so far that its chunk leaves the
+    world. What was put into its chest goes with it, and is there with it when somebody comes back."""
+    a, b = camel_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    x, y, z = SPAWN
+    give(a, 36, I["kStone"], 5)
+
+    def packed(tag: str):
+        """A donkey with a chest, what Alice holds in it, and its screen open."""
+        one = _mob(a, "kDonkey", f'summon donkey {x + 2} {y} {z} {{NoAI:1b,Tame:1b,ChestedHorse:1b,Tags:["{tag}"]}}')
+        window = _look_into(a, one)
+        assert window and window["mount"] == one.id, window
+        menu_click(a, 2 + 15 + 27, 0, QUICK_MOVE)
+        settle(a)
+        assert a.window["slots"][2] == plain("kStone", 5) and a.window["slots"][2 + 15 + 27] is None, a.window["slots"]
+        return one
+
+    first = packed("first")
+    reaches(a, "execute in minecraft:the_nether run tp @e[tag=first] 10.5 70 8.5", (b,))
+    pass_ticks((a, b), lambda _: of_type(b, "kDonkey") and first.id not in a.entities)
+    settle(a, b)
+    assert a.window is None, a.window
+    got = reaches(a, "execute in minecraft:the_nether run data get entity @e[tag=first,limit=1] Items[0].count", (b,))
+    assert shown(got[0]["with"][-1]) == "5", got
+
+    give(a, 36, I["kStone"], 5)
+    packed("second")
+    asks = lambda: run_command(a, "data get entity @e[tag=second,limit=1,distance=0..] Items[0].count")["said"][0]      # noqa: E731
+    assert asks()["translate"] == "commands.data.entity.query", asks()
+    run_command(a, f"tp @s 1000.5 {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    settle(a)
+    assert a.window is None, a.window
+    until(a, lambda _: asks().get("translate") != "commands.data.entity.query", ticks=1000)
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: of_type(a, "kDonkey"), ticks=1000)
+    said = asks()
+    assert said["translate"] == "commands.data.entity.query" and shown(said["with"][-1]) == "5", said
+
+
+@test()
+def a_horse_and_a_donkey_have_a_mule(srv: Server):
+    """A tame horse and a tame donkey in love have a mule, whichever of them began it (Horse's and Donkey's canMate and
+    getBreedOffspring): young, wild, as strong as both of them are about; and two mules in love have nothing."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    love = "OnGround:1b,Tame:1b,InLove:600"
+    for kind, dx, dz in (("horse", 1, -1), ("donkey", 3, 1), ("mule", 12.5, -1), ("mule", 12.5, 1)):
+        run_command(a, f'summon {kind} {x + dx} {y} {z + dz} {{{love},Tags:["parent"],attributes:[{{id:"minecraft:max_health",base:20d}}]}}')
+    young = lambda: [e for kind in ("kMule", "kHorse", "kDonkey") for e in of_type(a, kind).values()       # noqa: E731
+                     if e.data.get(mc.AGEABLE_DATA["kBaby"], (0, False))[1]]
+    assert _until_by(a, young, 400, 5), "no young one in twenty seconds"
+    step_game(a, 100)
+    (mule,) = young()
+    assert mule.type == mc.ENTITY_TYPE["kMule"] and _entity_tag(a, _by_uuid(mule), "Tame") == "0b", mule.type
+    (health,) = _attribute(a, [mule], "max_health base get")
+    assert 17.75 <= health <= 22.25, health       # (of 20 and 20: three twentieths of the fifteen a horse may differ by, either way)
+
+
+@test()
+def a_llama_carries_as_much_as_it_is_strong(srv: Server):
+    """A llama's chest has as many columns as it is strong (Llama.getInventoryColumns): what a tag puts beyond them is not there.
+    It wears a carpet and no saddle, and so nobody steers it: who sits on it and says where it goes is told where it is."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    items = ",".join('{Slot:%db,id:"minecraft:stone",count:%d}' % (slot, slot + 1) for slot in (0, 8, 9, 14))
+    one = _mob(a, "kLlama", f'summon llama {x + 2} {y} {z} {{OnGround:1b,{NO_SPEED},Tame:1b,ChestedHorse:1b,Strength:3,Variant:2,Items:[{items}],'
+                            'Tags:["one"]}')
+    assert one.data[D_CHEST][1] is True and one.data[D_STRENGTH][1] == 3 and one.data[mc.LLAMA_DATA["kVariant"]][1] == 2, one.data
+    give(a, 36, I["kSaddle"])
+    give(a, 37, I["kWhiteCarpet"])
+    hold(a, 8)
+    settle(a)
+    window = _look_into(a, one)
+    assert window and (window["columns"], len(window["slots"])) == (3, 2 + 9 + 36), window
+    assert window["slots"][2:11] == [plain("kStone", 1), *[None] * 7, plain("kStone", 9)], window["slots"]
+    del a.sounds[:]
+    menu_click(a, 2 + 9 + 27, 0, QUICK_MOVE)        # (the saddle: to what it carries)
+    menu_click(a, 2 + 9 + 28, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][:4] == [None, plain("kWhiteCarpet"), plain("kStone", 1), plain("kSaddle")], a.window["slots"]
+    assert _hears_of(a, "kEntityLlamaSwag") == [(1.0, 1.0)] * 2, a.sounds
+    step_game(a, 1)
+    assert one.equipment == {mc.EQUIPMENT_SLOT["kBody"]: plain("kWhiteCarpet")}, one.equipment
+    close_window(a)
+    _sit_on(a, one)
+    collect(a, 25)
+    where = one.pos
+    a.send("move_vehicle", mc.move_vehicle(where[0] + 2.0, where[1], where[2]))
+    collect(a, 2)
+    assert len(a.vehicle_moves) == 1 and a.vehicle_moves[0][0] == where[0] and one.pos == where, (a.vehicle_moves, where, one.pos)
+
+
+@test()
+def a_llama_spits_at_who_hits_it_once(srv: Server):
+    """A llama that is hit is after who did it, and spits at them two seconds later (RangedAttackGoal: every forty ticks) - what
+    it spits is seen to fly, and heard - and is even with them then (Llama.LlamaHurtByTargetGoal): it spits no more."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    one = _mob(a, "kLlama", f'summon llama {x + 2.5} {y} {z} {{OnGround:1b,{NO_SPEED},Tags:["one"]}}')
+    change_mode(a, "gamemode survival")
+    del a.sounds[:]
+    a.send_together(("attack", varint(one.id)), ("punch",))
+    settle(a)
+    mark = len(a.entity_log)
+    spat = lambda: [eid for name, eid, _ in a.entity_log[mark:] if name == "add_entity"      # noqa: E731
+                    and eid in kinds and kinds[eid] == mc.ENTITY_TYPE["kLlamaSpit"]]
+    kinds = {}
+
+    def look() -> bool:
+        kinds.update({eid: e.type for eid, e in a.entities.items()})
+        return bool(spat())
+
+    assert _until(a, look, 100), a.entity_log[mark:]
+    ((loud, high),) = _hears_of(a, "kEntityLlamaSpit")
+    assert loud == 1.0 and 0.8 <= high <= 1.2, a.sounds
+    for _ in range(100):
+        step_game(a, 1)
+        look()
+    assert len(spat()) == 1 and len(_hears_of(a, "kEntityLlamaSpit")) == 1, a.sounds
+    assert not of_type(a, "kLlamaSpit"), "what it spat is still there"
+
+
+@test()
+def a_traders_llama_goes_by_itself(srv: Server):
+    """A trader's llama that is nobody's is gone when its time is over (TraderLlama.maybeDespawn: DespawnDelay, a tick less each
+    tick) - but not one that is tame, that is to stay, or whose age is locked. A skeleton horse that is a trap waits for a quarter of
+    an hour (SkeletonHorse.aiStep), one that is none for ever."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    for tag, dz, kind, more in (("goes", -4, "trader_llama", "DespawnDelay:9"), ("tame", -2, "trader_llama", "DespawnDelay:9,Tame:1b"),
+                                ("stays", 0, "trader_llama", "DespawnDelay:9,PersistenceRequired:1b"),
+                                ("young", 2, "trader_llama", "DespawnDelay:9,Age:-90,AgeLocked:1b"),
+                                ("trap", -4, "skeleton_horse", "SkeletonTrap:1b,SkeletonTrapTime:17992"),
+                                ("none", 0, "skeleton_horse", "SkeletonTrapTime:17992")):
+        dx = 12 if kind == "skeleton_horse" else 3
+        run_command(a, f'summon {kind} {x + dx} {y} {z + dz} {{OnGround:1b,{NO_SPEED},{more},Tags:["{tag}"]}}')
+    there = lambda: {tag for tag in ("goes", "tame", "stays", "young", "trap", "none")        # noqa: E731
+                     if run_command(a, f"data get entity @e[tag={tag},limit=1] Tame")["said"][0]["translate"] == "commands.data.entity.query"}
+    step_game(a, 8)
+    assert there() == {"goes", "tame", "stays", "young", "trap", "none"}, there()
+    assert _entity_tag(a, "@e[tag=goes,limit=1]", "DespawnDelay") == "1" and _entity_tag(a, "@e[tag=tame,limit=1]", "DespawnDelay") == "9"
+    assert _entity_tag(a, "@e[tag=trap,limit=1]", "SkeletonTrapTime") == "18000"
+    step_game(a, 1)
+    assert there() == {"tame", "stays", "young", "none"}, there()
+
+
+@test()
+def what_a_horse_is_given_is_told_of(srv: Server):
+    """The game events of a horse: a click that does something (ENTITY_INTERACT), what it eats (AbstractHorse.handleEating: EAT -
+    Llama's, which is all its own, says nothing), what its screen puts on, which is said as often as it is heard, and what is
+    taken off there, once (ArmorSlot.setByPlayer: onEquipItem). What a llama spits was shot, and lands in what it hits."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    setblock(a, (math.floor(x) - 3, math.floor(y), math.floor(z)), "sculk_sensor")
+    still = f"OnGround:1b,Tame:1b,{NO_SPEED}"
+    horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z} {{{still},Health:5f}}")
+    llama = _mob(a, "kLlama", f"summon llama {x + 2} {y} {z - 3} {{{still},Health:5f}}")
+    told = events_told(a)
+    by = lambda e: tuple(math.floor(v) for v in e.pos)       # noqa: E731
+    _use_on(a, horse, I["kWheat"])
+    assert told("Eat", "EntityInteract") == [("Eat", by(horse)), ("EntityInteract", by(horse))]
+    _use_on(a, llama, I["kWheat"])
+    assert told("Eat", "EntityInteract") == [("EntityInteract", by(llama))]
+    give(a, 36, I["kSaddle"])
+    settle(a)
+    assert _look_into(a, horse)
+    told()
+    menu_click(a, 2 + 27, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][0] == plain("kSaddle") and told("Equip", "Unequip") == [("Equip", by(horse))] * 2
+    menu_click(a, 0, 0, PICKUP)
+    settle(a)
+    assert a.cursor == plain("kSaddle") and told("Equip", "Unequip") == [("Unequip", by(horse))]
+    menu_click(a, 2 + 27, 0, PICKUP)
+    close_window(a)
+    told()
+    run_command(a, f"summon llama_spit {x} {y + 3} {z + 3} {{Motion:[0.0d,-0.5d,0.0d]}}")
+    step_game(a, 10)
+    bx, by_, bz = (math.floor(v) for v in (x, y, z + 3))
+    assert told("ProjectileShoot", "ProjectileLand") == [("ProjectileShoot", (bx, by_ + 3, bz)), ("ProjectileLand", (bx, by_ - 1, bz))]
+    assert not of_type(a, "kLlamaSpit")
+
+
+@test()
+def a_skeleton_horse_that_is_a_trap_is_four_horsemen(srv: Server):
+    """A skeleton horse that is a trap (SkeletonHorse.isTrap) waits until somebody is within ten blocks of it (SkeletonTrapGoal):
+    then it is tame and a trap no more, and there are four of them where it stood, a skeleton with a helmet on each, whom
+    nothing hurts for three seconds."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    trap = _mob(a, "kSkeletonHorse", f'summon skeleton_horse {x + 12} {y} {z} {{OnGround:1b,{NO_SPEED},SkeletonTrap:1b,Tags:["trap"]}}')
+    step_game(a, 40)
+    assert not of_type(a, "kSkeleton") and _entity_tag(a, "@e[tag=trap,limit=1]", "SkeletonTrap") == "1b"
+    run_command(a, f"tp @s {x + 4} {y} {z}")
+    assert _until(a, lambda: of_type(a, "kSkeleton"), 10), "nobody came"
+    settle(a)
+    horses, men = of_type(a, "kSkeletonHorse"), of_type(a, "kSkeleton")
+    assert len(horses) == 4 and len(men) == 4 and trap.id in horses, (horses, men)
+    assert sorted(e.passengers[0] for e in horses.values()) == sorted(men), [e.passengers for e in horses.values()]
+    assert all(_horse_flags(e) & HORSE_TAME for e in horses.values()), [e.data for e in horses.values()]
+    HEAD = mc.EQUIPMENT_SLOT["kHead"]
+    assert all(HEAD in e.equipment for e in men.values()), [e.equipment for e in men.values()]
+    assert _entity_tag(a, "@e[tag=trap,limit=1]", "SkeletonTrap") == "0b"
+    man = next(iter(men.values()))
+    left = int(_entity_tag(a, _by_uuid(man), "invulnerable_time"))
+    assert 50 <= left <= 60 and _entity_tag(a, _by_uuid(man), "PersistenceRequired") == "1b", left
+    was = _entity_tag(a, _by_uuid(man), "Health")
+    run_command(a, f"damage {_by_uuid(man)} 2 minecraft:generic")
+    assert _entity_tag(a, _by_uuid(man), "Health") == was
+    step_game(a, left)
+    run_command(a, f"damage {_by_uuid(man)} 2 minecraft:generic")
+    assert _entity_tag(a, _by_uuid(man), "Health") != was
+
+
+@test()
+def a_trap_in_peace_is_one_tame_horse(srv: Server):
+    """There are no skeletons in peace (EntityType.create makes none), and so whoever comes near to a skeleton horse that is a trap
+    sees the bolt come down on it, and has it tame before them - it alone, with nobody on it (SkeletonTrapGoal.tick)."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "difficulty peaceful")
+    trap = _mob(a, "kSkeletonHorse", f'summon skeleton_horse {x + 12} {y} {z} {{OnGround:1b,{NO_SPEED},SkeletonTrap:1b,Tags:["trap"]}}')
+    step_game(a, 20)
+    assert _entity_tag(a, "@e[tag=trap,limit=1]", "SkeletonTrap") == "1b" and _horse_flags(trap) == 0, trap.data
+    mark = len(a.entity_log)
+    run_command(a, f"tp @s {x + 4} {y} {z}")
+    assert _until(a, lambda: _horse_flags(trap) & HORSE_TAME, 10), trap.data
+    step_game(a, 5)
+    settle(a)
+    assert _entity_tag(a, "@e[tag=trap,limit=1]", "SkeletonTrap") == "0b"
+    assert list(of_type(a, "kSkeletonHorse")) == [trap.id] and not trap.passengers and not of_type(a, "kSkeleton"), a.entities
+    assert len([eid for what, eid, _ in a.entity_log[mark:] if what == "add_entity"]) == 1, a.entity_log[mark:]      # (the bolt)
+
+
+@test()
+def dead_horses_are_ridden_by_who_has_them_tame(srv: Server):
+    """A wild skeleton horse takes no notice of a hand (SkeletonHorse.mobInteract) - but a saddle goes on it, by the saddle's own
+    doing (Equippable.equipOnTarget), and nobody gets on; a tame one is ridden. A zombie horse eats red
+    mushrooms and nothing a horse eats, is made angry by the rest, and stays from then on (ZombieHorse.interact). The young of neither
+    grow up."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    still = f"OnGround:1b,{NO_SPEED}"
+    wild = _mob(a, "kSkeletonHorse", f"summon skeleton_horse {x + 2} {y} {z - 3} {{{still}}}")
+    tame = _mob(a, "kSkeletonHorse", f"summon skeleton_horse {x + 2} {y} {z} {{{still},Tame:1b}}")
+    dead = _mob(a, "kZombieHorse", f'summon zombie_horse {x + 2} {y} {z + 3} {{{still},Tags:["dead"]}}')
+    for kind, dz in (("skeleton_horse", -5), ("zombie_horse", 5)):
+        run_command(a, f'summon {kind} {x - 4} {y} {z + dz} {{{still},Age:-5,Tags:["{kind}"]}}')
+    step_game(a, 20)
+    assert all(_entity_tag(a, f"@e[tag={kind},limit=1]", "Age") == "-5" for kind in ("skeleton_horse", "zombie_horse"))
+    tag = lambda path: _entity_tag(a, "@e[tag=dead,limit=1]", path)       # noqa: E731
+    assert tag("PersistenceRequired") == "0b"
+    del a.sounds[:]
+    _use_on(a, wild, I["kStick"])
+    give(a, 36, 0, 0)
+    _use_on(a, wild, None)
+    _use_on(a, wild, I["kGoldenCarrot"])
+    assert not wild.passengers and _horse_flags(wild) == 0 and not a.sounds, (wild.data, a.sounds)
+    _use_on(a, wild, I["kSaddle"])
+    step_game(a, 1)
+    settle(a)
+    assert wild.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")} and not wild.passengers, (wild.equipment, wild.passengers)
+    del a.sounds[:]
+    _use_on(a, dead, I["kRedMushroom"])
+    assert tag("Temper") == "3" and tag("PersistenceRequired") == "1b" and len(_hears_of(a, "kEntityZombieHorseEat")) == 1, a.sounds
+    _use_on(a, dead, I["kGoldenCarrot"])
+    assert tag("Temper") == "3" and _horse_flags(dead) & HORSE_STANDS and len(_hears_of(a, "kEntityZombieHorseAngry")) == 1, a.sounds
+    give(a, 36, 0, 0)
+    settle(a)
+    _sit_on(a, tame)
 
 
 @test()

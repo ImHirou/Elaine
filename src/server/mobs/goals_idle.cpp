@@ -627,6 +627,32 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalStriderGoToLava */
     {Goals::to_lava_can_use, Goals::to_lava_can_continue, Goals::to_lava_start, nullptr, Goals::to_lava_tick,
      sizeof(MoveToBlockState), nullptr},
+    // (AbstractHorse.MountPanicGoal.shouldPanic: "!isMobControlled() && super.shouldPanic()" - and no horse that has this goal
+    // is ever steered by a mob: ZombieHorse and SkeletonHorse, which are, have none.)
+    /* kGoalMountPanic */
+    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
+     nullptr},
+    // (mob_horse.cpp)
+    /* kGoalRunAroundLikeCrazy */
+    {Goals::run_crazy_can_use, Goals::run_crazy_can_continue, Goals::run_crazy_start, nullptr, Goals::run_crazy_tick,
+     Goals::kRunCrazyState, nullptr},
+    /* kGoalRandomStand */
+    {Goals::random_stand_can_use, Goals::random_stand_can_continue, Goals::random_stand_start, nullptr, nullptr,
+     Goals::kRandomStandState, nullptr},
+    /* kGoalSkeletonTrap */
+    {Goals::skeleton_trap_can_use, nullptr, nullptr, nullptr, Goals::skeleton_trap_tick, 0, nullptr},
+    // (mob_llama.cpp)
+    /* kGoalLlamaFollowCaravan */
+    {Goals::caravan_can_use, Goals::caravan_can_continue, nullptr, Goals::caravan_stop, Goals::caravan_tick, Goals::kCaravanState,
+     nullptr},
+    /* kGoalLlamaHurtByTarget */
+    {Goals::hurt_by_can_use, Goals::llama_hurt_by_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalLlamaAttackWolf */
+    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalTraderLlamaDefendWanderingTrader */
+    {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -649,6 +675,9 @@ static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
               mobs::kGoalDefendVillageTarget == 48);
 static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
-              mobs::kGoalStriderGoToLava == 59 && mobs::kGoalKinds == 60);
+              mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
+              mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
+              mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
 
 }  // namespace server

@@ -343,6 +343,8 @@ struct Cold {
     u8 villager_type = kPlainsVillager, villager_profession = 0;
     bool villager_settled = false;
     i32 villager_level = 0;
+    // Entity.invulnerableTime, as the count of its own ticks (Entity.tickCount) it is over at: nothing hurts it before. 0: none.
+    i32 safe_until = 0;
     i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8; Llama.DATA_VARIANT_ID
     // What is ridden: Pig.DATA_BOOST_TIME and Strider's (for how long it runs: a client counts it down by itself), and of
     // mount::k*: Camel.DASH, Strider.DATA_SUFFOCATING, AbstractChestedHorse.DATA_ID_CHEST. Llama.DATA_STRENGTH_ID.

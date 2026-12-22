@@ -1058,8 +1058,9 @@ class Game {
         kShotEye,               // server/entities/ender_eyes.cpp (an EyeOfEnder is no Projectile: it hits nothing)
         kShotHook,              // server/entities/fishing.cpp
         kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
+        kShotSpit,              // a llama's (server/mobs/mob_llama.cpp)
     };
-    static constexpr u32 kShotKinds = kShotLargeFireball + 1;
+    static constexpr u32 kShotKinds = kShotSpit + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1130,7 +1131,8 @@ class Game {
         return kind == kShotSmallFireball || kind == kShotDragonFireball || kind == kShotLargeFireball;
     }
     static bool has_item(u8 kind) {
-        return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook;
+        return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook &&
+               kind != kShotSpit;
     }  // shown, or picked up, as a stack
     static bool wind_charge_kind(u8 kind) {
         return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
@@ -1457,6 +1459,7 @@ class Game {
 
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
+    static bool grows_up(u32 type);  // ...and grows up by itself
     PoseSize size_of_ageable(u32 row) const;
     PoseSize size_by_age(u32 row) const;
     static PoseSize young_size(u32 type);
@@ -1494,8 +1497,6 @@ class Game {
     void tick_item(u32 slot, u32 row);
     void rest_item(u32 slot);
     void freeze_item(u32 slot);
-    void spare_item(u32 slot, u32 ticks);
-    bool item_spared(u32 row) const;
     void merge_item(u32 k);
     void pick_up_items(u32 pi);
     void move_item_cell(u32 slot, double old_x, double old_z);
@@ -1790,6 +1791,12 @@ class Game {
         u8 variant = 0, wool = 0;    // entity::Cold's, of the young one
         u8 state = 0;                // ...and a goat's: whether it screams
         i32 long_jump = 0, ram = 0;  // a goat's: what GoatAi.initMemories drew
+        // A horse's: its coat (Horse.DATA_ID_TYPE_VARIANT), and what it has of both its parents - health, jump, speed
+        // (setOffspringAttributes), where its class says so.
+        i32 coat = 0;
+        double traits[3] = {0, 0, 0};
+        bool has_traits = false;
+        u8 strength = 0;  // ...a llama's (Llama.getBreedOffspring)
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -2047,6 +2054,7 @@ class Game {
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
+    void equip_heard(u32 row, u32 slot, const ItemStack& stack);
     void keep_equipped(u32 row, u32 slot);
     bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
     void living_in_block(proto::BlockPos at, std::vector<u32>& slots);
@@ -2091,10 +2099,6 @@ class Game {
     void camel_step(MobTick& t);
     bool camel_tail(u32 row, const ai::Mind& mind, ai::Self& self);
     Used camel_interact(u32 pi, u32 row, u32 hand);
-    bool horse_immobile(u32 row) const { return ents_.horse_flag(row, entity::horse::kEating | entity::horse::kStanding); }
-    bool can_parent(u32 row) const;
-    void horse_step(u32 row, ai::Mind& mind);
-    void horse_fell(u32 row, double distance, float modifier, u32 type);
     void write_camel_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
     // ---- who sits on whom (server/riding.cpp; docs/conventions/riding.md). The relation is the entity table's: read
@@ -2188,8 +2192,9 @@ class Game {
     std::vector<std::pair<entity::Handle, entity::Handle>> ride_stack_;  // tick_passengers': (vehicle, who), the next last
     std::vector<u32> still_mounts_;                                      // tick_still_mounts', by slot
     std::vector<u32> ride_roots_;                                        // tick_steered_frozen's, by slot
-    // Mob.isSaddled: hasValidEquippableItemForSlot(SADDLE).
+    // Mob.isSaddled: hasValidEquippableItemForSlot(SADDLE) - and of any slot (isWearingBodyArmor: of BODY).
     bool saddled(u32 row) const;
+    bool wears_rightly(u32 row, u32 slot) const;
     // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a horse's armor, a llama's
     // carpet, a harness), and Mob.attemptToShearEquipment: what shears take off again (server/mobs/pickup.cpp). Both are asked by
     // interact_on, for every mob: a class that lets the click pass has nothing to do for either.
@@ -2315,9 +2320,62 @@ class Game {
     void horse_jump_ends(u32 row);
     void open_horse_inventory(u32 pi, u32 row);  // openCustomInventoryScreen, of whoever has one that is no boat
     bool dispense_chest(proto::BlockPos front);  // a dispenser's: onto a tame donkey, mule or llama that has none
+    // ...what one is made with, and born with; whose kind goes with whose (canMate, getClass)
+    void finalize_horse(u32 row, SpawnGroup& group);
+    void randomize_horse(u32 row);
+    static bool may_mate(u32 type, u32 other);
+    static bool same_class(u32 type, u32 other);
+    bool can_parent(u32 row) const;
+    u32 horse_offspring_type(u32 row, u32 partner) const;
+    void horse_offspring(u32 row, u32 partner, Offspring& young);
+    void horse_born(u32 row, const Offspring& young);
+    // ...its body (a camel's too): AbstractHorse.isImmobile, aiStep and tick, playStepSound's count, hurtServer,
+    // causeFallDamage, dropEquipment; getAmbientSound; SkeletonHorse.getSwimSound, of one that walks under water (nought: as any)
+    bool horse_immobile(u32 row) const;
+    void horse_step(u32 row, ai::Mind& mind);
+    i32 horse_gallops(u32 row);
+    u32 horse_wades(u32 row);
+    bool horse_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void horse_fell(u32 row, double distance, float modifier, u32 type);
+    void horse_drops(u32 row);
+    u32 horse_voice(u32 row, u32 sound) const;
+    void stand_if_possible(u32 row);
+    void clear_standing(u32 row);
+    void make_mad(u32 row);
+    void modify_temper(u32 row, i32 amount);
+    void tame_horse(u32 row, u32 pi);  // tameWithName
+    bool horse_eats(u32 row, u32 pi, u32 item);
+    // ...of one that may have a chest: it is put on by a hand (equipChest); its inventory is another (createInventory)
+    void put_chest_on(u32 pi, u32 row, u32 hand);
+    void renew_hold(u32 slot);
+    // ...its screen (HorseInventoryMenu: Menu::Kind::kMount), of Player::open_entity
+    u32 mount_columns(u32 row) const;
+    void mount_containers(const Player& p, Containers& c);
+    bool mount_menu_valid(u32 pi);
+    void mount_gear_changed(u32 pi, u32 slot, u32 how);  // how: an Effect::Gear
+    void close_mount_menus(u32 slot);
     static void read_horse_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_horse_tag(u32 slot, HorseTag&& tag);
     void write_horse_tag(u32 row, nbt::Writer& w, bool all) const;
+    // ...a skeleton horse that is a trap (SkeletonHorse.setTrap, SkeletonTrapGoal): four of them with a skeleton on each, once
+    // somebody is near. skeleton_trap_at: ServerLevel.tickThunder's draw, of a bolt that is to come down at `pos` - true: one
+    // waits there, and the bolt is only seen (LightningBolt.setVisualOnly). `on_rod`: what it comes down on is a lightning rod.
+    bool skeleton_trap_at(proto::BlockPos pos, bool on_rod);
+    u32 make_skeleton_trap(double x, double y, double z);
+    void set_trap(u32 row, bool on);
+    void spring_trap(u32 slot);
+    u32 trap_rider(double x, double y, double z, float special);
+    // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
+    // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
+    void llama_made(ai::Mind& mind);
+    void llama_spit(MobTick& t, u32 target);
+    bool led(u32 row) const;   // Leashable.isLeashed
+    bool anybody_led() const;  // ...of anybody at all
+    void trader_llama_step(u32 row, ai::Mind& mind);
+    void tick_spit(u32 slot, u32 row);
+    void spit_hit_entity(u32 slot, u32 victim);
+    bool touches_air(const world::Aabb& box) const;
+    std::vector<entity::Handle> caravan_;  // LlamaFollowCaravanGoal's: the llamas about it
 
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.
@@ -2735,6 +2793,8 @@ class Game {
     bool hurt_living(u32 row, const DamageSource& source, float damage);
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
+    i32 safe_for(u32 row) const;
+    void keep_safe(u32 row, i32 ticks);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
     bool scales_with_difficulty(const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
@@ -5115,13 +5175,6 @@ class Game {
     std::vector<u32> item_dead_;      // entity slots to remove at the end of tick_items()
     std::vector<i16> item_health_;    // ItemEntity.health: 5, less what explosions took
     std::vector<Uuid> item_thrower_;  // ItemEntity.thrower: whose hand it was thrown out of; none: {}
-    // Entity.invulnerableTime, of the items that have any - what falls of a cushion that lightning broke: until its own turn in
-    // that pass over the entities nothing hurts it. None, nearly always.
-    struct Spared {
-        entity::Handle item;
-        u64 until;
-    };
-    std::vector<Spared> spared_items_;
     // Experience orbs: by entity slot, and where they are - by the same 2 x 2 block cells as the
     // items, in a grid of their own (an orb asks only for orbs, a player's touch for either).
     std::vector<Orb> orbs_;

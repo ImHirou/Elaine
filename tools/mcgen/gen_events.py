@@ -76,7 +76,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Camel.standUpInstantly": ("ENTITY_ACTION", "server/mobs/mob_camel.cpp"),
     "Chicken.aiStep": ("ENTITY_PLACE", "server/mobs/mob_animals.cpp"),
     "MushroomCow.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
-    "AbstractHorse.handleEating": ("EAT", "left out: it has no mind here"),
+    "AbstractHorse.handleEating": ("EAT", "server/mobs/mob_horse.cpp"),
     "Fox$FoxEatBerriesGoal.pickSweetBerries": ("BLOCK_CHANGE", "left out: it has no mind here"),
     "CopperGolem.mobInteract": ("SHEAR", "server/mobs/shearing.cpp"),
     "SnowGolem.aiStep": ("BLOCK_PLACE", "server/mobs/mob_snow_golem.cpp"),

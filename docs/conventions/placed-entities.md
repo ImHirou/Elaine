@@ -28,7 +28,7 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
 - **Whoever takes one down says who did it, and how** (`Game::take_down(slot, by, killed)`: `by` is any entity's row, not only a player's; not
   `killed` is a wall that went), for that is what is told of it (`docs/conventions/game-events.md`): that it died, but not of one that is only gone, and of
   a frame a change of its block behind that, by whoever did it. `kill_hung` is the death alone, without what falls (`/kill`). Lightning does nothing to
-  a frame or a painting and breaks a cushion (`Game::struck_by_lightning`); what falls of that is hurt by nothing for a second (`Game::spare_item`).
+  a frame or a painting and breaks a cushion (`Game::struck_by_lightning`); what falls of that is hurt by nothing for a second (`Game::keep_safe`).
 - **It is found by box**, in `still_grid_`, with what else nothing ticks: `pickable_in` (what flies), `entities_in`, a spear, a piston, an
   explosion. The grid is by the middle of each, and as wide as the widest in it (`Game::side_of`: a painting is four blocks wide).
 - **A map in a frame** (`server/items/map_frames.cpp`) is told once for all who see it. All of them are one holder of the map

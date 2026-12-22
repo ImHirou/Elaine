@@ -354,7 +354,8 @@ void Game::take_down(u32 slot, u32 by, bool killed) {
                        wide, high, wide, 0.05, 0, gen::block::kWhiteWool + color);
         if (keeps) return;
         const u32 item = spawn_item(named_item(gen::item::kWhiteCushion + color, name), at[0], at[1], at[2], 10);
-        if (struck) spare_item(item, 20);  // "if (causedBy instanceof LightningBolt) itemEntity.setInvulnerableTime(20)"
+        if (struck && item != kNone)
+            keep_safe(ents_.by_slot(item), 20);  // "itemEntity.setInvulnerableTime(20)", of a LightningBolt
         return;
     }
     if (!silent)

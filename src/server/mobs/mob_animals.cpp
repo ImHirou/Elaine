@@ -159,7 +159,6 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
-        if (mob->classes & mobs::kClassAbstractHorse) group.baby_chance = 0.2f;  // ...and AbstractHorse's: "(0.2f)"
     }
     if (group.kind == SpawnGroup::kAgeable) {
         if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
@@ -236,7 +235,9 @@ bool Game::panicking(u32 row) const {
     if (!m || !m->running[0]) return false;
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
-        if (mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind == mobs::kGoalPanic) return true;
+        if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic)
+            return true;
     return false;
 }
 
@@ -267,6 +268,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
         young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
     } else if (mob.classes & mobs::kClassGoat) {
         goat_offspring(row, partner, young);
+    } else if (mob.classes & mobs::kClassAbstractHorse) {
+        horse_offspring(row, partner, young);  // (server/mobs/mob_horse.cpp)
     }
     return young;
 }
@@ -283,6 +286,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
     if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
     if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
+    if (UNLIKELY(entity::is_horse(type))) horse_born(baby, young);  // (its coat, and what its parents gave it)
     set_age(baby, baby_start_age(type));
     return slot;
 }
@@ -298,7 +302,9 @@ void Game::breed(MobTick& t, u32 partner) {
     // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either. (Sniffer.spawnChildFromBreeding asks for
     // none: what it leaves is an egg - mob_sniffer.cpp. Nor does Frog's: one of the two is pregnant.)
     const bool lays = (mob.classes & mobs::kClassSniffer) != 0, frog = (mob.classes & mobs::kClassFrog) != 0;
-    if (!lays && !frog && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) return;
+    // (Of a horse and a donkey it is a mule: Horse.getBreedOffspring, Donkey's.)
+    const u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
+    if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
@@ -316,7 +322,7 @@ void Game::breed(MobTick& t, u32 partner) {
     if (lays)
         sniffer_lays(t.row);
     else if (!frog)
-        spawn_offspring(mob.offspring, x, y, z, young);
+        spawn_offspring(type, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
@@ -348,6 +354,7 @@ void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
     if (is_a(m, mobs::kClassSniffer)) return sniffer_made(m);      // (server/mobs/mob_sniffer.cpp)
     if (is_a(m, mobs::kClassGoat)) return goat_made(m);            // (server/mobs/mob_goat.cpp)
+    if (is_a(m, mobs::kClassLlama)) return llama_made(m);          // (server/mobs/mob_llama.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -557,7 +564,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
 // keeps the one and not the other) - and this one is gone.
 // kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
-// tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
+// tick puts out - setSharedFlagOnFire.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     namespace cold = entity::cold;
     if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
@@ -613,6 +620,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
         // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
         to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        to.safe_until = safe_for(row);  // "to.setInvulnerableTime(from.getInvulnerableTime())": counted from its first tick
         if (to.portal_cooldown > 0) watch_portal(made);
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
@@ -639,10 +647,11 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
 
 // ---------------------------------------------------------------------------- a hand on an animal
 
-// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0"
+// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0". (Not of a dead horse:
+// grows_up.)
 bool Game::can_age_up(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
-    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
+    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row]);
 }
 
 // (`source`: whose sound it is - a hand's shears are the PLAYERS', a dispenser's the BLOCKS'.)
@@ -826,8 +835,10 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
     if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
         const bool loving = love_time(row) > 0;
-        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified")
-        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row))) {
+        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified";
+        // ZombieHorse's: "return false")
+        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row)) &&
+            !(mob.classes & mobs::kClassZombieHorse)) {
             consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
             eats(row);

@@ -1580,6 +1580,17 @@ struct OpenScreen {
     usize bound() const { return 5 + 5 + title.size(); }
     u8* encode(u8* p) const { return put_bytes(put_varint(put_varint(p, container_id), type), title.data(), title.size()); }
 };
+// mount_screen_open (ClientboundMountScreenOpenPacket): the screen of what one rides or feeds - a horse and its kin -, in the
+// place of open_screen: how many columns of three its chest has, and whose it is, by an int of four bytes. A client that
+// knows no such entity, or one that is none of these, opens nothing (handleMountScreenOpen).
+struct MountScreenOpen {
+    static constexpr u32 kId = ids::play::cb::kMountScreenOpen;
+    u32 container_id;
+    u32 columns;
+    i32 entity_id;
+    usize bound() const { return 5 + 5 + 4; }
+    u8* encode(u8* p) const { return put_be32(put_varint(put_varint(p, container_id), columns), static_cast<u32>(entity_id)); }
+};
 // boss_event (ClientboundBossEventPacket): the bar's UUID, which of the six operations (OperationType's ordinal, a VarInt), and
 // what that one says - AddOperation all of a bar: the name, the progress, the colour, the overlay, the properties. The name is
 // a component's tag (ComponentSerialization.TRUSTED_STREAM_CODEC), the colour and the overlay are their enums' ordinals

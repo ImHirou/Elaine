@@ -124,6 +124,9 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Goat.getHurtSound, getDeathSound: of one that screams, GOAT_SCREAMING_HURT and GOAT_SCREAMING_DEATH
     if (UNLIKELY(type == entity_type::kGoat) && screams(row))
         return death ? gen::sound::kEntityGoatScreamingDeath : gen::sound::kEntityGoatScreamingHurt;
+    // Horse.getHurtSound, getDeathSound: "isBaby() ? SoundEvents.HORSE_HURT_BABY : SoundEvents.HORSE_HURT", and so its death
+    if (UNLIKELY(type == entity_type::kHorse) && age_of(row) < 0)
+        return death ? gen::sound::kEntityBabyHorseDeath : gen::sound::kEntityBabyHorseHurt;
     // Creaking.getHurtSound: "isHeartBound() ? SoundEvents.CREAKING_SWAY : super.getHurtSound(source)"
     if (!death && heart_bound(row)) return gen::sound::kEntityCreakingSway;
     // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
@@ -336,14 +339,22 @@ void Game::ignite(u32 row, float seconds) {
     wake(slot);
 }
 
+// Entity.invulnerableTime, of whatever it is (Cold::safe_until): the ticks nothing hurts it for yet - commonTick takes one of
+// them, at the beginning of each -, and setInvulnerableTime.
+void Game::keep_safe(u32 row, i32 ticks) { ents_.make_cold(row).safe_until = java_add(tick_count(row), ticks); }
+i32 Game::safe_for(u32 row) const {
+    const entity::Cold* c = ents_.cold(row);
+    return LIKELY(!c || c->safe_until == 0) ? 0 : std::max(java_sub(c->safe_until, tick_count(row)), 0);
+}
+
 // Entity.isInvulnerableToBase.
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     const u32 type = ents_.type[row];
     const u32 np = static_cast<u32>(players_.size());
     if (ents_.flags[row] & flag::kGone) return true;  // isRemoved
     const entity::Cold* cold = ents_.cold(row);
-    // isInvulnerable: for good, or for a while yet
-    if (((cold && (cold->bits & entity::cold::kInvulnerable)) || (UNLIKELY(!spared_items_.empty()) && item_spared(row))) &&
+    // isInvulnerable: for good (a tag's), or for a while yet (safe_for)
+    if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0)) &&
         !source.is(dmg::kTagBypassesInvulnerability)) {
         // "...&& !source.isCreativePlayer()": a creative player's hit gets by it
         const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
@@ -392,6 +403,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)
+    if (UNLIKELY(entity::is_horse(type))) return horse_hurt(row, source, damage);                // (mob_horse.cpp)
     // EnderDragon.hurtServer: "return hurt(level, this.body, source, damage)" (server/end/dragon.cpp)
     if (UNLIKELY(type == entity_type::kEnderDragon)) return hurt_dragon(row, dragon_part::kBody, source, damage);
     if (UNLIKELY(type == entity_type::kCreaking)) return creaking_hurt(row, source, damage);  // (mob_creaking.cpp)
@@ -798,6 +810,10 @@ void Game::die(u32 row, const DamageSource& source) {
     const bool consumed = vitals_of(row).experience_taken;
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
+    if (UNLIKELY(entity::is_horse(ents_.type[row]))) {  // AbstractHorse.dropEquipment: what it carries (mob_horse.cpp)
+        horse_drops(row);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
@@ -880,7 +896,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
-    if (UNLIKELY(entity::is_camel(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
+    if (UNLIKELY(entity::is_horse(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
     // Entity.causeFallDamage: who sits on it falls as far, and is hurt first - which of what does not live, a cart, is all.
     if (UNLIKELY(ents_.mounted(row))) {
         const entity::Handle self = ents_.handle(row);
@@ -959,7 +975,7 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
             // (...but a horse is heard to land all the same: AbstractHorse.causeFallDamage.)
-            if (UNLIKELY(entity::is_camel(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+            if (UNLIKELY(entity::is_horse(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone

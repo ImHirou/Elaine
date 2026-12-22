@@ -144,6 +144,7 @@ constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANC
 // beside that, which a camel always is), and takes it from a dispenser though it picks nothing up (canDispenserEquipIntoSlot:
 // Pig's and Strider's "slot == SADDLE || super..."; AbstractHorse's "(slot == BODY || slot == SADDLE) && isTamed() || super..." -
 // nothing that is worn on a body is made for a camel).
+// (A horse and its kin have theirs by whether they are tame: Game::can_use_slot, Game::dispense_equipment.)
 constexpr bool wears_saddle(u32 type) {
     return type == entity_type::kPig || type == entity_type::kStrider || entity::is_camel(type);
 }
@@ -156,6 +157,7 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
         if (type == entity_type::kStrider) return gen::sound::kEntityStriderSaddle;
         if (type == entity_type::kCamel) return gen::sound::kEntityCamelSaddle;
         if (type == entity_type::kCamelHusk) return gen::sound::kEntityCamelHuskSaddle;
+        if (entity::is_horse(type)) return gen::sound::kEntityHorseSaddle;  // AbstractHorse's
     }
     return stack.info().equip_sound;
 }
@@ -175,7 +177,28 @@ bool Game::can_use_slot(u32 row, u32 slot) const {
         return slot > eq::kOffhand || (c && (c->bits & entity::cold::kShowArms));
     }
     if (slot == eq::kSaddle && wears_saddle(type)) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    // AbstractHorse.canUseSlot, of a donkey and a mule: "slot != SADDLE ? super... : isAlive() && !isBaby() && isTamed()". (Of a
+    // horse, the dead ones and a llama "return true".)
+    if (slot == eq::kSaddle && UNLIKELY(type == entity_type::kDonkey || type == entity_type::kMule))
+        return !dead_or_dying(row) && !(c && is_small(row, *c)) && ents_.horse_flag(row, entity::horse::kTame);
     return true;
+}
+
+// LivingEntity.onEquipItem, of one that is no spectator, behind the question whether it is another stack: "if (!isSilent() &&
+// equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(), getZ(), getEquipSound(slot,
+// stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot)) gameEvent(equippable !=
+// null ? EQUIP : UNEQUIP)" - any slot's, but of a player armor's alone.
+void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
+    const bool player = row < players_.size();
+    if (player && players_[row].spectator()) return;
+    const entity::Cold* c = ents_.cold(row);
+    if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
+        const u32 type = ents_.type[row];
+        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
+                   ents_.z[row], 1.0f, 1.0f);
+    }
+    if (!player || item::humanoid_armor(slot))
+        game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
 }
 
 // LivingEntity.setItemSlot(slot, stack), of whoever is in the world for a tick or more: what is on is heard
@@ -186,20 +209,9 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     const bool player = row < players_.size();
     const bool other = !item::same_item_same_components(equipment(row, slot), stack);
     const u32 its = ents_.slot[row];
-    const entity::Cold* c = ents_.cold(row);
     const bool first_tick =
         !player && its < movers_.size() && movers_[its].kind != gen::physics::kMoverNone && movers_[its].body.first_tick;
-    // "if (!isSilent() && equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(),
-    // getZ(), getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong())"
-    if (other && !first_tick && !(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
-        const u32 type = ents_.type[row];
-        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f);
-    }
-    // "if (doesEmitEquipEvent(slot)) gameEvent(equippable != null ? EQUIP : UNEQUIP)": any slot's - but of a player armor's
-    // alone.
-    if (other && !first_tick && !(player && (players_[row].spectator() || !item::humanoid_armor(slot))))
-        game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
+    if (other && !first_tick) equip_heard(row, slot, stack);
     if (player) {
         Inventory& inv = players_[row].menu.inv;
         static constexpr u8 kSlots[eq::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,
@@ -352,6 +364,10 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
         if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
         if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot
+        // AbstractHorse's: "(slot == BODY || slot == SADDLE) && isTamed() || super..."
+        if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&
+            ents_.horse_flag(row, entity::horse::kTame))
+            return true;
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

@@ -70,10 +70,12 @@ bool Goals::breed_can_use(T& t, const Row&, void* state) {
     g.push_grid_.for_each(g.push_cell_of(box.min[0] - reach), g.push_cell_of(box.min[2] - reach),
                           g.push_cell_of(box.max[0] + reach), g.push_cell_of(box.max[2] + reach), [&](u32 slot) {
                               const u32 other = g.ents_.by_slot(slot);
-                              // (canMate: not itself, of its class - which is its type - and both in love.)
-                              if (other == kNone || other == t.row || g.ents_.type[other] != t.mind.type) return;
+                              // (canMate: not itself, of its class - which is its type, but of a horse's - and both in love.)
+                              if (other == kNone || other == t.row || !Game::may_mate(t.mind.type, g.ents_.type[other])) return;
                               if (!world::intersects(box, g.box_of(other)) || !g.can_target(t, other, how)) return;
                               if (!g.in_love(other) || g.panicking(other)) return;
+                              if (UNLIKELY(entity::is_horse(t.mind.type)) && !(g.can_parent(t.row) && g.can_parent(other)))
+                                  return;
                               const double d = distance_sqr(t.self, g.ents_.x[other], g.ents_.y[other], g.ents_.z[other]);
                               if (d < best) best = d, found = other;
                           });
@@ -129,7 +131,7 @@ bool Goals::follow_parent_can_use(T& t, const Row&, void* state) {
     g.push_grid_.for_each(g.push_cell_of(box.min[0] - reach), g.push_cell_of(box.min[2] - reach),
                           g.push_cell_of(box.max[0] + reach), g.push_cell_of(box.max[2] + reach), [&](u32 slot) {
                               const u32 other = g.ents_.by_slot(slot);
-                              if (other == kNone || g.ents_.type[other] != t.mind.type) return;
+                              if (other == kNone || !Game::same_class(t.mind.type, g.ents_.type[other])) return;
                               if (const entity::Cold* c = g.ents_.cold(other); c && c->age < 0) return;  // "parent.getAge() < 0"
                               if (!world::intersects(box, g.box_of(other))) return;
                               const double d = distance_sqr(t.self, g.ents_.x[other], g.ents_.y[other], g.ents_.z[other]);

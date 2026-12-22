@@ -36,6 +36,14 @@ ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, doub
     return dx * dx + dy * dy + dz * dz;
 }
 
+// TargetGoal.getFollowDistance: FOLLOW_RANGE - of PolarBearAttackPlayersGoal "super.getFollowDistance() * 0.5", of
+// LlamaAttackWolfGoal "* 0.25".
+ALWAYS_INLINE double follow_distance(double range, u32 kind) {
+    if (UNLIKELY(kind == mobs::kGoalPolarBearAttackPlayers)) return range * 0.5;
+    if (UNLIKELY(kind == mobs::kGoalLlamaAttackWolf)) return range * 0.25;
+    return range;
+}
+
 }  // namespace
 
 const u16 Goals::kTargetState = sizeof(TargetState);
@@ -50,13 +58,14 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     if (target == kNone) return false;
     if (!g.can_attack(t.row, target)) return false;
     // (The mob's team and its target's: nobody is of one.)
-    // getFollowDistance: FOLLOW_RANGE - and of PolarBearAttackPlayersGoal, "super.getFollowDistance() * 0.5".
-    double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);
-    if (UNLIKELY(row.kind == mobs::kGoalPolarBearAttackPlayers)) within *= 0.5;
+    const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
         // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ? 300 : 60;
+        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
+                                   row.kind == mobs::kGoalLlamaHurtByTarget
+                               ? 300
+                               : 60;
         if (g.sees(t, target))
             s.unseen_ticks = 0;
         else if (++s.unseen_ticks > ai::reduced_tick_delay(memory))
@@ -84,8 +93,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     // or not the goal must go on seeing it.
     Game::Targeting how;
     how.combat = true;
-    how.range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
-    if (UNLIKELY(row.kind == mobs::kGoalPolarBearAttackPlayers)) how.range *= 0.5;  // (its getFollowDistance)
+    how.range = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     u32 found;
     if (row.opts & mobs::kOptPlayers) {
         // kSelectAngryAt - a zombified piglin's "this::isAngryAt": only whom it is angry at (NeutralMob.isAngryAt).

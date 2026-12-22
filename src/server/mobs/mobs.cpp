@@ -506,6 +506,7 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
     // PolarBear.getAmbientSound: "isBaby() ? SoundEvents.POLAR_BEAR_AMBIENT_BABY : SoundEvents.POLAR_BEAR_AMBIENT"
     if (UNLIKELY(type.classes & mobs::kClassPolarBear) && age_of(row) < 0) sound = gen::sound::kEntityPolarBearAmbientBaby;
     if (UNLIKELY(type.classes & mobs::kClassStrider) && strider_quiet(row, m)) return;
+    if (UNLIKELY(type.classes & mobs::kClassAbstractHorse)) sound = horse_voice(row, sound);  // (mob_horse.cpp)
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -958,7 +959,8 @@ bool Game::can_attack(u32 row, u32 target) const {
         if ((p.abilities().flags & Abilities::kInvulnerable) || p.spectator() || (ents_.flags[target] & entity::flag::kGone))
             return false;
     }
-    if (const entity::Cold* c = ents_.cold(target); UNLIKELY(c != nullptr) && (c->bits & entity::cold::kInvulnerable))
+    if (const entity::Cold* c = ents_.cold(target);
+        UNLIKELY(c != nullptr) && ((c->bits & entity::cold::kInvulnerable) || safe_for(target) > 0))
         return false;
     return living(target) && health(target) > 0.0f;  // isAlive
 }
@@ -1063,6 +1065,7 @@ void Game::mob_swing(u32 row) {
 void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
     if (t.type.classes & mobs::kClassSnowGolem) return snow_golem_throw(t, target);  // (server/mobs/mob_snow_golem.cpp)
     if (t.type.classes & mobs::kClassAbstractSkeleton) return ranged_attack(t, target, power);  // (mob_monsters.cpp)
+    if (t.type.classes & mobs::kClassLlama) return llama_spit(t, target);                       // (mob_llama.cpp)
     DCHECK(false);
 }
 

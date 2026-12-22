@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), and what it is for being a horse
-// (net.minecraft.world.entity.animal.equine.AbstractHorse). Its brain's rows are generated (gen_brains.BRAINS); what is
+// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), but for what it is for being a horse: that is
+// mob_horse.cpp's (AbstractHorse: it mends, grazes, may be a parent). Its brain's rows are generated (gen_brains.BRAINS); what is
 // its classes' own is here, each function named for the method it follows:
 //   Camel.sitDown, standUp, standUpInstantly, getPoseTime, isInPoseTransition, refuseToMove   lying down and getting up
 //   Camel.getDefaultDimensions, canCamelChangePose                          the body of a pose, and whether it fits
 //   Camel.CamelMoveControl, CamelBodyRotationControl, tick's tail           what a pose does to its controls
 //   CamelAi.CamelPanic, CamelAi.RandomSitting, CamelAi.updateActivity       its brain
-//   Camel.mobInteract, handleEating; AbstractHorse.fedFood, doPlayerRide,   a hand, its food, its rider, who may be a parent
-//   canParent
-//   AbstractHorse.aiStep, isImmobile, causeFallDamage                       it mends, grazes, and is heard to land
+//   Camel.mobInteract, handleEating; AbstractHorse.fedFood, doPlayerRide   a hand, its food, its rider
+//   AbstractHorse.causeFallDamage                                           a horse of any kind is heard to land
 //   finalizeSpawn and the tag of both
 //
 // A camel husk (CamelHusk extends Camel) has no mind here: what is of the body - its pose's size, that it holds still,
@@ -38,7 +37,6 @@ namespace pose = proto::gen::pose;
 namespace {
 
 constexpr i64 kSitdownTicks = 40, kStandupTicks = 52;  // SITDOWN_DURATION_TICKS, STANDUP_DURATION_TICKS
-constexpr i32 kGrazingTicks = 50;
 
 // CamelHusk extends Camel: what it sounds like, and what it eats, is another's.
 constexpr bool husk(u32 type) { return type == entity_type::kCamelHusk; }
@@ -250,7 +248,7 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
         // AbstractHorse.doPlayerRide: "setEating(false); clearStanding(); player.setYRot(getYRot()); player.setXRot(getXRot());
         // player.startRiding(this)"
         ents_.set_horse_flag(row, entity::horse::kEating, false);
-        ents_.set_horse_flag(row, entity::horse::kStanding, false);
+        clear_standing(row);
         ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];
         start_riding(pi, row);
         return Used::kConsume;
@@ -261,39 +259,14 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
     return Used::kFail;
 }
 
-// AbstractHorse.canParent, but for "isInLove()", which canMate asks of both: nobody's mount and no passenger ("!isVehicle() &&
-// !isPassenger()"), tamed - a camel is, whatever its flag says (Camel.isTamed: "return true") -, grown, and in full health.
-bool Game::can_parent(u32 row) const {
-    if (!entity::is_camel(ents_.type[row]) && !ents_.horse_flag(row, entity::horse::kTame)) return false;
-    return age_of(row) >= 0 && !(health(row) < max_health(row)) && !is_vehicle(row) && !is_passenger(row);
-}
-
-// ---------------------------------------------------------------------------- a horse's step, and its fall
-
-// AbstractHorse.aiStep, behind Animal's: it mends by a point on a draw in nine hundred, and begins to graze on one in
-// three hundred where it stands on grass and nobody sits on it - for fifty ticks, in which it wants nothing (horse_immobile).
-void Game::horse_step(u32 row, ai::Mind& m) {
-    if (dead_or_dying(row)) return;
-    if (UNLIKELY(random_int(900) == 0)) heal(row, 1.0f);
-    if (!ents_.horse_flag(row, entity::horse::kEating)) {
-        if (UNLIKELY(is_vehicle(row)) || LIKELY(random_int(300) != 0))
-            return;  // "!isEating() && !isVehicle() && nextInt(300) == 0"
-        const world::BlockState below =
-            world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row]) - 1, floor_int(ents_.z[row]));
-        if (world::block_of(below) != world::block_of(gen::block::kGrassBlock)) return;
-        ents_.set_horse_flag(row, entity::horse::kEating, true);
-    }
-    HorseOwn& h = own<HorseOwn>(m, mobs::kClassAbstractHorse);
-    if (++h.eating_counter <= kGrazingTicks) return;
-    h.eating_counter = 0;
-    ents_.set_horse_flag(row, entity::horse::kEating, false);
-}
+// ---------------------------------------------------------------------------- its fall - and that of every horse
 
 // AbstractHorse.causeFallDamage: it is heard to land from over a block, whatever that does to it, and - behind the hurt -
 // so is the block. LivingEntity's own two thuds are not.
 void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const entity::Cold* cold = ents_.cold(row);
-    if (distance > 1.0) {
+    const bool llama = entity::is_llama(ents_.type[row]);  // Llama.causeFallDamage: it is not, and a fall of six blocks hurts it
+    if (distance > 1.0 && !llama) {
         const bool baby = cold && is_small(row, *cold);
         mob_play_sound(row, baby ? gen::sound::kEntityBabyHorseLand : gen::sound::kEntityHorseLand, 0.4f, 1.0f);
     }
@@ -301,11 +274,13 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                            ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     if (damage <= 0) return;
-    const entity::Handle self = ents_.handle(row);
-    hurt(row, entity::damage_of(type), static_cast<float>(damage));
-    if ((row = ents_.resolve(self)) == kNone) return;
-    fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
-    if ((row = ents_.resolve(self)) == kNone) return;
+    if (!llama || distance >= 6.0) {
+        const entity::Handle self = ents_.handle(row);
+        hurt(row, entity::damage_of(type), static_cast<float>(damage));
+        if ((row = ents_.resolve(self)) == kNone) return;
+        fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) play_block_fall_sound(row, kNone);
 }

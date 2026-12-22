@@ -15,6 +15,13 @@ is made of the stacks in a menu is counted where it is made (`Menu::works`: a ne
 click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
 is shown its menu (`Game::owe_menu`).
 
+The screen of what one **rides** (`Kind::kMount`: `HorseInventoryMenu`) is an entity's, not a block's: `Game::open_horse_inventory` opens it with
+`mount_screen_open` in the place of `open_screen`, `Player::open_entity` is the mount, and whoever takes that entity away, or gives it
+another inventory, shuts it first (`close_mount_menus`). `rows_` are its columns. Its first two slots (`SlotKind::kGear`) are what the mount wears:
+`Containers::worn` is `Cold::worn` by equipment slot, `mount_slots` which of the two its class lets be used now; every change of one goes out as
+`Effect::kMountGear`, and `Game::mount_gear_changed` does what `Mob.createEquipmentSlotContainer` does - heard, kept, shown, its attributes. The rest
+is what its chest holds (`Game::holds_`). Compared by `compare.py mob_probe -k horse` ("the screen of ...").
+
 A click with a **bundle** on the cursor, or on one in a slot, is another click (`AbstractContainerMenu.tryItemClickBehaviourOverride`:
 `Menu::bundle_click`, `server/items/bundles.cpp`), in every menu and on every kind of slot: it changes the stack where it lies, so a slot
 whose change its menu must hear of has its case in `Menu::bundle_changed`, too - the anvil's two, a station's, the enchanting table's - as it

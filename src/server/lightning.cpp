@@ -21,9 +21,6 @@
 // numbered in is that of a grid's cells.
 //
 // What is NOT here:
-//   * the skeleton trap: "isTrap" of tickThunder - a skeleton horse that waits where the bolt came down, which is only seen then
-//     (setVisualOnly) - and SkeletonTrapGoal, which is four riders on four horses: nothing rides yet. The draw for it is not
-//     made;
 //   * CopperGolem.thunderHit, behind Entity's: a stage less weathered - none weathers here, and none is shown weathered;
 //   * a boat and a minecart: VehicleEntity.hurtServer has ten times the five points, and one bolt breaks either. Whoever brings
 //     them has it from Game::hurt, which knows no such entity yet and says no;
@@ -371,8 +368,10 @@ void Game::thunder_in(i32 cx, i32 cz) {
     const u32 column = random_column();
     const BlockPos pos = lightning_target(cx * 16 + static_cast<i32>(column & 15), cz * 16 + static_cast<i32>(column >> 4));
     if (!raining_at(pos)) return;
-    // (Here vanilla draws whether it is a skeleton trap: "What is NOT here", above.)
-    strike_lightning(static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y), static_cast<double>(pos.z) + 0.5);
+    // "isTrap": a skeleton horse waits there now and then (server/mobs/mob_horse.cpp), and that bolt is only seen
+    // (setVisualOnly).
+    const bool trap = skeleton_trap_at(pos, is_rod(world_.block(pos.x, pos.y - 1, pos.z)));
+    strike_lightning(static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y), static_cast<double>(pos.z) + 0.5, kNone, trap);
 }
 
 // ServerLevel.findLightningTargetAround: over the nearest rod; else where one of those stands who live, are within three blocks

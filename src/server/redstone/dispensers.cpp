@@ -21,13 +21,11 @@
 //   a brush, spawn eggs, what a sulfur cube swallows (server/redstone/dispense_items.cpp)
 // The whole list is docs/conventions/redstone.md's: "What a dispenser does".
 //
-// What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * a chest that is put on a donkey: a behaviour of its own that is not ported yet. (A shulker box is:
-//     ShulkerBoxDispenseBehavior, below - dispense_shulker_box; so are a boat and a cart: dispense_boat, dispense_minecart. A
-//     pearl is no ProjectileItem: it is dropped, as in vanilla.) Which items have one is the jar's
-//     (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial). What is worn has none of its own but for that
-//     pumpkin and that skull: it is put on who stands before it, or dropped (EquipmentDispenseItemBehavior:
-//     Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads too.
+// Which items have a behaviour of their own is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table:
+// gen::dispenser::kSpecial); one of those that nobody ported - another version's - stays in here, with a click (level event
+// 1001), and is not dropped. A pearl has none (it is no ProjectileItem): it is dropped, as in vanilla. What is worn has none but
+// for that pumpkin and that skull: it is put on who stands before it, or dropped (EquipmentDispenseItemBehavior:
+// Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads too.
 #include <algorithm>
 #include <iterator>
 
@@ -305,12 +303,12 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         take_one();
         dispensed(true);
     } else if (item == it::kChest) {
-        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none; else "super.execute(source,
-        // dispensed)": it is dropped, and that is no success.
-        const bool worn = dispense_chest(front);
-        if (!worn) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none ("setSuccess(true)"); else
+        // "super.execute(source, dispensed)": it is dropped - and nobody ever says that this was no success, which it begins
+        // with.
+        if (!dispense_chest(front)) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
         take_one();
-        dispensed(worn);
+        dispensed(true);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item))) {
         // DispenserBlock.getDefaultDispenseMethod, of what has no behaviour of its own: what is worn is put on who

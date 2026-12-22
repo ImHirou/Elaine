@@ -179,7 +179,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
 SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
-                "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook"}
+                "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook", "LlamaSpit"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
@@ -193,6 +193,8 @@ SHOT_DECLARES = {
     # (Its ticks are their own as well: server/entities/wind_charges.cpp, fishing.cpp - which say what they make of these.)
     "AbstractWindCharge": {"makeBoundingBox", "push"},
     "FishingHook": {"getDefaultGravity"},
+    # (Its tick is its own: server/mobs/mob_llama.cpp, tick_spit - whose kSpit and kSpitDrag say what these answer.)
+    "LlamaSpit": {"getAirDrag", "getDefaultGravity"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among

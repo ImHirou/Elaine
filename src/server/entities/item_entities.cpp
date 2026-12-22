@@ -127,18 +127,6 @@ u32 Game::item_expires(u32 k) const {
     return static_cast<u32>(from + kLifetime - 1);
 }
 
-// Entity.setInvulnerableTime: for so many of its ticks the item is hurt by nothing that does not bypass that (commonTick counts
-// them, at the beginning of each). No file and no other dimension is told of it.
-void Game::spare_item(u32 slot, u32 ticks) {
-    if (slot == kNone || ticks == 0) return;
-    spared_items_.push_back({ents_.handle(ents_.by_slot(slot)), item_born_[item_of_slot_[slot]] + ticks - 1});
-}
-bool Game::item_spared(u32 row) const {
-    const entity::Handle item = ents_.handle(row);
-    return std::any_of(spared_items_.begin(), spared_items_.end(),
-                       [&](const Spared& s) { return s.item == item && entity_tick_ <= s.until; });
-}
-
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
 void Game::remove_item(u32 slot) {
     unride(ents_.by_slot(slot));
@@ -186,10 +174,6 @@ void Game::move_item_cell(u32 slot, double old_x, double old_z) {
 void Game::tick_item(u32 slot, u32 row) {
     u32 k = item_of_slot_[slot];
     if (UNLIKELY(ents_.item[row].empty())) return remove_item(slot);  // "if (getItem().isEmpty()) discard()"
-    if (UNLIKELY(!spared_items_.empty()))                             // (...and with its last tick of that it is spared no more)
-        std::erase_if(spared_items_, [&](const Spared& s) {
-            return s.until < entity_tick_ || (s.until == entity_tick_ && s.item == ents_.handle(row));
-        });
     const double ox = ents_.x[row], oy = ents_.y[row], oz = ents_.z[row];
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
@@ -303,10 +287,10 @@ void Game::rest_item(u32 slot) {
 }
 
 // An item in a chunk that does not tick is not ticked: its age, and what is left of the delay
-// before it can be picked up, stand still with it.
+// before it can be picked up, stand still with it - and its ticks (tick_count).
 void Game::freeze_item(u32 slot) {
     const u32 k = item_of_slot_[slot];
-    ++item_born_[k];
+    ++item_born_[k], ++movers_[slot].born;
     if (item_age_from_[k] != kItemNever) ++item_age_from_[k];
     if (item_pickup_[k] >= 0 && item_pickup_[k] != kItemNever) ++item_pickup_[k];
 }

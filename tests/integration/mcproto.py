@@ -125,6 +125,8 @@ HOOK_DATA = _constants("entities.hpp", "fishing_hook")    # ...of a fishing hook
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
+CHESTED_HORSE_DATA = _constants("entities.hpp", "abstract_chested_horse")   # ...of one that may carry a chest: ["kIdChest"], whether it does
+LLAMA_DATA = _constants("entities.hpp", "llama")            # ...and of a llama: ["kStrength"], ["kVariant"]
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
 COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
 CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
@@ -150,6 +152,7 @@ MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGe
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
+AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
@@ -1498,7 +1501,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                "block_destruction", "test_instance_block_status", "debug/event"}
+                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1743,6 +1746,15 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
                        "slots": [None] * base + self.slots[9:45] * (types[kind] not in NO_INVENTORY) +
                        [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
+    elif name == "mount_screen_open":
+        # ClientboundMountScreenOpenPacket: the container's id, how many columns of three its chest has, and the mount as an int
+        # of four bytes. HorseInventoryMenu: the saddle, the armour, the chest, then the inventory.
+        cid, columns, mount = r.varint(), r.varint(), r.i32()
+        assert 1 <= cid <= 100 and mount in self.entities, (cid, mount)
+        base = 2 + 3 * columns
+        self.window = {"id": cid, "type": "mount", "title": None, "base": base, "data": {}, "mount": mount, "columns": columns,
+                       "slots": [None] * base + self.slots[9:45]}
+        self.menu_log.append((name, cid, columns, mount))
     elif name == "container_set_data":
         cid, index, value = r.varint(), r.i16(), r.i16()
         # ClientPacketListener.handleContainerSetData: for the menu that is open, or for nobody -
