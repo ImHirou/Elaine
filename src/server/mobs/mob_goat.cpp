@@ -355,23 +355,19 @@ void Game::set_goat(u32 row, u8 what, bool is) {
                                                 : ed::goat::kHasRightHorn);
 }
 
-// GoatAi.initMemories: what was drawn of its two cooldowns, to its brain. (A cooldown a tag gave it stays: of a spawn egg,
-// whose tag vanilla puts over all that finalizeSpawn did, and which is on the goat already here.)
+// GoatAi.initMemories: what was drawn of its two cooldowns, to its brain.
 void Game::goat_cooldowns(u32 row, i32 long_jump, i32 ram) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     ai::Brain* b = m ? brain_of(*m) : nullptr;
     if (!b) return;
     const ai::BrainDef& d = brain_def(b->def);
-    if (!ai::has_memory(*b, d, mobs::kMemoryLongJumpCooldownTicks))
-        ai::set_number(*b, d, mobs::kMemoryLongJumpCooldownTicks, long_jump);
-    if (!ai::has_memory(*b, d, mobs::kMemoryRamCooldownTicks)) ai::set_number(*b, d, mobs::kMemoryRamCooldownTicks, ram);
+    ai::set_number(*b, d, mobs::kMemoryLongJumpCooldownTicks, long_jump);
+    ai::set_number(*b, d, mobs::kMemoryRamCooldownTicks, ram);
 }
 
 // finalizeSpawn, before AgeableMob's: its cooldowns; one in fifty screams; its ATTACK_DAMAGE by its age (ageBoundaryReached:
 // an attribute that is asked for is there from then on, and saved); and of the grown ones - which it is asked of: what
-// makes it young comes after - one in ten has lost a horn, the left or the right. (An egg's tag, which vanilla reads behind
-// this, is on the goat already: one that it made young hits as one. What it says of its horns and its voice is put back:
-// take_stack_components.)
+// makes it young comes after - one in ten has lost a horn, the left or the right.
 void Game::finalize_goat(u32 row) {
     const i32 long_jump = random_between(kLongJumps.least, kLongJumps.most);
     goat_cooldowns(row, long_jump, random_between(kRams.least, kRams.most));

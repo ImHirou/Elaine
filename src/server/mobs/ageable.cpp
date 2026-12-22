@@ -111,7 +111,9 @@ i32 Game::age_of(u32 row) const {
 // nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
 // can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
@@ -127,7 +129,7 @@ void Game::set_age(u32 row, i32 age) {
     }
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }
@@ -156,7 +158,8 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     const i32 delta = age - old;
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;

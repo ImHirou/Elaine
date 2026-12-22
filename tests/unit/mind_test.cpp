@@ -540,6 +540,17 @@ TEST(Mind, ANavigationKeepsThePathItHas) {
     EXPECT_EQ(mind.nav.path, path);
     // Asked again for the same place: the same path, and no search.
     EXPECT_EQ(ai::nav_create_path(mind, self, env, {6, -55, 0}, 1), path);
+    // "targetPos = path.getTarget()" is said of every path that is found, and not of the one that is taken: a place that was only
+    // tried is where it goes from then on, and asked for that place it hands back the way it is on. (So a goat that finds where
+    // it will ram from while it is off for a stroll takes the stroll to its end first: PrepareRamNearestTarget,
+    // MoveToTargetSink.)
+    ai::Path* tried = ai::nav_create_path(mind, self, env, {0, -60, 5}, 1);
+    ASSERT_NE(tried, nullptr);
+    ASSERT_NE(tried, path);
+    pool.drop(tried);
+    EXPECT_EQ(ai::nav_create_path(mind, self, env, {0, -60, 5}, 1), path);
+    EXPECT_NE(mind.nav.path->target.z, 5);
+    mind.nav.target = path->target;  // (as it was, for what follows)
     // Along it: a tick hands the next node to the move control, and a new path of the same nodes does not start
     // the mob over (Path.sameAs).
     ai::nav_tick(mind, self, env);

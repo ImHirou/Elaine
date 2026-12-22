@@ -14,8 +14,6 @@
 // crystal, a cushion. Made as a thing that only stands there it would lose what it is for: its loot, its elytra, its
 // colour. It stays in the chunk as its tag, which is looked at again when the chunk next begins to tick. And nothing rides:
 // a drowned that comes on a zombie nautilus stands beside it.
-#include <algorithm>
-#include <cmath>
 #include <string>
 
 #include "base/log.hpp"
@@ -27,31 +25,13 @@ namespace server {
 using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 
-namespace {
-
-// Entity.load's "Pos", held to the world as it is there. False: three finite numbers it is not.
-bool place_of(nbt::Tag tag, double (&at)[3]) {
-    const nbt::Tag pos = tag.get("Pos");
-    if (!pos.collection() || pos.size() != 3) return false;
-    u32 i = 0;
-    for (const nbt::Tag e : pos.elements()) {
-        if (!e.numeric() || !std::isfinite(e.as_double())) return false;
-        at[i++] = e.as_double();
-    }
-    at[0] = std::clamp(at[0], -3.0000512E7, 3.0000512E7), at[2] = std::clamp(at[2], -3.0000512E7, 3.0000512E7);
-    at[1] = std::clamp(at[1], -2.0E7, 2.0E7);
-    return true;
-}
-
-}  // namespace
-
 // EntityType.loadEntityRecursive, of an entity generation left as a tag, and of who rides it. False: nothing was made of
 // it, and it is still to be made.
 bool Game::make_generated_entity(nbt::Tag tag) {
     const nbt::Tag id = tag.get("id");
     const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
-    double at[3];
-    if (type == world::kNoId || !entity_type::kInfo[type].living || !place_of(tag, at)) return false;
+    double at[3] = {};
+    if (type == world::kNoId || !entity_type::kInfo[type].living || !place_in_tag(tag, at)) return false;
     // "EntityType.create(input, level, reason)" gives nobody in peace of a type that is not allowed in it, nor who rides it
     // ("Skipping Entity with id"): gone for good, as from a vanilla world.
     if (!can_spawn(type)) return true;

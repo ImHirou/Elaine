@@ -166,8 +166,9 @@ void Game::set_can_break_doors(u32 row, bool on) {
         m->absent &= ~(1u << goal);
         return;
     }
-    // Taken from one that has it - vanilla's method, and nothing comes here yet: whoever calls this says yes, or reads the
-    // tag of a zombie just made, which has no such goal to lose (a tag is read by nobody that lives: no `/data merge`).
+    // Taken from one that has it: a zombie that finalizeSpawn made a door breaker, and whose spawn egg's tag says that it is
+    // none (load_over) - before its first thought, so that the goal runs of nobody yet (a tag is read by nobody that lives: no
+    // `/data merge`); vanilla's method all the same.
     if (m->running[0] >> goal & 1) {
         MobTick t = tick_of(slot, row, *m, kind_of(slot, row));
         remove_goal(t, goal);

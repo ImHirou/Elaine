@@ -198,7 +198,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // (the eyes; the feet for a primed TNT).
     const auto hit = [&](const Aabb& box, double ex, double ey, double ez, double origin_y, double resistance = 0.0) {
         Hit h;
-        if (!intersects(box, area)) return h;
+        if (radius < 1.0e-5f || !intersects(box, area)) return h;  // hurtEntities: "if (this.radius < 1.0E-5f) return"
         const double dx = ex - x, dy = ey - y, dz = ez - z;
         const double dist = std::sqrt(dx * dx + dy * dy + dz * dz) / reach;  // Entity.distanceToSqr: from its feet
         if (dist > 1.0) return h;
