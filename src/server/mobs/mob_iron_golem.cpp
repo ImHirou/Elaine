@@ -149,12 +149,11 @@ i32 life_of(u64 came_back) { return static_cast<i32>(came_back); }
 
 }  // namespace
 
-// canUse: of the villagers whose boxes touch its own grown by 10, 8 and 10 and the players that stand in it - each whom it could
-// fight
-// ("TargetingConditions.forCombat().range(64.0)": in sight, no villager's place matters more than that) -, a player that one of
-// those villagers thinks a hundred worse than nothing of: the last such pair of all. `potentialTarget` is set to nobody nowhere:
-// once there was one, this says yes for good, unless that one is a spectator or creative now - wherever they are, dead or gone,
-// too, when it is after nobody and yet no goal behind this one gets its turn.
+// canUse: of the villagers whose boxes touch its own grown by 10, 8 and 10, and of the players that stand in that box - either
+// whom it could fight, and in sight ("TargetingConditions.forCombat().range(64.0)") -, a player of whom one of those villagers
+// thinks a hundred worse than nothing: the last such pair of all. `potentialTarget` is set to nobody nowhere: once there was
+// one, this says yes for good, unless that one is a spectator or creative now - wherever they are, and dead or gone too: then
+// it is after nobody, and yet no goal behind this one gets its turn.
 bool Goals::defend_village_can_use(T& t, const Row&, void* state) {
     static constexpr unsigned short kVillagers[] = {entity_type::kVillager};
     TargetState& s = *static_cast<TargetState*>(state);
@@ -175,7 +174,7 @@ bool Goals::defend_village_can_use(T& t, const Row&, void* state) {
         u32 foe = kNone;
         g.nearest_of(t, kVillagers, area, how, t.self.x, t.self.y, t.self.z, [&](u32 villager) {
             for (const u32 pi : near)
-                if (g.villager_reputation(villager, g.ents_.uuid[pi]) <= -100 && in_it(pi) && g.can_target(t, villager, how) &&
+                if (in_it(pi) && g.villager_reputation(villager, g.ents_.uuid[pi]) <= -100 && g.can_target(t, villager, how) &&
                     g.can_target(t, pi, how))
                     foe = pi;
             return false;

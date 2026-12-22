@@ -165,12 +165,11 @@ struct EndermanOwn {  // Enderman
 // The fields of TargetGoal and of the classes of it (goals_target.cpp; an enderman's own class of it begins with
 // them: mob_enderman.cpp).
 struct TargetState {
-    u64 target;  // NearestAttackableTargetGoal.target: whom findTarget found; DefendVillageTargetGoal.potentialTarget (an entity
-                 // handle)
+    u64 target;        // NearestAttackableTargetGoal.target: whom findTarget found (an entity handle)
     u64 target_mob;    // TargetGoal.targetMob (HurtByTargetGoal sets it)
     i32 unseen_ticks;  // unseenTicks
-    i32 timestamp;  // HurtByTargetGoal.timestamp: the hit it last answered; of a DefendVillageTargetGoal, in which of its lives a
-                    // player was
+    i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
+    // (A DefendVillageTargetGoal's potentialTarget is `target`, and which of its lives that player was in, `timestamp`.)
 };
 struct EndermiteOwn {  // Endermite
     i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
