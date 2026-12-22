@@ -12,11 +12,11 @@
 // Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
 //
-//   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour
-//   (gen::dispenser::kShots: the item, and its DispenseConfig)
+//   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour, a firework
+//   rocket (gen::dispenser::kShots: the item, and its DispenseConfig)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
+//   * what else flies (potions, fire charges, wind charges, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
 //   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a glass bottle, a brush, honeycomb, a
 //     potion of water: each is a behaviour of its own that is not ported yet. (A shulker box is:
@@ -51,6 +51,7 @@ namespace {
 constexpr i32 kTriggerDuration = 4;  // DispenserBlock.TRIGGER_DURATION
 // LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, SOUND_DISPENSER_PROJECTILE_LAUNCH, PARTICLES_SHOOT_SMOKE
 constexpr u32 kEventDispense = 1000, kEventFail = 1001, kEventLaunch = 1002, kEventSmoke = 2000;
+constexpr u32 kEventRocket = 1004;  // SOUND_FIREWORK_SHOOT
 constexpr u32 kSlots = 9;
 
 u32 dispenser_facing(BlockState s, const BlockInfo& info) { return kFacingOfSix[(s - info.first_state) / disp::kFacingStride]; }
@@ -149,6 +150,18 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
                                    static_cast<double>(world::kStepZ[facing])};
         ItemStack one = chests_[id].items[slot].with_count(1);
+        if (shot->what == gen::dispenser::kShootRocket) {
+            // FireworkRocketItem.createDispenseConfig: just outside its face (getEntityJustOutsideOfBlockPos: "source.center()
+            // .add(direction.getStepX() * 0.5000099999997474, ...)"), shot at an angle, and heard as itself.
+            const double outside[3] = {(pos.x + 0.5) + world::kStepX[facing] * 0.5000099999997474,
+                                       (pos.y + 0.5) + world::kStepY[facing] * 0.5000099999997474,
+                                       (pos.z + 0.5) + world::kStepZ[facing] * 0.5000099999997474};
+            make_rocket(outside, std::move(one), kNone, true, towards, shot->power, shot->uncertainty);
+            take_one();
+            level_event(kEventRocket, pos, 0);
+            level_event(kEventSmoke, pos, static_cast<i32>(facing));
+            return changed();
+        }
         const bool arrow = shot->what == gen::dispenser::kShootArrow;
         const u32 type = !arrow ? (shot->what == gen::dispenser::kShootEgg ? entity_type::kEgg : entity_type::kSnowball)
                          : item == it::kSpectralArrow ? entity_type::kSpectralArrow

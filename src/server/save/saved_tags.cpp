@@ -1573,6 +1573,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
+        } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
+            w.put_int("Life", shot.life);
+            w.put_int("LifeTime", shot.lifetime);
+            stack("FireworksItem", ents_.item[row]);
+            w.put_byte("ShotAtAngle", (ents_.shot_flags[row] & entity::shot::kAtAngle) != 0);
         } else if (!arrow_kind(shot.kind)) {
             stack("Item", ents_.item[row]);
         } else {

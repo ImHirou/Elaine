@@ -2838,6 +2838,9 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   for it where it may not too, though nothing has changed here. The others see it lie in the air (`Game::update_pose`: it is
   0.6 high then, to a blow and to a ceiling as well) and are told its velocity with every update of it (`Tracker::send_changes`):
   by that a client draws where it leans to and how wide its wings are. The sound of it is its own client's;
+- what it glides with wears by a point every twentieth tick (`OwnWay::glided`: `LivingEntity.fallFlyTicks`), and what stops that
+  travel hurts by how much of its speed it took (`OwnWay::wall`: `handleFallFlyingCollisions`) - of the travel here and not of
+  its client's way, as in vanilla: a rocket it holds on to adds to this very velocity (`server/entities/fireworks.cpp`);
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
   (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
 
@@ -2864,8 +2867,7 @@ that a block which is there for it alone goes. (Whoever lands says so in a packe
 falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
 ground it sees, as on a vanilla server.)
 
-Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and what a rocket does for
-it; a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
+Left out: a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
 the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel had taken it,
 which is from where its client has it here.
 

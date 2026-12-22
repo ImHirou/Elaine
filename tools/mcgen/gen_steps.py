@@ -60,8 +60,8 @@ LIFELESS = {
     "AbstractBoat": "EVENTS", "AbstractMinecart": "EVENTS",
 }
 # A lifeless class that says nothing has Entity's ALL. Of those that move themselves (Entity.move) there is this one, and it is
-# heard in vanilla where it goes along the ground: left out, as no firework flies here. The rest - a snowball, a painting, a
-# display - are moved so only by what pushes them, a piston or a shulker: left out, what is pushed takes no step for it.
+# heard where it goes along the ground: by the block's own step. The rest - a snowball, a painting, a display - are moved so only
+# by what pushes them, a piston or a shulker: left out, what is pushed takes no step for it.
 LIFELESS_HEARD = {"FireworkRocketEntity"}
 
 # ---- nextStep: "(float)((int)moveDist + 1)", but for these: "moveDist + this".
@@ -285,7 +285,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         chain, name = t["class"], t["name"].split(":", 1)[1]
         by = {"heard": False, "how": "kBlock", "when": "kAlways", "set": False, "next": 0.0, "sound": 0, "other": 0, "volume": 0.0,
               "swim": sound("GENERIC_SWIM"), "swim_young": 0, "scale": 1.0, "most": 2.0}
-        heard = "LivingEntity" in chain and nearest(chain, EMISSION) is None
+        heard = ("LivingEntity" in chain and nearest(chain, EMISSION) is None) or chain[0] in LIFELESS_HEARD
         if heard:
             by["heard"] = True
             if c := nearest(chain, NEXT_STEP):

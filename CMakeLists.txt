@@ -403,6 +403,7 @@ add_library(core STATIC
   src/server/items/ranged_weapons.cpp
   src/server/entities/experience.cpp
   src/server/entities/projectiles.cpp
+  src/server/entities/fireworks.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp

@@ -1459,10 +1459,44 @@ void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
 
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
     m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
-    // updateRotation: from where it was turned as the tick began (xRotO, yRotO) - which is where it is turned still.
-    const float pitch = lerp_rotation(rot[1], pitch_of(m.vel)), yaw = lerp_rotation(rot[0], yaw_of(m.vel));
-    set_rot(rot, yaw, pitch);
+    turn_along(m.vel, rot);  // (from where it was turned as the tick began - xRotO, yRotO -: which is where it is turned still)
     apply_effects_from_blocks(w, k, m, b, from);
+}
+
+void turn_along(const double vel[3], float rot[2]) {
+    const float pitch = lerp_rotation(rot[1], pitch_of(vel)), yaw = lerp_rotation(rot[0], yaw_of(vel));
+    set_rot(rot, yaw, pitch);
+}
+
+void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f) {
+    if (!straight) {
+        // "setDeltaMovement(getDeltaMovement().multiply(horizontalAcceleration, 1.0, horizontalAcceleration).add(0.0, 0.04,
+        // 0.0))"
+        const double faster = b.horizontal_collision ? 1.0 : 1.15;
+        m.vel[0] = m.vel[0] * faster + 0.0, m.vel[1] = m.vel[1] * 1.0 + 0.04, m.vel[2] = m.vel[2] * faster + 0.0;
+    }
+    rocket_look(w, m, f);
+}
+
+void rocket_look(World& w, const Motion& m, Flight& f) {
+    look_around(w, kRocket, m);
+    look_along(w, m, m.vel, f);
+}
+
+void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]) {
+    const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    move(w, kRocket, m, b, movement[0], movement[1], movement[2]);
+    apply_effects_from_blocks(w, kRocket, m, b, old_pos);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = movement[a];  // "setDeltaMovement(movement)"
+}
+
+Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f) {
+    const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    if (shot_base_tick(w, kRocket, m, b) == Fate::kGone) return Fate::kGone;
+    rocket_begin(w, m, b, straight, f);
+    rocket_move(w, m, b, old_pos);
+    turn_along(m.vel, rot);
+    return Fate::kStays;
 }
 
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
@@ -1955,7 +1989,8 @@ namespace {
 
 // LivingEntity.travelFallFlying, of one that looks that way: what it falls by takes it ahead, the more so the flatter it lies,
 // and up where it looks up (updateFallFlyingMovement); no ground slows it. (Math.cos is the C library's here: its last bit.)
-void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
+// Returns what a wall in its way hurts by (handleFallFlyingCollisions): nought or less for nothing.
+float travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
     const float lean = pitch * 0.017453292f, turn = -yaw * 0.017453292f;  // getLookAngle: Entity.calculateViewVector
     const float y_cos = mth_cos(static_cast<double>(turn)), y_sin = mth_sin(static_cast<double>(turn));
     const float x_cos = mth_cos(static_cast<double>(lean));
@@ -1976,6 +2011,8 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
     m.vel[0] = x * 0.9900000095367432, m.vel[1] = y * 0.9800000190734863, m.vel[2] = z * 0.9900000095367432;
     look_around(w, k, m);  // (it may go faster than it came)
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    if (LIKELY(!b.horizontal_collision)) return 0.0f;
+    return static_cast<float>((goes - std::sqrt(m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2])) * 10.0 - 3.0);
 }
 
 // LivingEntity.aiStep of a ServerPlayer, from the velocity it cuts off down to travel(Vec3.ZERO) - Player.travel - and
@@ -1983,6 +2020,7 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
 // velocity, the ground and the way that counts stay as the travel made them.
 void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, float yaw, float pitch) {
     for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];
+    own.wall = 0.0f;
     // "if (is(EntityTypes.PLAYER)) { if (movement.horizontalDistanceSqr() < 9.0E-6) { dx = 0.0; dz = 0.0; } }"
     if (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 9.0e-6) m.vel[0] = m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
@@ -2035,7 +2073,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
             how.movement_efficiency = 1.0;                   // Player.getBlockSpeedFactor: no block slows who flies or glides
         if (k.flies) t.in_water = false, t.lava_height = 0;  // isAffectedByFluids: "!abilities.flying"
         if (own.glides && !fluid && !b.climbs) {
-            travel_fall_flying(w, how, moved, t, yaw, pitch);
+            own.wall = travel_fall_flying(w, how, moved, t, yaw, pitch);
         } else {
             look_around(w, how, moved);
             travel_alone(w, how, moved, t, nullptr, 0.0f);

@@ -67,6 +67,23 @@ void charged_projectiles(const ItemStack& crossbow, std::vector<ItemStack>& out)
         if (ItemStack stack = stack_of(c); !stack.empty()) out.push_back(std::move(stack));
 }
 
+bool charged_with(const ItemStack& crossbow, u32 item) {
+    if (!charged(crossbow)) return false;
+    std::vector<Contained> held;
+    contained(component::kChargedProjectiles, effective(crossbow, component::kChargedProjectiles).value, held);
+    return std::any_of(held.begin(), held.end(), [&](const Contained& c) { return c.item == item; });
+}
+
+Fireworks fireworks_of(const ItemStack& stack) {
+    if (stack.empty()) return {};
+    const Patches::Found f = effective(stack, component::kFireworks);
+    if (f.state != Patches::State::kSet) return {};
+    proto::Reader r(f.value);  // Fireworks.STREAM_CODEC: a VarInt, and the list of the stars
+    const i32 flight = r.varint();
+    const u32 stars = static_cast<u32>(r.varint());
+    return r.ok ? Fireworks{flight, stars} : Fireworks{};
+}
+
 bool load(ItemStack& crossbow, std::span<const ItemStack> projectiles) {
     base::ByteBuf value;
     u32 n = 0;

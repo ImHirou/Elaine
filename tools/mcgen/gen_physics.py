@@ -173,7 +173,8 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball"}
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+                "FireworkRocketEntity"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},

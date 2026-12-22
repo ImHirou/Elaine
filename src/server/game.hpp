@@ -949,7 +949,17 @@ class Game {
 
     // ---- what flies (server/entities/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
-    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet, kShotSmallFireball };
+    enum : u8 {
+        kNoShot,
+        kShotArrow,
+        kShotSpectral,
+        kShotSnowball,
+        kShotEgg,
+        kShotPearl,
+        kShotBullet,
+        kShotSmallFireball,
+        kShotRocket
+    };
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -983,6 +993,10 @@ class Game {
         u8 dir = kNoBulletDir;
         i32 steps = 0;
         double steer[3] = {0, 0, 0};
+        // FireworkRocketEntity: for how many ticks it has flown and will (life, lifetime), and whom it is attached to
+        // (attachedToEntity - the entity table has the id its viewers are told, which stays when that one is gone).
+        i32 life = 0, lifetime = 0;
+        entity::Handle attached = 0;
         // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
@@ -1024,6 +1038,21 @@ class Game {
     u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty,
                       u32 owner = kNone);
     void shot_hits_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
+    // ---- a firework rocket (server/entities/fireworks.cpp), and what who glides pays for it. `towards`: shot that way (`power`,
+    // `uncertainty`), where it does not go up by itself.
+    u32 make_rocket(const double at[3], ItemStack stack, u32 owner, bool at_angle, const double* towards = nullptr,
+                    float power = 0.0f, float uncertainty = 0.0f);
+    Used use_rocket_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    bool use_rocket(u32 pi, const ItemStack& held, u32 hand);
+    u32 attached_to(const Shot& s) const;
+    void let_go_of_rockets(u32 row);
+    void rocket_pulls(u32 who, phys::Motion& m);
+    void tick_rocket(u32 slot, u32 row);
+    void rocket_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
+    void explode_rocket(u32 slot, const world::ClipHit* hit = nullptr, world::BlockState state = world::kAir);
+    std::vector<entity::Handle> rocket_near_;  // (explode_rocket's: who is near enough to be hurt)
+    void wear_wings(u32 pi);
+    void fly_into_wall(u32 pi, float damage);
     void amethyst_chimes(proto::BlockPos pos);
     void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- what shoots (server/items/ranged_weapons.cpp): a bow and a crossbow
@@ -2274,6 +2303,9 @@ class Game {
         i32 arrow_duration = kSpectralDuration;
         i8 arrow_pierce = 0;      // `PierceLevel`
         u32 arrow_sound = kNone;  // `SoundEvent`; kNone: ARROW_HIT
+        // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
+        i32 rocket_life = 0, rocket_lifetime = 0;
+        bool rocket_at_angle = false;
         world::BlockState arrow_block = 0;
         ItemStack arrow_weapon;
         // A ShulkerBullet's: `Target`, `Dir`, `Steps`, `TXD`, `TYD`, `TZD`.

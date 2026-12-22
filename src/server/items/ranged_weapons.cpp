@@ -13,7 +13,7 @@
 // performCrossbowAttack shoots with 1.6 blocks a tick and RangedAttackMob.rangedAttackUncertainty). None does yet - a pillager
 // and a piglin with a crossbow have no goal for it -, and a mob's loading, which is its goal's, is not here.
 //
-// What is NOT here: a rocket in a crossbow; the statistics, the advancements (SHOT_CROSSBOW).
+// What is NOT here: the statistics, the advancements (SHOT_CROSSBOW).
 #include <algorithm>
 
 #include "item/ammo.hpp"
@@ -36,18 +36,22 @@ namespace {
 // the kind.
 bool is_arrow(const ItemStack& stack) { return !stack.empty() && stack.info().kind == item_kind::kArrow; }
 
+bool is_rocket(const ItemStack& stack) { return !stack.empty() && stack.item() == gen::item::kFireworkRocket; }
+
 u32 slot_of(u32 hand) { return hand == cb::SwingAnimation::kMainHand ? item::equip::kMainhand : item::equip::kOffhand; }
 
 }  // namespace
 
-// Player.getProjectile(weapon): what a hand holds of what it shoots, the off hand first (getSupportedHeldProjectiles), else the
-// first stack of arrows in the inventory (getAllSupportedProjectiles); their inventory index. kCreativeArrow: none, and
-// whoever has everything shoots all the same; kNoArrows.
-i32 Game::find_arrows(u32 pi, const ItemStack&) const {
+// Player.getProjectile(weapon): what a hand holds of what it shoots, the off hand first (getSupportedHeldProjectiles: a
+// crossbow's are ARROW_OR_FIREWORK), else the first stack of arrows in the inventory (getAllSupportedProjectiles: of both,
+// ARROW_ONLY); their inventory index. kCreativeArrow: none, and whoever has everything shoots all the same; kNoArrows.
+i32 Game::find_arrows(u32 pi, const ItemStack& weapon) const {
     const Player& p = players_[pi];
     const Inventory& inv = p.menu.inv;
-    if (is_arrow(inv.items[inv::kOffhand])) return static_cast<i32>(inv::kOffhand);
-    if (is_arrow(inv.selected_item())) return inv.selected;
+    const bool rockets = weapon.info().kind == item_kind::kCrossbow;
+    const auto shoots = [&](const ItemStack& stack) { return is_arrow(stack) || (rockets && is_rocket(stack)); };
+    if (shoots(inv.items[inv::kOffhand])) return static_cast<i32>(inv::kOffhand);
+    if (shoots(inv.selected_item())) return inv.selected;
     for (u32 i = 0; i < inv::kSize; ++i)
         if (is_arrow(inv.items[i])) return static_cast<i32>(i);
     return p.instabuild() ? kCreativeArrow : kNoArrows;
@@ -101,6 +105,7 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
         // createProjectile: "projectile.getItem() instanceof ArrowItem ? ... : Items.ARROW", its createArrow - a spectral arrow
         // of its own item, and whatever else a crossbow was loaded with is an arrow that is picked up as that.
         const u32 type = projectile.item() == gen::item::kSpectralArrow ? entity_type::kSpectralArrow : entity_type::kArrow;
+        const bool rocket = crossbow && is_rocket(projectile);
         u32 made;
         if (!crossbow) {
             // BowItem.shootProjectile: "shootFromRotation(shooter, xRot, yRot + angle, 0.0f, power, uncertainty)". (A player's:
@@ -110,8 +115,10 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
         } else {
             // CrossbowItem.shootProjectile: the way its holder looks - its head -, turned by the angle about what is up to it; of
             // a mob, at a third of the way up its target and a fifth of the distance higher.
-            const double at[3] = {ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).eyes) - 0.10000000149011612,
-                                  ents_.z[row]};
+            const double at[3] = {
+                ents_.x[row],
+                ents_.y[row] + static_cast<double>(size_of(row).eyes) - (rocket ? 0.15000000596046448 : 0.10000000149011612),
+                ents_.z[row]};
             float way[3];
             if (const u32 whom = aim ? ents_.resolve(aim) : kNone; whom != kNone) {
                 const double xd = ents_.x[whom] - ents_.x[row], zd = ents_.z[whom] - ents_.z[row];
@@ -123,12 +130,21 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
                 phys::crossbow_way(ents_.pitch[row], ents_.head_yaw[row], angle, way);
             }
             const double towards[3] = {static_cast<double>(way[0]), static_cast<double>(way[1]), static_cast<double>(way[2])};
-            made = shoot_towards(type, at, towards, projectile.with_count(1), power, uncertainty, row);
+            // createProjectile: "projectile.is(Items.FIREWORK_ROCKET) ? new FireworkRocketEntity(level, projectile, shooter,
+            // shooter.getX(), shooter.getEyeY() - 0.15000000596046448, shooter.getZ(), true) : ..."
+            made = rocket ? make_rocket(at, projectile, row, true, towards, power, uncertainty)
+                          : shoot_towards(type, at, towards, projectile.with_count(1), power, uncertainty, row);
             row = ents_.by_slot(shooter);
             // getShotPitch: the first as it is; the others by a draw, those of one side higher than those of the other.
             const float pitch = i == 0 ? 1.0f : 1.0f / (random_float() * 0.5f + 1.8f) + ((i & 1) == 1 ? 0.63f : 0.43f);
             play_sound(gen::sound::kItemCrossbowShoot, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, pitch);
+        }
+        if (rocket) {
+            wear(ents_.by_slot(shooter), slot, 3);  // getDurabilityUse
+            row = ents_.by_slot(shooter);
+            if (equipment(row, slot).empty()) return;
+            continue;
         }
         // AbstractArrow's constructor and setOwner: whose it was for nothing it is nobody's to pick up, and a player's is
         // anybody's.
@@ -193,7 +209,8 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
 // nothing). CONSUME, both: no arm swings.
 void Game::use_crossbow(u32 pi, const ItemStack& held, u32 hand) {
     if (item::charged(held)) {
-        shoot_crossbow(pi, hand, 3.15f, 1.0f, kNone);  // getShootingPower: ARROW_POWER
+        // getShootingPower: "projectiles.contains(Items.FIREWORK_ROCKET) ? 1.6f : 3.15f"
+        shoot_crossbow(pi, hand, item::charged_with(held, gen::item::kFireworkRocket) ? 1.6f : 3.15f, 1.0f, kNone);
         // ServerPlayerGameMode.useItem: of what has a use duration, and is not being used, the whole menu is told anew.
         if (players_[pi].use.remaining <= 0) resend_menu(pi);
         return;

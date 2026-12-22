@@ -117,7 +117,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
-              transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
+              transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp),
               end/ (the end's own: end.hpp, dragon.cpp, crystals.cpp, fight.cpp; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
@@ -204,6 +204,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               mending - and where experience comes from: a block, a mob, a furnace),
               projectiles.cpp (what flies: an arrow, a snowball, an egg, a pearl - made, ticked around who is in its way,
               what it does to what it hits, block or entity, and through how many it goes; thrown, picked up),
+              fireworks.cpp (a firework rocket: set off, up, with whom it pulls along, and off with its stars; what who glides
+              pays - its wings' wear, a wall),
               ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
               chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;

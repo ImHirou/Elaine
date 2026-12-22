@@ -129,12 +129,13 @@ inline constexpr u32 kOnFire = 0, kShiftKeyDown = 1, kSprinting = 3, kSwimming =
 inline constexpr u8 kMainHandLeft = 0, kMainHandRight = 1;  // HumanoidArm ids; right is Avatar.DEFAULT_MAIN_HAND
 
 // Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND; of a
-// small fireball, whether its item was set.
+// small fireball, whether its item was set; of a firework rocket, whether it was shot at an angle.
 namespace shot {
 inline constexpr u8 kCritical = 1, kNoPhysics = 2, kInGround = 4;
 // A small fireball's Fireball.DATA_ITEM_STACK was set (setItem: by a tag it was read from) - and is no longer the
 // default its viewers know; one a blaze shot never was.
 inline constexpr u8 kItemSet = 8;
+inline constexpr u8 kAtAngle = 16;   // FireworkRocketEntity.DATA_SHOT_AT_ANGLE
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -607,8 +608,15 @@ class Store {
         const u8 v = static_cast<u8>(on ? shot_flags[ei] | bit : shot_flags[ei] & ~bit);
         if (v == shot_flags[ei]) return;
         shot_flags[ei] = v;
-        dirty[ei] |= 1u << (bit == shot::kInGround ? proto::gen::entity_data::abstract_arrow::kInGround
-                                                   : proto::gen::entity_data::abstract_arrow::kIdFlags);
+        dirty[ei] |= 1u << (bit == shot::kInGround  ? proto::gen::entity_data::abstract_arrow::kInGround
+                            : bit == shot::kAtAngle ? proto::gen::entity_data::firework_rocket_entity::kShotAtAngle
+                                                    : proto::gen::entity_data::abstract_arrow::kIdFlags);
+    }
+    // FireworkRocketEntity.DATA_ATTACHED_TO_TARGET: the id of whom it is attached to, and one (0: nobody) - in the column a
+    // fuse has.
+    void set_attached_to(u32 ei, u32 id) {
+        fuse[ei] = static_cast<i32>(id + 1);
+        dirty[ei] |= 1u << proto::gen::entity_data::firework_rocket_entity::kAttachedToTarget;
     }
     // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
     void set_arrow_color(u32 ei, i32 v) {

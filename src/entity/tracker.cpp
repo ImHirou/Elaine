@@ -447,6 +447,10 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kFireworkRocket) {
+        mask |= bit_of(ed::firework_rocket_entity::kIdFireworksItem);  // (set by whatever makes one: as above)
+        if (s_.fuse[e] != 0) mask |= bit_of(ed::firework_rocket_entity::kAttachedToTarget);
+        if (s_.shot_flags[e] & shot::kAtAngle) mask |= bit_of(ed::firework_rocket_entity::kShotAtAngle);
     }
     return mask;
 }
@@ -678,6 +682,16 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
+    if (s_.type[e] == entity_type::kFireworkRocket) {
+        namespace rocket = ed::firework_rocket_entity;
+        if (mask & bit_of(rocket::kIdFireworksItem)) p = cb::put_entity_item(p, rocket::kIdFireworksItem, stack_view());
+        if (mask & bit_of(rocket::kAttachedToTarget))
+            p = cb::put_entity_varint(p, rocket::kAttachedToTarget, ed::serializer::kOptionalUnsignedInt,
+                                      static_cast<u32>(s_.fuse[e]));
+        if (mask & bit_of(rocket::kShotAtAngle))
+            p = cb::put_entity_bool(p, rocket::kShotAtAngle, (s_.shot_flags[e] & shot::kAtAngle) != 0);
+        return p;
+    }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
         p = cb::put_entity_varint(p, ed::avatar::kPlayerMainHand, ed::serializer::kHumanoidArm, s_.main_hand[e]);
     if (mask & bit_of(ed::avatar::kPlayerModeCustomisation))
@@ -776,8 +790,12 @@ namespace {
 // is picked up as: nobody is told of that, and the value of this number is its flags.)
 constexpr u32 kStackData = bit_of(ed::item_entity::kItem);
 static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
-              ed::item_entity::kItem == ed::fireball::kItemStack);
-bool shows_stack(u32 type) { return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball; }
+              ed::item_entity::kItem == ed::fireball::kItemStack &&
+              ed::item_entity::kItem == ed::firework_rocket_entity::kIdFireworksItem);
+bool shows_stack(u32 type) {
+    return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball ||
+           type == entity_type::kFireworkRocket;
+}
 
 // The synchronized values among an entity's parts, and the other way round.
 constexpr u32 data_of(u32 parts) {
@@ -1029,7 +1047,7 @@ void Tracker::write_bundle(u32 e, u32 owed) {
     if (s_.type[e] == entity_type::kFallingBlock) {
         data = s_.block_state[e];
     } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
-                        s_.type[e] == entity_type::kSmallFireball)) {
+                        s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireworkRocket)) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     }

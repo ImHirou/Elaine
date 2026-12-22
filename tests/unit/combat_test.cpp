@@ -333,6 +333,30 @@ TEST(Combat, ACrossbowHoldsWhatItIsLoadedWith) {
     EXPECT_EQ(bow.patch(), as_made.patch());
 }
 
+// DataComponents.FIREWORKS: a rocket's own - one measure of gunpowder and no star -, a patch's, and none.
+TEST(Combat, WhatIsInAFirework) {
+    const item::Fireworks own = item::fireworks_of(ItemStack(it::kFireworkRocket, 1));
+    EXPECT_EQ(own.flight, 1);
+    EXPECT_EQ(own.stars, 0u);
+    item::PatchBuilder b;
+    // flight 3; two stars: a shape, no colours, none it fades to, no trail, no twinkle
+    b.set(comp::kFireworks, std::vector<u8>{3, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0});
+    item::PatchId id = 0;
+    ASSERT_EQ(b.build(id), item::Verdict::kOk);
+    const ItemStack made(it::kFireworkRocket, 5, id);
+    EXPECT_EQ(item::fireworks_of(made).flight, 3);
+    EXPECT_EQ(item::fireworks_of(made).stars, 2u);
+    EXPECT_EQ(item::fireworks_of(ItemStack(it::kArrow, 1)).stars, 0u);
+    EXPECT_EQ(item::fireworks_of(ItemStack{}).flight, 0);
+    // What a crossbow is loaded with says how hard it shoots.
+    ItemStack bow(it::kCrossbow, 1);
+    EXPECT_FALSE(item::charged_with(bow, it::kFireworkRocket));
+    const ItemStack shots[] = {ItemStack(it::kArrow, 1), made.with_count(1)};
+    ASSERT_TRUE(item::load(bow, shots));
+    EXPECT_TRUE(item::charged_with(bow, it::kFireworkRocket));
+    EXPECT_FALSE(item::charged_with(bow, it::kSpectralArrow));
+}
+
 TEST(Combat, WhatADifficultyMakesOfAHit) {
     using server::Difficulty;
     struct Row {

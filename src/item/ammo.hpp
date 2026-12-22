@@ -44,4 +44,15 @@ struct ChargingSounds {
 };
 ChargingSounds crossbow_charging_sounds(const ItemStack& crossbow);
 
+// Whether the crossbow is loaded with one of `item` (ChargedProjectiles.contains): how hard it shoots goes by a rocket in it.
+bool charged_with(const ItemStack& crossbow, u32 item);
+
+// DataComponents.FIREWORKS of a stack: for how long its rocket goes up (flightDuration), and how many stars are in it
+// (explosions). Nought and none of a stack without the component.
+struct Fireworks {
+    i32 flight = 0;
+    u32 stars = 0;
+};
+Fireworks fireworks_of(const ItemStack& stack);
+
 }  // namespace item

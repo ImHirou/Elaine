@@ -105,6 +105,9 @@ constexpr unsigned char kOrbVectors[] = {
 constexpr unsigned char kShotVectors[] = {
 #embed "data/physics_shots.bin"
 };
+constexpr unsigned char kRocketVectors[] = {
+#embed "data/physics_rockets.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -313,6 +316,7 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kShot:
             return s.type == entity_type::kArrow || s.type == entity_type::kSpectralArrow ? phys::kArrow
                    : s.type == entity_type::kEnderPearl                                   ? phys::kPearl
+                   : s.type == entity_type::kFireworkRocket                               ? phys::kRocket
                                                                                           : phys::kThrown;
         case Kind::kArmorStand:
         case Kind::kPig:
@@ -483,7 +487,11 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 case Kind::kShot: {
                     // Game::tick_shot with nobody about. What is thrown is gone where it hits (Snowball.onHit; a
                     // pearl nobody threw) - Projectile.hitTargetOrDeflectSelf: a block that is air by now is no hit.
-                    if (l.kind.gravity == phys::kArrow.gravity) {
+                    if (l.sc->type == entity_type::kFireworkRocket) {
+                        // (Game::tick_rocket, of one with no star in it: what it hits it goes along.)
+                        phys::Flight f;
+                        fate = phys::rocket_tick(world, l.m, l.b, l.sc->name.starts_with("rocket_shot_"), l.rot, f);
+                    } else if (l.kind.gravity == phys::kArrow.gravity) {
                         fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
                     } else {
                         phys::Flight f;
@@ -1046,6 +1054,29 @@ TEST(Physics, ReplaysTheShotsAVanillaServerRecorded) {
     EXPECT_GE(gone, 20u) << "hardly anything that was thrown hit anything: the recording is of something else";
     EXPECT_GE(stuck, 25u) << "hardly any arrow stuck";
     EXPECT_GE(fell_out, 2u) << "no arrow fell out of a block that went";
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// Firework rockets (physics_probe.py: the scenarios named rocket_): up by themselves and shot at an angle, at walls and along
+// the ground, through a cobweb, water, lava and columns of bubbles - which leave each as fast as it was.
+TEST(Physics, ReplaysTheRocketsAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kRocketVectors);
+    ASSERT_GE(scenarios.size(), 30u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0, grounded = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        EXPECT_EQ(scenarios[i].type, entity_type::kFireworkRocket) << scenarios[i].name;
+        for (const Entity& e : scenarios[i].entities) {
+            states += static_cast<u32>(e.states.size());
+            for (const State& s : e.states) grounded += s.on_ground;
+        }
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    EXPECT_GE(grounded, 40u) << "hardly any rocket went along the ground: the recording is of something else";
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
 }
 

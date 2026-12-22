@@ -1274,6 +1274,7 @@ void Game::respawn(u32 pi) {
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
     // Who comes back from the credits comes back whole (PlayerList.respawn(player, keepAllPlayerData = true, ...):
     // restoreFrom(old, true)) - its health, what it ate, its effects, what it carries, its experience.
+    let_go_of_rockets(pi);  // (what it glided with is attached to the ServerPlayer it was)
     const bool whole = players_[pi].respawn_whole;
     players_[pi].respawn_whole = false;
     if (!whole) effects_of_the_dead(pi, false);  // (remove(DISCARDED), then: no effect makes anything of that)

@@ -308,6 +308,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
+                used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
+                if (used != Used::kPass) consume(pi, u.hand);
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -432,6 +435,16 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
         // the whole menu is told anew (sendAllDataToRemote). Then the arm, which its own client predicted.
         if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);
+        swing(pi, u.hand, {}, false);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
+    // FireworkRocketItem.use: held on to by who glides, and nothing by anybody else (server/entities/fireworks.cpp).
+    if (kind == gen::item_kind::kFireworkRocket) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        const u32 before = held.count();
+        if (!use_rocket(pi, held, u.hand)) return;
+        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);  // (as above)
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
         return;

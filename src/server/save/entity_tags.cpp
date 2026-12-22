@@ -504,12 +504,18 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
                 c.power = power.as_double();
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
-        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
+        // FireworkRocketEntity: "FireworksItem", all of it.
+        if (const nbt::Tag stack = tag.get(kind == kShotRocket ? "FireworksItem" : arrow_kind(kind) ? "item" : "Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
                 why = "Items with components this server does not read";
                 return false;
             }
+        }
+        if (kind == kShotRocket) {
+            // FireworkRocketEntity.readAdditionalSaveData. (Whom it is attached to is not kept.)
+            out.rocket_life = number(tag, "Life", 0), out.rocket_lifetime = number(tag, "LifeTime", 0);
+            out.rocket_at_angle = flag(tag, "ShotAtAngle");
         }
         if (arrow_kind(kind)) {
             // AbstractArrow.readAdditionalSaveData. ("getByteOr("PierceLevel", 0)"; "SoundEvent" by its name: ARROW_HIT, where
@@ -746,7 +752,8 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     }
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
-        if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
+        if (!t.item.empty()) ents_.set_thrown_item(row, s.kind == kShotRocket ? t.item : t.item.with_count(1));
+        shot_told(slot, t);
         t.item = {};
         return;
     }
@@ -764,22 +771,30 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
 }
 
 // What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
-// through, what is heard where it hits, how long what a spectral one hurt glows.
+// through, what is heard where it hits, how long what a spectral one hurt glows; how long a rocket has flown and will.
 void Game::shot_told(u32 slot, const EntityTag& t) {
     Shot& s = shots_[slot];
     s.glow = t.arrow_duration;
+    if (s.kind == kShotRocket) {
+        s.life = t.rocket_life, s.lifetime = t.rocket_lifetime;
+        ents_.set_arrow_flag(ents_.by_slot(slot), entity::shot::kAtAngle, t.rocket_at_angle);
+    }
     if (!arrow_kind(s.kind)) return;
     s.sound = t.arrow_sound;
     ents_.set_arrow_pierce(ents_.by_slot(slot), t.arrow_pierce);
 }
 bool Game::shot_tells(u32 slot) const {
     const Shot& s = shots_[slot];
-    return s.glow != kSpectralDuration || s.sound != kNone ||
+    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket ||
            (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
 }
 void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
     const Shot& s = shots_[slot];
     if (s.glow != kSpectralDuration) w.put_int("Duration", s.glow);
+    if (s.kind == kShotRocket) {
+        w.put_int("Life", s.life), w.put_int("LifeTime", s.lifetime);
+        if (ents_.shot_flags[ents_.by_slot(slot)] & entity::shot::kAtAngle) w.put_byte("ShotAtAngle", 1);
+    }
     if (!arrow_kind(s.kind)) return;
     if (const i32 pierces = ents_.arrow_pierce(ents_.by_slot(slot))) w.put_byte("PierceLevel", static_cast<i8>(pierces));
     if (s.sound != kNone) w.put_string("SoundEvent", proto::gen::static_registry::kSoundEventNames[s.sound]);
