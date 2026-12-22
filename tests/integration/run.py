@@ -33382,16 +33382,18 @@ def a_cart_is_put_on_a_rail_and_runs(srv: Server):
     track(a, 4, 12, 11)
     setblock(a, (10, -60, 6), "stone")
     setblock(a, (9, -60, 6), "rail[shape=ascending_east]")
-    give(a, 36, I["kMinecart"], 4)
+    for slot in (36, 37):                   # (they do not stack)
+        give(a, slot, I["kMinecart"])
     hold(a, 0)
     change_mode(a, "gamemode survival")
     click(a, (8, -61, 10), 1, seq=1)        # the ground is no rail
     collect(a)
-    assert of_type(a, "kMinecart") == {} and server_menu(a)[36][:2] == (I["kMinecart"], 4), server_menu(a)[36]
+    assert of_type(a, "kMinecart") == {} and server_menu(a)[36][:2] == (I["kMinecart"], 1), server_menu(a)[36]
     click(a, (7, -60, 11), 1, seq=2)
     collect(a)
     (cart,) = of_type(a, "kMinecart").values()
-    assert cart.pos == (7.5, ON_RAIL, 11.5) and server_menu(a)[36][:2] == (I["kMinecart"], 3), (cart.pos, server_menu(a)[36])
+    assert cart.pos == (7.5, ON_RAIL, 11.5) and server_menu(a)[36] is None, (cart.pos, server_menu(a)[36])
+    hold(a, 1)
     click(a, (9, -60, 6), 1, seq=3)
     collect(a)
     assert sorted(e.pos for e in of_type(a, "kMinecart").values()) == [(7.5, ON_RAIL, 11.5), (9.5, ON_RAIL + 0.5, 6.5)]
@@ -33914,12 +33916,11 @@ def a_mineshaft_has_its_carts():
             a = srv.client()
             j = join(a, "Alice")
             a.send("player_loaded")
-            if new:
-                a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 10.5, 0))
-            a.sync_chunks(j["view"], (-2, 0))
+            if new:                         # (between the two: nobody is shown what is further than its view, two chunks here)
+                a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 21.5, 0))
+            a.sync_chunks(j["view"], (-2, 1))
             collect(a, ticks=4)
-            if new:                         # (she is one when she comes back)
-                make_op(srv, a, "Alice")
+            make_op(srv, a, "Alice")        # (every server here has a list of its own)
             made = {e.pos for e in of_type(a, "kChestMinecart").values()}
             assert set(carts) <= made and len(made) == len(of_type(a, "kChestMinecart")), (new, made)
             for (x, y, z), seed in carts.items():
@@ -33959,8 +33960,8 @@ def carts_are_kept_across_a_restart():
             join(a, "Alice")
             a.send("player_loaded")
             settle(a)
-            if new:                         # (she is one when she comes back)
-                make_op(srv, a, "Alice")
+            make_op(srv, a, "Alice")        # (every server here has a list of its own)
+            if new:
                 for i, (kind, tag) in enumerate(kinds):
                     setblock(a, (2 + 2 * i, -60, 13), "rail[shape=east_west]")
                     put_cart(a, kind, 2.5 + 2 * i, 13.5, tag)
