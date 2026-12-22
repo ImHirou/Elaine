@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk_codec.hpp"
 
+#include <algorithm>
+#include <vector>
+
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 
@@ -169,17 +172,55 @@ u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask) {
     return put_layers(p, c, false, block);
 }
 
-usize chunk_wire_bound(const Chunk& c) {
-    usize n = 8 + 1 + 3 * (2 + 2 + 8 * kHeightmapWords) + 5 + kVarIntMaxBytes +
+namespace {
+
+// The body of a chunk's packet without its block entities' tags - a byte for each says that there is none.
+usize bare_body_bound(const Chunk& c) {
+    usize n = kVarIntMaxBytes + 8 + 1 + 3 * (2 + 2 + 8 * kHeightmapWords) + 5 + kVarIntMaxBytes +
               static_cast<usize>(c.block_entity_count) * (1 + 2 + kVarIntMaxBytes + 1);
-    if (c.block_entity_tags)
-        for (u32 i = 0; i < c.block_entity_count; ++i) n += c.block_entity_tags[i].len;
     for (u32 si = 0; si < c.sections_count; ++si)
         n += section_wire_size(c.sections[si], c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
     return n + light_wire_bound(c, ~0u, ~0u);
 }
+// ...is no more than this, whatever the chunk is: a block entity in every block, every section written out, every light
+// layer there.
+constexpr usize kMostSection = 4 + 1 + 2 * kSectionVolume + 1 + 8 * 64;
+constexpr usize kBareBodyMost = 1024 + 5 + 3 * 8 * kHeightmapWords +
+                                kMaxSections * kSectionVolume * (1 + 2 + kVarIntMaxBytes + 1) + kMaxSections * kMostSection +
+                                2 * kMaxLightSections * (2 + LightLayer::kBytes);
+static_assert(kBareBodyMost < kMaxFrame, "a chunk without its block entities' tags always fits a frame");
 
-u8* put_chunk(u8* p, const Chunk& c) {
+}  // namespace
+
+usize chunk_body_bound(const Chunk& c) {
+    usize n = bare_body_bound(c);
+    if (c.block_entity_tags)
+        for (u32 i = 0; i < c.block_entity_count; ++i) n += c.block_entity_tags[i].len;
+    return n;
+}
+
+namespace {
+
+// Which tags of a chunk's block entities travel: those shorter than `len`, and the first `as_long` of just that length.
+struct TagCut {
+    u32 len = ~0u;
+    u32 as_long = 0;
+};
+
+TagCut cut_tags(const Chunk& c, usize most) {
+    if (LIKELY(!c.block_entity_tags || chunk_body_bound(c) <= most)) return {};
+    std::vector<u32> lens;
+    for (u32 i = 0; i < c.block_entity_count; ++i)
+        if (c.block_entity_tags[i].len > 2) lens.push_back(c.block_entity_tags[i].len);
+    std::sort(lens.begin(), lens.end());
+    usize n = bare_body_bound(c), kept = 0;
+    while (kept < lens.size() && n + lens[kept] <= most) n += lens[kept++];
+    if (kept == lens.size()) return {};
+    const auto first = std::lower_bound(lens.begin(), lens.end(), lens[kept]);
+    return {lens[kept], static_cast<u32>(kept) - static_cast<u32>(first - lens.begin())};
+}
+
+u8* put_chunk(u8* p, const Chunk& c, TagCut cut) {
     p = put_be32(p, static_cast<u32>(c.x));
     p = put_be32(p, static_cast<u32>(c.z));
     // The three Heightmap.Types with Usage.CLIENT. It is a map on the wire: the order is free.
@@ -207,20 +248,34 @@ u8* put_chunk(u8* p, const Chunk& c) {
         p = put_be16(p, static_cast<u16>(be.y));
         p = put_varint(p, be.type);
         // ("tag.isEmpty() ? null : tag": a compound of nothing - a head nobody named - is no tag either.)
-        if (c.block_entity_tags && c.block_entity_tags[i].len > 2)
-            p = put_bytes(p, c.block_entity_tags[i].bytes, c.block_entity_tags[i].len);
+        const u32 len = c.block_entity_tags ? c.block_entity_tags[i].len : 0;
+        bool told = len > 2 && len < cut.len;
+        if (UNLIKELY(len == cut.len && cut.as_long)) told = true, --cut.as_long;
+        if (told)
+            p = put_bytes(p, c.block_entity_tags[i].bytes, len);
         else
             p = put_u8(p, 0);
     }
     return put_light(p, c, ~0u, ~0u);
 }
 
-void write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c) {
-    FrameMark m;
-    u8* p = frame_begin(out, threshold, chunk_wire_bound(c) + kVarIntMaxBytes, m);
-    p = put_varint(p, ids::play::cb::kLevelChunkWithLight);
-    p = put_chunk(p, c);
-    frame_end(out, threshold, m, p);
+}  // namespace
+
+void write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most) {
+    u8* p = out.reserve(std::min(chunk_body_bound(c), most));
+    out.commit(put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut_tags(c, most)));
+}
+
+void write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure) {
+    const auto framed = [&](usize most) {
+        FrameMark m;
+        u8* p = frame_begin(out, threshold, std::min(chunk_body_bound(c), most), m);
+        return frame_end(out, threshold, m, put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut_tags(c, most)));
+    };
+    // What is more than a frame holds as it is may deflate to one.
+    if (threshold >= 0 && !sure && framed(kMaxBody)) return;
+    [[maybe_unused]] const bool fits = framed(kMaxFrame - 1);
+    DCHECK(fits);
 }
 
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask) {

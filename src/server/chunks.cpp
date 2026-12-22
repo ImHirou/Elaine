@@ -43,6 +43,11 @@ constexpr u64 kAdoptBudgetNs = 10 * base::kNsPerMs;
 // PlayerChunkSender
 constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
+// What a batch may come to in bytes: the rest of it waits a tick. No rule of vanilla's: its batches are counted in chunks, and
+// a chunk may be two megabytes of what was written on its signs - 64 of them a tenth of a gigabyte for one player in one tick, as
+// often as it steps over a border. Sixty-four chunks of 64 KiB each are within it, which is several times what built-up ground
+// deflates to, and more a second than any line to a player carries (80 MiB).
+constexpr usize kMaxBatchBytes = 4u << 20;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 
@@ -276,17 +281,20 @@ void Game::send_chunks() {
         base::ByteBuf& o = out(pi);
         const i32 threshold = players_[pi].threshold;
         u32 sent = 0;
+        usize bytes = 0;
         bool hold = false;
         for (usize k = 0; k < look; ++k) {
             const Nearest& at = nearest_[k];
             world::Chunk* c = world_.find(at.x, at.z);
             if (!c || !c->ticking) continue;  // getChunkToSend: null - it stays pending
-            const std::span<const u8> frame = world_.frame_if_ready(*c);
-            if (k == 0 && own_pending && frame.empty()) hold = true;  // the nearest is the player's own: wait for it
+            const std::span<const u8> frame = world_.frame_if_ready(*c, k < batch && !hold);
+            if (k == 0 && own_pending && !c->frame_valid) hold = true;  // the nearest is the player's own: wait for it
             if (hold || k >= batch || frame.empty()) continue;
+            if (sent != 0 && bytes + frame.size() > kMaxBatchBytes) break;
             if (sent == 0) write_packet(o, threshold, cb::ChunkBatchStart{});
             o.append(frame.data(), frame.size());  // one cached frame per chunk, whoever asks
             ++sent;
+            bytes += frame.size();
             const u32 i = static_cast<u32>(at.z - cs.z0) * cs.side + static_cast<u32>(at.x - cs.x0);
             cs.bits[i >> 6] &= ~(1ull << (i & 63));
         }

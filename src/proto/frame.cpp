@@ -31,34 +31,46 @@ Codec& codec() {
 
 }  // namespace
 
-void frame_compress(base::ByteBuf& out, u32 mark, u32 n) {
+bool frame_compress(base::ByteBuf& out, u32 mark, u32 n) {
     Codec& k = codec();
     const usize bound = libdeflate_zlib_compress_bound(k.c, n);
     k.deflate_tmp.clear();
     u8* tmp = k.deflate_tmp.reserve(bound);
     const usize csize = libdeflate_zlib_compress(k.c, out.data + mark + 4, n, tmp, bound);
     DCHECK(csize != 0);
+    const usize frame_len = varint_size(n) + csize;
+    if (UNLIKELY(frame_len > kMaxFrame)) {
+        if (n >= kMaxFrame) {
+            out.len = mark;
+            return false;
+        }
+        // Noise, which deflating only makes longer: stored it fits. (CompressionDecoder takes a stored frame of any size:
+        // only a deflated one is held against the threshold.)
+        u8* const start = out.data + mark;
+        put_varint3(start, n + 1);
+        start[3] = 0;
+        return true;  // the body is where it was, behind the marker
+    }
 
     // Rewrite in place: [len:3][usize][deflate]. The compressed form may be larger than the raw
     // one for incompressible data, so re-reserve from the mark.
     out.len = mark;
     u8* p = out.reserve(3 + kVarIntMaxBytes + csize);
-    const u32 frame_len = varint_size(n) + static_cast<u32>(csize);
-    DCHECK(frame_len <= kMaxFrame);
-    put_varint3(p, frame_len);
+    put_varint3(p, static_cast<u32>(frame_len));
     p = put_varint(p + 3, n);
     p = put_bytes(p, tmp, csize);
     out.commit(p);
+    return true;
 }
 
-void frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body) {
+bool frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body) {
     FrameMark m;
     u8* p = frame_begin(out, threshold, body.size(), m);
     p = put_bytes(p, body.data(), body.size());
-    frame_end(out, threshold, m, p);
+    return frame_end(out, threshold, m, p);
 }
 
-bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body) {
+bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body, u32 most) {
     Reader r(frame);
     const u32 usize_ = r.varint();
     if (!r.ok) return false;
@@ -67,7 +79,7 @@ bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>
         return !body.empty();
     }
     // Same validation as vanilla: a deflated packet below the threshold is a protocol violation.
-    if (usize_ < static_cast<u32>(threshold) || usize_ > kMaxInflated) return false;
+    if (usize_ < static_cast<u32>(threshold) || usize_ > most) return false;
     Codec& k = codec();
     k.inflate_tmp.clear();
     u8* dst = k.inflate_tmp.reserve(usize_);
