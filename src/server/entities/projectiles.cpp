@@ -629,7 +629,7 @@ void Game::pick_up_arrows(u32 pi) {
     }
     // ServerPlayer.take: ...and the menu is synchronised at once.
     if (took) {
-        p.menu.send_changes(out(pi), p.threshold, containers(p));
+        tell_menu(pi);
         dirty_[pi] |= kEquipDirty;
     }
 }

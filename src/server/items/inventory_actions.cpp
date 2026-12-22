@@ -322,7 +322,7 @@ void Game::show_equipment(u32 pi) {
 // ---------------------------------------------------------------------------- into the world
 
 void Game::apply_effects(u32 pi) {
-    if (const u64 bytes = players_[pi].menu.worked(); UNLIKELY(bytes)) pay_copy(players_[pi], bytes);
+    if (const u64 bytes = players_[pi].menu.worked(); UNLIKELY(bytes)) pay_copy(players_[pi], bytes / kMadeShare);
     // By index: nothing below adds to the list, but drop() is far from here.
     for (usize i = 0; i < effects_.size(); ++i) {
         Effect& fx = effects_[i];

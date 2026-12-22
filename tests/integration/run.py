@@ -1945,12 +1945,13 @@ def heavy_stacks(srv: Server):
     assert slots[10] is None
 
 
-@test(tick_rate=20)      # (what is forgiven is forgiven by the tick)
+@test(tick_rate=50)      # (what is forgiven is forgiven by the tick)
 def heavy_stacks_are_used_at_a_measure(srv: Server):
     """A barrel whose stack has a tag of nine hundred kilobytes keeps that tag. Sixteen mebibytes may be copied so at once,
     and an eighth of one more with every tick: of twenty-eight that one write sets nineteen stand. Where one was refused there
     is no block and the stack is in the hand; what has no such tag is set all the while; and a little later the next one is.
-    What is told of a menu with such stacks in it is measured in the same way: told later, and nothing of it lost."""
+    What is told of a menu with such stacks in it is measured in the same way: told later, and nothing of it lost. And who
+    types a name for one on an anvil, which makes it anew with every letter, has every letter taken."""
     c = srv.client()
     join(c, "Alice")
     c.send("player_loaded")
@@ -2002,6 +2003,22 @@ def heavy_stacks_are_used_at_a_measure(srv: Server):
         settle(c, ticks=1)
     assert c.cursor == plain("kStone") and c.slots[45] is None, (wholes(), n, c.cursor)
     assert [c.slots[k][:2] for k in (36, 37, 38, 39)] == [(I["kBarrel"], 1)] * 4
+
+    menu_click(c, 45, 0, PICKUP)
+    give(c, 40, I["kAnvil"])
+    c.send("set_carried_item", struct.pack(">h", 4))
+    click(c, (8, -61, 6), 1, seq=42)
+    click(c, (8, -60, 6), 1, seq=43)
+    collect(c)
+    assert c.window and c.window["type"] == "kAnvil"
+    menu_click(c, 3 + 27, 0, QUICK_MOVE)
+    c.send_together(*[("rename_item", mc.mc_str("b" * (n + 1))) for n in range(20)])
+    for _ in range(120):
+        made = c.window["slots"][2]
+        if made and made[2].get("kCustomName") == "b" * 20:
+            break
+        settle(c, ticks=1)
+    assert made and made[:2] == (I["kBarrel"], 1) and made[2].get("kCustomName") == "b" * 20, made and made[2].get("kCustomName")
 
 
 @test()

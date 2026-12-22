@@ -1181,7 +1181,7 @@ void Game::close_menus_on(u32 kind, u32 data) {
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         Player& p = players_[pi];
         if (p.menu.kind() != menu || (p.open_data[0] != data && p.open_data[1] != data)) continue;
-        p.menu.send_changes(out(pi), p.threshold, containers(p));
+        tell_menu(pi);
         close_menu(pi, true);
     }
 }

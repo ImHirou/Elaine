@@ -724,6 +724,10 @@ class Game {
     // that many copied at once, and that many more with every tick; what is beyond is not done. (A held button places one
     // block in four ticks: stacks of half a mebibyte, for ever; a shulker box of enchanted gear is two kilobytes.)
     static constexpr u64 kCopiedAtOnce = 16u << 20, kCopiedPerTick = 128u << 10;
+    // What a menu makes is copied and not read, and made anew with every change of what it is made of: it counts for an
+    // eighth. (An anvil makes its result once for each letter of a name. One shift-click copies sixteen books of a hundred
+    // full pages eight times over, 48 MiB: the most that is honest, and three such clicks may come at once.)
+    static constexpr u64 kMadeShare = 8;
     bool admit_copy(Player& p, u64 bytes) { return LIKELY(bytes == 0) || count_copy(p, bytes); }
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);

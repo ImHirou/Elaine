@@ -884,9 +884,9 @@ cost is bounded where it is paid:
 | where | the bound | what happens beyond it |
 |---|---|---|
 | reading what a client sends | 4 MiB of stacks with components in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
-| what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
-| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu copied is counted where it does: `Menu::works`) | the use does nothing, and its client is sent its menu |
+| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
 | telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
+| what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
 | copying what is worn, and an item on the ground, to those who look | 8 MiB a tick (`Tracker::afford`) | the change, or the entity's appearing to one more viewer, waits for the next tick - the first of a tick always goes |
 | one frame (2 MiB - 1) | a menu that does not fit goes slot by slot under one state id; equipment a slot a packet | (a packet that fits no frame is dropped, and stops a `dev` build: nothing should write one) |
 | a line of chat | a heavy stack is named without its components | - |

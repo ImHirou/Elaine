@@ -331,7 +331,7 @@ void Game::pick_up_items(u32 pi) {
         tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
         // ServerPlayer.take: ...and the menu is synchronised at once, not at the next tick.
         // (Of whatever menu is open: one on a chest shows the inventory too.)
-        p.menu.send_changes(out(pi), p.threshold, containers(p));
+        tell_menu(pi);
         dirty_[pi] |= kEquipDirty;
         if (stack.empty()) remove_item(slot);
     }
