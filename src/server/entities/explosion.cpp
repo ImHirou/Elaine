@@ -279,13 +279,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                               ents_.z[row], ents_.y[row] + static_cast<double>(0.25f * 0.85f));
             if (!h.in_reach) continue;
             push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-            if (!kind.damages || stack.resists(world::item_flag::kExplosionProof)) continue;
-            // ExplosionDamageCalculator.getEntityDamageAmount
-            const float damage = static_cast<float>((h.power * h.power + h.power) / 2.0 * 7.0 * reach + 1.0);
-            i8& health = item_health_[item_of_slot_[slot]];
-            health = static_cast<i8>(static_cast<i32>(static_cast<float>(health) - damage));
-            ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
-            if (health <= 0) remove_item(slot);
+            if (kind.damages) hurt(row, blast, h.damage);
         }
     }
     // Experience orbs: thrown likewise, and hurt (ExperienceOrb.hurtServer: five points of health, and gone with them).

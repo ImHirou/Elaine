@@ -348,9 +348,10 @@ Data& Game::spawner_next(SpawnerState& s, BlockPos pos) {
 // BaseSpawner.delay: a wait between the least and the most, what it makes the next time drawn, and block event 1
 // (its clients wait the least, as they turn it).
 void Game::spawner_delay(SpawnerState& s, BlockPos pos) {
-    s.delay = s.max_delay <= s.min_delay
-                  ? s.min_delay
-                  : s.min_delay + static_cast<i32>(random_int(static_cast<u32>(s.max_delay - s.min_delay)));
+    // "minSpawnDelay + random.nextInt(maxSpawnDelay - minSpawnDelay)", of any two ints a tag may say. (Two so far apart that
+    // the difference is none above nought stop a vanilla server - nextInt throws -: here it is the least.)
+    const i32 span = s.max_delay <= s.min_delay ? 0 : java_sub(s.max_delay, s.min_delay);
+    s.delay = span > 0 ? s.min_delay + static_cast<i32>(random_int(static_cast<u32>(span))) : s.min_delay;
     if (const u32 total = total_weight(s)) {
         const i32 drawn = draw_potential(s, random_int(total));
         if (drawn != SpawnerState::kNoNext) spawner_set_next(s, pos, drawn);
@@ -398,36 +399,39 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
     base::ByteBuf& bytes = spawner_bytes_;
     nbt::Doc& doc = spawner_doc_;
     const bool parsed = next->type != ~0u && parse_entity(*next, bytes, doc);
-    for (i32 c = 0; c < s.count; ++c) {
+    // (SpawnCount is any int a tag says, and vanilla tries as often in one tick; a save keeps a short of it, and no more
+    // tries than that are made here.)
+    const i32 tries = std::min(s.count, 32767);
+    for (i32 c = 0; c < tries; ++c) {
         if (next->type == ~0u) {  // EntityType.by: no type
             spawner_delay(s, pos);
             return;
         }
         const u32 type = next->type;
-        // where: its tag's "Pos" (Vec3.CODEC: three numbers), or a place drawn about the spawner
-        double x, y, z;
-        bool placed = false;
+        // where: its tag's "Pos" (Vec3.CODEC: three numbers - of more the first three, and what is none counts for nothing:
+        // TagValueInput.read takes what of a list its codec could), or a place drawn about the spawner
+        double x = 0.0, y = 0.0, z = 0.0;
+        u32 said = 0;
         if (parsed) {
-            if (const nbt::Tag p = doc.root().get("Pos"); p.collection() && p.size() == 3) {
-                double v[3];
-                u32 n = 0;
+            double v[3];
+            if (const nbt::Tag p = doc.root().get("Pos"); p.collection())
                 for (const nbt::Tag e : p.elements())
-                    if (e.numeric()) v[n++] = e.as_double();
-                if (n == 3) x = v[0], y = v[1], z = v[2], placed = true;
-            }
+                    if (said < 3 && e.numeric()) v[said++] = e.as_double();
+            if (said == 3) x = v[0], y = v[1], z = v[2];
         }
-        // A place a tag names is anywhere a double can be, and what follows counts cells from it. Vanilla has no
-        // such test (its Mth.floor saturates, its loops stop); a mob outside the world (Level.isInSpawnableBounds,
-        // as /summon asks) is one that cannot be made here, and the spawner waits again.
-        if (placed && !(std::abs(x) < 30000000.0 && std::abs(z) < 30000000.0 && std::abs(y) < 20000000.0)) {
-            spawner_delay(s, pos);
-            return;
-        }
-        if (!placed) {
+        if (said != 3) {
             const double r = static_cast<double>(s.range);
             x = pos.x + (random_double() - random_double()) * r + 0.5;
             y = static_cast<double>(pos.y + static_cast<i32>(random_int(3)) - 1);
             z = pos.z + (random_double() - random_double()) * r + 0.5;
+        }
+        // A place a tag names is anywhere a double can be, one drawn within its SpawnRange as far away as an int, and what
+        // follows counts cells from it. Vanilla has no such test (its Mth.floor saturates, its loops stop); a mob outside
+        // the world (Level.isInSpawnableBounds, as /summon asks) is one that cannot be made here, and the spawner waits
+        // again.
+        if (!(std::abs(x) < 30000000.0 && std::abs(z) < 30000000.0 && std::abs(y) < 20000000.0)) {
+            spawner_delay(s, pos);
+            return;
         }
         if (!spawn_box_free(type, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
         const BlockPos at{static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(y)), static_cast<i32>(std::floor(z))};

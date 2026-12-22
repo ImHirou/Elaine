@@ -4,12 +4,16 @@
 #include <algorithm>
 #include <cmath>
 
+#include "proto/entity_codec.hpp"
+
 namespace entity {
 
+// (The most ticks there are, 2147483647, are 2147483648.0f - and a stack's potion_duration_scale may be any: Mth.floor's cast
+// saturates.)
 Effect Effect::scaled(float scale) const {
     Effect out = *this;
     if (!infinite() && duration != 0)
-        out.duration = std::max(static_cast<i32>(std::floor(static_cast<float>(duration) * scale)), 1);
+        out.duration = std::max(proto::floor_int(static_cast<double>(static_cast<float>(duration) * scale)), 1);
     return out;
 }
 
@@ -69,7 +73,7 @@ bool Active::update(const Effect& take_over) {
 void Active::tick_down() {
     // "if (hiddenEffect != null) hiddenEffect.tickDownDuration(); duration = mapDuration(d -> d - 1)"
     for (usize i = hidden.size(); i-- > 0;)
-        if (!hidden[i].infinite() && hidden[i].duration != 0) --hidden[i].duration;
+        if (!hidden[i].infinite() && hidden[i].duration != 0) hidden[i].duration = java_sub(hidden[i].duration, 1);
     if (!now.infinite() && now.duration != 0) --now.duration;
 }
 

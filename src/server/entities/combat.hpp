@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "base/types.hpp"
+#include "proto/entity_codec.hpp"
 #include "server/game_mode.hpp"
 
 namespace server::hit {
@@ -70,6 +71,6 @@ inline float after_armor(float damage, float fraction) { return damage * (1.0f -
 inline float after_protection(float damage, float protection) { return damage * (1.0f - clamp(protection, 0.0f, 20.0f) / 25.0f); }
 
 // LivingEntity.doHurtEquipment: "(int) Math.max(1.0f, damage / 4.0f)" - what a hit wears off each piece of armor.
-inline i32 armor_wear(float damage) { return static_cast<i32>(std::max(1.0f, damage / 4.0f)); }
+inline i32 armor_wear(float damage) { return proto::java_int(static_cast<double>(std::max(1.0f, damage / 4.0f))); }
 
 }  // namespace server::hit

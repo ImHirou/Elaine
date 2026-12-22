@@ -207,11 +207,11 @@ i32 Game::max_fall_of(u32 slot, u32 row) const {
     if (LIKELY(!m || !(m->target != 0 || (m->bits & ai::kHasBrain)) || target_of(row, *m) == kNone)) return 3;
     const float health_now = health(row);
     if (mobs::kMobs[mobs::kMobOf[ents_.type[row]]].fall == mobs::kFallCreeper)
-        return static_cast<i32>(std::floor(health_now - 1.0f + 3.0f));
-    i32 sacrifice = static_cast<i32>(health_now - max_health(row) * 0.33f);
+        return floor_int(static_cast<double>(health_now - 1.0f + 3.0f));
+    i32 sacrifice = java_int(static_cast<double>(health_now - max_health(row) * 0.33f));  // (a tag's Health may be no number)
     sacrifice -= (3 - static_cast<i32>(difficulty_)) * 4;
     if (sacrifice < 0) sacrifice = 0;
-    return static_cast<i32>(std::floor(static_cast<float>(sacrifice) + 3.0f));
+    return floor_int(static_cast<double>(static_cast<float>(sacrifice) + 3.0f));
 }
 
 namespace {
@@ -963,7 +963,7 @@ u32 Game::last_hurt_by_mob(u32 row) const {
     if (LIKELY(v.by_mob == 0)) return kNone;
     const u32 by = ents_.resolve(v.by_mob);
     if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
-    return tick_count(row) - v.by_mob_tick > 100 ? kNone : by;
+    return java_sub(tick_count(row), v.by_mob_tick) > 100 ? kNone : by;
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.

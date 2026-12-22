@@ -23,11 +23,14 @@ inline const float* sin_table() {
     static const float* const table = make_sin_table();
     return table;
 }
-// Mth.sin(double), Mth.cos(double): (long) truncates, & 65535 wraps.
-inline float mth_sin(double v) { return sin_table()[static_cast<u32>(static_cast<i64>(v * 10430.378350470453) & 65535)]; }
-inline float mth_cos(double v) {
-    return sin_table()[static_cast<u32>(static_cast<i64>(v * 10430.378350470453 + 16384.0) & 65535)];
+// Mth.sin(double), Mth.cos(double): (long) truncates, & 65535 wraps. (And (long) of what no long holds is the nearest that
+// does, nought of no number: a tag may turn an entity by 1e30 degrees.)
+inline u32 sin_index(double v) {
+    if (UNLIKELY(!(std::fabs(v) < 9.2e18))) return v > 0.0 ? 65535 : 0;
+    return static_cast<u32>(static_cast<i64>(v) & 65535);
 }
+inline float mth_sin(double v) { return sin_table()[sin_index(v * 10430.378350470453)]; }
+inline float mth_cos(double v) { return sin_table()[sin_index(v * 10430.378350470453 + 16384.0)]; }
 // Vec3.directionFromRotation(xRot, yRot): the way these two angles look (Entity.getForward) - not to the bit what
 // Entity.calculateViewVector makes of them.
 inline void direction_from_rotation(float pitch, float yaw, double out[3]) {

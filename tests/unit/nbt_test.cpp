@@ -169,6 +169,37 @@ TEST(TagValues, WhatAFieldIsReadAs) {
     EXPECT_EQ(server::dye_or(t, "dye", 5), 0);
 }
 
+// Codec.INT_STREAM behind Util.fixedSize - UUIDUtil.CODEC, BlockPos.CODEC: an array of ints, or a list of numbers of any kind
+// (each as a codec reads it), and of more than are asked for the first; fewer, or one that is no number, is none.
+TEST(TagValues, SoManyIntsOfAnArrayOrAList) {
+    const auto real = [](double v) { return be64(std::bit_cast<u64>(v)); };
+    Doc doc;
+    ASSERT_EQ(parse(doc, root(10, compound({entry(11, "array", be32(4) + be32(1) + be32(2) + be32(0xFFFFFFFD) + be32(4)),
+                                            l("list", 3, {be32(1), be32(2), be32(0xFFFFFFFD), be32(4)}),
+                                            l("reals", 6, {real(1.9), real(-2.9), real(1e300)}),
+                                            entry(7, "bytes", be32(3) + Bytes{1, 2, 0xFF}), l("two", 3, {be32(1), be32(2)}),
+                                            l("words", 8, {str("1"), str("2"), str("3"), str("4")}), i("one", 1)}))),
+              Error::kNone);
+    const Tag t = doc.root();
+    const auto three = [&](std::string_view name) {
+        i32 out[3] = {};
+        return server::three_ints(t.get(name), out) ? std::vector<i32>(out, out + 3) : std::vector<i32>{};
+    };
+    const std::vector<i32> none;
+    EXPECT_EQ(three("array"), (std::vector<i32>{1, 2, -3}));  // (of four the first three)
+    EXPECT_EQ(three("list"), (std::vector<i32>{1, 2, -3}));
+    EXPECT_EQ(three("reals"), (std::vector<i32>{1, -2, 2147483647}));
+    EXPECT_EQ(three("bytes"), (std::vector<i32>{1, 2, -1}));
+    for (const char* name : {"two", "words", "one", "nothing"}) EXPECT_EQ(three(name), none) << name;
+    for (const char* name : {"array", "list"}) {
+        Uuid id;
+        ASSERT_TRUE(server::uuid_of(t.get(name), id)) << name;
+        EXPECT_EQ(id, (Uuid{0x0000000100000002ull, 0xFFFFFFFD00000004ull})) << name;
+    }
+    Uuid id;
+    for (const char* name : {"reals", "two", "words", "one", "nothing"}) EXPECT_FALSE(server::uuid_of(t.get(name), id)) << name;
+}
+
 TEST(Nbt, EndAloneIsNoTag) {
     Doc doc;
     ASSERT_EQ(parse(doc, {0x00, 0x55}), Error::kNone);

@@ -65,10 +65,10 @@ bool block_state_of(nbt::Tag state, world::BlockState& out) {
 
 // UUIDUtil.CODEC: four ints, the most significant first.
 bool uuid_of(nbt::Tag tag, Uuid& out) {
-    if (tag.type != nbt::kIntArray || tag.size() != 4) return false;
-    u32 parts[4], i = 0;
-    for (const nbt::Tag part : tag.elements()) parts[i++] = static_cast<u32>(part.as_int());
-    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+    i32 parts[4];
+    if (!ints_of(tag, parts)) return false;
+    out = {static_cast<u64>(static_cast<u32>(parts[0])) << 32 | static_cast<u32>(parts[1]),
+           static_cast<u64>(static_cast<u32>(parts[2])) << 32 | static_cast<u32>(parts[3])};
     return true;
 }
 
@@ -130,7 +130,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.glowing = flag(tag, "Glowing");
     if (out.glowing) c.bits |= cold::kGlowing;  // Entity.hasGlowingTag: what an effect leaves alone when it ends
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
-    c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
+    if (const nbt::Tag air = tag.get("Air"); air.numeric()) c.air = air.int_value();  // (getIntOr("Air", getMaxAirSupply()))
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
@@ -182,12 +182,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         read_effects_tag(tag.get("active_effects"), out.effects);
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
-        if (const nbt::Tag by = tag.get("last_hurt_by_mob"); by.type == nbt::kIntArray && by.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : by.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.hurt_by = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.has_hurt_by = true;
-        }
+        out.has_hurt_by = uuid_of(tag.get("last_hurt_by_mob"), out.hurt_by);
         out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
             out.health = health.as_float();
@@ -227,12 +222,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (info.ageable || type == entity_type::kFrog) {  // (a frog is an animal too, and never young: no age is read of it)
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
         out.in_love = number(tag, "InLove", 0);
-        if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : cause.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.love_cause = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.has_love_cause = true;
-        }
+        out.has_love_cause = uuid_of(tag.get("LoveCause"), out.love_cause);
     }
     // Cow, Pig, Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name - and "sound_variant";
     // MushroomCow's: "Type", by its Variant's name. A name the registry has not is as none.
@@ -384,12 +374,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
         // is clear of them, whether it has had a tick.
-        if (const nbt::Tag owner = tag.get("Owner"); owner.type == nbt::kIntArray && owner.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : owner.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.shot_owner = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.shot_has_owner = true;
-        }
+        out.shot_has_owner = uuid_of(tag.get("Owner"), out.shot_owner);
         out.shot_left_owner = flag(tag, "LeftOwner");
         out.shot_has_been_shot = flag(tag, "HasBeenShot");
         if (kind == kShotBullet) {
@@ -634,9 +619,8 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     u32 slot;
     if (type == entity_type::kItem && !read.item.empty()) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-        const u64 delay = read.pickup_delay == 32767 ? kNever : static_cast<u64>(std::max(read.pickup_delay, 0));
-        slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, delay, static_cast<u64>(std::max(read.item_age, 0)),
-                        static_cast<i8>(std::clamp(read.item_health, -128, 127)));  // (kept in a byte: held to it)
+        slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, 0, 0, 0);
+        set_item_state(slot, read.pickup_delay, read.item_age, read.item_health);
     } else if (type == entity_type::kFallingBlock && read.has_falling) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);
@@ -694,7 +678,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c->bits & cold::kSilent) w.put_byte("Silent", 1);
     if (c->bits & cold::kInvulnerable) w.put_byte("Invulnerable", 1);
-    if (c->air != entity::kFullAir) w.put_int("Air", c->air);
+    if (c->air != entity::kFullAir) w.put_int("Air", static_cast<i32>(c->air));
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
     if (c->power != 0.1) w.put_double("acceleration_power", c->power);

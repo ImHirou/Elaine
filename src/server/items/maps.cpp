@@ -57,18 +57,18 @@ u32 off_limits_mark() {
     return id;
 }
 
-// MapItemSavedData.clampMapCoordinate
+// MapItemSavedData.clampMapCoordinate (of what a stack's map_decorations say, no number too)
 i8 clamp_coordinate(float from_center) {
     if (from_center <= -63.0f) return -128;
     if (from_center >= 63.0f) return 127;
-    return static_cast<i8>(static_cast<i32>(static_cast<double>(from_center * 2.0f) + 0.5));
+    return static_cast<i8>(java_int(static_cast<double>(from_center * 2.0f) + 0.5));
 }
 // isInsideMap
 bool inside(float xd, float yd) { return xd >= -63.0f && yd >= -63.0f && xd <= 63.0f && yd <= 63.0f; }
 // calculateRotation, in a world that is not the nether
 i8 rotation(double yrot) {
     const double adjusted = yrot < 0.0 ? yrot - 8.0 : yrot + 8.0;
-    return static_cast<i8>(static_cast<u8>(static_cast<i32>(adjusted * 16.0 / 360.0)));  // "(byte)(int)"
+    return static_cast<i8>(static_cast<u8>(java_int(adjusted * 16.0 / 360.0)));  // "(byte)(int)"
 }
 
 }  // namespace
@@ -294,6 +294,9 @@ namespace {
 constexpr u8 kMapFileVersion = 2;
 constexpr usize kMapFileSize = 1 + 4 + 4 + 1 + 1 + 1 + MapData::kSide * MapData::kSide;
 constexpr usize kMapFileSizeV1 = kMapFileSize - 1;
+// The farthest a map's middle is from the world's: somebody was there (30000000 at the most), or a treasure is some thousand
+// blocks beyond, and a map is two thousand wide.
+constexpr i64 kFarthestCenter = 31'000'000;
 constexpr u8 kMapTracks = 1, kMapUnlimited = 2, kMapLocked = 4;
 
 }  // namespace
@@ -457,7 +460,10 @@ void Game::load_maps() {
         const usize n = std::fread(bytes.data(), 1, bytes.size(), f);
         std::fclose(f);
         const bool first = n == kMapFileSizeV1 && bytes[0] == 1;
-        if (!(first || (n == kMapFileSize && bytes[0] == kMapFileVersion && bytes[11] < kDimensionCount)) || bytes[9] > 4) {
+        const i32 center_x = static_cast<i32>(load_be32(&bytes[1])), center_z = static_cast<i32>(load_be32(&bytes[5]));
+        const bool placed = std::abs(i64{center_x}) <= kFarthestCenter && std::abs(i64{center_z}) <= kFarthestCenter;
+        if (!(first || (n == kMapFileSize && bytes[0] == kMapFileVersion && bytes[11] < kDimensionCount)) || bytes[9] > 4 ||
+            !placed) {
             // (Three games read the directory: the overworld's says so, once.)
             if (dimension_ == kOverworldDimension)
                 LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
@@ -471,8 +477,7 @@ void Game::load_maps() {
         if (maps_.size() <= id) maps_.resize(id + 1);
         maps_[id] = std::make_unique<MapData>();
         MapData& map = *maps_[id];
-        map.center_x = static_cast<i32>(load_be32(&bytes[1]));
-        map.center_z = static_cast<i32>(load_be32(&bytes[5]));
+        map.center_x = center_x, map.center_z = center_z;
         map.scale = bytes[9];
         map.tracking = bytes[10] & kMapTracks, map.unlimited = bytes[10] & kMapUnlimited, map.locked = bytes[10] & kMapLocked;
         std::copy_n(&bytes[first ? 11 : 12], sizeof map.colors, map.colors);

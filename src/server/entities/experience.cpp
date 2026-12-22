@@ -77,12 +77,6 @@ Uuid insecure_uuid(u64 hi, u64 lo) {  // Mth.createInsecureUUID
     return {(hi & ~0xF000ull) | 0x4000ull, (lo & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
 }
 
-// Mth.floor of a float, and Mth.frac: "value - (float) Mth.floor(value)".
-i32 floor_of(float v) {
-    const i32 i = static_cast<i32>(v);
-    return v < static_cast<float>(i) ? i - 1 : i;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- a player's
@@ -137,14 +131,18 @@ void Game::send_experience(u32 pi) {
 void Game::award_experience(double x, double y, double z, i32 amount) {
     while (amount > 0) {
         const i32 value = orb_value(amount);
-        amount -= value;
-        if (!merge_into_orb(x, y, z, value)) spawn_orb(x, y, z, value);
+        // (Vanilla's go one by one. What a furnace's tag says it owes is any int, though - of each recipe there is -, and
+        // that would be a million orbs that look for their like: past a hundred and twenty-eight of the largest, which
+        // nothing earns at once, so many go together that a thousand turns do.)
+        const i32 alike = amount / value / 128 + 1;
+        amount -= value * alike;
+        if (!merge_into_orb(x, y, z, value, alike)) spawn_orb(x, y, z, value, alike);
     }
 }
 
 // ExperienceOrb.tryMergeToExisting: an orb of that value within half a block of the place, whose
-// id is - modulo forty - a number that is drawn, is one more of itself and as new.
-bool Game::merge_into_orb(double x, double y, double z, i32 value) {
+// id is - modulo forty - a number that is drawn, is one more of itself and as new. (`alike` more: award_experience.)
+bool Game::merge_into_orb(double x, double y, double z, i32 value, i32 alike) {
     const i32 id = static_cast<i32>(random_int(kOrbGroups));
     if (LIKELY(orb_count_ == 0)) return false;
     const world::Aabb box{{x - 0.5, y - 0.5, z - 0.5}, {x + 0.5, y + 0.5, z + 0.5}};  // AABB.ofSize(pos, 1, 1, 1)
@@ -158,7 +156,7 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value) {
                                found = slot;
                        });
     if (found == kNone) return false;
-    ++orbs_[found].count;
+    orbs_[found].count = java_add(orbs_[found].count, alike);
     orbs_[found].age = 0;
     return true;
 }
@@ -166,14 +164,14 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value) {
 // new ExperienceOrb(level, pos, Vec3.ZERO, value) + Level.addFreshEntity: turned a way that is
 // drawn, with a hop of up to two fifths of a block a tick upwards and half that sideways - and
 // moved out of a block it would begin in, if there is room within a quarter of a block.
-void Game::spawn_orb(double x, double y, double z, i32 value) {
+void Game::spawn_orb(double x, double y, double z, i32 value, i32 alike) {
     if (ents_.full()) return;
     const u64 hi = random(), lo = random();
     const float yaw = random_float() * 360.0f;
     const double vx = (random_double() * 0.2 - 0.1) * 2.0;
     const double vy = random_double() * 0.2 * 2.0;
     const double vz = (random_double() * 0.2 - 0.1) * 2.0;
-    const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, 1, 0, kOrbHealth);
+    const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, alike, 0, kOrbHealth);
     const u32 row = ents_.by_slot(slot);
     if (!world::no_collision(world_, orb_box(ents_, row))) unstuck_orb(slot);
 }
@@ -302,7 +300,7 @@ void Game::scan_orb_merges(u32 slot) {
                        });
     for (const u32 other : orb_scratch_) {  // by slot: a removal moves rows
         Orb& o = orbs_[slot];
-        o.count += orbs_[other].count;
+        o.count = java_add(o.count, orbs_[other].count);
         o.age = std::min(o.age, orbs_[other].age);
         remove_orb(other);
     }
@@ -410,7 +408,9 @@ void Game::touch_orb(u32 pi, u32 slot) {
     p.menu.send_changes(out(pi), p.threshold, containers(p));
     const i32 remaining = repair_player_items(pi, ents_.fuse[row]);
     if (remaining > 0) give_experience_points(pi, remaining);
-    if (--orbs_[slot].count == 0) remove_orb(slot);
+    // "count = count - 1; if (count == 0) discard()" (a tag's Count is any above nought, and two of them merged may be below)
+    Orb& o = orbs_[slot];
+    if ((o.count = java_sub(o.count, 1)) == 0) remove_orb(slot);
 }
 
 // ExperienceOrb.repairPlayerItems: one of the damaged things the player holds or wears that mend
@@ -438,7 +438,7 @@ i32 Game::repair_player_items(u32 pi, i32 amount) {
         set_damage(pi, slot, damage - repair);
         if (repair <= 0) return 0;
         // "remaining = amount - repair * amount / toRepairFromXpAmount" (an int's product)
-        const i32 remaining = amount - static_cast<i32>(static_cast<u32>(repair) * static_cast<u32>(amount)) / to_repair;
+        const i32 remaining = amount - java_mul(repair, amount) / to_repair;
         if (remaining <= 0) return 0;
         amount = remaining;
     }
@@ -576,9 +576,9 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
     world_.mark_dirty(f.x, f.z);
     for (const Owed& o : owed) {
         const float worth = static_cast<float>(o.count) * o.experience;
-        i32 reward = floor_of(worth);
-        const float fraction = worth - static_cast<float>(reward);  // Mth.frac
-        if (fraction != 0.0f && random_float() < fraction) ++reward;
+        i32 reward = floor_int(static_cast<double>(worth));
+        const float fraction = worth - static_cast<float>(reward);  // Mth.frac: "num - (float) floor(num)"
+        if (fraction != 0.0f && random_float() < fraction) reward = java_add(reward, 1);
         award_experience(x, y, z, reward);
     }
 }

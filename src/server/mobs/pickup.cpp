@@ -224,10 +224,11 @@ bool Game::pick_up_loot(u32 slot) {
     for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
         const u32 lies = item_scratch_[i], k = item_of_slot_[lies];
         if (k == kNone) continue;  // "if (entity.isRemoved() ...": into a stack before it
-        // hasPickUpDelay, which its own tick counts down: before the mob's in this pass, or after it. (One that came
-        // during the pass has had no tick: its delay is all of what it was made with.)
+        // hasPickUpDelay ("pickupDelay > 0": one that a tag set below nought is none), which its own tick counts down: before
+        // the mob's in this pass, or after it. (One that came during the pass has had no tick: its delay is all of what it
+        // was made with.)
         const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
-        if (item_pickup_[k] > std::max(item_born_[k], ticked)) continue;
+        if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) continue;
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
         if (found.empty() || !pickup::wants(type.classes, found)) continue;
         // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"

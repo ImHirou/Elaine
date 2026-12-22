@@ -217,9 +217,12 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
     wake(slot);
-    i8& left = item_health_[item_of_slot_[slot]];
-    left = static_cast<i8>(std::clamp(java_int(static_cast<double>(static_cast<float>(left) - damage)), -128, 127));
-    if (left <= 0) remove_item(slot);
+    // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
+    const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
+    if (left <= 0)
+        remove_item(slot);
+    else
+        item_health_[item_of_slot_[slot]] = static_cast<i16>(left);  // (no more than it had, which was a short)
     return true;
 }
 
@@ -308,7 +311,7 @@ void Game::ignite(u32 row, float seconds) {
     if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
     phys::Body& body = movers_[slot].body;
     if (body.fire_ticks < ticks) body.fire_ticks = ticks;
-    if (ents_.frozen(row) > 0) {  // "clearFreeze()"
+    if (ents_.frozen(row) != 0) {  // "clearFreeze()"
         ents_.set_frozen(row, 0);
         frost_speed(row);
     }
@@ -814,8 +817,8 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                      ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
-    if (UNLIKELY(kind == entity_type::kGoat)) damage = static_cast<i32>(static_cast<u32>(damage) - 10u);
-    if (UNLIKELY(kind == entity_type::kFrog)) damage = static_cast<i32>(static_cast<u32>(damage) - 5u);
+    if (UNLIKELY(kind == entity_type::kGoat)) damage = java_sub(damage, 10);
+    if (UNLIKELY(kind == entity_type::kFrog)) damage = java_sub(damage, 5);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
@@ -921,7 +924,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
                 change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
             bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
         }
-        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
+        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = java_sub(air, 1);
     }
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
@@ -1012,7 +1015,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
     if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
-    if (UNLIKELY(freezes || ignited || ents_.frozen(row) > 0)) {
+    if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
@@ -1051,9 +1054,9 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
     const bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can) frozen = std::min(kTicksToFreeze, frozen + static_cast<i32>(freezes));
+    if (can) frozen = std::min(kTicksToFreeze, java_add(frozen, static_cast<i32>(freezes)));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, frozen - 2);
+    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
     const u32 slot = ents_.slot[row];

@@ -280,7 +280,7 @@ void Game::hoglin_step(MobTick& t) {
         return;
     }
     // (A tag's number: any int, and Java's wraps.)
-    h.time_in_overworld = static_cast<i32>(static_cast<u32>(h.time_in_overworld) + 1u);
+    h.time_in_overworld = java_add(h.time_in_overworld, 1);
     if (LIKELY(h.time_in_overworld <= kConversionTime)) return;
     make_sound(t.row, gen::sound::kEntityHoglinConvertedToZombified);
     if (const u32 made = convert_mob(t.row, entity_type::kZoglin, true, false); made != kNone)

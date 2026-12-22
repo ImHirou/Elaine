@@ -102,7 +102,8 @@ i32 Game::age_of(u32 row) const {
     // turn as the pass begins).
     const u64 had = next_pass();
     if (c->age > 0) return had >= c->grows_at ? 0 : static_cast<i32>(std::min<u64>(c->grows_at - had, 0x7FFFFFFF));
-    return had > c->grows_at ? -1 : -static_cast<i32>(std::min<u64>(c->grows_at + 1 - had, 0x7FFFFFFF));
+    // (As far below nought as an int goes: a tag's `Age` may be the least there is.)
+    return had > c->grows_at ? -1 : static_cast<i32>(-static_cast<i64>(std::min<u64>(c->grows_at + 1 - had, 1ull << 31)));
 }
 
 // AgeableMob.setAge: its age, and whether it is a baby - which whoever sees it is told (DATA_BABY_ID). One below
@@ -149,12 +150,13 @@ void Game::grown(u32 row, PoseSize small) {
 void Game::age_up(u32 row, i32 seconds, bool forced) {
     i32 age = age_of(row);
     const i32 old = age;
-    age += seconds * 20;
+    age = java_add(age, java_mul(seconds, 20));  // (ints that wrap: a tag's `Age` and `ForcedAge` are any)
     if (age > 0) age = 0;
-    const i32 delta = age - old;
+    const i32 delta = java_sub(age, old);
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;
