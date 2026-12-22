@@ -31,3 +31,5 @@ What flies - an arrow (plain, with a potion, spectral), a snowball, an egg, an e
 - **Speed**: `bench 'physics: arrows'`. An arrow in the ground is ticked in full for its minute; a rest for it, like an item's, is not built.
 - **For whoever ports wind charges**: `AbstractWindCharge.canHitEntity` refuses another wind charge and an `END_CRYSTAL`, which all else that
   flies hits (`pickable_in` finds crystals; `docs/conventions/end.md`).
+- **Being written** (2026-12-22), each in a file of its own under `server/entities/`, entered everywhere a kind is asked for: `tridents.cpp` (`kShotTrident`), `wind_charges.cpp` (`kShotWindCharge`, `kShotBreezeWindCharge`),
+  `ender_eyes.cpp` (`kShotEye`), `fishing.cpp` (`kShotHook`). Lightning, which a trident calls, is `server/lightning.cpp`'s (`Game::strike_lightning`).

@@ -176,7 +176,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
 SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
-                "FireworkRocketEntity"}
+                "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
@@ -187,6 +187,9 @@ SHOT_DECLARES = {
     # (Its fire goes out unheard - "playEntityOnFireExtinguishedSound() {}" - and its tick is its own: AbstractHurtingProjectile's,
     # phys::hurting_*.)
     "Fireball": {"playEntityOnFireExtinguishedSound"},
+    # (Its ticks are their own as well: server/entities/wind_charges.cpp, fishing.cpp - which say what they make of these.)
+    "AbstractWindCharge": {"makeBoundingBox", "push"},
+    "FishingHook": {"getDefaultGravity"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
