@@ -925,7 +925,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
                 change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
             bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
         }
-        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
+        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = java_sub(air, 1);
     }
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
@@ -1055,9 +1055,9 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
     const bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can) frozen = std::min(kTicksToFreeze, frozen + static_cast<i32>(freezes));
+    if (can) frozen = std::min(kTicksToFreeze, java_add(frozen, static_cast<i32>(freezes)));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, frozen - 2);
+    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
     const u32 slot = ents_.slot[row];

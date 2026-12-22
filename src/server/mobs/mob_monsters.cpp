@@ -462,13 +462,13 @@ bool Game::conversion_tick(u32, u32 row, ai::Mind& m, const Conversion& how, boo
         return true;
     }
     if (!ents_.monster(row, cold::kConverting)) {
-        if (++c.affliction >= how.afflicted_for) {  // startConversion(totalConversionTime)
+        if ((c.affliction = java_add(c.affliction, 1)) >= how.afflicted_for) {  // startConversion(totalConversionTime)
             c.conversion = how.converts_for;
             ents_.set_monster(row, cold::kConverting, true, how.data);
         }
         return true;
     }
-    if (--c.conversion >= 0) return true;
+    if ((c.conversion = java_sub(c.conversion, 1)) >= 0) return true;
     // doConversion: "mob.convertTo(convertsTo.get(), ConversionParams.single(mob, true, true), converted -> {
     // postConversionStep.accept(converted, level); if (!converted.isSilent()) level.levelEvent(null, conversionSound,
     // converted.blockPosition(), 0); })" - and where none could be made it stays, and tries again in its next tick.

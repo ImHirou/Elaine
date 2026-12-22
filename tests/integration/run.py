@@ -23067,6 +23067,46 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
         made, heard = of_type(b, kind), a.heard[before:]        # (which of three voices a pig has is drawn)
         swung = any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
         assert (len(made), swung, len(heard)) == ((1, True, 1) if i == 3 else (0, False, 0)), (kind, tag, made, swung, heard)
+@test()
+def what_counts_from_a_tag_goes_round_as_javas_ints_do(srv: Server):
+    """A tag says any int, and what counts on from it goes past the last of them to the first: how long ago a mob was hurt, when
+    an armadillo sheds its scute, how long a husk has been under water and how soon it is a zombie, the breath a pig has left,
+    what a calf was made older by, how long a block has been falling, how long an effect lasts that another hides. A fuse is
+    read as a short, and what is left of the least int then is none: it goes off. (On a build with sanitizers a sum that goes
+    over the end stops the server.)"""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    LEAST, MOST = -2**31, 2**31 - 1
+    alice = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+    px, pz = math.floor(x) - 7, math.floor(z) - 7
+    run_command(a, f"fill {px} -63 {pz} {px + 2} -61 {pz + 2} water")        # (three deep: their eyes are under it)
+    calf = _mob(a, "kCow", f'summon cow {x + 3} {y} {z - 3} {{Tags:["calf"],NoAI:1b,Age:-6000,ForcedAge:{MOST}}}')
+    for line in (f'zombie {x + 3} {y} {z} {{Tags:["hurt"],NoAI:1b,last_hurt_by_mob:[I;{alice}],ticks_since_last_hurt_by_mob:{LEAST}}}',
+                 f'armadillo {x + 3} {y} {z + 3} {{Tags:["sheds"],{NO_SPEED},scute_time:{LEAST}}}',
+                 f'husk {px + 0.5} -63 {pz + 1.5} {{Tags:["drowns"],{NO_SPEED},InWaterTime:{MOST}}}',
+                 f'husk {px + 1.5} -63 {pz + 1.5} {{Tags:["turns"],{NO_SPEED},DrownedConversionTime:{LEAST}}}',
+                 f'pig {px + 2.5} -63 {pz + 1.5} {{Tags:["breathes"],NoAI:1b,Air:{LEAST}}}',
+                 f'falling_block {x + 6} {y + 40} {z} {{Tags:["falls"],BlockState:"minecraft:stone",Time:{MOST}}}',
+                 f"tnt {x + 6} {y + 70} {z} {{fuse:{LEAST}}}",
+                 f'pig {x + 6} {y} {z + 3} {{Tags:["fast"],NoAI:1b,active_effects:[{{id:"minecraft:speed",amplifier:1b,duration:200,'
+                 f'hidden_effect:{{duration:{LEAST}}}}}]}}'):
+        assert said_one(a, "summon " + line)["translate"] == "commands.summon.success", line
+
+    def tag(which: str, path: str) -> str:
+        return _entity_tag(a, f"@e[tag={which},limit=1]", path)
+
+    assert tag("hurt", "ticks_since_last_hurt_by_mob") == str(LEAST)
+    # Wheat: a tenth of what it lacks, thirty seconds, is six hundred ticks ("forcedAge += delta").
+    _use_on(a, calf, I["kWheat"])
+    assert (tag("calf", "Age"), tag("calf", "ForcedAge")) == ("-5400", str(LEAST + 599)), (tag("calf", "Age"), tag("calf", "ForcedAge"))
+    step_game(a, 3)
+    assert tag("hurt", "ticks_since_last_hurt_by_mob") == str(LEAST + 3)
+    assert tag("sheds", "scute_time") == str(MOST - 2) and not of_type(a, "kItem"), tag("sheds", "scute_time")
+    assert LEAST <= int(tag("drowns", "InWaterTime")) <= LEAST + 2 and tag("drowns", "DrownedConversionTime") == "-1", tag("drowns", "InWaterTime")
+    assert MOST - 2 <= int(tag("turns", "DrownedConversionTime")) <= MOST, tag("turns", "DrownedConversionTime")
+    assert len(of_type(a, "kHusk")) == 2 and tag("breathes", "Health") == "10.0f", (of_type(a, "kHusk"), tag("breathes", "Health"))
+    assert tag("falls", "Time") == str(LEAST + 2) and not of_type(a, "kTnt"), (tag("falls", "Time"), of_type(a, "kTnt"))
+    assert tag("fast", "active_effects[0].hidden_effect.duration") == str(MOST - 2), tag("fast", "active_effects")
 
 
 @test()

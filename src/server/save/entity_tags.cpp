@@ -389,7 +389,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const nbt::Tag count = tag.get("Count");
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
-        out.fuse = number(tag, "fuse", 80);
+        out.fuse = static_cast<i16>(number(tag, "fuse", 80));  // getShortOr
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
@@ -533,7 +533,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = tick_count(row) - 1 - t.hurt_by_ticks;
+        v.by_mob_tick = java_sub(tick_count(row) - 1, t.hurt_by_ticks);
         if (t.has_hurt_by)
             for (u32 other = 0; other < ents_.size(); ++other)
                 if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {

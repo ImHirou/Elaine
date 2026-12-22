@@ -156,7 +156,8 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     const i32 delta = age - old;
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;

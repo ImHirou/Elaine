@@ -69,7 +69,7 @@ bool Active::update(const Effect& take_over) {
 void Active::tick_down() {
     // "if (hiddenEffect != null) hiddenEffect.tickDownDuration(); duration = mapDuration(d -> d - 1)"
     for (usize i = hidden.size(); i-- > 0;)
-        if (!hidden[i].infinite() && hidden[i].duration != 0) --hidden[i].duration;
+        if (!hidden[i].infinite() && hidden[i].duration != 0) hidden[i].duration = java_sub(hidden[i].duration, 1);
     if (!now.infinite() && now.duration != 0) --now.duration;
 }
 
