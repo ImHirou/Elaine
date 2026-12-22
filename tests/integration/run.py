@@ -24017,6 +24017,74 @@ def who_moves_too_quickly_is_put_back(srv: Server):
 
 
 @test()
+def who_glides_is_told_so_and_seen_to(srv: Server):
+    """LivingEntity.isFallFlying is a flag of the entity's (setSharedFlag(7, ...)). Whoever sees somebody glide goes by it, and so
+    does his own client, which sets it as it asks for the glide and never takes it back by itself: not when another flag of the
+    byte changes, not on the ground. So he is a glider to the server for just as long as he is one to himself, and is believed
+    to be seventeen blocks from where his tick began, and not ten. The others see him lie in the air (Pose.FALL_FLYING) and are
+    told how fast he goes, by which they draw where he leans to and how wide his wings are."""
+    a, b = _walkers(srv)
+    x, y, z = SPAWN
+    idb = b.entity_id
+    bob = a.entities[idb]
+    b.leaps = True              # (of six packets in a tick one counts: twelve blocks are too many - for who does not glide)
+    sprint, walk_on, glide = (("player_command", varint(idb) + varint(n) + varint(0)) for n in (1, 2, START_FALL_FLYING))
+
+    def place(at: tuple, ground: int = 0) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", *at, ground)
+
+    def shown() -> tuple:
+        """His flags and his pose, the same to himself as to Alice."""
+        settle(a, b)
+        his, hers = ((data.get(D_FLAGS, (BYTE, 0)), data.get(D_POSE, (POSE_T, mc.POSE["kStanding"]))) for data in (b.own_data, bob.data))
+        assert his == hers, (his, hers)
+        return his[0][1], his[1][1]
+
+    def jumps_in_the_air() -> None:
+        """What the key does (LocalPlayer.aiStep: "tryToStartFallFlying()"): it is asked for by one who does not glide yet."""
+        if not b.own_data.get(D_FLAGS, (BYTE, 0))[1] & 0x80:
+            b.send(*glide)
+
+    def told_how_fast(mark: int) -> list:
+        return [what for name, what in log_of(a, idb, mark) if name == "set_entity_motion"]
+
+    # Up he goes, as with a jump - of which she is told -, and falls: of that she is not.
+    give(b, 6, I["kElytra"])
+    b.send(*place((x, y + 8.0, z)))
+    settle(a, b)
+    mark = len(a.entity_log)
+    b.send(*sprint)
+    assert shown() == (0x08, mc.POSE["kStanding"]) and not told_how_fast(mark), (shown(), told_how_fast(mark))
+    jumps_in_the_air()
+    assert shown() == (0x88, mc.POSE["kFallFlying"]) and told_how_fast(mark), (shown(), a.entity_log[mark:])
+    assert _entity_tag(a, "Bob", "FallFlying") == "1b"
+    # He lets go of the key he ran with, and is told of his flags. He glides on, and need not ask for it again.
+    b.send(*walk_on)
+    assert shown() == (0x80, mc.POSE["kFallFlying"]), shown()
+    jumps_in_the_air()
+    b.send_together(*(place((x + 2.0 * n, y + 8.0, z)) for n in range(1, 7)))
+    assert shown() == (0x80, mc.POSE["kFallFlying"]) and near(bob.pos, (x + 12.0, y + 8.0, z)), (shown(), bob.pos)
+
+    # On the ground it is over, and he hears it from the server. Off the next edge he may ask for it again.
+    b.send(*place((x + 12.0, y, z), 1))
+    assert shown() == (0, mc.POSE["kStanding"]), shown()
+    b.send(*place((x + 12.0, y + 8.0, z)))
+    settle(a, b)
+    mark = len(a.entity_log)
+    assert shown() == (0, mc.POSE["kStanding"]) and not told_how_fast(mark), (shown(), told_how_fast(mark))
+    jumps_in_the_air()
+    assert shown() == (0x80, mc.POSE["kFallFlying"]), shown()
+    b.send(*place((x + 12.0, y, z), 1))
+    assert shown() == (0, mc.POSE["kStanding"]), shown()
+    # Who asks for it where he may not has begun already, for himself: he is told that he does not glide, which is no news here
+    # (Player.stopFallFlying sets the flag before it takes it away).
+    mark = len(b.entity_log)
+    b.send(*glide)
+    settle(a, b)
+    assert [what for name, what in log_of(b, idb, mark) if name == "set_entity_data"] == [{D_FLAGS: (BYTE, 0)}], b.entity_log[mark:]
+
+
+@test()
 def who_climbs_is_nobodys_to_push(srv: Server):
     """LivingEntity.isPushable: "isAlive() && !isSpectator() && !onClimbable()". A pig that stands in a player pushes the two apart in
     its tick, and the player does in its own, each time by 0.05 x sqrt(distance) - from where its body has been thrown by then,

@@ -337,8 +337,7 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
     }
 }
 
-// handlePlayerCommand. What acts on a mount is not here: nothing is ridden. Of a glide there is what the server goes by -
-// its own travel, what a fall is worth - and not what the others see of it.
+// handlePlayerCommand. What acts on a mount is not here: nothing is ridden.
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     acted(pi);
@@ -350,12 +349,19 @@ void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
         stop_sleep_in_bed(pi, false, true);  // (and "awaitingPositionFromClient = position()": the teleport it ends with)
     else if (c.action == sb::PlayerCommand::kStartFallFlying) {
         // "if (!player.tryToStartFallFlying()) player.stopFallFlying()": not on the ground, in water or lava, flying, or
-        // levitating, nor without wings (canGlide) - or whoever says that it glides would never fall far.
+        // levitating, nor without wings (canGlide) - or whoever says that it glides would never fall far -, nor twice.
         phys::OwnWay& own = players_[pi].own;
         const u32 slot = ents_.slot[pi];
         const phys::Body& body = movers_[slot].body;
         own.glides = !own.glides && !own.on_ground && !players_[pi].flying && !body.in_water && !(body.lava_height > 0) &&
                      !ents_.effects.has(slot, gen::effect::kLevitation) && has_wings(pi);
+        // Whether it glides everybody knows by a flag of it (LivingEntity.isFallFlying), its own client too - which sets that as
+        // it asks for this, and never takes it back by itself, not on the ground either: the server says when it is over. So one
+        // that may not is told so though nothing has changed here (stopFallFlying: "setSharedFlag(7, true); setSharedFlag(7,
+        // false)", which is news). Without the flag any other of the byte - a sprint that ends - would end its client's glide,
+        // and not the one here: from then on the two would take turns.
+        if (!own.glides) ents_.set_shared_flag(pi, shared_flag::kFallFlying, true);
+        ents_.set_shared_flag(pi, shared_flag::kFallFlying, own.glides);
     }
 }
 
@@ -659,12 +665,15 @@ void Game::update_swimming(u32 pi) {
     ents_.set_shared_flag(pi, shared_flag::kSwimming, swimming);
 }
 
-// Player.updatePlayerPose, with the poses a creative player on foot can ask for.
+// Player.updatePlayerPose, with the poses a player on foot, in the water or on wings can ask for.
 void Game::update_pose(u32 pi) {
     if (UNLIKELY(sleeping(pi))) return;  // getDesiredPose: SLEEPING before anything, and a fifth of a block fits in a bed
-    // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water.
-    if (UNLIKELY((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1)) {
-        if (fits(pi, kSwimmingHeight)) ents_.set_pose(pi, pose::kSwimming);
+    // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water, and one that
+    // glides in the air. Either is as low as the other: where the one fits that is asked first, so does the one that is wanted.
+    if (const u32 flags = ents_.shared_flags[pi];
+        UNLIKELY(flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying)))) {
+        if (fits(pi, kSwimmingHeight))
+            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1 ? pose::kSwimming : pose::kFallFlying);
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);

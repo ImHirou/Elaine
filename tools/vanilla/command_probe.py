@@ -144,7 +144,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
-            "time", "tick", "quick", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
+            "time", "tick", "quick", "glide", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
             "dimension", "bed_rule", "permissions")
 
 
@@ -1276,6 +1276,34 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     on_tick_console("tick freeze")
     b_says("the game stands still, and nobody asks", (10.4, 7.8))
     step("B flies no more", lambda: b.c.send("player_abilities", b"\x00"), ticks=0, loops=2)
+    run(f"tp {name_b} {ox + 2} {oy} {oz}")
+
+    # ---- who glides (Player.tryToStartFallFlying, startFallFlying; LivingEntity.updateFallFlying, stopFallFlying): a flag of it,
+    # by which its own client goes as anybody does who sees it. B puts on wings and asks for it in the air, lets go of the key it
+    # ran with, asks a second time - which ends it -, and a third, says that it stands, and asks for it on the ground.
+    section("glide")
+
+    def b_asks(what: str, action: int) -> None:
+        step(what, lambda: b.c.send("player_command", mc.varint(b.c.entity_id) + mc.varint(action) + mc.varint(0)), ticks=0, loops=4)
+
+    def b_is_up(what: str, high: float, ground: int) -> None:
+        step(what, lambda: b.c.send_together(("move_player_pos", struct.pack(">dddB", ox + 2.5, oy + high, oz + 0.5, ground)),
+                                             ("client_tick_end",)), ticks=0, loops=4)
+
+    START_SPRINTING, STOP_SPRINTING, START_FALL_FLYING = 1, 2, 6        # ServerboundPlayerCommandPacket.Action
+    step("B puts on an elytra", lambda: b.give(6, "kElytra"), ticks=0, loops=4)
+    run(f"tp {name_b} {ox + 2.5} {oy + 48} {oz + 0.5} 0 0")
+    b_is_up("B is in the air", 48.0, 0)
+    b_asks("B runs", START_SPRINTING)
+    b_asks("B asks for a glide", START_FALL_FLYING)
+    b_asks("B runs no more, and glides on", STOP_SPRINTING)
+    b_is_up("...and down by a block", 47.0, 0)
+    run(f"data get entity {name_b} FallFlying")
+    b_asks("B asks for it again, which ends it", START_FALL_FLYING)
+    b_asks("...and once more", START_FALL_FLYING)
+    b_is_up("B says that it stands", 46.0, 1)
+    b_asks("B asks for it there, and is told that it does not", START_FALL_FLYING)
+    step("B takes the elytra off", lambda: b.give(6, None), ticks=0, loops=4)
     run(f"tp {name_b} {ox + 2} {oy} {oz}")
 
     # ---- game modes: /gamemode, /defaultgamemode, the switcher (F3 + F4)
@@ -3425,6 +3453,19 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                         rows[at - 1], rows[at] = rows[at], rows[at - 1]
                         at -= 1
                 appeared.extend(made[1])
+                continue
+            if st.get("section") == "glide" and name in ("set_entity_data", "set_entity_motion", "block_update", "section_blocks_update"):
+                # Its flags and its pose, to itself and to who sees it, and that this one is told how fast it goes: how fast that is,
+                # and how often it is said in a step, goes by the loops each server has had - like when the blocks under who says
+                # that it stands are told again (forceSendPlayerSupportBlocks), which is no row.
+                if name in ("set_entity_data", "set_entity_motion"):
+                    eid = r.varint()
+                    data = mc.read_entity_data(r) if name == "set_entity_data" else {}
+                    made = [(name, f"{whose(eid)} {what} {data[mc.DATA[key]][1]}")
+                            for key, what in (("kSharedFlags", "flags"), ("kPose", "pose")) if mc.DATA[key] in data]
+                    if name == "set_entity_motion" and (told := (name, f"how fast {whose(eid)} goes")) not in rows:
+                        made = [told]
+                    rows.extend(made)
                 continue
             if name == "player_chat":
                 # The count of player_chat packets this client was sent (compared: both servers

@@ -1454,6 +1454,9 @@ void Game::tick_player_body(u32 pi) {
             phys::player_travel(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);
         keep_velocity(pi, m);
     }
+    // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is
+    // told.)
+    ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, p.own.glides);
     p.leg_count = 0;
     p.heard = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".

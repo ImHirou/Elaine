@@ -2732,6 +2732,11 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   (`World::walls_in`);
 - who sneaks is thrown over no edge (`Player.maybeBackOffFromEdge`: a part of `phys::move`), and who
   glides goes on through a vine, and no further than a ladder, the ground, or the end of its wings;
+- that it glides is a flag of the entity's (`shared_flag::kFallFlying`), and its own client goes by it like anybody else's: it
+  begins a glide by itself and never ends one, not on the ground either. So the server says when it is over - to one that asked
+  for it where it may not too, though nothing has changed here. The others see it lie in the air (`Game::update_pose`: it is
+  0.6 high then, to a blow and to a ceiling as well) and are told its velocity with every update of it (`Tracker::send_changes`):
+  by that a client draws where it leans to and how wide its wings are. The sound of it is its own client's;
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
   (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
 
@@ -2758,9 +2763,9 @@ that a block which is there for it alone goes. (Whoever lands says so in a packe
 falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
 ground it sees, as on a vanilla server.)
 
-Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and its velocity told
-with every update of it; a teleport told again to a client that has not answered it for twenty ticks
-(`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
+Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and a glide that is not
+over when its player leaves (`FallFlying`: it comes back falling); a teleport told again to a client that
+has not answered it for twenty ticks (`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
 had taken it, which is from where its client has it here.
 
 ### Compared with vanilla
@@ -2784,6 +2789,9 @@ and a return bring to the one it happens to and to one who watches. They are the
 
 A player's ticks are loops: the probe sends what belongs together in one write and waits for what
 it expects, never for a number of ticks.
+
+Two sections beside those: `quick`, how far a packet takes a player and what becomes of one that says more; and `glide`, who is
+told that somebody glides, and when it is over.
 
 ### What is not there
 

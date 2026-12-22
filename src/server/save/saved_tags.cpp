@@ -1462,7 +1462,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_int("current_impulse_context_reset_grace_time", 0);
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
-        w.put_byte("FallFlying", 0);
+        w.put_byte("FallFlying", ((ents_.shared_flags[row] >> entity::shared_flag::kFallFlying) & 1) != 0);
         nbt::Doc unread;  // (what nothing here reads of one without a mind may have its brain in it: below)
         if (c.unread.empty() || unread.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
             !unread.root().get("Brain"))

@@ -1007,6 +1007,44 @@ TEST(Tracker, MobsAreSteppedEveryThirdTickWithVelocityItemsArePlain) {
     EXPECT_FALSE(w.store.flags[item] & flag::kSyncVelocity);
 }
 
+// ServerEntity.sendChanges: "if (entity.needsSync || trackDelta || entity instanceof LivingEntity living &&
+// living.isFallFlying())"
+TEST(Tracker, HowFastSomebodyWhoGlidesGoesIsTold) {
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10), b = w.add_player(2.5, 64, 0.5, 10);
+    const std::string who = std::to_string(w.store.net_id(b));
+    w.ticks(3);
+    take(w.client(a).log), take(w.client(b).log);
+    // Of a player on foot nobody is told.
+    w.store.vx[b] = 0.5;
+    w.ticks(4);
+    EXPECT_EQ(take(w.client(a).log), Log{});
+    // Of one on wings whoever sees it is, with the flag and then with every update of it: every other tick.
+    w.store.set_shared_flag(b, entity::shared_flag::kFallFlying, true);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"motion " + who, "data " + who}));
+    EXPECT_EQ(take(w.client(b).log), (Log{"data " + who}));  // (its own client moves it)
+    EXPECT_EQ(w.view(a, b).data.at(ed::entity::kSharedFlags), 128.0);
+    EXPECT_NEAR(w.view(a, b).vel[0], 0.5, 1e-4);
+    for (int i = 0; i < 6; ++i) {
+        w.store.vx[b] += 0.01;
+        w.tick();
+    }
+    EXPECT_EQ(take(w.client(a).log), Log(3, "motion " + who));
+    EXPECT_NEAR(w.view(a, b).vel[0], 0.555, 0.006);  // (the last change of the six, or the one before it)
+    // One that goes on as it went is told once, and one that has come down no more.
+    w.ticks(2);
+    take(w.client(a).log);
+    w.ticks(4);
+    EXPECT_EQ(take(w.client(a).log), Log{});
+    w.store.set_shared_flag(b, entity::shared_flag::kFallFlying, false);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"data " + who}));
+    w.store.vx[b] = 0;
+    w.ticks(4);
+    EXPECT_EQ(take(w.client(a).log), Log{});
+}
+
 TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
     // ServerLevel.addFreshEntity -> ChunkMap.addEntity: "new ServerEntity(...)" takes the entity's place, its angles, its
     // head's and its velocity as they are then, and whether it is on the ground. A pig that is turned, moved, thrown and set
