@@ -34,31 +34,49 @@ that is not entered, one that is gone, and one that posts another event than it 
 
 ## Listening
 
-`listeners_` has every sensor, shrieker and catalyst of the dimension's loaded chunks: `new_gadget` adds one, `free_block_entity`
-takes it out. Distances are from block to block, the listener's radius is what counts, and those that hear an event at once come
-section by section, in a section as they came. A listener that moves with an entity (an allay, a warden: `DynamicGameEventListener`)
-is not here; it would be a `One` whose place is written as it moves.
+`listeners_` has every sensor, shrieker and catalyst of the dimension's loaded chunks, each kind for itself: `new_gadget` adds one,
+`free_block_entity` takes it out. Distances are from block to block, and the listener's radius is what counts. A listener that moves
+with an entity (an allay, a warden: `DynamicGameEventListener`) is not here; it would be a kind of its own, taken out of one section
+and put into the next as it moves.
+
+**How far one listens now is kept beside its place** (`Listeners::set_reach`), so that whoever is busy is never looked at: nothing
+while a vibration is on its way to it or its block takes none, no further than what it has already chosen in this tick, else its
+radius. `Game::ear_listens` works that out, and is called wherever one of the three changes: `set_block` for the block's state,
+`vibrations.cpp` for the rest. **Whoever gives a sensor or a shrieker another reason not to hear puts it there.** An event that no
+kind about can hear (a sensor's click where no shrieker is, any shriek) is over before anybody is looked at.
 
 An `Ear` is ticked only while something is on its way to it (`awake_ears_`, in the order the block entities were made): a
 thousand sensors that hear nothing cost a tick nothing.
 
+**What a field of them may cost is bounded**, for a field is as large as somebody builds it (`game.hpp`, by `may_ask` and
+`tick_ears`): `kMostAsked` - what a tick asks of listeners, all events together; `kMostArrivals` - how many hear in one tick what
+has come to them, `kMostAwake` - how many have a tick at all, the others a tick later; `kMostEarCopies` - how many copies of clicks,
+shrieks and particles go out. All of a cube of ten thousand that hear one block break are within them, to the tick. What a client's
+own packets post is counted with what they make heard (`may_be_loud`).
+
 - What is heard in one tick is chosen in the next: the nearest, and of two as near the higher frequency - never by who was first.
 - It arrives only where the three by three chunks about its listener tick.
-- `stepOn` asks nobody whether he sneaks, and replaces what is on its way (`force_vibration`).
+- `stepOn` asks nobody whether they sneak (`force_vibration`), and what it brings is a candidate as any is: what is on its way stays.
 - A resonance of frequency 0 stops a vanilla server; here it is none.
 
 ## The shrieker, and the warden
 
 Whoever may be warned is warned with everybody within sixteen blocks, by the count of the one who was warned most
 (`WardenSpawnTracker`: `Player::warnings`, in the player's file since version 15, ticked with the player - in a frozen game
-too). `Game::summon_warden` is the one place that makes a warden. It has no mind (`mob-ai.md`): it stands where it came up, in
-no EMERGING pose, and as long as it does nobody about is warned again.
+too).
+
+**No warden comes yet.** Without a mind (`mob-ai.md`) it would stand where it came up for good, be saved with its chunk, keep every
+shrieker within twenty-four blocks silent, and be killed at no risk. So `Game::summon_warden`, the one place that makes one, says that
+there is no room - and what a player gets of the fourth warning is what vanilla gives where there is none: `WARDEN_LISTENING_ANGRY`,
+and darkness. When the warden has a mind: set `Game::kWardenThinks`, and add what `Warden.finalizeSpawn` does of `TRIGGERED` where
+`summon_warden` says so.
 
 ## Held to vanilla by
 
 - `compare.py block_probe -k sculk`: `sculk_sensors` (phases tick by tick, wool, range, two in a tick, water, what stands on
   one, amethyst, the calibrated one's inputs), `sculk_events` (what each of some forty things done beside a sensor tells),
-  `sculk_shriekers` (four warnings and the warden), and `sculk` (the catalyst).
+  `sculk_shriekers` (four warnings - the fourth on a floor of slabs, where vanilla's warden has no room either), and `sculk` (the
+  catalyst).
   Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
   loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
   bots out of it, or let it be over within a step's action. A stack of more than an item allows is refused to a bot, and a step
@@ -72,6 +90,7 @@ no EMERGING pose, and as long as it does nobody about is warned again.
 
 ## Where this differs from vanilla
 
+- No warden comes (above). Beyond what a tick may cost (above) fewer hear, or later.
 - `/warden_spawn_tracker` is not here (`/data get entity @s warden_spawn_tracker` is), nor the advancement of who sneaks by a
   sensor, nor the debug subscription `game_event_listeners`.
 - A chunk that is unloaded stops its jukebox without the event.

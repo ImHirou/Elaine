@@ -43,8 +43,8 @@
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
-//     (Body::heard), and its keeper plays it (Game::play_step) and posts the game events of the same place to
-//     anybody, nor are the honey block's slide sound and particles;
+//     (Body::heard), and its keeper plays it (Game::play_step); so are the game events of a move (Body::happened,
+//     Body::step_from), which its keeper posts. The honey block's slide - its sound, its particles - is not said;
 //   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
 //   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
 //     player's is here, and a spider's own, by what it ran into);

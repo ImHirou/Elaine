@@ -486,6 +486,7 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
+        Player::Use used;  // (Departure::used)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -499,6 +500,7 @@ class Game {
         base::ByteBuf before;  // framed packets of its leaving this level: behind `respawn` and the permission level
         base::ByteBuf after;   // framed packets its client is to have behind what its arrival sends
         Strays early;          // what its connection sent behind the mark, in this loop: read where it arrives
+        Player::Use used;      // what it was using as it was taken out (none: item 0), which it stops where it arrives
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -1089,6 +1091,8 @@ class Game {
     i32 item_pickup_delay(u32 k) const;
     void set_item_thrower(u32 slot, const Uuid& who) { item_thrower_[item_of_slot_[slot]] = who; }
     u32 item_thrower(u32 slot) {  // ItemEntity.getOwner: whoever that is, if it is here
+        // (An item entity without a stack - a spawner's, or a bare /summon's - is none of the item tables': kMoverEmptyItem.)
+        if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone) return kNone;
         const Uuid& who = item_thrower_[item_of_slot_[slot]];
         return who == Uuid{} ? kNone : entity_with(who);
     }
@@ -1856,6 +1860,7 @@ class Game {
     bool use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void start_using(u32 pi, u32 hand, u32 ticks);
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
+    void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
     static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 pi, const item::Edible& e);
@@ -2999,7 +3004,15 @@ class Game {
     }
     void post_game_event(u32 event, double x, double y, double z, u32 who, world::BlockState state, const EventSource* source);
     void tell_game_event(u32 event, proto::BlockPos at, double x, double y, double z);
+    void catalysts_hear(proto::BlockPos at, double x, double y, double z, i32 r, u32 who);
+    bool somebody_near(proto::BlockPos at, i32 r);
     EventSource event_source(u32 row);
+    // What a tick asks of listeners at the most (server/game_events.cpp), in units of some ten nanoseconds: of each that is near
+    // and listens, and of each that would take what it is told - its block, a signal at its back, wool on the way.
+    static constexpr u32 kMostAsked = 400'000, kAskEar = 3, kAskWay = 20;
+    bool may_ask(u32 weight);
+    u64 asked_tick_ = ~0ull;
+    u32 asked_ = 0;
     Listeners listeners_;  // every sculk sensor, shrieker and catalyst that is in the world
     // ---- vibrations (server/vibrations.cpp): a sensor and a shrieker, each a Gadget and an entry of ears_
     static bool ear_kind(u32 kind) {
@@ -3008,9 +3021,16 @@ class Game {
     Ear* ear_of(u32 gadget);
     Ear* ear_at(proto::BlockPos pos);
     void new_ear(u32 gadget, const world::BlockInfo& info);
-    void ear_freed(u32 gadget);
+    void ear_freed(u32 gadget, u32 kind);
     static i32 ear_radius(const world::BlockInfo& info);
-    bool ear_minds(u32 gadget, u32 event, proto::BlockPos at, u32 who, world::BlockState state, const EventSource* source);
+    static Listeners::Kind ear_listener(u32 kind) {
+        return kind == proto::gen::block_kind::kSculkShrieker ? Listeners::kShriekers : Listeners::kSensors;
+    }
+    void ear_listens(u32 gadget);
+    void ear_state_changed(proto::BlockPos pos);
+    static float vibration_distance(const Gadget& g, double x, double y, double z);
+    bool would_choose(const Vibrations& v, u32 event, float distance) const;
+    bool vibration_audible(u8 flags, u32 who, world::BlockState state) const;
     void ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source);
     void schedule_vibration(u32 gadget, u32 event, double x, double y, double z, const EventSource& source);
     void force_vibration(u32 gadget, u32 event, u32 who);
@@ -3027,8 +3047,16 @@ class Game {
     void ear_record(u32 gadget, bool shrieker, base::ByteBuf& out) const;
     std::vector<Ear> ears_;  // every sensor and shrieker in the world (gadget ~0: a free entry)
     std::vector<u32> ear_free_;
-    std::vector<u32> awake_ears_, waking_ears_;  // those something is on its way to, in the order they were made; the new ones
+    std::vector<AwakeEar> awake_ears_,
+        waking_ears_;  // those something is on its way to, in the order they were made; the new ones
+    std::vector<AwakeEar> merged_ears_;
     u64 ears_made_ = 0;
+    // What a tick does for them at the most (tick_ears, ears_may_tell).
+    static constexpr u32 kMostAwake = 16384, kMostArrivals = 1024, kMostEarCopies = 16384;
+    u32 ears_turn_ = 0, arrivals_left_ = 0;
+    bool ears_may_tell(proto::BlockPos pos);
+    u64 ears_told_tick_ = ~0ull;
+    u32 ears_told_ = 0;
     // ---- the sculk sensors (server/blocks/sculk_sensors.cpp)
     world::BlockState calibrated_sensor_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     void sensor_placed(world::BlockState state, proto::BlockPos pos, world::BlockState old);
@@ -3037,12 +3065,14 @@ class Game {
     void tick_sensor(world::BlockState state, proto::BlockPos pos);
     void sensor_stepped_on(u32 row, proto::BlockPos pos, world::BlockState state);
     bool sensor_receives(world::BlockState state, proto::BlockPos pos, u32 event, proto::BlockPos at) const;
+    static bool sensor_ready(world::BlockState state);  // SculkSensorBlock.canActivate
     void sensor_hears(proto::BlockPos pos, const Vibration& heard, float distance);
     void resonate(proto::BlockPos pos, i32 frequency, u32 who, const EventSource& by);
     i32 sensor_output_signal(world::BlockState state, proto::BlockPos pos);
     // ---- the sculk shrieker, and who was warned (server/blocks/sculk_shriekers.cpp)
     u32 player_behind(u32 row);  // SculkShriekerBlockEntity.tryGetPlayer
-    bool shrieker_receives(world::BlockState state, u32 who, const EventSource* source);
+    static bool shrieker_ready(world::BlockState state);
+    bool shriekers_mind(u32 who, const EventSource* source);
     void shrieker_hears(proto::BlockPos pos, const Vibration& heard);
     void shrieker_stepped_on(u32 row, proto::BlockPos pos);
     bool shrieker_responds(world::BlockState state) const;
@@ -3051,7 +3081,8 @@ class Game {
     void shrieker_gone(u32 gadget, world::BlockState state, proto::BlockPos pos);
     void shrieker_respond(proto::BlockPos pos, world::BlockState state, i32 level);
     void apply_darkness_around(double x, double y, double z, double radius);
-    bool summon_warden(proto::BlockPos start);  // the one place that makes one: SpawnUtil.trySpawnMob
+    static constexpr bool kWardenThinks = false;  // (the one word to change when it has a mind)
+    bool summon_warden(proto::BlockPos start);    // the one place that makes one: SpawnUtil.trySpawnMob
     static void tick_warnings(Warnings& w);
     bool try_warn(proto::BlockPos pos, u32 trigger, i32& level);
     // ---- the sculk catalyst (server/blocks/sculk.cpp)

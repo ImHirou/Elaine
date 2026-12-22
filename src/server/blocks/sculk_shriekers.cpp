@@ -12,12 +12,11 @@
 // A player who steps on one, or whom a sensor near it has heard, makes it shriek for ninety ticks. One that generation made can
 // summon (its state says so): it shrieks only when it may warn - once in ten seconds, and no warden about -, which makes every
 // player within sixteen blocks know one more warning than whoever of them knew most; and when it is over, or it is broken
-// meanwhile, it is answered: from the dark, nearer with every warning, and with the fourth by a warden that comes up. Whoever is
-// within forty blocks is in the dark for thirteen seconds.
+// meanwhile, it is answered: from the dark, nearer with every warning, and with the fourth by a warden, once there are any.
+// Whoever is within forty blocks is in the dark for thirteen seconds.
 //
 // What is NOT here:
-//   * the warden's mind: what comes up stands there as every mob does whose mind is not here yet (summon_warden, the one place
-//     that makes one), without its pose of digging itself out;
+//   * the warden, which has no mind: none is made, as where there is no room for one (summon_warden, the one place);
 //   * a player who is ridden to it (tryGetPlayer: getControllingPassenger): nobody rides here;
 //   * `/warden_spawn_tracker`: a developer's command, which no vanilla server registers.
 #include <cmath>
@@ -74,9 +73,10 @@ u32 Game::player_behind(u32 row) {
     return owner < players_.size() ? owner : kNone;
 }
 
-// VibrationUser.canReceiveVibration: it does not shriek already, and a player is behind it.
-bool Game::shrieker_receives(BlockState state, u32 who, const EventSource* source) {
-    if (shrieking(state)) return false;
+// VibrationUser.canReceiveVibration: it does not shriek already (which is asked wherever its block changes: ear_listens), and a
+// player is behind what it hears.
+bool Game::shrieker_ready(BlockState state) { return !shrieking(state); }
+bool Game::shriekers_mind(u32 who, const EventSource* source) {
     if (source && source->has_player) return ents_.find(source->player) < players_.size();
     return player_behind(who) != kNone;
 }
@@ -118,7 +118,7 @@ void Game::try_shriek(BlockPos pos, u32 pi) {
     }
     set_block(pos, with_shrieking(state, true), kUpdateClients);
     schedule_tick(pos, state, kShriekingTicks);
-    level_event(kLevelEventShriek, pos, 0);
+    if (ears_may_tell(pos)) level_event(kLevelEventShriek, pos, 0);
     game_event(events::kShriek, pos, pi);
 }
 
@@ -167,10 +167,15 @@ void Game::apply_darkness_around(double x, double y, double z, double radius) {
 
 // trySummonWarden: SpawnUtil.trySpawnMob(WARDEN, TRIGGERED, level, pos, 20, 5, 6, ON_TOP_OF_COLLIDER, false).
 //
-// THE ONE PLACE THAT MAKES A WARDEN. It is made as every mob here that has no mind (docs/conventions/mob-ai.md): it stands where
-// it came up. Whoever gives it a mind gives it Warden.finalizeSpawn of TRIGGERED here: the pose EMERGING, the memories
-// IS_EMERGING and DIG_COOLDOWN.
+// THE ONE PLACE THAT MAKES A WARDEN - and it makes none yet: without a mind (docs/conventions/mob-ai.md) one would stand where it
+// came up for good, never dig itself in again, be saved with its chunk, keep every shrieker about it silent (try_warn) and be
+// killed at no risk. So there is never room for one, which is vanilla's own way too where there is none: the fourth warning is
+// answered by its voice and by darkness. Whoever gives it a mind sets kWardenThinks (game.hpp), and gives it here what
+// Warden.finalizeSpawn does of TRIGGERED: the pose EMERGING, the memories IS_EMERGING and DIG_COOLDOWN. What follows is
+// trySpawnMob but for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing stands beyond the
+// blocks there are.
 bool Game::summon_warden(BlockPos start) {
+    if constexpr (!kWardenThinks) return false;
     constexpr i32 kAttempts = 20, kRangeXz = 5, kRangeY = 6;
     if (ents_.full()) return false;
     for (i32 i = 0; i < kAttempts; ++i) {
@@ -229,6 +234,7 @@ bool Game::try_warn(BlockPos pos, u32 trigger, i32& level) {
         return dx * dx + dy * dy + dz * dz < kPlayerSearchRadius * kPlayerSearchRadius;
     };
     const u32 np = static_cast<u32>(players_.size());
+    if (trigger < np && players_[trigger].warnings.cooldown > 0) return false;  // (one of them: most who ask are told by this)
     i32 most = INT32_MIN;  // "players.stream().map(..).max(comparingInt(getWarningLevel))"
     for (u32 pi = 0; pi < np; ++pi) {
         if (!about(pi)) continue;
@@ -238,7 +244,9 @@ bool Game::try_warn(BlockPos pos, u32 trigger, i32& level) {
     // hasNearbyWarden: "AABB.ofSize(Vec3.atCenterOf(pos), 48, 48, 48)"
     const world::Aabb area{{x - kWarningCheckReach, y - kWarningCheckReach, z - kWarningCheckReach},
                            {x + kWarningCheckReach, y + kWarningCheckReach, z + kWarningCheckReach}};
-    for (u32 row = np; row < ents_.size(); ++row)
+    // (Everybody is looked at only where there is one at all - and so often in a tick and no more: nobody is warned then.)
+    if (type_count(entity_type::kWarden) != 0 && !may_ask(1 + ents_.size() / 8)) return false;
+    for (u32 row = np; row < ents_.size() && type_count(entity_type::kWarden) != 0; ++row)
         if (UNLIKELY(ents_.type[row] == entity_type::kWarden) && world::intersects(box_of(row), area) &&
             !(ents_.flags[row] & entity::flag::kGone))
             return false;

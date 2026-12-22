@@ -135,6 +135,14 @@ void Game::stop_using(u32 pi, bool spent) {
     ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] & ~kUsingItem));
 }
 
+// ...of what it was using in the level it left, where nobody was told that it stopped (take_out): the same ServerPlayer, that
+// uses it until ServerPlayer.teleport says otherwise - here.
+void Game::stop_used_before(u32 pi, const Player::Use& used) {
+    players_[pi].use = used;
+    ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] | kUsingItem | (used.hand == 0 ? 0 : kOffHand)));
+    stop_using(pi);
+}
+
 // Consumable.emitParticlesAndSounds: Entity.playSound - which of a player nobody hears from the
 // server but the others. A bite is loud or not and of a pitch about one, a gulp half as loud.
 void Game::use_sound(u32 pi, const item::Edible& e) {

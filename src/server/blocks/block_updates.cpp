@@ -120,6 +120,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
         (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
     const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
+    if (UNLIKELY(ear_kind(now.kind)) && old_block == new_block) ear_state_changed(pos);  // (does it listen still? again?)
     if (goes) tag_goes(pos);
     if (goes && world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...

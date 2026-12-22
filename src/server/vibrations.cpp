@@ -115,18 +115,43 @@ void Game::new_ear(u32 gadget, const world::BlockInfo& info) {
     ears_[entry].made = ++ears_made_;
     Gadget& g = gadgets_[gadget];
     g.value = static_cast<i32>(entry) + 1;
-    listeners_.add({gadget, g.x, g.y, g.z, ear_radius(info), false});
+    listeners_.add(ear_listener(info.kind), gadget, g.x, g.y, g.z, ear_radius(info), -1);
+    ear_listens(gadget);
 }
 
-void Game::ear_freed(u32 gadget) {
-    listeners_.remove(gadget, gadgets_[gadget].x, gadgets_[gadget].z);
+// How far it hears from now on (Listeners::set_reach): nothing at all while something is on its way to it, or its block takes
+// nothing (canReceiveVibration: a sensor that is active or deaf, a shrieker that shrieks); no further than what it has chosen of
+// this tick - of what is further off none replaces it; else as far as it does. Called wherever one of the three has changed.
+void Game::ear_listens(u32 gadget) {
+    const Ear* ear = ear_of(gadget);
+    if (!ear) return;
+    const Gadget& g = gadgets_[gadget];
+    const BlockState state = world_.block(g.x, g.y, g.z);
+    const world::BlockInfo& info = world::block_info_of(state);
+    if (UNLIKELY(!ear_kind(info.kind))) return;
+    const i32 radius = ear_radius(info);
+    i32 reach = radius * radius;
+    if (ear->heard.now.any() || !(info.kind == block_kind::kSculkShrieker ? shrieker_ready(state) : sensor_ready(state))) {
+        reach = -1;
+    } else if (ear->heard.next.any()) {
+        // From block to block it may be so much further than from the place itself: half the diagonal of a block.
+        const double most = static_cast<double>(ear->heard.next.distance) + 0.8661;
+        if (most * most < reach) reach = static_cast<i32>(std::ceil(most * most));
+    }
+    listeners_.set_reach(ear_listener(info.kind), gadget, g.x, g.y, g.z, reach);
+}
+
+// Its block is in another state (Game::set_block).
+void Game::ear_state_changed(BlockPos pos) {
+    if (const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z); ref && !(ref->data & kOpaqueBlockEntity))
+        ear_listens(ref->data);
+}
+
+void Game::ear_freed(u32 gadget, u32 kind) {
+    listeners_.remove(ear_listener(kind), gadget, gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z);
     if (Ear* ear = ear_of(gadget)) {
         const u32 entry = static_cast<u32>(ear - ears_.data());
-        if (ear->awake)  // (the pass that walks the list takes the entry out)
-            for (std::vector<u32>* list : {&awake_ears_, &waking_ears_})
-                for (u32& e : *list)
-                    if (e == entry) e = kNone;
-        *ear = {};
+        *ear = {};  // (one that was awake: the pass that walks the list finds another `made` there, and takes it out)
         ear_free_.push_back(entry);
     }
 }
@@ -138,17 +163,9 @@ i32 Game::ear_radius(const world::BlockInfo& info) {
 
 // ---------------------------------------------------------------------------- what is heard
 
-// VibrationSystem.Listener.handleGameEvent, down to where it asks for wool: nothing is on its way yet, the event is one it
-// listens for and nobody's who is not heard (User.isValidVibration), and its block takes it (canReceiveVibration). None of
-// it is changed, and what is asked first is what is cheapest.
-bool Game::ear_minds(u32 gadget, u32 event, BlockPos at, u32 who, BlockState state, const EventSource* source) {
-    const Ear* ear = ear_of(gadget);
-    if (UNLIKELY(!ear) || ear->heard.now.any()) return false;
-    const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
-    const BlockState own = world_.block(pos.x, pos.y, pos.z);
-    const bool shrieker = world::block_info_of(own).kind == block_kind::kSculkShrieker;
-    const u8 flags = events::kRows[event].flags;
-    if (!(flags & (shrieker ? events::kShriekerHears : events::kVibration))) return false;
+// User.isValidVibration, of what is the same for everybody who hears it: is it nobody's who is not heard, and of no block that
+// muffles it?
+bool Game::vibration_audible(u8 flags, u32 who, BlockState state) const {
     if (who != kNone) {
         if (who < players_.size() && players_[who].spectator()) return false;
         // Entity.isSteppingCarefully: isShiftKeyDown, a player's. (And of a cat and an ocelot that stalk, which nobody here
@@ -156,8 +173,7 @@ bool Game::ear_minds(u32 gadget, u32 event, BlockPos at, u32 who, BlockState sta
         if ((flags & events::kIgnoredSneaking) && who < players_.size() && players_[who].shift) return false;
         if (dampens_vibrations(who)) return false;
     }
-    if (state != world::Section::kNoState && events::in(events::kDampens, world::block_of(state))) return false;
-    return shrieker ? shrieker_receives(own, who, source) : sensor_receives(own, pos, event, at);
+    return state == world::Section::kNoState || !events::in(events::kDampens, world::block_of(state));
 }
 
 // Entity.dampensVibrations: a warden, and an item of wool that lies about (ItemEntity: "getItem().is(DAMPENS_VIBRATIONS)").
@@ -166,36 +182,50 @@ bool Game::dampens_vibrations(u32 row) const {
     return UNLIKELY(ents_.type[row] == entity_type::kItem) && events::in(events::kDampensItem, ents_.item[row].item());
 }
 
-// ...and the rest of it: no wool stops it on its way.
+// "(float) origin.distanceTo(dest)": from where it was to the middle of who hears it.
+float Game::vibration_distance(const Gadget& g, double x, double y, double z) {
+    const double dx = (g.x + 0.5) - x, dy = (g.y + 0.5) - y, dz = (g.z + 0.5) - z;
+    return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+}
+
+// VibrationSelector.shouldReplaceVibration
+bool Game::would_choose(const Vibrations& v, u32 event, float distance) const {
+    if (!v.next.any()) return true;
+    if (static_cast<i64>(time_) != v.next_tick) return false;
+    if (distance != v.next.distance) return distance < v.next.distance;
+    return events::kRows[event].frequency > frequency_of(v.next);
+}
+
+// VibrationSystem.Listener.handleGameEvent, of one that listens and is near enough (Listeners::near: so nothing is on its way to
+// it, and its block takes something), of what it could hear: would it be chosen, does the sensor's block take this
+// (canReceiveVibration), does no wool stop it on its way? In that order, for what each of them costs: none of them tells of it.
 void Game::ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source) {
     const Gadget& g = gadgets_[gadget];
-    if (occluded(world_, {floor_int(x), floor_int(y), floor_int(z)}, {g.x, g.y, g.z})) return;
+    const Ear* ear = ear_of(gadget);
+    if (UNLIKELY(!ear) || !would_choose(ear->heard, event, vibration_distance(g, x, y, z)) || !may_ask(kAskWay)) return;
+    const BlockPos pos{g.x, g.y, g.z}, at{floor_int(x), floor_int(y), floor_int(z)};
+    const BlockState own = world_.block(pos.x, pos.y, pos.z);
+    if (world::block_info_of(own).kind == block_kind::kSculkSensor && !sensor_receives(own, pos, event, at)) return;
+    if (occluded(world_, at, pos)) return;
     schedule_vibration(gadget, event, x, y, z, source);
 }
 
-// VibrationSystem.Listener.scheduleVibration and VibrationSelector.addCandidate: "(float) origin.distanceTo(dest)".
+// VibrationSystem.Listener.scheduleVibration and VibrationSelector.addCandidate.
 void Game::schedule_vibration(u32 gadget, u32 event, double x, double y, double z, const EventSource& source) {
     Ear& ear = *ear_of(gadget);
-    const Gadget& g = gadgets_[gadget];
-    const double dx = (g.x + 0.5) - x, dy = (g.y + 0.5) - y, dz = (g.z + 0.5) - z;
-    Vibration heard;
-    heard.event = static_cast<u8>(event);
-    heard.distance = static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
-    heard.pos[0] = x, heard.pos[1] = y, heard.pos[2] = z;
-    heard.source = source;
-    // shouldReplaceVibration
-    Vibrations& v = ear.heard;
-    if (v.next.any()) {
-        if (static_cast<i64>(time_) != v.next_tick) return;
-        if (heard.distance > v.next.distance) return;
-        if (heard.distance == v.next.distance && frequency_of(heard) <= frequency_of(v.next)) return;
-    }
-    v.next = heard;
-    v.next_tick = static_cast<i64>(time_);
+    const float distance = vibration_distance(gadgets_[gadget], x, y, z);
+    if (!would_choose(ear.heard, event, distance)) return;
+    Vibration& next = ear.heard.next;
+    next.event = static_cast<u8>(event);
+    next.distance = distance;
+    next.pos[0] = x, next.pos[1] = y, next.pos[2] = z;
+    next.source = source;
+    ear.heard.next_tick = static_cast<i64>(time_);
+    ear_listens(gadget);
     wake_ear(ear);
 }
 
-// ...of what stands on it, whatever else is on its way (forceScheduleVibration).
+// ...of what stands on it, though something is on its way already: a candidate like any (forceScheduleVibration).
 void Game::force_vibration(u32 gadget, u32 event, u32 who) {
     schedule_vibration(gadget, event, ents_.x[who], ents_.y[who], ents_.z[who], event_source(who));
 }
@@ -203,35 +233,47 @@ void Game::force_vibration(u32 gadget, u32 event, u32 who) {
 void Game::wake_ear(Ear& ear) {
     if (ear.awake) return;
     ear.awake = true;
-    waking_ears_.push_back(static_cast<u32>(&ear - ears_.data()));
+    waking_ears_.push_back({ear.made, static_cast<u32>(&ear - ears_.data())});
 }
 
 // ---------------------------------------------------------------------------- the way there
 
 // Level.tickBlockEntities, of those to which something is on its way: in the order they were made, where blocks tick. What is
 // heard while this runs is a candidate of this tick, which none takes before the next.
+//
+// Where vanilla is left, for the tick's sake: no more than kMostAwake of them have their tick in one, and no more than
+// kMostArrivals hear what has come - the rest a tick later, as where the chunks about them do not tick. (A stone that is set in
+// the middle of a cube of sensors twenty-two a side has two thousand that hear it, three hundred in a tick at the most.)
 void Game::tick_ears() {
     if (!waking_ears_.empty()) {
-        awake_ears_.insert(awake_ears_.end(), waking_ears_.begin(), waking_ears_.end());
+        const auto older = [](const AwakeEar& a, const AwakeEar& b) { return a.made < b.made; };
+        std::sort(waking_ears_.begin(), waking_ears_.end(), older);
+        merged_ears_.resize(awake_ears_.size() + waking_ears_.size());
+        std::merge(awake_ears_.begin(), awake_ears_.end(), waking_ears_.begin(), waking_ears_.end(), merged_ears_.begin(), older);
+        awake_ears_.swap(merged_ears_);
         waking_ears_.clear();
-        std::erase(awake_ears_, kNone);
-        std::sort(awake_ears_.begin(), awake_ears_.end(), [&](u32 a, u32 b) { return ears_[a].made < ears_[b].made; });
     }
+    const usize n = awake_ears_.size();
+    usize turn = 0;  // whose turn is first, where there are too many
+    if (UNLIKELY(n > kMostAwake)) turn = ears_turn_ % n, ears_turn_ = static_cast<u32>((turn + kMostAwake) % n);
+    arrivals_left_ = kMostArrivals;
     usize kept = 0;
-    for (usize i = 0; i < awake_ears_.size(); ++i) {
-        const u32 entry = awake_ears_[i];
-        if (entry == kNone) continue;  // (it went with its block)
-        const u32 gadget = ears_[entry].gadget;
-        const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
-        if (const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4); chunk && chunk->block_ticking())
-            tick_vibrations(gadget, pos);
-        if (awake_ears_[i] == kNone) continue;  // (...or did just now)
-        Ear& ear = ears_[entry];
+    for (usize i = 0; i < n; ++i) {
+        const AwakeEar one = awake_ears_[i];
+        if (ears_[one.entry].made != one.made) continue;  // (it went with its block)
+        if (LIKELY(n <= kMostAwake) || (i + n - turn) % n < kMostAwake) {
+            const u32 gadget = ears_[one.entry].gadget;
+            const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
+            if (const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4); chunk && chunk->block_ticking())
+                tick_vibrations(gadget, pos);
+            if (ears_[one.entry].made != one.made) continue;  // (...or did just now)
+        }
+        Ear& ear = ears_[one.entry];
         if (!ear.heard.now.any() && !ear.heard.next.any()) {
             ear.awake = false;
             continue;
         }
-        awake_ears_[kept++] = entry;
+        awake_ears_[kept++] = one;
     }
     awake_ears_.resize(kept);
 }
@@ -246,6 +288,7 @@ void Game::tick_vibrations(u32 gadget, BlockPos pos) {
         v->now = v->next;
         v->travel = floor_int(static_cast<double>(v->now.distance));  // User.calculateTravelTimeInTicks
         v->next = {};                                                 // startOver
+        ear_listens(gadget);
         send_vibration_particle(v->now.pos[0], v->now.pos[1], v->now.pos[2], pos, v->travel);
         ear_changed(pos);
         if (!ear_at(pos)) return;  // (a comparator that heard of it may have set off anything)
@@ -274,6 +317,8 @@ bool Game::receive_vibration(u32 gadget, BlockPos pos) {
     for (i32 cx = (pos.x >> 4) - 1; cx <= (pos.x >> 4) + 1; ++cx)
         for (i32 cz = (pos.z >> 4) - 1; cz <= (pos.z >> 4) + 1; ++cz)
             if (const world::Chunk* chunk = world_.find(cx, cz); !chunk || !chunk->block_ticking()) return false;
+    if (UNLIKELY(arrivals_left_ == 0)) return false;
+    --arrivals_left_;
     const Vibration heard = ear_of(gadget)->heard.now;
     // ("data.setCurrentVibration(null)" is behind onReceiveVibration in vanilla: what that sets off is not heard by it.)
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kSculkShrieker) {
@@ -285,7 +330,7 @@ bool Game::receive_vibration(u32 gadget, BlockPos pos) {
                      dz = static_cast<double>(floor_int(heard.pos[2])) - pos.z;
         sensor_hears(pos, heard, static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz)));
     }
-    if (Ear* ear = gadgets_[gadget].alive ? ear_of(gadget) : nullptr) ear->heard.now = {};
+    if (Ear* ear = gadgets_[gadget].alive ? ear_of(gadget) : nullptr) ear->heard.now = {}, ear_listens(gadget);
     return true;
 }
 
@@ -300,9 +345,20 @@ u32 Game::vibration_entity(const EventSource& s) {
 // "level.sendParticles(new VibrationParticleOption(positionSource, travelTimeInTicks), x, y, z, 1, 0, 0, 0, 0) > 0": was
 // anybody near enough to be told?
 bool Game::send_vibration_particle(double x, double y, double z, BlockPos to, i32 ticks) {
+    if (UNLIKELY(!ears_may_tell(to))) return false;
     const cb::LevelParticles::Vibration option{to.x, to.y, to.z, static_cast<u32>(ticks)};
     return send_particles(gen::particle::kVibration, x, y, z, 1, 0.0, 0.0, 0.0, 0.0, 0, cb::LevelParticles::kNoBlock, &option) >
            0;
+}
+
+// What is only to be seen and heard of them - where a vibration goes, a click, a shriek - is told so often in a tick and no more,
+// counted by who gets a copy: a field of them beside a crowd is as many packets as the one times the other, and each is
+// encrypted for itself. Alone beside ten thousand of them, a player misses nothing.
+bool Game::ears_may_tell(BlockPos pos) {
+    if (ears_told_tick_ != tick_) ears_told_tick_ = tick_, ears_told_ = 0;
+    if (UNLIKELY(ears_told_ >= kMostEarCopies)) return false;
+    ears_told_ += static_cast<u32>(players_near(pos.x >> 4, pos.z >> 4).players.size());
+    return true;
 }
 
 // VibrationSystem.User.onDataChanged -> BlockEntity.setChanged: its chunk is to be written, and the comparators that read it
@@ -366,6 +422,7 @@ void Game::write_ear(const Ear& ear, bool shrieker, nbt::Writer& w) {
 void Game::read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear) {
     ear.number = int_or(tag, shrieker ? "warning_level" : "last_vibration_frequency", 0);
     ear.heard = {};
+    ear_listens(ear.gadget);
     const nbt::Tag listener = tag.get("listener");
     if (listener.type != nbt::kCompound) return;
     const nbt::Tag selector = listener.get("selector"), delay = listener.get("event_delay");
@@ -380,6 +437,7 @@ void Game::read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear) {
     read.travel = delay ? delay.as_int() : 0;
     read.reload = true;
     ear.heard = read;
+    ear_listens(ear.gadget);
     if (ear.heard.now.any() || ear.heard.next.any()) wake_ear(ear);
 }
 

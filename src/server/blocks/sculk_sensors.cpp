@@ -53,6 +53,8 @@ BlockPos step(BlockPos p, u32 dir) { return {p.x + world::kStepX[dir], p.y + wor
 
 }  // namespace
 
+bool Game::sensor_ready(BlockState state) { return phase(state) == kInactive; }
+
 // CalibratedSculkSensorBlock.getStateForPlacement: turned the way its placer looks (context.getHorizontalDirection), wet in
 // water.
 BlockState Game::calibrated_sensor_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
@@ -88,7 +90,7 @@ void Game::tick_sensor(BlockState state, BlockPos pos) {
         sensor_update_neighbours(pos, state);
     } else if (phase(state) == kCooldown) {
         set_block(pos, with(state, kInactive, power(state)));
-        if (!wet(state))
+        if (!wet(state) && ears_may_tell(pos))
             play_sound(gen::sound::kBlockSculkSensorClickingStop, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                        1.0f, random_float() * 0.2f + 0.8f);
     }
@@ -140,7 +142,7 @@ void Game::sensor_hears(BlockPos pos, const Vibration& heard, float distance) {
     resonate(pos, frequency, who, by);
     post_game_event(events::kSculkSensorTendrilsClicking, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, who, world::Section::kNoState,
                     &by);
-    if (!wet(state))
+    if (!wet(state) && ears_may_tell(pos))
         play_sound(gen::sound::kBlockSculkSensorClicking, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                    random_float() * 0.2f + 0.8f);
 }
@@ -158,6 +160,7 @@ void Game::resonate(BlockPos pos, i32 frequency, u32 who, const EventSource& by)
         // NoteBlock.getPitchFromNote: "(float) Math.pow(2.0, (double) (note - 12) / 12.0)"
         const float pitch = static_cast<float>(
             std::pow(2.0, static_cast<double>(static_cast<i32>(events::kResonanceNote[frequency]) - 12) / 12.0));
+        if (!ears_may_tell(at)) continue;
         play_sound(gen::sound::kBlockAmethystBlockResonate, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f,
                    pitch);
     }

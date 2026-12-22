@@ -2795,11 +2795,20 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             step(f"B breaks and sets the stone: the {time_} warning", ticks=230, heard=True, said=True,
                  action=lambda: (b.dig(at(1, 1, 1)), beat(12), count()))
             step(f"...and it is put back unheard ({time_})", lambda: setblock(at(1, 1, 1), "minecraft:stone"), ticks=2, heard=True)
-        step("...the fourth: there is a warden", ticks=110, heard=True, said=True, chance=True,
-             action=lambda: (b.dig(at(1, 1, 1)), beat(12), count()))
-        step("it is asked for: one, whole", ticks=4, said=True,
+        # A warden comes up where a block has a whole top with nothing on it, five blocks about: slabs leave it no room (but where
+        # the two stand, who are in its way). None comes here before it has a mind (docs/conventions/game-events.md).
+        setblock(at(1, 1, 1), "minecraft:air")
+        floor = (((-5, -2), (2, -2)), ((4, -2), (5, -2)), ((-5, -1), (5, -1)), ((-5, 0), (-1, 0)), ((1, 0), (5, 0)), ((-5, 1), (5, 8)))
+        for (x0, z0), (x1, z1) in floor:
+            console("fill {} {} {} {} {} {} minecraft:stone_slab keep".format(*at(x0, 1, z0), *at(x1, 1, z1)))
+        setblock(at(1, 2, 1), "minecraft:stone")
+        idle(3)
+        step("...the fourth, and no room for a warden: it is heard", ticks=110, heard=True, said=True, chance=True,
+             action=lambda: (b.dig(at(1, 2, 1)), beat(12), count()))
+        step("it is asked for: there is none", ticks=4, said=True,
              action=lambda: b.c.send("chat_command", mc.mc_str("data get entity @e[type=minecraft:warden,limit=1] Health")))
-        console("kill @e[type=minecraft:warden]")
+        for (x0, z0), (x1, z1) in floor:
+            console("fill {} {} {} {} {} {} minecraft:air replace minecraft:stone_slab".format(*at(x0, 1, z0), *at(x1, 1, z1)))
         console("difficulty peaceful")
         console(f"effect clear {name_b}")
         console(f"effect clear {name_a}")

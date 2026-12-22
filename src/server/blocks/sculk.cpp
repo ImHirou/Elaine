@@ -475,7 +475,7 @@ void Game::tick_catalysts() {
 // The catalyst is gone - broken, or out of the world with its chunk: nobody hears for it, and what spread
 // from it ends (the entry is taken out by the next tick_catalysts).
 void Game::catalyst_freed(u32 gadget) {
-    listeners_.remove(gadget, gadgets_[gadget].x, gadgets_[gadget].z);
+    listeners_.remove(Listeners::kCatalysts, gadget, gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z);
     if (const i32 entry = gadgets_[gadget].value; entry > 0 && static_cast<usize>(entry) <= spreads_.size()) {
         spreads_[static_cast<u32>(entry) - 1].gadget = kNone;
         spreads_[static_cast<u32>(entry) - 1].cursors.clear();

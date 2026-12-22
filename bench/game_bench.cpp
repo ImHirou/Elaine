@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Benchmarks of what blocks do: recipes, furnaces, an entity against the blocks.
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -126,29 +127,34 @@ void game_benchmarks() {
     }
     {
         // What a step, a hit, a block that is set asks of whoever listens (Game::game_event, post_game_event): nobody in the
-        // dimension; a thousand sensors, all of them far away; and fifty of them in the chunks about, each of them too far.
-        const auto step = [](const server::Listeners& l, i32 x, i32 y, i32 z) -> u32 {
-            if (!l.any()) return 0;
-            const i32 cx0 = (x - 16) >> 4, cz0 = (z - 16) >> 4, cx1 = (x + 16) >> 4, cz1 = (z + 16) >> 4;
-            if (!l.about(cx0, cz0, cx1, cz1)) return 0;
+        // dimension; a thousand sensors, all of them far away; fifty in the chunks about, each of them too far; and a cube of
+        // 22 a side of them about the place - each free to hear, and each busy with what it heard before.
+        using server::Listeners;
+        const auto step = [](Listeners& l, i32 x, i32 y, i32 z) -> u32 {
+            if (!l.any() || l.count(Listeners::kSensors) == 0) return 0;
             u32 near = 0;
-            for (i32 cx = cx0; cx <= cx1; ++cx)
-                for (i32 cz = cz0; cz <= cz1; ++cz)
-                    for (const server::Listeners::One& one : l.column(cx, cz)) {
-                        const i64 dx = i64{one.x} - x, dy = i64{one.y} - y, dz = i64{one.z} - z;
-                        near += dx * dx + dy * dy + dz * dz <= i64{one.radius} * one.radius;
-                    }
+            l.sections(Listeners::kSensors, x, y, z, 16, [&](Listeners::Section& s, const i32(&at)[3]) {
+                for (u32 i = 0; i < s.n; i += Listeners::kLanes)
+                    near += static_cast<u32>(std::popcount(Listeners::near(s, i, at)));
+                return true;
+            });
             return near;
         };
-        server::Listeners none, far, about;
+        Listeners none, far, about, field, busy;
         for (u32 i = 0; i < 1000; ++i) {
             const i32 x = 256 + static_cast<i32>(i % 32) * 8, z = 256 + static_cast<i32>(i / 32) * 8;
-            far.add({i, x, 64, z, 8, false});
+            far.add(Listeners::kSensors, i, x, 64, z, 8, 64);
         }
         for (u32 i = 0; i < 50; ++i)
-            about.add({i, static_cast<i32>(i % 10) * 4 - 16, 90, static_cast<i32>(i / 10) * 8 - 16, 8, false});
+            about.add(Listeners::kSensors, i, static_cast<i32>(i % 10) * 4 - 16, 90, static_cast<i32>(i / 10) * 8 - 16, 8, 64);
+        for (u32 i = 0; i < 22 * 22 * 22; ++i) {
+            const i32 x = static_cast<i32>(i % 22) + 21, y = static_cast<i32>(i / 22 % 22) + 53,
+                      z = static_cast<i32>(i / 484) + 21;
+            field.add(Listeners::kSensors, i, x, y, z, 8, 64);
+            busy.add(Listeners::kSensors, i, x, y, z, 8, -1);
+        }
         i32 at = 0;
-        const auto thousand = [&](const server::Listeners& l) {
+        const auto thousand = [&](Listeners& l) {
             u32 found = 0;
             for (i32 i = 0; i < 1000; ++i) {
                 asm volatile("" : : "r"(&l) : "memory");  // (each asks anew whether anybody listens, as each step of a game does)
@@ -160,6 +166,8 @@ void game_benchmarks() {
         bench("game event: nobody listens", 1e3, "M/s", [&] { thousand(none); });
         bench("game event: 1000 sensors, all far away", 1e3, "M/s", [&] { thousand(far); });
         bench("game event: 50 sensors about, out of reach", 1e3, "M/s", [&] { thousand(about); });
+        bench("game event: in a cube of 10 648 sensors", 1e3, "M/s", [&] { thousand(field); });
+        bench("game event: in a cube of 10 648 that are busy", 1e3, "M/s", [&] { thousand(busy); });
     }
 }
 

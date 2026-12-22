@@ -18152,13 +18152,13 @@ def the_world_is_kept():
         assert block_data(srv, (72, -60, 40), "SpawnPotentials[0].weight") == "3"
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
-        # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.
         # The sensor's number and what is on its way to it, some ticks nearer; and the shrieker's.
         assert block_data(srv, (74, -60, 40), "last_vibration_frequency") == "7"
         assert 100000 < int(block_data(srv, (74, -60, 40), "listener.event_delay")) < 900000
         assert block_data(srv, (74, -60, 40), "listener.event.game_event") == '"minecraft:block_place"'
         assert block_data(srv, (74, -60, 40), "listener.event.source") == "[I; 1, 2, 3, 4]"
         assert block_data(srv, (76, -60, 40), "warning_level") == "3"
+        # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.
         srv.console("data get block 34 -60 40 cursors")
         charges = re.search(r"34, -60, 40 has the following block data: (.*)", srv.wait_log("34, -60, 40 has the following block data")).group(1)
         assert re.fullmatch(r'\[\{charge: 30, pos: \[I; 34, -59, 44\], update_delay: 999\d\d\d, facings: \["down", "north"\]\}, '
@@ -23097,8 +23097,9 @@ def what_a_player_does_is_told_to_who_listens(srv: Server):
 @test(gamemode="survival")
 def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     """SculkShriekerBlockEntity and WardenSpawnTracker: one that a hand sets shrieks at who steps on it and nothing comes of it; one
-    that may summon warns who is about, once in ten seconds, and with the fourth warning there is a warden. The dark comes with each.
-    Nobody is warned in peace, nor where the rule says that no warden comes; and what no player is behind it does not hear."""
+    that may summon warns who is about, once in ten seconds. The dark comes with each. The fourth warning is answered as where a
+    warden has no room: it is heard, and none comes (Game::summon_warden makes none before it has a mind). Nobody is warned in
+    peace, nor where the rule says that no warden comes, nor with one about; and what no player is behind it does not hear."""
     a, b, ida, idb = hurt_start(srv)
     B, S, dark = mc.BLOCK, mc.SOUND, mc.EFFECT["kDarkness"]
     calls = B["kSculkShrieker"] - 4         # can_summon: true, false; shrieking: true, false; waterlogged
@@ -23167,15 +23168,153 @@ def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     assert got.get(at) == calls - 2 and warned("Alice")[0] == 4, got
     # It breaks as it shrieks: and is answered all the same. (Not one that a command sets another block over.)
     a.sounds.clear()
+    a.effects.get(ida, {}).pop(dark, None)
     setblock(a, at, "air destroy")
-    (warden,) = of_type(a, "kWarden").values()
-    assert max(abs(warden.pos[0] - 8.5), abs(warden.pos[2] - 14.5)) <= 5 and warden.pos[1] == -60.0, warden.pos
-    assert S["kEntityWardenAgitated"] in [s[0] for s in a.sounds], a.sounds
+    assert S["kEntityWardenListeningAngry"] in [s[0] for s in a.sounds], a.sounds
+    settle(a)
+    assert a.effects[ida][dark][1] == 260 and not of_type(a, "kWarden"), (a.effects, of_type(a, "kWarden"))
     # With one about, nobody is warned.
     while warned("Alice")[1]:
         collect(a, ticks=20)
+    run_command(a, "summon warden 14 -60 14")
     step_on("sculk_shrieker[can_summon=true]")
-    assert not shrieks(), a.level_events
+    assert not shrieks() and warned("Alice")[1] == 0, a.level_events
+
+
+@test()
+def what_lies_there_without_a_stack_is_told_of(srv: Server):
+    """An item entity with no stack, which a spawner makes of a bare id: nothing here keeps a thrower for it, and a sensor hears of
+    it as of any entity (SculkShriekerBlockEntity.tryGetPlayer: "itemEntity.getOwner()" is nobody)."""
+    a, put, hit, hold, told = ears_start(srv)
+    at = (8, -60, 13)
+    put(at, "sculk_sensor"), put((8, -60, 15), "sculk_shrieker")
+    told()
+    put((8, -60, 11), 'spawner{Delay:1s,MinSpawnDelay:200s,MaxSpawnDelay:200s,SpawnCount:1s,RequiredPlayerRange:16s,'
+                      'MaxNearbyEntities:6s,SpawnRange:1s,SpawnData:{entity:{id:"minecraft:item"}}}')
+    got = {}
+    for _ in range(8):
+        got |= step_game(a, 1)
+    events = [name for name, _ in told()]
+    assert events[:1] == ["EntityPlace"] and "SculkSensorTendrilsClicking" in events, events
+    assert (8, -60, 15) not in got, "nobody is behind it: the shrieker is still"
+
+
+@test(alone=True)
+def a_field_of_listeners_hears_and_a_tick_goes_on(srv: Server):
+    """A cube of sensors twenty-two a side, with a block that breaks in its middle: each that is within eight blocks clicks, in the
+    tick its vibration is there and as strong as its distance says - all of them, none late. The same of shriekers about a sensor
+    that a player stands on. And what the server spends on that is a fraction of what it is asked in: nobody of a field looks at the
+    others (Listeners: a kind for itself, and those that are busy or suited no further). (Processor time, which is no other
+    process's; without that, one such step was a third of a second, and worse the more of them there are.)"""
+    a, put, hit, hold = block_start(srv)
+    for line in ("tick freeze", "gamerule random_tick_speed 0", "tp Alice 8.5 -60 -6.5"):
+        assert run_command(a, line)["said"], line
+    lo, hi, mid = (-3, -60, 2), (18, -39, 23), (7, -49, 12)
+    cube = [(x, y, z) for x in range(-3, 19) for y in range(-60, -38) for z in range(2, 24)]
+    away = lambda pos, of: sum((p - q) ** 2 for p, q in zip(pos, of))
+    fill = lambda what: run_command(a, "fill {} {} {} {} {} {} ".format(*lo, *hi) + what, ticks=4)
+
+    def spent(what, ticks: int) -> tuple:
+        """What `what` and the ticks behind it changed, tick by tick - and the seconds the server worked."""
+        collect(a, ticks=10)
+        since = srv.cpu_seconds()
+        what()
+        out = [step_game(a, 1) for _ in range(ticks)]
+        return out, srv.cpu_seconds() - since
+
+    assert fill("sculk_sensor")["said"][0]["translate"] == "commands.fill.success"
+    put(mid, "glass")
+    ticks, cost = spent(lambda: put(mid, "air destroy"), 9)
+    for n, got in enumerate(ticks, 1):
+        active = {pos: state for pos, state in got.items() if pos in set(cube)}
+        due = {pos: sculk_sensor(max(1, 15 - math.floor(15.0 / 8 * math.sqrt(away(pos, mid)))), 1)
+               for pos in cube if pos != mid and away(pos, mid) <= 64 and math.floor(math.sqrt(away(pos, mid))) == n}
+        assert active == due, (n, len(active), len(due), list(active.items())[:4])
+    print(f"    {sum(map(len, ticks))} sensors of {len(cube)} heard one block break: {1000 * cost:.0f} ms of the server in nine ticks")
+    costs = [cost]
+
+    # ...of shriekers, about one sensor in the middle of the topmost layer.
+    top = (7, -39, 12)
+    fill("sculk_shrieker"), put(top, "sculk_sensor")
+    step_game(a, 1)
+    ticks, cost = spent(lambda: run_command(a, "tp Alice 7.5 -38.5 12.5", ticks=3), 11)
+    shriek = {pos for got in ticks for pos, state in got.items() if state == mc.BLOCK["kSculkShrieker"] - 2}
+    assert shriek == {pos for pos in cube if pos != top and away(pos, top) <= 64}, len(shriek)
+    print(f"    {len(shriek)} shriekers heard one sensor: {1000 * cost:.0f} ms of the server in eleven ticks")
+    costs.append(cost)
+    # (A build with sanitizers works some ten times as long: it is asked for the rest.)
+    assert max(costs) < 0.25 or "release" not in srv.proc.args[0], costs
+
+
+@test(chunk_unload_seconds=1, view_distance=3)
+def a_vibration_waits_in_a_chunk_that_leaves(srv: Server):
+    """A sensor whose chunk leaves the world with a vibration on its way: it is ticked no more, one elsewhere still is, and when the
+    chunk is back it goes on from where it was (VibrationSystem.Data.CODEC) - and is there in its time."""
+    a = srv.client()
+    ja = join(a, "Alice", view=3)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    on_its_way = ('sculk_sensor{listener:{event_delay:%d,selector:{tick:-1L},event:{game_event:"minecraft:block_place",'
+                  'distance:3.5f,pos:[%d.5d,-59.5d,10.5d]}}}')
+    left = lambda pos: int(block_data(srv, pos, "listener.event_delay"))
+    here, soon, there = (6, -60, 13), (10, -60, 13), (646, -60, 13)
+    for pos, *numbers in ((here, 900000, 6), (soon, 400, 10)):
+        said = run_command(a, "setblock {} {} {} ".format(*pos) + on_its_way % tuple(numbers))["said"]
+        assert said[0].get("translate") == "commands.setblock.success", said
+    settle(a, ticks=5)
+    assert 0 < left(here) < 900000 and 0 < left(soon) < 400
+    mark = len(srv.read_log())
+    sent_to_chunk(srv, a, ja, "Alice", 648.5, SPAWN[1], 8.5)
+    setblock(a, there, on_its_way % (900000, 646))
+    deadline = time.time() + 20
+    while "left the world" not in srv.read_log()[mark:]:
+        assert time.time() < deadline, srv.read_log()[-2000:]
+        a.pump(0.05)
+    before = left(there)
+    settle(a, ticks=10)
+    assert left(there) <= before - 10, "one that is in the world goes on"
+    sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
+    settle(a, ticks=4)
+    now = left(here)
+    assert 899000 < now < 900000 and block_data(srv, here, "listener.event.game_event") == '"minecraft:block_place"'
+    settle(a, ticks=10)
+    assert left(here) <= now - 10, "ticked again"
+    until(a, lambda c: c.get(soon) == sculk_sensor(10, 1), ticks=420)
+
+
+@test(chunk_unload_seconds=600)
+def what_is_in_use_is_let_go_of_where_one_arrives(srv: Server):
+    """ServerPlayer.teleport into another level: "stopUsingItem()" stands behind "setServerLevel(newLevel)" - what one held up is
+    heard to be let go of where one arrives, and not where one was."""
+    a, b = two_builders(srv)
+    I = mc.ITEM
+    for c, name in ((a, "Alice"), (b, "Bob")):
+        make_op(srv, c, name)
+    b.send("debug_subscription_request", mc.debug_subscription_request("kGameEvents"))
+    names = {v: k[1:] for k, v in mc.GAME_EVENT.items()}
+    # A sensor where she will be: she sets it, and is back.
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    settle(a, b)
+    run_command(a, "setblock 8 70 11 sculk_sensor"), run_command(a, "setblock 8 69 8 stone")
+    cross_over(a, "execute in minecraft:overworld run tp @s {} {} {}".format(*SPAWN))
+    a.send("player_loaded")
+    settle(a, b)
+    setblock(a, (8, -60, 13), "sculk_sensor")
+    give(a, 36, I["kShield"])
+    hold(a, 0)
+    collect(a, ticks=50), collect(b)
+    b.game_events.clear()
+    a.send("use_item", mc.varint(0) + mc.varint(1) + struct.pack(">ff", 0.0, 0.0))
+    collect(a), collect(b)
+    assert [names[e] for e, _ in b.game_events] == ["ItemInteractStart"], b.game_events
+    nether = lambda: run_command(a, "execute in minecraft:the_nether run data get block 8 70 11 last_vibration_frequency")["said"][0]["with"][-1]
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    collect(a, ticks=6), collect(b)
+    assert "ItemInteractFinish" not in [names[e] for e, _ in b.game_events], b.game_events
+    assert shown(nether()) == "3", "the frequency of an item that is let go of"
 
 
 def block_data(srv: Server, pos: tuple, path: str = "") -> str:

@@ -90,7 +90,10 @@ u32 Game::send_particles(u32 particle, double x, double y, double z, i32 count, 
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
                                     static_cast<float>(dz), s, s, s, count, 0, item, block, vibration});
     u32 told = 0;
-    for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
+    // (Of vibrations a tick may bring thousands: asked are those near its chunk, who are all that can be so near.)
+    const std::span<const u32> near = vibration ? players_near(chunk_of(x), chunk_of(z)).players : std::span<const u32>{};
+    for (u32 i = 0, n = static_cast<u32>(vibration ? near.size() : players_.size()); i < n; ++i) {
+        const u32 pi = vibration ? near[i] : i;
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
         const double cz = static_cast<double>(floor_int(ents_.z[pi])) + 0.5 - z;

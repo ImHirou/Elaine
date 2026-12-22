@@ -194,7 +194,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kCommandBlock) command_block_freed(data);
         if (kind == block_kind::kSpawner) spawner_freed(data);
         if (kind == block_kind::kEndGateway) gateway_freed(data);
-        if (ear_kind(kind)) ear_freed(data);
+        if (ear_kind(kind)) ear_freed(data, kind);
         if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
             for (u32& entry : geysers_)
                 if (entry == data) entry = kNone;
