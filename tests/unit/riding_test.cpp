@@ -46,11 +46,11 @@ Slots under(const Riding& r, u32 slot) {
 struct Point {
     double at[3];
 };
-// (Mth.sin is a table: a quarter turn of it is one to seven places, not to the last.)
+// (Mth.sin is a table of 65536 angles: a quarter turn of it is one to seven places, any other angle is off by half a step of it.)
 void expect_at(const Point& p, double x, double y, double z) {
-    EXPECT_NEAR(p.at[0], x, 1e-6);
-    EXPECT_NEAR(p.at[1], y, 1e-6);
-    EXPECT_NEAR(p.at[2], z, 1e-6);
+    EXPECT_NEAR(p.at[0], x, 1e-5);
+    EXPECT_NEAR(p.at[1], y, 1e-5);
+    EXPECT_NEAR(p.at[2], z, 1e-5);
 }
 
 Point seat_of(u32 type, i32 place, float yaw, bool young = false, float scale = 1.0f) {

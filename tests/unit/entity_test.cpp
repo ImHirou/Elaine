@@ -236,9 +236,10 @@ struct Client {
                 e.pitch = unpack_degrees(r.u8v());
                 e.yaw = unpack_degrees(r.u8v());
                 e.head = static_cast<i8>(r.u8v());
-                // HangingEntity.getAddEntityPacket: "getDirection().get3DDataValue()"; of all else here nothing
+                // HangingEntity.getAddEntityPacket: "getDirection().get3DDataValue()"; FishingHook's: the id of whose it is; of
+                // all else here nothing
                 e.object = r.varint();
-                EXPECT_TRUE(entity::hangs(e.type) || e.object == 0u) << e.object;
+                EXPECT_TRUE(entity::hangs(e.type) || e.type == et::kFishingBobber || e.object == 0u) << e.object;
                 e.bundled = in_bundle;
                 log.push_back("add " + std::to_string(eid));
             } else if (id == cbid::kSetEntityData) {
