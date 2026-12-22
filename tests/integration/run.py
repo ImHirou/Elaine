@@ -20324,24 +20324,30 @@ def without_pairing(order: list) -> list:
     return out
 
 
-def cross_over(c: Client, line: str, view: int = 2) -> dict:
+def cross_over(c: Client, line: str, view: int = 2, rides: bool = False) -> dict:
     """A command that sends its own player into another dimension, and what answers it (crossed)."""
     c.order = []
     c.send("chat_command", mc.mc_str(line))
-    return crossed(c, view=view)
+    return crossed(c, view=view, rides=rides)
 
 
-def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> dict:
+def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), rides: bool = False) -> dict:
     """What a player is told as it changes dimension, up to the chunks of the new level: the `respawn`
     as it came, the teleport (accepted), the abilities, the spawn, what was said - and "order": the name
     of every packet from the first to the last of the burst (ServerPlayer.teleport), whoever takes it;
     the last is what the command said to who typed it (`said`), else the menu. c.order is to be a list
-    before anything of it is read. `pongs`: the answers to pings sent on the way, which come behind it."""
+    before anything of it is read. `pongs`: the answers to pings sent on the way, which come behind it.
+    `rides`: it sits on what is sent, and gets off that first, in the level it leaves - "off": where it is put for it."""
     before, mark = len(c.respawns), len(c.chat)
     out = {"teleport": None, "abilities": None, "spawn": None}
     while True:
         name, r = c.recv()
-        if name == "player_position":
+        if rides and name == "player_position" and len(c.respawns) == before:
+            out["off"] = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                          "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            r.done()
+            accept_teleport(c, out["off"])
+        elif name == "player_position":
             assert len(c.respawns) == before + 1, "the level is made anew before the player is put in it"
             out["teleport"] = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
                                "rot": (r.f32(), r.f32()), "relative": r.i32()}
@@ -22856,6 +22862,674 @@ def what_is_no_player_crosses():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+# ---- who sits on whom (server/riding.cpp; compared by tools/vanilla/ride_probe.py). What a boat, a cart, a pig or a horse makes of its
+# rider has scenarios of its own: here they are any of them.
+
+STILL = "NoAI:1b,Silent:1b,OnGround:1b"
+# How high over the feet of these the feet of a player are that sits there: the seat of each (EntityTypes: passengerAttachments), less
+# what is under a player's own (Avatar.DEFAULT_VEHICLE_ATTACHMENT).
+SITS = {"pig": 0.86875 - 0.6, "sheep": 1.2375 - 0.6}
+PLACED = {"move_entity_pos", "move_entity_pos_rot", "entity_position_sync", "teleport_entity"}     # what says where somebody is
+
+
+def _joined_by(srv: Server, a: Client, *names: str) -> list:
+    """More players beside `a`, one after the other."""
+    more = []
+    for name in names:
+        c = srv.client()
+        join(c, name)
+        c.send("player_loaded")
+        settle(c)
+        collect(a)          # (who came: its list)
+        more.append(c)
+    return more
+
+
+def _one(kind: str, more: str = "") -> str:
+    """Somebody of a `Passengers` list."""
+    return f'{{id:"minecraft:{kind}",{STILL}{"," if more else ""}{more}}}'
+
+
+def _lies(a: Client, selector: str) -> tuple:
+    """Where an entity is, to the last bit - of one that rides the x and the z of what it rides (Entity.saveWithoutId)."""
+    return tuple(float(v.strip().rstrip("d")) for v in _entity_tag(a, selector, "Pos").strip("[]").split(","))
+
+
+def _gets_off(c: Client, *others: Client) -> tuple:
+    """The sneak key, pressed and let go of (Player.rideTick: wantsToStopRiding), and where that put who sat on something."""
+    where: list = []
+    c.send("player_input", bytes([INPUT_SHIFT]))
+    collect(c, teleports=where)
+    c.send("player_input", bytes([0]))
+    collect(c)
+    settle(*others)
+    assert len(where) == 1 and c.rides() is None, (where, c.rides())
+    return where[0]["pos"]
+
+
+def _told_where(c: Client, line: str, ticks: int = 6) -> list:
+    """A command that has more come than run_command takes - a game mode -, and the places its player was put at."""
+    c.send("chat_command", mc.mc_str(line))
+    left = iter(range(ticks))
+    got = pass_ticks((c,), lambda _: next(left, None) is None)
+    where = []
+    for _, name, r in got:
+        if name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+                  "relative": r.i32()}
+            r.done()
+            accept_teleport(c, tp)
+            where.append(tp["pos"])
+    return where
+
+
+@test()
+def a_mob_gets_on_a_mob(srv: Server):
+    """RideCommand, and what is seen of who sits on whom. Who gets on is where the other carries it (Entity.positionRider) and goes where
+    that goes; whoever sees the two is told who sits there (set_passengers), and nothing of where a rider is until it is on its own
+    feet: beside what it sat on (Animal.getDismountLocationForPassenger), or where it sat, if that is gone. Nobody gets on a
+    player, on itself, on who sits on it, or from one mount to the next; and though a pig has room for one (canAddPassenger), a command
+    puts as many there as it is told to."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    x, y, z = SPAWN
+    says = lambda line: run_command(a, line)["said"]     # noqa: E731
+
+    def mob(kind: str, tag: str, dz: float) -> tuple:
+        e = _mob(a, "k" + kind.capitalize(), f'summon {kind} {x + 4} {y} {z + dz} {{{STILL},Rotation:[0f,0f],Tags:["{tag}"]}}')
+        return e, f"@e[tag={tag},limit=1]", entity_name(e, f"entity.minecraft.{kind}", f"minecraft:{kind}")
+
+    (pig, PIG, pigs), (hen, HEN, hens), (cow, COW, cows) = mob("pig", "pig", 0), mob("chicken", "hen", 3), mob("cow", "cow", -3)
+    settle(b)
+    seen = b.entities[pig.id]
+    assert says(f"ride {HEN} mount {PIG}") == [tr("commands.ride.mount.success", hens, pigs)]
+    step_game(a, 1)
+    settle(b)
+    assert pig.passengers == seen.passengers == [hen.id], (pig.passengers, seen.passengers)
+    assert math.dist(_lies(a, HEN), (x + 4, y + 0.86875, z)) < 1e-6, _lies(a, HEN)
+
+    # The pig is taken away, and the hen with it - of which nobody is told anything.
+    mark = len(b.entity_log)
+    says(f"tp {PIG} {x + 4} {y} {z + 2}")
+    step_game(a, 4)
+    settle(b)
+    assert math.dist(seen.pos, (x + 4, y, z + 2)) < 1e-3 and pig.passengers == [hen.id], (seen.pos, pig.passengers)
+    assert math.dist(_lies(a, HEN), (x + 4, y + 0.86875, z + 2)) < 1e-6, _lies(a, HEN)
+    assert not [n for n, _ in log_of(b, hen.id, mark) if n in PLACED], log_of(b, hen.id, mark)
+
+    for line, why in ((f"ride {HEN} mount {COW}", tr("commands.ride.already_riding", hens, pigs)),
+                      (f"ride {COW} mount Bob", tr("commands.ride.mount.failure.cant_ride_players")),
+                      (f"ride {COW} mount {COW}", tr("commands.ride.mount.failure.loop")),
+                      (f"ride {PIG} mount {HEN}", tr("commands.ride.mount.failure.loop")),
+                      (f"ride {COW} dismount", tr("commands.ride.not_riding", cows))):
+        assert says(line) == [failure(why)], line
+    assert says(f"ride {COW} mount {PIG}") == [tr("commands.ride.mount.success", cows, pigs)]
+    step_game(a, 1)
+    settle(b)
+    assert pig.passengers == seen.passengers == [hen.id, cow.id], (pig.passengers, seen.passengers)
+
+    # Off again. The pig looks south out of the block (12, 10): to the right of that is west.
+    mark = len(b.entity_log)
+    assert says(f"ride {HEN} dismount") == [tr("commands.ride.dismount.success", hens, pigs)]
+    step_game(a, 4)
+    settle(b)
+    assert seen.passengers == [cow.id] and _lies(a, HEN) == (11.5, y, 10.5), (seen.passengers, _lies(a, HEN))
+    went = [n for n, _ in log_of(b, hen.id, mark) if n in PLACED]
+    assert went[0] == "entity_position_sync" and math.dist(b.entities[hen.id].pos, (11.5, y, 10.5)) < 1e-3, log_of(b, hen.id, mark)
+
+    # Three on each other, and the one in the middle dies: for the twenty ticks that takes it carries on.
+    says(f"ride {COW} dismount")
+    says(f"ride {PIG} mount {COW}")
+    says(f"ride {HEN} mount {PIG}")
+    step_game(a, 1)
+    cx, cy, cz = _lies(a, COW)
+    top = (cx, cy + 1.36875 + 0.86875, cz)
+    assert cow.passengers == [pig.id] and pig.passengers == [hen.id] and math.dist(_lies(a, HEN), top) < 1e-6, (_lies(a, HEN), top)
+    says(f"kill {PIG}")
+    step_game(a, 10)
+    assert cow.passengers == [pig.id] and pig.passengers == [hen.id], (cow.passengers, pig.passengers)
+    step_game(a, 12)
+    assert pig.id not in a.entities and cow.passengers == [], cow.passengers
+    assert math.dist(_lies(a, HEN), top) < 1e-6, (_lies(a, HEN), top)      # (it has no weight: NoAI)
+
+
+@test()
+def who_a_tag_has_ride_comes_along(srv: Server):
+    """EntityType.loadEntityRecursive, ServerLevel.tryAddFreshEntityWithPassengers: /summon makes whoever `Passengers` names, each on whom it
+    is named for, and /data get says them again; what is no entity is left out with who sits on it. Where one of them has the UUID of
+    somebody who is here nobody is made. And so it is with what a spawner makes."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    PIG = "@e[type=pig,limit=1]"
+    riders = ",".join((_one("chicken", f"Passengers:[{_one('silverfish')}]"), f'{{id:"minecraft:no_such_thing",Passengers:[{_one("bat")}]}}',
+                       _one("cow")))
+    pig = _mob(a, "kPig", f"summon pig {x + 4} {y} {z} {{{STILL},Passengers:[{riders}]}}")
+    (hen,), (fish,), (cow,) = (of_type(a, kind).values() for kind in ("kChicken", "kSilverfish", "kCow"))
+    assert pig.passengers == [hen.id, cow.id] and hen.passengers == [fish.id], (pig.passengers, hen.passengers)
+    assert not of_type(a, "kBat"), of_type(a, "kBat")
+    ids = [_entity_tag(a, PIG, f"{path}.id") for path in ("Passengers[0]", "Passengers[0].Passengers[0]", "Passengers[1]")]
+    assert ids == ['"minecraft:chicken"', '"minecraft:silverfish"', '"minecraft:cow"'], ids
+    step_game(a, 1)
+    assert math.dist(_lies(a, "@e[type=silverfish,limit=1]"), (x + 4, y + 0.86875 + 0.7, z)) < 0.101      # (a hen's seat is behind its middle)
+
+    before = set(a.entities)
+    taken = "UUID:[I;" + ",".join(map(str, struct.unpack(">4i", bytes.fromhex(hen.uuid)))) + "]"
+    got = run_command(a, f"summon pig {x - 4} {y} {z} {{{STILL},Passengers:[{_one('cow')},{_one('chicken', taken)}]}}")["said"]
+    assert got == [failure(tr("commands.summon.failed.uuid"))] and set(a.entities) == before, (got, set(a.entities) - before)
+
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    setblock(a, (12, -61, 12), "spawner{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:{entity:{id:\"minecraft:pig\","
+                               f"Pos:[13.5d,-60.0d,12.5d],Passengers:[{_one('chicken')}]}}}}}}")
+    step_game(a, 5)
+    (pig,), (hen,) = of_type(a, "kPig").values(), of_type(a, "kChicken").values()
+    assert pig.passengers == [hen.id] and tuple(pig.spawned[0]) == (13.5, -60.0, 12.5), (pig.passengers, pig.spawned)
+
+
+@test()
+def who_gets_off_is_put_where_there_is_room(srv: Server):
+    """LivingEntity.dismountVehicle, of a player: beside an animal, in the first of the eight blocks about it - from its right on - that has a
+    floor (DismountHelper: a slab is one, lava and the top of a whole block are not) and room for somebody who stands; else for one who
+    crouches, for one who lies, who are left so; and on top of it where there is none of all that. Off a horse on the side of one's main
+    hand; off what is no animal on top of it."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    ida = a.entity_id
+    x, y, z = 12.5, -60.0, 8.5
+    STAND, CROUCH, LIE = mc.POSE["kStanding"], mc.POSE["kCrouching"], mc.POSE["kSwimming"]
+    pose = lambda: b.entities[ida].data.get(D_POSE, (POSE_T, STAND))[1]     # noqa: E731
+    ring = lambda height, block: [f"fill 11 {height} 7 13 {height} 9 {block}", f"setblock 12 {height} 8 air"]     # noqa: E731
+    beside_a_horse = (1.3964844 + 0.6 + 1e-5) / 2
+    for what, kind, blocks, place, posed in (
+            ("open ground", "pig", [], (11.5, y, z), STAND),
+            ("a wall to its right", "pig", ["setblock 11 -60 8 stone"], (13.5, y, z), STAND),
+            ("a wall on either side", "pig", ["setblock 11 -60 8 stone", "setblock 13 -60 8 stone"], (11.5, y, 7.5), STAND),
+            ("a slab to its right", "pig", ["setblock 11 -60 8 stone_slab"], (11.5, y + 0.5, z), STAND),
+            ("lava to its right", "pig", ["setblock 11 -61 8 lava"], (13.5, y, z), STAND),
+            ("a roof a block and a half high", "pig", ring(-59, "stone_slab[type=top]"), (11.5, y, z), CROUCH),
+            ("a roof a block high", "pig", ring(-59, "stone"), (11.5, y, z), LIE),
+            ("a hole as deep as a block", "pig", ring(-60, "stone"), (x, y + 0.9, z), STAND),
+            ("a horse", "horse", [], (x - beside_a_horse, y, z), STAND),
+            ("a zombie", "zombie", [], (x, y + 1.95, z), STAND)):
+        mount = _mob(a, "k" + kind.capitalize(), f'summon {kind} {x} {y} {z} {{{STILL},Rotation:[0f,0f],Tags:["it"]}}')
+        for line in blocks:
+            run_command(a, line, ticks=1)
+        run_command(a, "ride @s mount @e[tag=it,limit=1]")
+        assert a.rides() == mount.id, what
+        where = _gets_off(a, b)
+        assert math.dist(where, place) < 1e-5, (what, where)
+        assert math.dist(b.entities[ida].pos, place) < 1e-3 and pose() == posed, (what, b.entities[ida].pos, pose())
+        run_command(a, "kill @e[tag=it]")
+        run_command(a, "fill 11 -60 7 13 -59 9 air", ticks=1)
+        run_command(a, "setblock 11 -61 8 stone", ticks=1)
+        step_game(a, 21)
+
+
+@test()
+def a_player_sits_on_a_pig(srv: Server):
+    """ServerPlayer.startRiding: whoever gets on is told where that is - its look is left alone - and then who sits there; it is in front of
+    who sat there and is no player (Entity.addPassenger). The one it sits on is sent elsewhere and it goes along, is told so, and sits on;
+    sent elsewhere itself it gets off (ServerPlayer.teleportTo: removeVehicle, which puts it nowhere else first). What it says of its own
+    place meanwhile is no word of it (handleMovePlayer), but how it looks is."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    ida, (x, y, z) = a.entity_id, SPAWN
+    pig = _mob(a, "kPig", f"summon pig {x + 4} {y} {z} {{{STILL},Rotation:[0f,0f],Passengers:[{_one('chicken')}]}}")
+    (hen,) = of_type(a, "kChicken")
+    settle(b)
+    look(a, 30.0, 10.0)
+    a.order = []
+    got = run_command(a, "ride @s mount @e[type=pig,limit=1]")
+    order, a.order = a.order, None
+    seat = (x + 4, y + SITS["pig"], z)
+    assert [tp["relative"] for tp in got["teleports"]] == [0x18] and math.dist(got["teleports"][0]["pos"], seat) < 1e-6, got["teleports"]
+    assert got["teleports"][0]["rot"] == (0.0, 0.0), got["teleports"]
+    told = [n for n in order if n in ("player_position", "set_passengers", "system_chat")]
+    assert told[:3] == ["player_position", "set_passengers", "system_chat"], order
+    settle(b)
+    assert pig.passengers == b.entities[pig.id].passengers == [ida, hen] and a.rides() == pig.id, pig.passengers
+    assert math.dist(_lies(a, "@s"), seat) < 1e-6, _lies(a, "@s")
+
+    # How she looks is hers, where she is is not.
+    mark = len(b.entity_log)
+    a.send("move_player_pos_rot", struct.pack(">dddffB", x + 1, y, z, -90.0, 20.0, 1))
+    collect(a)
+    settle(b)
+    assert math.dist(_lies(a, "@s"), seat) < 1e-6 and abs(b.entities[ida].yaw + 90.0) < 1.5, (_lies(a, "@s"), b.entities[ida].yaw)
+    assert not [n for n, _ in log_of(b, ida, mark) if n in PLACED], log_of(b, ida, mark)
+
+    # The pig is sent away.
+    got = run_command(a, f"tp @e[type=pig] {x + 4} {y + 3} {z + 4}")
+    there = (x + 4, y + 3 + SITS["pig"], z + 4)
+    assert len(got["teleports"]) == 1 and math.dist(got["teleports"][0]["pos"], there) < 1e-6, got["teleports"]
+    collect(a, ticks=4)
+    settle(b)
+    assert pig.passengers == [ida, hen] and math.dist(pig.pos, (x + 4, y + 3, z + 4)) < 1e-3, (pig.passengers, pig.pos)
+    assert math.dist(_lies(a, "@s"), there) < 1e-6 and math.dist(b.entities[pig.id].pos, (x + 4, y + 3, z + 4)) < 1e-3
+    # She is.
+    got = run_command(a, f"tp @s {x} {y} {z}")
+    assert [tp["pos"] for tp in got["teleports"]] == [(x, y, z)], got["teleports"]
+    settle(b)
+    assert a.rides() is None and pig.passengers == b.entities[pig.id].passengers == [hen], pig.passengers
+
+
+@test()
+def a_mount_goes_where_its_rider_says(srv: Server):
+    """ServerGamePacketListenerImpl.handleMoveVehicle: what a player steers is where that player's client says (move_vehicle), for everybody - but
+    not in a wall, whether it is far in it (`moved wrongly`) or hardly (isEntityCollidingWithAnythingNew), nor ten blocks off with one
+    word (`moved too quickly`): then its client is told where it is. Who sits there and does not steer - she has put the carrot away -
+    is told where it is, too, now and then; what somebody on its feet says of a vehicle nobody listens to, and a place that is no number
+    ends the connection."""
+    a = wet_start(srv)
+    b, c = _joined_by(srv, a, "Bob", "Carl")
+    collect(b)
+    x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
+    pig = _mob(a, "kPig", f'summon pig {x} {y} {z} {{{STILL},Rotation:[-90f,0f],equipment:{{saddle:{{id:"minecraft:saddle",count:1}}}}}}')
+    setblock(a, (14, -60, 8), "stone")          # (its near side: 14.0; the pig is 0.9 wide)
+    settle(b)
+    seen = b.entities[pig.id]
+    give(a, 36, I["kCarrotOnAStick"])
+    hold(a, 0)
+
+    def says(px: float, pz: float = z) -> list:
+        """Her client's word of where the pig is, and what the server has to say to that."""
+        mark = len(a.vehicle_moves)
+        a.send("move_vehicle", mc.move_vehicle(px, y, pz, -90.0, 0.0, True))
+        collect(a, ticks=4)
+        settle(b)
+        return [m[:3] for m in a.vehicle_moves[mark:]]
+
+    assert says(x + 0.5) == [] and math.dist(seen.pos, (x, y, z)) < 1e-3, seen.pos         # (she does not sit there yet)
+    run_command(a, "ride @s mount @e[type=pig,limit=1]")
+    assert says(x + 0.5) == [] and math.dist(seen.pos, (x + 0.5, y, z)) < 1e-3, (a.vehicle_moves, seen.pos)
+    at = (x + 0.5, y, z)
+    for what, px in (("a third of a block into the stone", 13.9), ("a tenth", 13.65), ("eleven blocks off", x - 10.6)):
+        assert says(px) == [at], (what, a.vehicle_moves)
+        assert math.dist(seen.pos, at) < 1e-3, (what, seen.pos)
+    log = srv.read_log()
+    assert "(vehicle of Alice) moved wrongly!" in log, log[-2000:]
+    assert says(x) == [] and math.dist(seen.pos, (x, y, z)) < 1e-3, (a.vehicle_moves, seen.pos)
+
+    hold(a, 1)
+    collect(a, ticks=2)
+    assert says(x + 0.3) == [(x, y, z)] and math.dist(seen.pos, (x, y, z)) < 1e-3, (a.vehicle_moves, seen.pos)
+    assert says(x + 0.3) == [], a.vehicle_moves                     # (not oftener than every twenty ticks,
+    assert says(x + 3.0) == [(x, y, z)], a.vehicle_moves            # unless it is further off than a block)
+
+    settle(c)
+    c.send("move_vehicle", mc.move_vehicle(float("nan"), y, z, 0.0, 0.0, True))
+    expect_kick(c, "a vehicle that is nowhere")
+
+
+@test(gamemode="survival")
+def what_falls_and_dies_under_its_rider(srv: Server):
+    """Entity.propagateFallToPassengers: a pig that falls ten blocks takes seven points for it, and so does who sits on it - who for itself does not
+    fall (rideTick: resetFallDistance). A pig that is killed carries its rider until it is gone, and lets it down where it sat; a rider that
+    is killed sits there until it comes back, on its feet; and who becomes a spectator gets off."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    ida, (x, y, z) = a.entity_id, SPAWN
+    PIG = "@e[type=pig,limit=1]"
+    pig = _mob(a, "kPig", f"summon pig {x + 4} {y} {z} {{{NO_SPEED},Silent:1b}}")
+    run_command(a, f"ride @s mount {PIG}")
+    run_command(a, f"tp {PIG} {x + 4} {y + 10} {z}")
+    # (A game that stands ticks what a player sits on all the same: TickRateManager.isEntityFrozen.)
+    until(a, lambda _: a.health < 20.0, ticks=200)
+    assert a.health == 13.0 and _entity_tag(a, PIG, "Health") == "3.0f", (a.health, _entity_tag(a, PIG, "Health"))
+    assert a.rides() == pig.id
+    run_command(a, "effect give @s instant_health 1 5 true")
+
+    run_command(a, f"kill {PIG}")
+    assert a.rides() == pig.id
+    where: list = []
+    for _ in range(60):
+        collect(a, ticks=1, teleports=where)
+        if where:
+            break
+    assert len(where) == 1 and math.dist(where[0]["pos"], (x + 4, y + SITS["pig"], z)) < 1e-3, where
+    collect(a, ticks=2)
+    assert a.rides() is None and pig.id not in a.entities
+
+    pig = _mob(a, "kPig", f"summon pig {x + 4} {y} {z} {{{STILL}}}")
+    settle(b)
+    run_command(a, f"ride @s mount {PIG}")
+    run_command(a, "kill @s")
+    settle(b)
+    seen = b.entities[pig.id]
+    assert a.health <= 0 and seen.passengers == [ida], (a.health, seen.passengers)
+    come_back(a)
+    a.send("player_loaded")
+    settle(a, b)
+    assert seen.passengers == [] and a.rides() is None, seen.passengers
+
+    run_command(a, f"ride @s mount {PIG}")
+    settle(b)
+    assert seen.passengers == [ida]
+    where = _told_where(a, "gamemode spectator")
+    settle(b)
+    assert where == [(x + 3, y, z)] and seen.passengers == [] and a.rides() is None, (where, seen.passengers)
+
+
+@test()
+def who_sits_on_what_is_kept():
+    """Entity.saveWithoutId's Passengers: whoever sits on something is kept with that, in its chunk - though the seat be in the next one -, and
+    is there again on it when the chunk comes back, or the server. What a player alone sits on goes with that player, everybody else on it
+    too (ServerPlayer.saveParentVehicle: RootVehicle), and comes with it (loadAndSpawnParentVehicle) - but when he has got off it is
+    left behind."""
+    world = tempfile.mkdtemp(prefix="world-riding-")
+    srv = None
+    options = dict(chunk_unload_seconds=1)
+    x, y, z = SPAWN
+    EDGE = ("kChicken", "kSilverfish", "kBat")
+
+    def bob_comes() -> tuple:
+        """Bob, and where he was put behind his join: on what he sat on, if on anything."""
+        b, where = srv.client(), []
+        join(b, "Bob")
+        b.send("player_loaded")
+        collect(b, ticks=4, teleports=where)
+        return b, [tp["pos"] for tp in where]
+
+    def edge_is_whole(a: Client) -> bool:
+        """A hen, a silverfish on it and a bat on that - one of each."""
+        found = [list(of_type(a, kind).values()) for kind in EDGE]
+        if [len(of) for of in found] != [1, 1, 1]:
+            return False
+        hen, fish, bat = (of[0] for of in found)
+        return hen.passengers == [fish.id] and fish.passengers == [bat.id] and bat.passengers == []
+
+    def his(c: Client, bob: int | None) -> str:
+        """The one sheep there is, with one cow on it - and Bob in front of that, if he is named: its UUID."""
+        (sheep,), (cow,) = of_type(c, "kSheep").values(), of_type(c, "kCow").values()
+        assert sheep.passengers == ([] if bob is None else [bob]) + [cow.id], (sheep.passengers, bob, cow.id)
+        return sheep.uuid
+
+    try:
+        srv = Server(EXE, world=world, **options)
+        a = wet_start(srv)
+        b, _ = bob_comes()
+        collect(a)
+        # The hen looks west at the edge of its chunk: its seat, a tenth of a block behind its middle, is in the next.
+        on_her = _one("silverfish", f"Passengers:[{_one('bat')}]")
+        run_command(a, f"summon chicken 15.95 {y} {z} {{{STILL},Rotation:[90f,0f],Passengers:[{on_her}]}}")
+        run_command(a, f"summon sheep {x - 3} {y} {z} {{{STILL},Rotation:[0f,0f],Passengers:[{_one('cow')}]}}")
+        run_command(a, "ride Bob mount @e[type=sheep,limit=1]")
+        where: list = []
+        collect(b, teleports=where)
+        seat = (x - 3, y + SITS["sheep"], z)
+        assert len(where) == 1 and math.dist(where[0]["pos"], seat) < 1e-6, where
+        step_game(a, 2)
+        assert edge_is_whole(a), [e.passengers for e in a.entities.values()]
+        uuid = his(a, b.entity_id)
+        assert [_entity_tag(a, "Bob", f"RootVehicle.Entity.{path}") for path in ("id", "Passengers[0].id")] == \
+            ['"minecraft:sheep"', '"minecraft:cow"']
+
+        # He leaves, and it with him.
+        b.close()
+        pass_ticks((a,), lambda _: not of_type(a, "kSheep"))
+        collect(a, ticks=4)
+        assert not of_type(a, "kCow") and edge_is_whole(a), a.entities
+        # Their chunks go and come again.
+        run_command(a, f"tp @s 1000.5 {y} {z}")
+        a.sync_chunks(2, (62, 0))
+        gone = "data get entity @e[type=chicken,limit=1] Pos"
+        until(a, lambda _: run_command(a, gone)["said"][0].get("translate") != "commands.data.entity.query", ticks=1000)
+        run_command(a, f"tp @s {x} {y} {z}")
+        a.sync_chunks(2, (0, 0))
+        until(a, lambda _: edge_is_whole(a), ticks=1000)
+        # He comes back.
+        b, where = bob_comes()
+        collect(a, ticks=4)
+        assert len(where) == 1 and math.dist(where[0], seat) < 1e-6, where
+        assert his(a, b.entity_id) == his(b, b.entity_id) == uuid
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        # The server comes back: without the sheep, until he does.
+        srv = Server(EXE, world=world, **options)
+        a = wet_start(srv)
+        until(a, lambda _: edge_is_whole(a), ticks=1000)
+        assert not of_type(a, "kSheep") and not of_type(a, "kCow"), a.entities
+        b, where = bob_comes()
+        collect(a, ticks=4)
+        assert len(where) == 1 and his(a, b.entity_id) == uuid
+        assert _gets_off(b, a) == (x - 4, y, z)         # (the sheep looks south: to the right of that)
+        b.close()
+        srv.wait_log("Bob left the game")
+        collect(a, ticks=4)
+        assert his(a, None) == uuid
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world, **options)
+        a = wet_start(srv)
+        b, where = bob_comes()
+        collect(a, ticks=4)
+        until(a, lambda _: of_type(a, "kSheep") and of_type(a, "kCow"), ticks=1000)
+        assert where == [] and b.rides() is None and his(a, None) == uuid, (where, b.rides())
+        assert edge_is_whole(a) and srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_crash_takes_nobodys_mount_and_makes_no_second():
+    """What a player rides is in the player's file, what nobody rides in its chunk, and the two are written each at its own time: so whatever
+    changes hands is in both before it is out of either (docs/conventions/riding.md, "In one of the two at every moment"). The server
+    is killed in the moment in which Bob's file has the sheep he got on, and again in the one in which it has it no more: each time there is
+    one sheep in the world that comes back, under him or on its own."""
+    world = tempfile.mkdtemp(prefix="world-riding-")
+    srv = None
+    x, y, z = SPAWN
+    path = os.path.join(world, "playerstate", player_file("Bob"))
+    region = os.path.join(world, "chunks", "minecraft", "overworld", "r.0.0.rgn")
+
+    def starts() -> Client:
+        nonlocal srv
+        srv = Server(EXE, world=world, autosave_seconds=1)
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        collect(b, ticks=10, teleports=[])
+        return b
+
+    def killed_when(b: Client, in_his_file: bool) -> None:
+        def has() -> bool:
+            with open(path, "rb") as f:
+                return sheep in f.read()
+        pass_ticks((b,), lambda _: os.path.exists(path) and has() == in_his_file, ticks=3000)
+        srv.proc.kill()             # (nothing is written on the way out)
+        srv.proc.wait()
+        os.unlink(srv.log.name)
+        srv.stop()
+
+    try:
+        b = starts()
+        make_op(srv, b, "Bob")
+        run_command(b, "tick freeze")
+        sheep = bytes.fromhex(_mob(b, "kSheep", f"summon sheep {x - 3} {y} {z} {{{STILL}}}").uuid)
+        # (Its chunk has it before he gets on: then it is in both when the server is killed.)
+        since = os.path.getmtime(region) if os.path.exists(region) else 0.0
+        pass_ticks((b,), lambda _: os.path.exists(region) and os.path.getmtime(region) > since, ticks=3000)
+        run_command(b, "ride @s mount @e[type=sheep,limit=1]")
+        killed_when(b, in_his_file=True)
+
+        b = starts()
+        (one,) = of_type(b, "kSheep").values()
+        assert bytes.fromhex(one.uuid) == sheep and b.rides() == one.id, (one.uuid, b.rides())
+        _gets_off(b)
+        killed_when(b, in_his_file=False)
+
+        b = starts()
+        (one,) = of_type(b, "kSheep").values()
+        assert bytes.fromhex(one.uuid) == sheep and b.rides() is None, (one.uuid, b.rides())
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def who_sits_on_what_goes_to_another_dimension(srv: Server):
+    """Entity.teleportCrossDimension: whoever sits on what is sent to another dimension goes there too, and sits on it there. A player is one of
+    them: it gets off, is sent as far from the place as it stood then (calculatePassengerTransition), is told of the new level, and sits on
+    its pig again. Who is sent by itself gets off first, and takes along who sits on it; what it sat on stays. And a nether portal
+    takes them as they are, but asks what carries them alone (canUsePortal)."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    ida, (x, y, z) = a.entity_id, SPAWN
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 44.5 90 44.5"))
+    crossed(b, said=False)
+    settle(a)
+    reaches(a, "execute in minecraft:the_nether run fill 34 89 34 46 89 46 minecraft:stone", (b,))      # (there is nothing there)
+
+    # ---- three on each other, of whom none is a player
+    on_it = _one("chicken", f"Passengers:[{_one('bat')}]")
+    _mob(a, "kPig", f'summon pig {x + 4} {y} {z} {{{STILL},Rotation:[0f,0f],Tags:["theirs"],Passengers:[{on_it}]}}')
+    kinds = ("kPig", "kChicken", "kBat")
+    uuids = [next(iter(of_type(a, kind).values())).uuid for kind in kinds]
+    theirs, hen = "@e[tag=theirs,limit=1]", "@e[type=chicken,limit=1]"
+    step_game(a, 1)
+    said = reaches(a, f"execute in minecraft:the_nether run tp {theirs} 40.5 90 40.5", (b,))
+    assert said[0]["translate"] == "commands.teleport.success.location.single", said
+    pass_ticks((a, b), lambda _: not any(of_type(a, kind) for kind in kinds) and all(of_type(b, kind) for kind in kinds))
+    settle(b)
+    (pig,), (hen_,), (bat,) = (of_type(b, kind).values() for kind in kinds)
+    assert [e.uuid for e in (pig, hen_, bat)] == uuids and pig.passengers == [hen_.id] and hen_.passengers == [bat.id], (pig.passengers, hen_.passengers)
+    assert tuple(pig.spawned[0]) == (40.5, 90.0, 40.5), pig.spawned
+    # The hen comes home, with the bat; the pig stays there.
+    reaches(a, f"execute in minecraft:overworld run tp {hen} {x + 4} {y} {z}", (b,))
+    pass_ticks((a, b), lambda _: of_type(a, "kChicken") and of_type(a, "kBat") and not of_type(b, "kChicken"))
+    settle(b)
+    collect(a)
+    (hen_,), (bat,) = of_type(a, "kChicken").values(), of_type(a, "kBat").values()
+    assert hen_.passengers == [bat.id] and pig.passengers == [] and [e.uuid for e in (hen_, bat)] == uuids[1:], (hen_.passengers, pig.passengers)
+
+    # ---- one with a player on it. (It looks south: she gets off to the west of it.)
+    reaches(a, "kill @e[type=!player]", (b,))
+    step_game(a, 22)
+    settle(b)
+    uuid = _mob(a, "kPig", f'summon pig {x + 4} {y} {z} {{{STILL},Rotation:[0f,0f],Tags:["hers"],Passengers:[{_one("chicken")}]}}').uuid
+    run_command(a, "ride @s mount @e[tag=hers,distance=..9]")       # (about her: nobody elsewhere is asked)
+    went = cross_over(a, "execute in minecraft:the_nether run tp @e[tag=hers,limit=1] 40.5 90 37.5", rides=True)
+    assert went["respawn"]["dimension"] == "minecraft:the_nether", went["respawn"]
+    assert went["off"]["pos"] == (x + 3, y, z) and went["teleport"]["pos"] == (39.5, 90.0, 37.5), (went["off"], went["teleport"])
+    assert math.dist(went["own"]["pos"], (40.5, 90.0 + SITS["pig"], 37.5)) < 1e-6, went["own"]
+    here = a.entities[a.rides()]
+    (hen_,) = of_type(a, "kChicken").values()
+    assert here.uuid == uuid and here.passengers == [a.entity_id, hen_.id], (here.uuid, here.passengers)
+    pass_ticks((b,), lambda _: any(e.uuid == uuid and len(e.passengers) == 2 for e in b.entities.values()))
+    (seen,) = [e for e in b.entities.values() if e.uuid == uuid]
+    assert seen.passengers == [ida, hen_.id], seen.passengers
+
+    # She goes home alone.
+    cross_over(a, f"execute in minecraft:overworld run tp @s {x} {y} {z}")
+    assert a.rides() is None
+    pass_ticks((a, b), lambda _: seen.passengers == [hen_.id])
+    assert not of_type(a, "kPig"), a.entities
+
+    # ---- a portal
+    run_command(a, "fill 10 -61 12 13 -57 12 obsidian")
+    run_command(a, "fill 11 -60 12 12 -58 12 air")
+    run_command(a, "setblock 11 -60 12 fire")
+    _mob(a, "kPig", f'summon pig 12.0 {y} 12.5 {{{STILL},Tags:["last"],Passengers:[{_one("chicken")}]}}')
+    left = _until(a, lambda: not of_type(a, "kPig"), 10)
+    assert left is not None and not of_type(a, "kChicken"), a.entities
+    asks = "execute in minecraft:the_nether run data get entity @e[tag=last,limit=1] Passengers[0].id"
+    for _ in range(200):
+        said = reaches(a, asks, (b,))
+        if said[0].get("translate") == "commands.data.entity.query":
+            break
+    assert shown(said[0]["with"][-1]) == '"minecraft:chicken"', said
+
+
+@test()
+def a_rider_is_told_what_its_mount_is(srv: Server):
+    """A client moves what its player steers, as fast as that goes: so it is told the attributes of what it sits on as of its own - as it gets on,
+    and when one changes -, and whoever merely sees that is told no more than ever. And it is told what effects it is under (PlayerList.
+    sendActiveEffects, LivingEntity.sendEffectToPassengers), which leave its client as it gets off (ServerPlayer.removeVehicle)."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    SPEED, FAST, SLOW = mc.ATTRIBUTE["kMovementSpeed"], mc.EFFECT["kSpeed"], mc.EFFECT["kSlowness"]
+    PIG = "@e[type=pig,limit=1]"
+    pig = _mob(a, "kPig", f"summon pig {SPAWN[0] + 4} {SPAWN[1]} {SPAWN[2]} {{{STILL}}}")
+    settle(b)
+    seen = b.entities[pig.id]
+    run_command(a, f"attribute {PIG} minecraft:movement_speed base set 0.4")
+    run_command(a, f"effect give {PIG} minecraft:speed 1000 1")
+    step_game(a, 1)
+    settle(b)
+    assert SPEED not in pig.attributes and SPEED not in seen.attributes and pig.id not in a.effects, (pig.attributes, a.effects)
+    run_command(a, f"ride @s mount {PIG}")
+    base, by = pig.attributes[SPEED]
+    assert base == 0.4 and [m[0] for m in by] == ["minecraft:effect.speed"], pig.attributes
+    assert list(a.effects[pig.id]) == [FAST] and a.effects[pig.id][FAST][0] == 1, a.effects
+    run_command(a, f"attribute {PIG} minecraft:movement_speed base set 0.5")
+    run_command(a, f"effect give {PIG} minecraft:slowness 1000 0")
+    collect(a, ticks=4)
+    settle(b)
+    assert pig.attributes[SPEED][0] == 0.5 and sorted(a.effects[pig.id]) == sorted((FAST, SLOW)), (pig.attributes, a.effects)
+    run_command(a, f"effect clear {PIG} minecraft:slowness")
+    assert list(a.effects[pig.id]) == [FAST], a.effects
+    _gets_off(a, b)
+    assert a.effects[pig.id] == {} and SPEED not in seen.attributes and pig.id not in b.effects, (a.effects, seen.attributes, b.effects)
+
+
+@test(gamemode="survival")
+def a_spear_throws_a_rider_off(srv: Server):
+    """KineticWeapon.damageEntities: a spear that is held out gets whoever it touches off what they sit on, where its holder comes on fast
+    enough - an iron one at eleven blocks a second, within fifty ticks of being ready (dismount_conditions) -, and does no more than hurt
+    them where he comes at ten."""
+    a, b, _, idb, pig = fight_start(srv, "iron_spear")
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    RELEASE = 6             # ServerboundPlayerActionPacket.Action
+    cow = _mob(a, "kCow", f"summon cow {bx} {by} {bz + 3} {{{STILL},Rotation:[0f,0f]}}")
+    run_command(a, "ride @e[type=pig,limit=1] mount @e[type=cow,limit=1]")
+    hold(b, 0)
+    settle(a, b, ticks=30)
+    assert cow.passengers == [pig], cow.passengers
+    health = lambda: a.entities[pig].data[D_HEALTH][1]     # noqa: E731
+
+    def comes_on(blocks: float) -> None:
+        """Bob raises it - looking up -, and when it is ready he looks at the pig, which sits as high as his eyes are, and comes on so far in one
+        tick; then he is back where he was, with his arm down."""
+        b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, -60.0))
+        collect(b)
+        settle(a, b, ticks=16)
+        b.send("move_player_pos_rot", struct.pack(">dddffB", bx, by, bz + blocks, 0.0, 0.0, 1))
+        settle(a, b, ticks=2)
+        b.send("client_tick_end")
+        settle(a, b, ticks=2)
+        b.send("player_action", varint(RELEASE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+        settle(a, b, ticks=16)
+
+    comes_on(0.5)
+    assert health() == 190.0 and cow.passengers == [pig], (health(), cow.passengers)     # (one of his own, nine for the speed)
+    comes_on(0.7)
+    assert health() == 176.0 and cow.passengers == [], (health(), cow.passengers)
+
+
+@test()
+def an_armor_stand_pushes_a_cart(srv: Server):
+    """ArmorStand.pushEntities: a stand pushes a minecart it touches, which goes the other way along its rail - and no other of the seven: only one
+    that somebody could sit in (AbstractMinecart.isRideable)."""
+    a = wet_start(srv)
+    for z, kind in ((11, "minecart"), (14, "chest_minecart")):
+        run_command(a, f"fill 3 -60 {z} 8 -60 {z} rail[shape=east_west]")
+        run_command(a, f"summon {kind} 5.5 -59.9375 {z}.5")
+        run_command(a, f"summon armor_stand 5.8 -60 {z}.5")
+    step_game(a, 3)
+    goes = [float(_entity_tag(a, f"@e[type={kind},limit=1]", "Motion[0]").rstrip("d")) for kind in ("minecart", "chest_minecart")]
+    assert goes[0] < -0.01 and goes[1] == 0.0, goes
 
 
 def by_portal(c: Client, others: tuple = (), ticks: int = 60) -> dict:

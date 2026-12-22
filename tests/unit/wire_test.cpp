@@ -1987,6 +1987,8 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     check(id::kMovePlayerPosRot, Widest().raw(33), sb::MovePlayer::decode_pos_rot);
     check(id::kMovePlayerRot, Widest().raw(9), sb::MovePlayer::decode_rot);
     check(id::kMovePlayerStatusOnly, Widest().raw(1), sb::MovePlayer::decode_status);
+    check(id::kMoveVehicle, Widest().raw(33), sb::MoveVehicle::decode);
+    check(id::kPaddleBoat, Widest().raw(2), sb::PaddleBoat::decode);
     check(id::kPickItemFromBlock, Widest().raw(9), sb::PickItemFromBlock::decode);
     check(id::kPickItemFromEntity, Widest().var(1).raw(1), sb::PickItemFromEntity::decode);
     check(id::kPingRequest, Widest().raw(8), [](Reader& r) { r.be64(); });
