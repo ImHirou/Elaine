@@ -1213,8 +1213,8 @@ TEST(Maps, AMapsFileHoldsFramesAndBanners) {
         EXPECT_EQ(back.decorations[1].shown, (MapData::Mark{frame, 20, 40, 8}));
         EXPECT_EQ(name_of(back, 1), "");
         for (usize cut = 1; cut <= file.size() - head; ++cut) {
-            MapData none;
-            EXPECT_FALSE(server::read_map(std::span<const u8>(file).first(file.size() - cut), none)) << cut;
+            MapData none;  // (without the whole of its banners it is the file of a map that has none)
+            EXPECT_EQ(server::read_map(std::span<const u8>(file).first(file.size() - cut), none), cut == 4 + 25 + 5) << cut;
         }
     }
     for (i32 i = 0; i < 255; ++i) map.put_frame({i % 60, i, i / 60, 0}, 0);

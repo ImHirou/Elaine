@@ -40,6 +40,13 @@ namespace {
 
 constexpr Layout kOverworld{-64, -4, 24, true};
 
+// What a loop that pumps until something is there does between two ticks: it sleeps until a worker has finished with something
+// (base::Workers::wait). A loop that only gives its turn away has turned a hundred thousand times before a worker gets one, on a
+// machine that has other work.
+void wait_for(base::Workers& workers) {
+    if (workers.threads() != 0) workers.wait(base::now_ns() + 1'000'000);
+}
+
 std::vector<u8> bytes_of(std::mt19937& rng, usize n, bool compressible) {
     std::vector<u8> v(n);
     for (u8& b : v) b = compressible ? static_cast<u8>(rng() % 3) : static_cast<u8>(rng());
@@ -613,7 +620,7 @@ TEST(Persistence, RequestedChunksAreLitAndTickAsTheirNeighboursArrive) {
             dim.pump(tick);
             ready.insert(ready.end(), dim.ready().begin(), dim.ready().end());
             dim.ready().clear();
-            if (threads) std::this_thread::yield();
+            wait_for(workers);
         }
         ASSERT_EQ(dim.chunk_count(), 81u);
         EXPECT_EQ(dim.loading_count(), 0u);
@@ -633,7 +640,7 @@ TEST(Persistence, RequestedChunksAreLitAndTickAsTheirNeighboursArrive) {
         EXPECT_TRUE(dim.frame_if_ready(c).empty());
         for (u64 tick = 0; dim.frame_if_ready(c).empty() && tick < 100000; ++tick) {
             dim.pump(1000 + tick);
-            if (threads) std::this_thread::yield();
+            wait_for(workers);
         }
         const std::span<const u8> made = dim.frame_if_ready(c);
         ASSERT_FALSE(made.empty());
@@ -649,13 +656,13 @@ TEST(Persistence, RequestedChunksAreLitAndTickAsTheirNeighboursArrive) {
 
 namespace {
 // The chunks of a square of radius 2, there with the last of these ticks: the one in the middle ticks.
-Chunk& middle_chunk(Dimension& dim, u32 threads) {
+Chunk& middle_chunk(Dimension& dim, base::Workers& workers) {
     for (i32 x = -2; x <= 2; ++x)
         for (i32 z = -2; z <= 2; ++z) dim.request(x, z);
     for (u64 tick = 0; dim.chunk_count() < 25 && tick < 100000; ++tick) {
         dim.pump(tick);
         dim.ready().clear();
-        if (threads) std::this_thread::yield();
+        wait_for(workers);
     }
     Chunk* c = dim.find(0, 0);
     EXPECT_TRUE(c && c->ticking);
@@ -671,7 +678,7 @@ TEST(Persistence, AChunkThatChangesWithEveryTickIsSentAllTheSame) {
         Hills gen;
         base::Workers workers(threads);
         Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, &workers, dir.path, false);
-        Chunk& c = middle_chunk(dim, threads);
+        Chunk& c = middle_chunk(dim, workers);
         u64 tick = 1000;
         const auto ask = [&](bool due) {  // a tick of the game's: what the workers have done, a change, who waits for the chunk
             dim.pump(++tick);
@@ -705,10 +712,10 @@ TEST(Persistence, AChunkThatChangesWithEveryTickIsSentAllTheSame) {
             dim.pump(++tick);
             const std::span<const u8> f = dim.frame_if_ready(c);
             got.assign(f.begin(), f.end());
-            std::this_thread::yield();
+            wait_for(workers);
         }
         EXPECT_FALSE(c.frame_cut.any());
-        while (dim.pump(++tick), c.frame_job != 0) std::this_thread::yield();  // (what is still with a worker comes back)
+        while (dim.pump(++tick), c.frame_job != 0) wait_for(workers);  // (what is still with a worker comes back)
     }
 }
 
@@ -720,7 +727,7 @@ TEST(Persistence, AWorkerFramesWhatIsTooLongAsTheTickDoes) {
         base::Workers workers(2);
         Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, &workers, dir.path, false);
         Dimension at_once(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
-        Chunk& c = middle_chunk(dim, 2);
+        Chunk& c = middle_chunk(dim, workers);
         at_once.frame(0, 0);
         std::mt19937 one(9), other(9);
         add_tagged(dim, 0, 300, 9000, noise ? &one : nullptr);
@@ -730,7 +737,7 @@ TEST(Persistence, AWorkerFramesWhatIsTooLongAsTheTickDoes) {
             const std::span<const u8> f = dim.frame_if_ready(c);
             by_worker.assign(f.begin(), f.end());
             dim.pump(tick);
-            std::this_thread::yield();
+            wait_for(workers);
         }
         ASSERT_FALSE(by_worker.empty());
         EXPECT_TRUE(frame_of(at_once, 0, 0) == by_worker);
@@ -1264,7 +1271,7 @@ TEST(Persistence, ChunksMadeInStagesComeAsTheyWereAskedFor) {
                     if (came) came->push_back({a.chunk->x, a.chunk->z});
                 dim.release_adopted();
                 dim.ready().clear();
-                if (threads) std::this_thread::yield();
+                wait_for(workers);
             }
             ASSERT_EQ(dim.chunk_count(), chunks);
         };
@@ -1348,7 +1355,7 @@ TEST(Persistence, WhatNobodyWantsAnyMoreIsNotMade) {
                 for (const Dimension::Adopted& a : dim.adopted()) came.push_back({a.chunk->x, a.chunk->z});
                 dim.release_adopted();
                 dim.ready().clear();
-                if (threads) std::this_thread::yield();
+                wait_for(workers);
             }
             ASSERT_EQ(dim.loading_count(), 0u);
         };
@@ -1678,7 +1685,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
 
     // What nobody reads: the chunk's other entries, and its entities, as tags.
     ASSERT_GT(ch.keep.len, 9u);
-    EXPECT_EQ(ch.keep.bytes[0], 1);
+    EXPECT_EQ(ch.keep.bytes[0], 2);  // (looked through as the chunk was read: neither of the two is made of an import)
     const u32 other = load_le<u32>(ch.keep.bytes + 1);
     nbt::Doc rest;
     ASSERT_EQ(rest.parse({ch.keep.bytes + 5, other}), nbt::Error::kNone);
