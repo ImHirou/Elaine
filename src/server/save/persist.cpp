@@ -175,7 +175,8 @@ void Game::free_block_entity(u32 kind, u32 data) {
         furnace_free_.push_back(data);
     } else if (sign_kind(kind)) {
         free_kept(signs_[data].keep);
-        signs_[data] = {};  // (tick_signs finds it dead, if somebody was writing on it)
+        sign_editors_.end(signs_, data);  // (if somebody was writing on it)
+        signs_[data] = {};
         sign_free_.push_back(data);
     } else if (kind == block_kind::kConduit) {
         free_kept(conduits_[data].keep);

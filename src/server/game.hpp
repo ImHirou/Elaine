@@ -3488,7 +3488,7 @@ class Game {
     bool placing_moved_ = false;
     bool told_moved_ = false;
     bool handling_tick_ = false;                   // Level.isHandlingTick: from the scheduled ticks to the block events of a tick
-    std::vector<u32> editing_signs_;               // the signs somebody may write on just now (tick_signs)
+    SignEditors sign_editors_;                     // the signs somebody may write on just now (tick_signs)
     const proto::sb::UseItemOn* using_ = nullptr;  // ...and the click itself, while its block is asked (Game::use_block)
     u32 last_use_face_ = 0;                        // the face of the block that is being clicked (BlockHitResult.getDirection)
     std::vector<BlockEventData> block_events_;

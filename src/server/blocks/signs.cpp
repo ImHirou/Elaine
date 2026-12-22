@@ -305,33 +305,22 @@ bool Game::sign_front_faces(u32 pi, const Sign& sign) const {
 
 // SignBlock.openTextEdit: this player may write on it now, and is sent the editor.
 void Game::open_sign_editor(u32 pi, u32 data, bool front) {
-    Sign& sign = signs_[data];
-    sign.editor = players_[pi].uuid;
-    if (!sign.editing) editing_signs_.push_back(data);
-    sign.editing = true;
+    sign_editors_.let(signs_, data, ents_.handle(pi));
+    const Sign& sign = signs_[data];
     // ServerPlayer.openTextEdit: the block first, so that the client has the sign it is to edit.
     send(pi, cb::BlockUpdate{sign.x, sign.y, sign.z, world_.block(sign.x, sign.y, sign.z)});
     send(pi, cb::OpenSignEditor{sign.x, sign.y, sign.z, front});
 }
 
-// SignBlockEntity.tick: whoever may write on it and has gone, or has walked more than four
-// blocks beyond its reach, may not any more.
+// SignBlockEntity.tick (clearInvalidPlayerWhoMayEdit): whoever may write on it and is in this level no more - gone, dead
+// and out of it, in another dimension - or has walked more than four blocks beyond its reach, may not any more.
 void Game::tick_signs() {
-    for (usize i = 0; i < editing_signs_.size();) {
-        Sign& sign = signs_[editing_signs_[i]];
-        bool still = sign.alive && sign.editing;
-        if (still) {
-            still = false;
-            for (u32 pi = 0; pi < players_.size(); ++pi)
-                if (players_[pi].uuid == sign.editor) still = within_reach(pi, {sign.x, sign.y, sign.z}, 4.0);
-        }
-        if (still) {
-            ++i;
-            continue;
-        }
-        if (sign.alive) sign.editing = false;
-        editing_signs_[i] = editing_signs_.back();
-        editing_signs_.pop_back();
+    for (usize i = sign_editors_.open.size(); i-- > 0;) {  // (backwards: the last takes the place of one that goes)
+        const u32 data = sign_editors_.open[i];
+        const Sign& sign = signs_[data];
+        const u32 pi = ents_.resolve(sign.editor);
+        if (pi >= players_.size() || (ents_.flags[pi] & entity::flag::kGone) || !within_reach(pi, {sign.x, sign.y, sign.z}, 4.0))
+            sign_editors_.end(signs_, data);
     }
 }
 
@@ -353,7 +342,7 @@ void Game::on_sign_update(u32 pi, const sb::SignUpdate& u) {
         !sign_kind(world::block_info_of(world_.block(u.pos.x, u.pos.y, u.pos.z)).kind))
         return;
     Sign& sign = signs_[ref->data];
-    if (sign.waxed || !sign.editing || !(sign.editor == players_[pi].uuid)) {
+    if (sign.waxed || sign.editor != ents_.handle(pi)) {
         LOG_DEBUG("%s just tried to change a sign it may not edit", players_[pi].name.c_str());
         return;
     }
@@ -367,7 +356,7 @@ void Game::on_sign_update(u32 pi, const sb::SignUpdate& u) {
     }
     text.has_filtered = false;
     write_side(text, sign.text[side]);
-    sign.editing = false;  // setAllowedPlayerEditor(null); tick_signs drops it from its list
+    sign_editors_.end(signs_, ref->data);  // setAllowedPlayerEditor(null)
     sign_changed(ref->data);
 }
 
@@ -378,10 +367,9 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
     if (!ref || (ref->data & kOpaqueBlockEntity)) return Used::kPass;
     const u32 data = ref->data, kind = world::block_info_of(state).kind;
     Sign& sign = signs_[data];
-    Player& p = players_[pi];
     const bool front = sign_front_faces(pi, sign);
     const u32 side = front ? 0 : 1;
-    const bool others = sign.editing && !(sign.editor == p.uuid);  // otherPlayerIsEditingSign
+    const bool others = sign.editor != 0 && sign.editor != ents_.handle(pi);  // otherPlayerIsEditingSign
 
     // executeClickCommandsIfPresent: what the lines of that side do when clicked - if the sign
     // may (allow_op_features), else a line over the hotbar saying that it may not.

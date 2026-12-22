@@ -347,7 +347,7 @@ void Game::run() {
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
             if (UNLIKELY(!lids_.empty())) tick_shulker_boxes();
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
-            if (UNLIKELY(!editing_signs_.empty())) tick_signs();
+            if (UNLIKELY(!sign_editors_.open.empty())) tick_signs();
         }
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();

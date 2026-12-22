@@ -21,6 +21,25 @@ i32 total_cook_time(i32 ticks, float speed) {
 
 }  // namespace
 
+void SignEditors::let(std::vector<Sign>& signs, u32 data, u64 editor) {
+    Sign& sign = signs[data];
+    sign.editor = editor;
+    if (sign.editor_at != ~0u) return;
+    sign.editor_at = static_cast<u32>(open.size());
+    open.push_back(data);
+}
+
+void SignEditors::end(std::vector<Sign>& signs, u32 data) {
+    Sign& sign = signs[data];
+    if (sign.editor_at == ~0u) return;
+    const u32 last = open.back();  // (takes its place)
+    open[sign.editor_at] = last;
+    signs[last].editor_at = sign.editor_at;
+    open.pop_back();
+    sign.editor = 0;
+    sign.editor_at = ~0u;
+}
+
 void Furnace::set_item(u32 slot, ItemStack stack) {
     const bool same = !stack.empty() && item::same_item_same_components(items[slot], stack);
     items[slot] = std::move(stack);
