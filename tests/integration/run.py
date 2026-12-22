@@ -22479,6 +22479,7 @@ def a_client_says_where_it_is_once_a_tick(srv: Server):
     run_command(a, "tick freeze")
     run_command(a, "give Bob snowball")
     b.send(*place((x + 3.0, y, z + 4.0)))
+    settle(b)       # (read, before the command that she types)
     answer = taken_to((x, y, z + 4.0))
     b.send_together(answer, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 90.0, 0.0)), ended)
     settle(a, b)
