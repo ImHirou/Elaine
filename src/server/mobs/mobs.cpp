@@ -631,10 +631,9 @@ void Game::paths_near(BlockPos pos, world::BlockState old, world::BlockState now
         ai::Self near{};
         near.x = ents_.x[row], near.y = ents_.y[row], near.z = ents_.z[row];
         if (!ai::nav_should_recompute(m->nav, near, pos)) continue;
-        const Mover& mv = movers_[slot];
-        const phys::Kind kind =
-            mv.own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-        const ai::Self self = self_of(slot, row, kind);
+        // (NodeEvaluator.prepare: "entityWidth = Mth.floor(entity.getBbWidth() + 1)", and its height so - as large as it is
+        // now: a young one, a camel that lies.)
+        const ai::Self self = self_of(slot, row, kind_of(slot, row));
         ai::NavEnv env = nav_env();
         ai::nav_recompute(*m, self, env);
         if (m->nav.done()) {  // (no way any more: it follows none)

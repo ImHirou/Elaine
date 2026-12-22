@@ -659,7 +659,7 @@ class Game {
     void write_block_entities(const world::Chunk& c, base::ByteBuf& out) const;
     void write_entities(u64 chunk_key, base::ByteBuf& out);
     void write_entity(u32 slot, base::ByteBuf& out);
-    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot);
+    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1813,6 +1813,7 @@ class Game {
         double bullet_steer[3] = {0, 0, 0};
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
+    static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);

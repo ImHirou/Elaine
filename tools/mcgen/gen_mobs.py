@@ -1081,7 +1081,9 @@ PORTED_MOBS = {
             "getQuadLeashOffsets": "left out: leashes", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
             "setBred": "ported", "canUseSlot": "left out: saddles", "equipBodyArmor": "left out: saddles",
             "canDispenserEquipIntoSlot": "left out: saddles", "getTemper": "ported", "setTemper": "ported",
-            "modifyTemper": HORSES, "isPushable": "engine", "eating": HORSES, "causeFallDamage": "ported",
+            # (isPushable: "!isVehicle()" - where LivingEntity's asks "isAlive()" too, and that it climbs nothing.)
+            "modifyTemper": HORSES, "isPushable": "left out: a horse that dies is still pushed",
+            "eating": HORSES, "causeFallDamage": "ported",
             "getInventorySize": "left out: its inventory", "createInventory": "left out: its inventory",
             "getEquipSound": "left out: saddles",
             # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
@@ -1097,8 +1099,9 @@ PORTED_MOBS = {
             # of its being stuck that begins anew.)
             "followMommy": "left out: nobody follows the path it makes, and only a tag has one make it",
             "canEatGrass": "ported",
-            # (tick: the counts of a mouth, a tail, a rearing - and the sizes a client draws them with.)
-            "tick": "client", "mobInteract": "ported", "openMouth": HORSES, "setEating": "ported",
+            # (tick: a mouth shuts thirty ticks after it was opened, and what rears comes down when its count is out - told by
+            # the server too; a camel does neither. The rest is a client's: a tail, and the sizes all of it is drawn with.)
+            "tick": HORSES, "mobInteract": "ported", "openMouth": HORSES, "setEating": "ported",
             "setStanding": HORSES, "clearStanding": "ported", "getAmbientStandSound": HORSES, "standIfPossible": HORSES,
             "makeMad": HORSES, "tameWithName": HORSES, "tickRidden": RIDES, "getRiddenRotation": RIDES, "addPassenger": RIDES,
             "getRiddenInput": RIDES, "getRiddenSpeed": RIDES, "executeRidersJump": RIDES, "playJumpSound": RIDES,
@@ -1140,7 +1143,8 @@ PORTED_MOBS = {
             "isInPoseTransition": "ported", "isVisuallySittingDown": "client", "sitDown": "ported", "standUp": "ported",
             "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
             "resetLastPoseChangeTick": "ported", "resetLastPoseChangeTickToFullStand": "ported", "getPoseTime": "ported",
-            "getEquipSound": "left out: saddles", "getSaddleSound": "left out: saddles", "onSyncedDataUpdated": "client",
+            # (onSyncedDataUpdated: "dashCooldown = dashCooldown == 0 ? 55 : dashCooldown" as DASH changes, on either side.)
+            "getEquipSound": "left out: saddles", "getSaddleSound": "left out: saddles", "onSyncedDataUpdated": RIDES,
             "isTamed": "ported", "openCustomInventoryScreen": "left out: its inventory", "createBodyControl": "ported",
         },
     },

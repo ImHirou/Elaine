@@ -19,7 +19,9 @@
 //   * leashes (RandomSitting, the move control and onElasticLeashPull ask for one);
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother,
 //     and nobody follows it; the owner, whom a camel's class never asks for;
-//   * a camel husk's own: its food, that a hand has it stay (setPersistenceRequired), whom it carries;
+//   * a camel husk's own: its food, the sounds it gets up and lies down with (camel_stand_up and camel_sit_down play a
+//     camel's), that a hand has it stay (setPersistenceRequired), whom it carries; and of a horse's step all of it - without
+//     a mind it neither mends nor grazes (horse_step keeps its count behind one);
 //   * the game events of all of it (nothing listens), and what is a client's: the tail, the mouth, the animations.
 #include "server/mobs/behaviors.hpp"
 

@@ -230,6 +230,9 @@ struct Crossers final : Parcel {
     struct One {
         Arrival arrival;
         std::vector<u8> record;
+        // The game time it left at, by the clock of the game that wrote the record: what the record holds of game times
+        // is that clock's, and is moved to the clock of the game that reads it (Game::rebase).
+        u64 time = 0;
     };
     u8 version = 0;  // of the records
     u32 to = 0;      // the owner they go to
