@@ -2,6 +2,7 @@
 #include "nbt/nbt.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include "proto/wire.hpp"
@@ -253,6 +254,13 @@ double Tag::as_double() const {
         default: return static_cast<double>(as_long());
     }
 }
+
+// (A long is rounded once, not by way of a double.)
+float Tag::as_float() const { return type == kLong ? static_cast<float>(as_long()) : static_cast<float>(as_double()); }
+
+i64 Tag::long_value() const { return type == kDouble ? java_long(std::floor(as_double())) : as_long(); }
+
+i32 Tag::int_value() const { return type == kFloat || type == kDouble ? java_int(std::floor(as_double())) : as_int(); }
 
 Tag Tag::get(std::string_view key) const {
     if (type != kCompound) return {};

@@ -1165,4 +1165,10 @@ TEST(Collide, TheRaysOfAnExplosion) {
         EXPECT_TRUE(b.x > 6 && b.x < 10 && b.z > 6 && b.z < 10 && b.y < -57) << b.x << ' ' << b.y << ' ' << b.z;
     }
     EXPECT_GT(below, 20u);
+    // A creeper's radius is the byte its tag says, and twice that if it is charged: of nought or less no ray sets out.
+    for (const float radius : {0.0f, -1.0f, -56.0f, -256.0f}) {
+        more.assign(1, {1, 2, 3});
+        blast_positions(dim, 8.5, -59.93875, 8.5, radius, strengths, scratch, more);
+        EXPECT_TRUE(more.empty()) << radius;
+    }
 }

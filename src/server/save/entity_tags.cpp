@@ -81,14 +81,9 @@ constexpr std::string_view kPoseNames[6] = {"Head", "Body", "LeftArm", "RightArm
 // ArmorStand.DEFAULT_*_POSE, in that order.
 constexpr float kDefaultPose[6][3] = {{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-15, 0, 10}, {-1, 0, -1}, {1, 0, 1}};
 
-bool flag(nbt::Tag tag, std::string_view name) {  // getBooleanOr(name, false): a number that is not 0
-    const nbt::Tag t = tag.get(name);
-    return t.numeric() && t.as_int() != 0;
-}
-i32 number(nbt::Tag tag, std::string_view name, i32 fallback) {  // getIntOr / getShortOr
-    const nbt::Tag t = tag.get(name);
-    return t.numeric() ? t.as_int() : fallback;
-}
+bool flag(nbt::Tag tag, std::string_view name) { return bool_or(tag, name, false); }  // getBooleanOr(name, false)
+// getIntOr - and, its low bits, getShortOr and getByteOr.
+i32 number(nbt::Tag tag, std::string_view name, i32 fallback) { return int_or(tag, name, fallback); }
 // A list of exactly `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC).
 bool numbers(nbt::Tag t, u32 n, double* out) {
     if (!t.collection() || t.size() != n) return false;
@@ -105,9 +100,9 @@ bool numbers(nbt::Tag t, u32 n, double* out) {
 template <class Tag>
 void read_anger(nbt::Tag tag, Tag& out) {
     if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
-        out.anger_end = end.as_long(), out.has_anger_end = true;
+        out.anger_end = end.long_value(), out.has_anger_end = true;
     else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
-        out.anger_time = time.as_int(), out.has_anger_time = true;
+        out.anger_time = time.int_value(), out.has_anger_time = true;
     out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
 }
 
@@ -183,7 +178,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric())
-            c.absorption = static_cast<float>(absorbed.as_double());
+            c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
@@ -195,7 +190,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
-            out.health = static_cast<float>(health.as_double());
+            out.health = health.as_float();
             out.has_health = true;
         }
         if (const nbt::Tag worn = tag.get("equipment"); worn.type == nbt::kCompound) {  // EntityEquipment.CODEC
@@ -249,12 +244,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
         c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
-        if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
+        if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.int_value(), out.has_egg_time = true;
     } else if (type == entity_type::kArmadillo) {  // Armadillo's: "state" (ArmadilloState.CODEC: a name), "scute_time"
         if (const nbt::Tag state = tag.get("state"); state.type == nbt::kString)
             c.state = static_cast<u8>(armadillo_state_named(nbt::to_utf8(state.str())));
         if (const nbt::Tag scute = tag.get("scute_time"); scute.numeric())
-            out.scute_time = scute.as_int(), out.has_scute_time = true;
+            out.scute_time = scute.int_value(), out.has_scute_time = true;
     } else if (type == entity_type::kPolarBear) {  // PolarBear.readAdditionalSaveData: "readPersistentAngerSaveData"
         read_anger(tag, out);
     } else if (type == entity_type::kGoat) {
@@ -265,25 +260,19 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
-        const i32 face = static_cast<i8>(number(tag, "AttachFace", 0)) % 6;
+        const nbt::Tag at = tag.get("AttachFace");
+        const i32 face = at.numeric() ? static_cast<i8>(at.as_int()) % 6 : 0;
         c.attach = static_cast<u8>(face < 0 ? -face : face);
         c.state = static_cast<u8>(number(tag, "Peek", 0));
         const i32 colour = static_cast<i8>(number(tag, "Color", 16));
         c.variant = colour >= 0 && colour <= 15 ? static_cast<u8>(colour + 1) : u8{0};
     } else if (type == entity_type::kSnowGolem) {
-        // SnowGolem.readAdditionalSaveData: "setPumpkin(input.getBooleanOr("Pumpkin", true))" - a number whose
-        // byteValue is nought says no (NumericTag.byteValue: the low eight bits, of a float or a double Mth.floor's).
-        if (const nbt::Tag t = tag.get("Pumpkin"); t.numeric()) {
-            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
-            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) == 0) c.monster |= cold::kSheared;
-        }
+        // SnowGolem.readAdditionalSaveData: "setPumpkin(input.getBooleanOr("Pumpkin", true))".
+        if (!bool_or(tag, "Pumpkin", true)) c.monster |= cold::kSheared;
     } else if (type == entity_type::kIronGolem) {
-        // IronGolem.readAdditionalSaveData: "setPlayerCreated(input.getBooleanOr("PlayerCreated", false))" - a number
-        // whose byteValue is not nought says yes -, then "readPersistentAngerSaveData".
-        if (const nbt::Tag t = tag.get("PlayerCreated"); t.numeric()) {
-            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
-            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) != 0) c.monster |= cold::kPlayerCreated;
-        }
+        // IronGolem.readAdditionalSaveData: "setPlayerCreated(input.getBooleanOr("PlayerCreated", false))", then
+        // "readPersistentAngerSaveData".
+        if (bool_or(tag, "PlayerCreated", false)) c.monster |= cold::kPlayerCreated;
         read_anger(tag, out);
     } else if (entity::is_camel(type)) {
         // AbstractHorse.readAdditionalSaveData: "setEating(getBooleanOr("EatingHaystack", false))", "Bred", "Temper",
@@ -292,7 +281,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                                   (bool_or(tag, "Bred", false) ? entity::horse::kBred : 0) |
                                   (bool_or(tag, "Tame", false) ? entity::horse::kTame : 0));
         c.temper = number(tag, "Temper", 0);
-        if (const nbt::Tag at = tag.get("LastPoseTick"); at.numeric()) c.last_pose_tick = at.as_long();
+        if (const nbt::Tag at = tag.get("LastPoseTick"); at.numeric()) c.last_pose_tick = at.long_value();
     } else if (type == entity_type::kHoglin) {
         // Hoglin.readAdditionalSaveData: "getBooleanOr("IsImmuneToZombification", false)", "getIntOr("TimeInOverworld", 0)",
         // "getBooleanOr("CannotBeHunted", false)".
@@ -334,7 +323,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
             out.creeper_fuse = static_cast<i16>(number(tag, "Fuse", 30));
-            out.creeper_radius = static_cast<u8>(number(tag, "ExplosionRadius", 3));
+            out.creeper_radius = static_cast<i8>(number(tag, "ExplosionRadius", 3));  // (getByteOr: of 200, -56)
         } else if (classes & mobs::kClassEndermite) {  // Endermite.readAdditionalSaveData: "getIntOr("Lifetime", 0)"
             out.lifetime = number(tag, "Lifetime", 0);
         }
@@ -372,9 +361,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                 return false;
             }
         }
-        out.item_age = number(tag, "Age", 0);
-        out.pickup_delay = number(tag, "PickupDelay", 0);
-        out.item_health = number(tag, "Health", 5);
+        out.item_age = short_or(tag, "Age", 0);  // ItemEntity.readAdditionalSaveData: three shorts
+        out.pickup_delay = short_or(tag, "PickupDelay", 0);
+        out.item_health = short_or(tag, "Health", 5);
     } else if (type == entity_type::kExperienceOrb) {
         // ExperienceOrb.readAdditionalSaveData: three shorts, and a count that is one where it is no positive number.
         out.orb_health = static_cast<i16>(number(tag, "Health", 5));
@@ -383,14 +372,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const nbt::Tag count = tag.get("Count");
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
-        out.fuse = number(tag, "fuse", 80);
+        out.fuse = short_or(tag, "fuse", 80);
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
             out.has_falling = true;
         }
         out.falling_time = number(tag, "Time", 0);
-        out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
+        out.drop_item = bool_or(tag, "DropItem", true);
         out.cancel_drop = flag(tag, "CancelDrop");
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
@@ -437,11 +426,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_in_ground = flag(tag, "inGround");
             out.arrow_crit = flag(tag, "crit");
             if (const nbt::Tag damage = tag.get("damage"); damage.numeric()) out.arrow_damage = damage.as_double();
-            // Pickup.LEGACY_CODEC: the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
-            out.arrow_pickup = number(tag, "pickup", 0);
+            // Pickup.LEGACY_CODEC (Codec.BYTE): the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
+            const nbt::Tag pickup = tag.get("pickup");
+            out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
             if (out.arrow_pickup < kPickupDisallowed || out.arrow_pickup > kPickupCreativeOnly)
                 out.arrow_pickup = kPickupDisallowed;
-            if (number(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
+            if (byte_or(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
                 why = "Arrows that pierce";
                 return false;
             }
@@ -646,7 +636,7 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         const u64 delay = read.pickup_delay == 32767 ? kNever : static_cast<u64>(std::max(read.pickup_delay, 0));
         slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, delay, static_cast<u64>(std::max(read.item_age, 0)),
-                        static_cast<i8>(read.item_health));
+                        static_cast<i8>(std::clamp(read.item_health, -128, 127)));  // (kept in a byte: held to it)
     } else if (type == entity_type::kFallingBlock && read.has_falling) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);

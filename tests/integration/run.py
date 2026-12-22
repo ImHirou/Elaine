@@ -14170,6 +14170,62 @@ def entity_tags():
 
 
 @test()
+def numbers_in_a_tag(srv: Server):
+    """What a number in a tag is read as, where it is of another kind, or larger, than its field. A getter takes it from the tag
+    (NumericTag: a fraction is Mth.floor's, a short and a byte are the low bits of that, and a boolean is a byte that is not
+    nought); a codec from java.lang.Number (toward zero), and its boolean is any number but nought (NbtOps.getBooleanValue).
+    (Compared with a vanilla server by tools/vanilla/command_probe.py, section entities.)"""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+
+    def told(tag: str, *paths: str) -> list:
+        return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
+
+    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well; that of the least int, too.
+    HORNS = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
+    for tag, given, want in (("half", ("-0.5d", "0.5d", "256"), ["1b", "0b", "0b"]),
+                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["0b", "1b", "1b"])):
+        run_command(a, "summon goat %r %r %r {NoAI:1b,Tags:[%s],%s}" % (
+            x + 4, y, z, tag, ",".join(f"{key}:{value}" for key, value in zip(HORNS, given))))
+        assert told(tag, *HORNS) == want, (tag, told(tag, *HORNS))
+    # ---- getIntOr, getLongOr go down; getShortOr takes the low sixteen bits.
+    run_command(a, f"summon cow {x + 4} {y} {z + 3} {{NoAI:1b,Tags:[cow],ForcedAge:-2.5d,AgeLocked:-0.5f}}")
+    assert told("cow", "ForcedAge", "AgeLocked") == ["-3", "1b"], told("cow", "ForcedAge", "AgeLocked")
+    run_command(a, f"summon tnt {x + 4} {y} {z + 6} {{Tags:[tnt],fuse:40000}}")
+    assert told("tnt", "fuse") == ["-25536s"], told("tnt", "fuse")
+    # ---- codecs: a colour by the byte of its number (Codec.BYTE); a boolean of 256 and of a half is true, an int of -2.9 is -2.
+    run_command(a, f"summon sheep {x - 4} {y} {z} {{NoAI:1b,Tags:[sheep],Color:257}}")
+    assert told("sheep", "Color") == ["1b"], told("sheep", "Color")
+    run_command(a, f"summon pig {x - 4} {y} {z + 3} {{NoAI:1b,Tags:[pig],active_effects:[{{id:speed,duration:-1,ambient:256}}]}}")
+    assert told("pig", "active_effects[0].ambient") == ["1b"], told("pig", "active_effects")
+    run_command(a, f'summon armadillo {x - 4} {y} {z + 6} {{NoAI:1b,Tags:[dillo],Brain:{{memories:{{'
+                   '"minecraft:danger_detected_recently":{value:0.5d},"minecraft:gaze_cooldown_ticks":{value:-2.9d}}}}')
+    kept = [f'Brain.memories."minecraft:{key}".value' for key in ("danger_detected_recently", "gaze_cooldown_ticks")]
+    assert told("dillo", *kept) == ["1b", "-2"], told("dillo", *kept)
+    # ---- a block's own tag, by the same getters.
+    for given, want in (("-0.5d", "1b"), ("256", "0b")):
+        run_command(a, f"setblock 8 -60 14 oak_sign{{is_waxed:{given}}}")
+        said = run_command(a, "data get block 8 -60 14 is_waxed")["said"]
+        assert shown(said[0]["with"][-1]) == want, (given, said)
+        run_command(a, "setblock 8 -60 14 air")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- A creeper's fuse is a short and its radius a byte (getByteOr): of 40000 and 200 that is -25536 and -56. Its fuse has
+    # burnt down before it is lit, so it goes off in its first tick - and no ray of a blast that is smaller than nought sets out,
+    # nor is anybody near it hurt ("if (this.radius < 1.0E-5f) return").
+    change_mode(a, "gamemode survival")
+    run_command(a, f"summon creeper {x + 1} {y} {z} {{NoAI:1b,Tags:[boom],Fuse:40000,ExplosionRadius:200}}")
+    assert told("boom", "Fuse", "ExplosionRadius") == ["-25536s", "-56b"], told("boom", "Fuse", "ExplosionRadius")
+    booms, hits = len(a.explosions), len(a.damage_events)
+    assert step_game(a, 1) == {}
+    (blast,) = a.explosions[booms:]
+    assert (blast["radius"], blast["blocks"], blast["knockback"]) == (-56.0, 0, None), blast
+    assert a.health == 20.0 and len(a.damage_events) == hits, (a.health, a.damage_events[hits:])
+    assert not of_type(a, "kCreeper")
+
+
+@test()
 def spawn_eggs(srv: Server):
     """A spawn egg on a block makes what its entity_data names, where vanilla puts it: on top of the
     block that was clicked, beside it, into a plant - coming down on a slab, on a fence - looking a

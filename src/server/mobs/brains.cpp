@@ -758,6 +758,14 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
                     if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
                 }
                 break;
+            case mobs::kValueFlag:  // Codec.BOOL
+                if (!value.numeric()) continue;
+                saved.value = value.as_bool();
+                break;
+            case mobs::kValueNumber:  // Codec.INT
+                if (!value.numeric()) continue;
+                saved.value = value.as_int();
+                break;
             default:
                 if (!value.numeric()) continue;
                 saved.value = value.as_long();
