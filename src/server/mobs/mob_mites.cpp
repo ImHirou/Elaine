@@ -124,7 +124,7 @@ void Game::wake_friends(MobTick& t) {
                 if (host_by_infested(world_.block(pos.x, pos.y, pos.z)) == world::kAir) continue;  // instanceof InfestedBlock
                 // "level.destroyBlock(testPos, true, silverfish)" (mob_griefing: on) - and what comes out of it is
                 // an entity: rows move.
-                break_block(pos, true);
+                break_block(pos, true, kUpdateLimit, t.row);
                 t.row = ents_.by_slot(t.slot);
                 if (random() >> 63) return;  // random.nextBoolean()
             }

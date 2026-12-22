@@ -4,10 +4,10 @@
 //   HoldingPlayer.nextUpdatePacket, toggleBanner, checkBanners), MapBanner, MapItem.update and renderBiomePreviewMap, MapColor.
 //
 // A map is a square of 128 x 128 colours over a square of the world - a block a point at scale 0,
-// two at 1, sixteen at 4 - and marks on it: whoever carries it, the banners it was used on, and what the stack that names it
-// brought along (the cross of a treasure map). A map comes out of a loot table, of an empty map
-// that is used, or of a cartography table, which makes one larger or locks it (server/items/maps.cpp).
-// Nothing hangs one in a frame.
+// two at 1, sixteen at 4 - and marks on it: whoever carries it, the banners it was used on, what the stack that names it
+// brought along (the cross of a treasure map), and the frames it hangs in (server/items/map_frames.cpp). A map comes out of a
+// loot table, of an empty map that is used, or of a cartography table, which makes one larger or locks it
+// (server/items/maps.cpp).
 //
 // The pure half is here, so that it can be asked without a game; who carries what, the files and
 // the packets are the game's (server/items/maps.cpp).
@@ -64,7 +64,7 @@ class MapColors {
 struct MapData {
     static constexpr i32 kSide = 128;
     // So many marks a map takes of the stacks that name it, of all of them together (Decoration::brought). Vanilla has a
-    // limit for what is put on a map by hand (kMostTracked: banners and frames, of which there are none here) and none for a
+    // limit for what is put on a map by hand (kMostTracked: banners and frames) and none for a
     // stack's MAP_DECORATIONS, which stay on the map until the server stops and are told to everybody who carries it: a client
     // that writes its own stacks could bring any number. A treasure map brings one. The longest command a client can type (32500
     // characters, into a command block) names 930 - 35 characters is the shortest a mark can be written - and all of them are
@@ -105,7 +105,8 @@ struct MapData {
         bool same_as(const Banner& o) const { return x == o.x && y == o.y && z == o.z && color == o.color && named == o.named; }
     };
     static constexpr u32 kColors = 16;
-    // TRACKED_DECORATION_LIMIT: with more marks than this that count (map_mark_counts) no banner is put on a map.
+    // TRACKED_DECORATION_LIMIT: with more marks than this that count (map_mark_counts) no banner is put on a map, and it is hung
+    // in no frame.
     static constexpr u32 kMostTracked = 256;
     // So many bytes the names of a map's banners may be, of all of them together: with every change of its marks all of them are
     // told to everybody who carries it. As many banners as a map takes, each with a name as long as an anvil gives - fifty
@@ -139,7 +140,10 @@ struct MapData {
         // No player but another dimension's game, which has players that carry this map (hear_word): what changes on it is
         // that game's to be told as a holder is (the same marks). Those players are among `absent`.
         static constexpr u8 kPlayer = 0xFF;
+        // ...or all who see it in a frame here: one for them all (Game::FramedMap).
+        static constexpr u8 kFrames = 0xFE;
         u8 game = kPlayer;
+        bool watches() const { return game < kFrames; }
     };
     // One of a game's players, as that says it to the game whose map it is (Note::kMapWatch).
     struct Said {
@@ -147,6 +151,7 @@ struct MapData {
             kCarries,
             kHides,   // ...and wears what hides one from maps
             kGoneOn,  // it has taken the map on to a third dimension
+            kFramed,  // nobody: the map hangs in a frame there
         };
         u64 key = 0, life = 0;  // (Holder)
         u64 what = kCarries;    // (as wide as the others: nothing of it is a gap)
@@ -167,6 +172,13 @@ struct MapData {
         u64 until = 0;
         bool hides() const { return (there & hiding) != 0; }
     };
+
+    // MapFrame: a frame it hangs in, by the block that is in, and which way that faces (degrees). The map's file keeps it.
+    struct Frame {
+        i32 x = 0, y = 0, z = 0, turned = 0;
+        bool operator==(const Frame&) const = default;
+    };
+    static u64 frame_key(i32 x, i32 y, i32 z);
 
     i32 center_x = 0, center_z = 0;
     u8 scale = 0;  // 0..4: a point is 1 << scale blocks
@@ -200,6 +212,8 @@ struct MapData {
     u64 left_out = 0;                     // whom the games that watch were not told of last: Look::shown
     u64 marks = 1;                        // how often its marks have changed: setDecorationsDirty
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
+    std::vector<Frame> frames;            // frameMarkers
+    u32 framed = ~0u;                     // where among the maps in frames it is (Game::framed_); ~0u: in none that is loaded
     std::vector<Holder> carried_by;
     std::vector<Banner> banners;  // bannerMarkers: in the order they came (of a copy: their colours and names)
     u64 banner_changes = 1;       // how often those have changed
@@ -243,6 +257,13 @@ struct MapData {
     // addDecoration: that mark under that key, or no mark. `at`: where it was found last, and is now.
     void add_decoration(u32 type, u64 key, double x, double z, i8 rot, u32* at = nullptr);
     void remove_decoration(u64 key);
+    // tickCarriedBy, of a frame it hangs in (there are no more than kMostTracked + 1); removedFromFrame.
+    // put_frame: the key its mark is on the map by; 0: it is not, for there are too many or it hangs beyond the map's edge.
+    u64 put_frame(const Frame& frame, i8 rot);
+    // The mark by that key, of a frame in the block at (x, z), is turned so: on a map of the nether it spins. (`at`: as above.)
+    void turn_frame(u64 key, i32 x, i32 z, i8 rot, u32* at);
+    void take_frame(i32 x, i32 y, i32 z);
+    bool full_of_marks() const;  // isTrackedCountOverLimit(256)
     // tickCarriedBy, of a mark of the stack's: put on where the map has none of that key. True: it is one more that
     // stacks brought (kMostBrought are taken: Game::bring_marks).
     bool bring_decoration(u32 type, u64 key, double x, double z, i8 rot);
@@ -292,8 +313,8 @@ struct MapThrottle {
     // of the map - 16 KiB, deflated and enciphered, and if it is another dimension's mailed twice - for a packet of a dozen
     // bytes that says what is in a slot. An inventory holds 37, which is what comes at once with a player, and what a
     // player moves by hand is a few a second. A map that it does not begin to carry yet, it does a tick later.
-    // (It is of inventories. Who comes to a wall of maps in frames begins to see hundreds at once, and rightly: they are not
-    // to be asked of this, when there are any.)
+    // (It is of inventories. Who comes to a wall of maps in frames begins to see hundreds at once, and rightly: those have a
+    // measure of their own, FramedLine.)
     static constexpr u32 kCarry = 1, kCarryLimit = 128;
 
     u32 count = 0;
@@ -315,11 +336,13 @@ struct MapThrottle {
 
 // A map's file (<world>/maps/<number>.bin): its version; where its middle is (i32 x 2); its scale; its flags; the
 // dimension it shows, by its index (not in version 1: the overworld) - and its colours, of a map that has any (since version 3;
-// since version 4 a flag says so) - and its banners, of one that has any (since version 4): how many (u32), and of each its place
-// (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its length (u32).
+// since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that hangs in any (a flag says so, too):
+// how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has any: how many (u32), and of each its
+// place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its length (u32).
 inline constexpr usize kMapHead = 12, kMapFileSize = kMapHead + MapColors::kCount;
-inline constexpr usize kBannerBytes = 4 * 3 + 1 + 8 + 4;
-inline constexpr usize kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kBannerBytes + MapData::kMostNames;
+inline constexpr usize kFrameBytes = 4 * 4, kBannerBytes = 4 * 3 + 1 + 8 + 4;
+inline constexpr usize kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kFrameBytes + 4 +
+                                         (MapData::kMostTracked + 1) * kBannerBytes + MapData::kMostNames;
 void write_map(const MapData& map, u32 dimension, std::vector<u8>& out);
 // Whose map it is, by the first kMapHead bytes of its file; kDimensionCount (server/dimensions.hpp): they are no map's.
 u32 map_dimension(std::span<const u8> head);

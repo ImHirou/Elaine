@@ -19,7 +19,6 @@
 //   * rain (FarmlandBlock.randomTick: Level.isRainingAt wets it too) - it rains on no block yet;
 //   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
 //   * a ravager in a crop (CropBlock.entityInside, PitcherCropBlock's): no mob walks;
-//   * game events.
 #include "server/game.hpp"
 
 namespace server {
@@ -74,9 +73,10 @@ void Game::tick_farmland(BlockState state, BlockPos pos) {
 
 // FarmlandBlock.turnToBaseBlock: Block.pushEntitiesUp - whatever stands in the sixteenth of a block
 // that dirt has more than farmland is put on top of it - then the dirt.
-void Game::turn_to_base_block(BlockState state, BlockPos pos) {
+void Game::turn_to_base_block(BlockState state, BlockPos pos, u32 by) {
     push_entities_up(pos, 0.9375);
     set_block(pos, world::block_info_of(state).alt[0]);
+    game_event(events::kBlockChange, pos, by, world::block_info_of(state).alt[0]);
 }
 
 // Block.pushEntitiesUp, of a block that is whole from now and was so up to `from` of its height: whatever stands
@@ -113,7 +113,7 @@ void Game::trample(u32 row, BlockPos pos, double distance) {
     const BlockState state = state_for_client(pos);
     if (world::block_info_of(state).kind != block_kind::kFarmland) return;
     const PoseSize size = size_of(row);
-    if (size.width * size.width * size.height > 0.512f) turn_to_base_block(state, pos);
+    if (size.width * size.width * size.height > 0.512f) turn_to_base_block(state, pos, row);
 }
 
 // CropBlock.getGrowthSpeed: the ground under the crop and around it - farmland counts, wet farmland

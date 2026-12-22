@@ -114,6 +114,8 @@ Game::Used Game::use_food_on_stick(u32 pi, const ItemStack& held, u32 hand) {
     }
     // ServerPlayerGameMode.useItem: "if (resultStack == itemStack && ... itemStack.getDamageValue() == oldDamage) return result;
     // ... inventoryMenu.sendAllDataToRemote()" - of a creative player's nothing is another.
+    // (Asked of whatever an item's use may change in one place, `told_anew` of block_actions.cpp, once fishing's branch is in:
+    // then this line goes.)
     if (!item::same_item_same_components(now, before)) resend_menu(pi);
     return Used::kSuccessServer;
 }
@@ -138,6 +140,7 @@ bool Game::mount_jumps(u32 row) const { return entity::is_camel(ents_.type[row])
 // not dash again before its cooldown is over is its client's to mind: the server asks nothing of it.)
 void Game::mount_jump(u32 row, i32) {
     make_sound(row, ents_.type[row] == entity_type::kCamelHusk ? gen::sound::kEntityCamelHuskDash : gen::sound::kEntityCamelDash);
+    game_event_of(events::kEntityAction, row);
     set_dashing(row, true);
 }
 

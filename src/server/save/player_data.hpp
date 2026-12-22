@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (14)
+//     u8      version (16)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -49,6 +49,11 @@
 //     u8      who hurt it (LivingEntity): 1 a player that it remembers, 2 whoever hurt it last      - this and what follows
 //             of the first: its uuid, i32 for how many ticks more (lastHurtByPlayerMemoryTime)        not before version 14
 //             of the second: its uuid, i32 how many ticks ago (ticks_since_last_hurt_by_mob)
+//     i32 x3  its warden_spawn_tracker (WardenSpawnTracker): ticks_since_last_warning, warning_level,   - not before version 15
+//             cooldown_ticks
+//     VarInt n + n bytes   what it sat on, if nobody else did who is a player (RootVehicle); n = 0: nothing. u8 the version of a
+//             chunk's entities, the uuid of whom of them it sat on itself (Attach), then the vehicle and whoever else
+//             rides it as a chunk's bytes have them (server/save/persist.cpp)                         not before version 16
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -60,6 +65,7 @@
 #include "base/buf.hpp"
 #include "entity/effects.hpp"
 #include "entity/identity.hpp"
+#include "server/game_events.hpp"
 #include "server/game_mode.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
@@ -122,10 +128,14 @@ struct PlayerData {
     // version before 14).
     entity::Ref hurt_by_player, hurt_by_mob;
     i32 hurt_by_player_time = 0, hurt_by_mob_ago = 0;
+    Warnings warnings;  // as a new player's where the file says nothing of them (of a version before 15)
+    // What it came on and goes on, as the file has it - read where it is made again (Game::bring_vehicle). Nothing, where the
+    // file says nothing of it (of a version before 16).
+    std::vector<u8> vehicle;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 14;
+inline constexpr u8 kPlayerVersion = 16;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;

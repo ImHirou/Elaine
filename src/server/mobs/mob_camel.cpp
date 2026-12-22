@@ -21,7 +21,7 @@
 //     and nobody follows it; the owner, whom a camel's class never asks for;
 //   * a camel husk's mind, and of a horse's step all of it - without a mind it neither mends nor grazes (horse_step keeps its
 //     count behind one) -, and who comes with it (Husk.finalizeSpawn);
-//   * the game events of all of it (nothing listens), and what is a client's: the tail, the mouth, the animations.
+//   * what is a client's: the tail, the mouth, the animations.
 #include "server/mobs/behaviors.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -100,6 +100,7 @@ void Game::camel_sit_down(u32 row) {
     if (ents_.last_pose_tick(row) < 0) return;
     make_sound(row, husk(ents_.type[row]) ? gen::sound::kEntityCamelHuskSit : gen::sound::kEntityCamelSit);
     set_camel_pose(row, pose::kSitting);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, -static_cast<i64>(time_));
 }
 
@@ -108,6 +109,7 @@ void Game::camel_stand_up(u32 row) {
     if (ents_.last_pose_tick(row) >= 0) return;
     make_sound(row, husk(ents_.type[row]) ? gen::sound::kEntityCamelHuskStand : gen::sound::kEntityCamelStand);
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, static_cast<i64>(time_));
 }
 
@@ -115,6 +117,7 @@ void Game::camel_stand_up(u32 row) {
 // (resetLastPoseChangeTickToFullStand: "Math.max(0L, currentTime - 52L - 1L)") - whether it lay or not, and unheard.
 void Game::camel_stand_up_instantly(u32 row) {
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
 }
 
@@ -239,6 +242,7 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
         if (!heals && !loves && !grows) return Used::kPass;
         const float pitch = 1.0f + (random_float() - random_float()) * 0.2f;
         mob_play_sound(row, is_husk ? gen::sound::kEntityCamelHuskEat : gen::sound::kEntityCamelEat, 1.0f, pitch);
+        game_event_of(events::kEat, row);
         consume(pi, hand);  // AbstractHorse.fedFood
         return Used::kSuccessServer;
     }

@@ -68,6 +68,40 @@ struct Search {
     double distance = std::numeric_limits<double>::max();  // of the nearest so far, squared
 };
 
+// The starts of the set that stands in rings about the middle of the world (ConcentricRingsStructurePlacement: the
+// strongholds), of `wanted`: for who asks for the nearest of them again and again and is to be answered at once - an eye of
+// ender, whose thrower vanilla answers in the tick of the throw. All of its places are found once, a place a step
+// (NoiseGenerator::find_ring), each step by any worker, and never change afterwards; `nearest` then says of any block what a
+// Search for the same structures would.
+struct RingStarts {
+    std::vector<u16> wanted;
+    struct Place {
+        i32 cx, cz;
+        bool starts;  // one of the wanted starts in that chunk
+    };
+    std::vector<Place> places;  // in the order of the rings, as many as are found
+    i32 offset[3] = {0, 0, 0};  // the placement's locate_offset
+    bool done = false;
+
+    // ChunkGenerator.getNearestGeneratedStructure over the rings: in their order, each place that is nearer - by the middle of
+    // its chunk, at y 32 - than the last that had a start; the last that had one, as the block vanilla names for it
+    // (StructurePlacement.getLocatePos). False: there is none.
+    bool nearest(i32 x, i32 y, i32 z, i32 at[3]) const {
+        const Place* found = nullptr;
+        double closest = std::numeric_limits<double>::max();
+        for (const Place& p : places) {
+            const double dx = static_cast<double>(p.cx * 16 + 8) - x, dy = 32.0 - y, dz = static_cast<double>(p.cz * 16 + 8) - z;
+            const double distance = dx * dx + dy * dy + dz * dz;
+            if ((found && distance >= closest) || !p.starts) continue;
+            found = &p;
+            closest = distance;
+        }
+        if (!found) return false;
+        at[0] = found->cx * 16 + offset[0], at[1] = offset[1], at[2] = found->cz * 16 + offset[2];
+        return true;
+    }
+};
+
 // MapItemSavedData.createFresh: where the middle of a map of `scale` (0..4) lies that shows the
 // block (x, z) - maps of a scale cover the world side by side, never overlapping.
 inline i32 map_center(i32 at, i32 scale) {

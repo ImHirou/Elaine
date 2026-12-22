@@ -26,6 +26,7 @@ enum class SpawnReason : u8 {
     kOther,            // a command, an egg, a block that makes one
     kReinforcement,    // a zombie that another called when it was hurt (REINFORCEMENT: Zombie.hurtServer)
     kStructure,  // one a nether portal lets out (STRUCTURE; a structure's own are finalized as it is placed: worldgen/mobs.hpp)
+    kTrialSpawner,  // a trial spawner (TRIAL_SPAWNER): a spawner, and of the light nothing is asked (ignoresLightRequirements)
 };
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).

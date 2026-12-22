@@ -3,16 +3,20 @@
 #include <linux/futex.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <sys/eventfd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 
+#include "base/cgroup.hpp"
 #include "base/clock.hpp"
 #include "base/platform.hpp"
 
@@ -77,6 +81,47 @@ bool file_missing() { return errno == ENOENT; }
 // ---------------------------------------------------------------------------- threads
 
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
+
+void set_thread_background() {
+    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Five is a third of what the others weigh. It is a trade:
+    // on a laptop whose eight threads were wanted by thirty, a view of ten in a new world was there in 3 s with none, in 4 with
+    // five and in 5 to 8 with ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6.)
+    setpriority(PRIO_PROCESS, 0, std::min(getpriority(PRIO_PROCESS, 0) + 5, 19));
+}
+
+namespace {
+// One of the kernel's small files, whole; nothing where there is none.
+std::string text_of(const std::string& path) {
+    std::string out;
+    const File f = open_file(path.c_str(), kOpenRead);
+    if (f < 0) return out;
+    char part[1024];
+    for (;;) {
+        const ssize_t got = ::read(f, part, sizeof part);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        out.append(part, static_cast<usize>(got));
+    }
+    close_file(f);
+    return out;
+}
+}  // namespace
+
+u32 usable_processors() {
+    // (What std::thread::hardware_concurrency counts too. A set of the size there is a type for has room for 1024.)
+    cpu_set_t may;
+    u32 count = sched_getaffinity(0, sizeof may, &may) == 0 ? static_cast<u32>(CPU_COUNT(&may)) : 0;
+    if (count == 0) count = static_cast<u32>(std::max(sysconf(_SC_NPROCESSORS_ONLN), 1L));
+    // The group the process is in and every one around it: each may have a quota, and all of them hold. (In a container the
+    // tree begins at the container's own group, whatever path the process is told: that one is looked at last.)
+    std::string path(cgroup::path_of(text_of("/proc/self/cgroup")));
+    for (;;) {
+        if (const u32 share = cgroup::processors_of(text_of("/sys/fs/cgroup" + path + "/cpu.max")))
+            count = std::min(count, share);
+        if (path.empty()) return count;
+        path.resize(path.rfind('/'));
+    }
+}
 
 namespace {
 long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {

@@ -10,7 +10,7 @@
 // POT_DECORATIONS. What a client is shown is the block entity's update tag, which lies with its chunk; a stack
 // that goes in or out is not told (DecoratedPotBlockEntity has no setChanged of its own).
 //
-// What is NOT here: statistics, game events.
+// What is NOT here: statistics.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -88,11 +88,13 @@ Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, 
         send_particles(gen::particle::kDustPlume, x, pos.y + 1.2, z, 7, 0.0, 0.0, 0.0, 0.0);
         world_.mark_dirty(pos.x, pos.z);
         container_changed(pos);
+        game_event(events::kBlockChange, pos, pi);
         return Used::kSuccess;
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
     play_sound(gen::sound::kBlockDecoratedPotInsertFail, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     block_event(pos.x, pos.y, pos.z, kEventWobbles, kWobbleNegative);
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 
@@ -112,9 +114,9 @@ BlockState Game::pot_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
 
 // DecoratedPotBlock.onProjectileHit, by what may break blocks (Game::shot_may_break): cracked, and destroyed with its
 // drops.
-void Game::pot_shot(BlockState state, BlockPos pos) {
+void Game::pot_shot(BlockState state, BlockPos pos, u32 by) {
     if (!cracked(state)) set_block(pos, static_cast<BlockState>(state - pot::kCrackedStride), kUpdateAged);
-    break_block(pos, true);
+    break_block(pos, true, kUpdateLimit, by);
 }
 
 // DecoratedPotBlock.getDrops: the dynamic drop "sherds" - left, back, front, right: each that is there.

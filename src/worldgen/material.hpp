@@ -25,6 +25,8 @@ namespace worldgen {
 
 // MaterialSystem.buildSurface
 void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
+// The same as vanilla does it, every block of every column asked the rule whole: what the other is held to (WorldgenWays).
+void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
 
 // MaterialSystem.topMaterial: what the rule makes of one block as the top of its column - the
 // grass a carver puts back on the dirt it lays bare. False: nothing.
@@ -42,5 +44,8 @@ bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z,
                          i32 sea_level = proto::gen::worldgen::kPresets[proto::gen::worldgen::preset::kOverworld].sea_level);
 // Biome.hasPrecipitation
 bool has_precipitation(u16 biome);
+// Whether there is any place in such a biome, up to the height `max_y`, where it is not (warm_enough_to_rain): false of the
+// plains, of a desert - nothing freezes there and no snow lies, whatever is asked about.
+bool may_freeze(u16 biome, i32 max_y, i32 sea_level);
 
 }  // namespace worldgen

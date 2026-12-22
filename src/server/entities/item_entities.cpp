@@ -55,9 +55,9 @@ Box item_box(const entity::Store& e, u32 row) {  // EntityDimensions.makeBoundin
 }  // namespace
 
 // new ItemEntity(level, x, y, z, stack): it hops up, and up to a tenth of a block a tick sideways.
-void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
+u32 Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
     const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
-    spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
+    return spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
 }
 
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and
@@ -97,6 +97,7 @@ u32 Game::add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, do
     // passes there have been. kNever: ItemEntity.setNeverPickUp.
     item_pickup_.push_back(pickup_delay == kNever ? kItemNever : static_cast<i64>(first + pickup_delay));
     item_health_.push_back(health);
+    item_thrower_.push_back({});
     start_ticking(slot, proto::gen::physics::kMoverItem);
     return slot;
 }
@@ -126,6 +127,18 @@ u32 Game::item_expires(u32 k) const {
     return static_cast<u32>(from + kLifetime - 1);
 }
 
+// Entity.setInvulnerableTime: for so many of its ticks the item is hurt by nothing that does not bypass that (commonTick counts
+// them, at the beginning of each). No file and no other dimension is told of it.
+void Game::spare_item(u32 slot, u32 ticks) {
+    if (slot == kNone || ticks == 0) return;
+    spared_items_.push_back({ents_.handle(ents_.by_slot(slot)), item_born_[item_of_slot_[slot]] + ticks - 1});
+}
+bool Game::item_spared(u32 row) const {
+    const entity::Handle item = ents_.handle(row);
+    return std::any_of(spared_items_.begin(), spared_items_.end(),
+                       [&](const Spared& s) { return s.item == item && entity_tick_ <= s.until; });
+}
+
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
 void Game::remove_item(u32 slot) {
     unride(ents_.by_slot(slot));
@@ -144,6 +157,7 @@ void Game::remove_item(u32 slot) {
         item_age_from_[k] = item_age_from_[last];
         item_pickup_[k] = item_pickup_[last];
         item_health_[k] = item_health_[last];
+        item_thrower_[k] = item_thrower_[last];
         item_cell_[k] = item_cell_[last];
         item_of_slot_[item_slot_[k]] = k;
     }
@@ -152,6 +166,7 @@ void Game::remove_item(u32 slot) {
     item_age_from_.pop_back();
     item_pickup_.pop_back();
     item_health_.pop_back();
+    item_thrower_.pop_back();
     item_cell_.pop_back();
     item_of_slot_[slot] = kNone;
 }
@@ -171,6 +186,10 @@ void Game::move_item_cell(u32 slot, double old_x, double old_z) {
 void Game::tick_item(u32 slot, u32 row) {
     u32 k = item_of_slot_[slot];
     if (UNLIKELY(ents_.item[row].empty())) return remove_item(slot);  // "if (getItem().isEmpty()) discard()"
+    if (UNLIKELY(!spared_items_.empty()))                             // (...and with its last tick of that it is spared no more)
+        std::erase_if(spared_items_, [&](const Spared& s) {
+            return s.until < entity_tick_ || (s.until == entity_tick_ && s.item == ents_.handle(row));
+        });
     const double ox = ents_.x[row], oy = ents_.y[row], oz = ents_.z[row];
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
@@ -192,13 +211,16 @@ void Game::tick_item(u32 slot, u32 row) {
     if (const Burnt burnt = took_fire(row, body, began, false);
         UNLIKELY(burnt.any()) && !body.fire_immune && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
+        const auto hurt_once = [&] { game_event_of(events::kEntityDamage, row, kNone); };  // (nobody's: "source.getEntity()")
+        if (burnt.burned) hurt_once();
         // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire
         // ("health = (int) (health - damage)").
-        for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i));
+        for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i)), hurt_once();
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
         for (u32 i = 0; i < burnt.lava && health > 0; ++i) {
             health -= 4;
+            hurt_once();
             if ((health <= 0 || tick_count % 10 == 0) && !silent)
                 play_sound(gen::sound::kEntityGenericBurn, proto::gen::physics::kEntity[entity_type::kItem].sound_source,
                            m.pos[0], m.pos[1], m.pos[2], 0.4f, 2.0f + random_float() * 0.4f);

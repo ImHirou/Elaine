@@ -524,7 +524,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A class that moves in a way of its own** is ported with its mind: a spider is out of `gen_physics.OWN_MOVEMENT`
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
-- **A method that is ported in part** is entered `left out: <what is missing>`: a zombie's drowning, lightning,
+- **A method that is ported in part** is entered `left out: <what is missing>`: a zombie's drowning,
   leashes - each in its entry, and the type is "in part".
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
@@ -607,6 +607,7 @@ test of one has to know are `mob-brains.md`.
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
+| `lightning` | a bolt on one of each class that has an answer of its own to it, and on some that have none: who is there after its first two ticks, and how whole |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
@@ -670,7 +671,7 @@ Each step ends compared with vanilla and through `tools/check.py full`.
 
 1. **Eyes** (what an operator is told, and a probe that records it), 2. **the pathfinder**, 3. **steering**, 4. **the
    mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), a pig's saddle in a
-   hand, a chicken's jockey, lightning, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
+   hand, a chicken's jockey, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
    path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:
@@ -731,7 +732,8 @@ so; `gen_mobs.py` stops at whatever is missing):
    zombie villager or a drowned a mind takes it out of `entity::is_zombie_body`, and `finalize_zombie_body` goes with the last of
    them: `finalize_monster` does the same of one that thinks. `Game::watch_room`, which puts a body without a mind beside the block
    that smothers it and is not vanilla's (`spawning.md`, "A new chunk"), asks `mind_of` itself: nothing to do there; it goes
-   when nobody is left without a mind.
+   when nobody is left without a mind. Whoever gives the warden one: `Game::summon_warden` makes it, once `Game::kWardenThinks` says so (`game-events.md`), and it is
+   a listener that moves.
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
 7. **Compared**: steps in the probe part of its family, or in a part of its own (a monster's: with what "...of a fight"

@@ -54,7 +54,7 @@
             h.append(el("small", "", `${t.done}/${t.of}` + (t.half ? ` · ${t.half} in part` : "")));
             section.append(h);
         }
-        // Parts with nothing to say of what is missing go in columns, as the Blocks page has them.
+        // Parts with nothing to say of what is missing go in columns, as the Commands page has them.
         const ul = el("ul", rows.some((r) => r[2]) ? "parts" : "items");
         for (const r of rows) ul.append(part(r));
         section.append(ul);

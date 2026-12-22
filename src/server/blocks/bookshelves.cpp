@@ -9,7 +9,7 @@
 // (one book a slot, books alone), what spills when the block goes, what is written with the chunk; the slot
 // that was touched last is Chest::num[kLastSlot].
 //
-// What is NOT here: statistics, game events.
+// What is NOT here: statistics.
 #include <cmath>
 
 #include "item/food.hpp"
@@ -76,6 +76,7 @@ void Game::bookshelf_slot_changed(BlockPos pos, u32 slot) {
         if (c.items[i].empty()) now = static_cast<BlockState>(now + (shelf::kSlot0OccupiedStride >> i));
     world_.mark_dirty(pos.x, pos.z);
     set_block(pos, now);
+    game_event(events::kBlockChange, pos, kNone, now);
 }
 
 // ChiseledBookShelfBlock.getAnalogOutputSignal: the slot that was touched last, counted from one.
@@ -117,6 +118,7 @@ Game::Used Game::use_bookshelf(u32 pi, BlockPos pos, BlockState state, const Blo
     // "if (!player.getInventory().add(retrievedBook)) player.drop(retrievedBook, false)"
     if (!p.menu.inv.add(-1, book, p.instabuild())) drop(pi, std::move(book), false, false);
     touch_inventory(pi);
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 

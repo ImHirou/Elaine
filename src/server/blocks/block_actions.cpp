@@ -111,6 +111,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
         for (const u32 slot : *slots) add(slot);
     for (const Cloud& c : clouds_) add(c.slot);
+    for (const ItemSpawner& s : item_spawners_) add(s.slot);
 }
 
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
@@ -312,6 +313,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_end_crystal(pi, u);  // server/end/crystals.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
+                used = hang_item(pi, u, held);  // server/entities/hanging.cpp
+            } else if (held.info().kind == gen::item_kind::kCushion) {
+                used = place_cushion(pi, u, held);  // server/entities/cushions.cpp
+            } else if (held.info().kind == gen::item_kind::kArmorStand) {
+                used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
                 used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
@@ -578,6 +585,8 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
         play_sound(worn.info().equip_sound, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+    if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
+        game_event_of(events::kEquip, pi);
     return Used::kSuccess;
 }
 
@@ -727,6 +736,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : placed.place_sound,
                cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, (placed.sound_volume + 1.0f) / 2.0f,
                placed.sound_pitch * 0.8f, pi);
+    game_event(events::kBlockPlace, at, pi, world_.block(at.x, at.y, at.z));  // (placedState)
     return true;
 }
 
@@ -975,8 +985,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item, an end crystal its own. The other classes that answer - boats, minecarts, item frames,
-// paintings, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
+// its item, an end crystal its own, what hangs its own (Game::picked_hung). The other classes that answer - boats, minecarts,
+// a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
@@ -984,6 +994,10 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     u32 part = kNone, row = named_by(pi, pk.id);
     if (row == kNone && (row = part_named_by(pi, pk.id, part)) == kNone) return;
     const u32 type = ents_.type[row];
+    if (UNLIKELY(hangs(row))) {
+        if (within_entity_reach(pi, row, 3.0)) pick_item(pi, picked_hung(row));
+        return;
+    }
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
