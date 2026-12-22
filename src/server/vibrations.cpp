@@ -397,9 +397,15 @@ bool Game::send_vibration_particle(double x, double y, double z, BlockPos to, i3
 // What is only to be seen and heard of them - where a vibration goes, a click, a shriek - is told so often in a tick and no more,
 // counted by who gets a copy: a field of them beside a crowd is as many packets as the one times the other, and each is
 // encrypted for itself. Alone beside ten thousand of them, a player misses nothing.
-bool Game::ears_may_tell(BlockPos pos) {
+bool Game::ears_may_tell() {
     if (ears_told_tick_ != tick_) ears_told_tick_ = tick_, ears_told_ = 0;
-    if (UNLIKELY(ears_told_ >= kMostEarCopies)) return false;
+    return ears_told_ < kMostEarCopies;
+}
+
+// ...a click goes sixteen blocks and a vibration's way is seen from thirty-two: nobody farther than two chunks gets either. (A
+// shriek goes sixty-four, and is counted by whom it was told to: Game::try_shriek.)
+bool Game::ears_may_tell(BlockPos pos) {
+    if (UNLIKELY(!ears_may_tell())) return false;
     ears_told_ += static_cast<u32>(players_near(pos.x >> 4, pos.z >> 4).players.size());
     return true;
 }

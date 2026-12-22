@@ -2869,7 +2869,8 @@ class Game {
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
-    void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
+    void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
+    u32 tell_level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);  // ...and how many it was told to
     void spawn_destroy_particles(proto::BlockPos pos, world::BlockState state);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
     void update_neighbour_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);
@@ -3661,7 +3662,8 @@ class Game {
     // What a tick does for them at the most (tick_ears, ears_may_tell).
     static constexpr u32 kMostAwake = 16384, kMostArrivals = 1024, kMostEarCopies = 16384;
     u32 ears_turn_ = 0, arrivals_left_ = 0;
-    bool ears_may_tell(proto::BlockPos pos);
+    bool ears_may_tell();                     // is there anything left of it? Who asks this adds to ears_told_ whom it told
+    bool ears_may_tell(proto::BlockPos pos);  // ...and it is told to whoever is near `pos`: they are counted here
     u64 ears_told_tick_ = ~0ull;
     u32 ears_told_ = 0;
     // ---- the sculk sensors (server/blocks/sculk_sensors.cpp)
@@ -3689,7 +3691,7 @@ class Game {
     void shrieker_respond(proto::BlockPos pos, world::BlockState state, i32 level);
     void apply_darkness_around(double x, double y, double z, double radius);
     static constexpr bool kWardenThinks = false;  // (the one word to change when it has a mind)
-    bool summon_warden(proto::BlockPos start);    // the one place that makes one: SpawnUtil.trySpawnMob
+    bool summon_warden(proto::BlockPos start);    // the one place that makes one, and plays its tries: SpawnUtil.trySpawnMob
     static void tick_warnings(Warnings& w);
     bool try_warn(proto::BlockPos pos, u32 trigger, i32& level);
     // ---- the sculk catalyst (server/blocks/sculk.cpp)
