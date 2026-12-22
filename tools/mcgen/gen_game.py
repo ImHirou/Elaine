@@ -1364,7 +1364,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (what is hurt and what dies: the server takes these from gen_damage's tables, the tests name them)
           "entity.player.hurt", "entity.player.hurt_on_fire", "entity.player.hurt_drown", "entity.player.death",
           "entity.player.small_fall", "entity.player.big_fall", "entity.generic.small_fall", "entity.generic.big_fall",
-          "entity.pig.hurt", "entity.pig.death", "entity.zombie.hurt", "entity.zombie.death",
+          "entity.pig.hurt", "entity.pig.death", "entity.zombie.hurt", "entity.zombie.death", "entity.silverfish.death",
           # (what a mob says now and then: gen_mobs has them by type, the tests' client sets them apart)
           "entity.pig.ambient", "entity.cow.ambient",
           "entity.armor_stand.break", "block.barrel.open", "block.barrel.close", "block.copper_chest.open",
