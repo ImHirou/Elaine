@@ -27,5 +27,5 @@ new body of somebody (a respawn, a crossing) says what becomes of the two togeth
 every enchantment's LOCATION_CHANGED and TICK to the few shapes there are; an effect or a requirement of another shape stops it, and so
 does an enchantment of another slot than the feet. When it is run is vanilla's (`tick_boots`, `run_boots`): in another block than a tick
 ago, down from a fall, just put on - never by a block that changes under who stands still. What is asked of who has no such boots is one
-byte. Who rides has none of it: `run_boots` and `walk_effects` are where that is to be asked once somebody rides here. Compared by
+byte. Who rides gets no ice and is not quickened, and that alone: the wear, the souls and their sound ask nothing about a vehicle. Compared by
 `compare.py block_probe -k boots`.

@@ -1489,6 +1489,10 @@ void Game::tick_player_body(u32 pi) {
     const u32 slot = ents_.slot[pi];
     const bool spectator = p.spectator();
     movers_[slot].body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
+    if (UNLIKELY(spectator)) {  // Player.tick: "if (isSpectator() || isPassenger()) setOnGround(false)" - and nothing holds it up
+        p.own.on_ground = false;
+        movers_[slot].body.has_support = movers_[slot].body.on_ground_no_blocks = false;
+    }
     if (UNLIKELY(movers_[slot].boots)) tick_boots(pi);
     phys::Kind kind = player_kind(pi);
     phys::Motion m = motion_of(pi);

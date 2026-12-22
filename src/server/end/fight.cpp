@@ -368,7 +368,7 @@ void Game::hold_arena(bool on) {
     for (i32 cz = -kArenaBlocks; cz <= kArenaBlocks; ++cz)
         for (i32 cx = -kArenaBlocks; cx <= kArenaBlocks; ++cx)
             if (world::Chunk* c = world_.find(cx, cz))
-                world_.simulate(*c, std::max(std::abs(cx), std::abs(cz)) <= kArenaEntities ? by : 0, by);
+                world_.simulate(*c, std::max(std::abs(cx), std::abs(cz)) <= kArenaEntities ? by : 0, by, true);
 }
 
 // isArenaLoaded - which in vanilla asks for one row of the arena's chunks, that at its southern edge, and for the entities of the

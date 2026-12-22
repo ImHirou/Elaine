@@ -25072,48 +25072,45 @@ def a_piston_pushes_an_arrow_out_of_its_block(srv: Server):
 @test(chunk_unload_seconds=1, view_distance=2)
 def a_pearl_flies_on_with_nobody_near(srv: Server):
     """ThrownEnderpearl.tick holds the chunks about it (registerAndUpdateEnderPearlTicket) for a player who is on the server: it flies
-    on far from everybody, where no chunk would tick, and hangs there for longer than a chunk nobody needs stays; leaves the world
-    with its owner and goes on when that one is back (loadAndSpawnEnderPearl: placeEnderPearlTicket); and one that lands far away
-    brings its owner there. One of nobody's holds nothing, and stops where the chunks end."""
+    on far from everybody, where no chunk would tick; leaves the world with its owner in the middle of its flight and goes on when
+    that one is back (loadAndSpawnEnderPearl: placeEnderPearlTicket); and one that lands far away brings its owner there. One of
+    nobody's holds nothing, and stops where the chunks end."""
     a = srv.client()
     join(a, "Alice", view=2)
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
     owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
-    where = lambda tag: float(_entity_tag(a, f"@e[type=ender_pearl,tag={tag},limit=1]", "Pos[0]").rstrip("d"))      # noqa: E731
+    where = lambda which="": float(_entity_tag(a, f"@e[type=ender_pearl,{which}limit=1]", "Pos[0]").rstrip("d"))      # noqa: E731
 
-    def flies(tag: str, x: float) -> None:
+    def flies(x: float, which: str = "") -> None:
         for _ in range(200):
-            if where(tag) > x:
+            if where(which) > x:
                 return
-            collect(a, ticks=10)
-        raise AssertionError((tag, where(tag)))
+            collect(a, ticks=5)
+        raise AssertionError((x, where(which)))
 
-    # (At two blocks a tick, a hundredth less with every tick: two hundred blocks in all. Her view and what is about it end at 80.)
-    summon = "summon ender_pearl 20.5 -40 8.5 {%sLeftOwner:1b,NoGravity:1b,Motion:[2.0d,0.0d,0.0d]}"
-    run_command(a, summon % f'Tags:["hers"],Owner:[I;{owner}],')
-    run_command(a, summon % 'Tags:["nobodys"],')
-    flies("hers", 170.0)
-    assert where("nobodys") < 120.0, where("nobodys")
-    run_command(a, "kill @e[tag=nobodys]")
-    run_command(a, "data merge entity @e[tag=hers,limit=1] {Motion:[0.0d,0.0d,0.0d]}")
-    collect(a, ticks=100)
-    at = where("hers")
-    run_command(a, "data merge entity @e[tag=hers,limit=1] {Motion:[0.5d,0.0d,0.0d]}")
+    # (At two blocks a tick, a hundredth less with every tick: two hundred blocks in all. What is in the world for her sake ends at
+    # 112, and west of her at -96. The other flies that way: in the chunks this one holds it would go on as well.)
+    summon = "summon ender_pearl 20.5 -40 8.5 {%s,LeftOwner:1b,NoGravity:1b,Motion:[%s,0.0d,0.0d]}"
+    run_command(a, summon % (f'Tags:["hers"],Owner:[I;{owner}]', "2.0d"))
+    run_command(a, summon % ('Tags:["nobodys"]', "-2.0d"))
+    flies(125.0, "tag=hers,")
     collect(a, ticks=20)
-    assert where("hers") > at + 5.0, (at, where("hers"))
-    # She leaves, and it with her; when she is back it goes on, as far away as it was.
+    assert -100.0 < where("tag=nobodys,") < -50.0, where("tag=nobodys,")
+    run_command(a, "kill @e[tag=nobodys]")
+    # She leaves, and it with her; when she is back it goes on, as far away as it was. (Of what it was summoned with its file has
+    # no tags.)
+    left = where()
     a.close()
     srv.wait_log("Alice left the game")
     a = srv.client()
     join(a, "Alice", view=2)
     a.send("player_loaded")
     settle(a)
-    before = where("hers")
-    assert before > at + 5.0
-    flies("hers", before + 3.0)
-    run_command(a, "kill @e[tag=hers]")
+    assert left <= where() < 200.0
+    flies(200.0)
+    run_command(a, "kill @e[type=ender_pearl]")
     # One that comes down does so a hundred blocks away, and she is there.
     a.send("chat_command", mc.mc_str(f"summon ender_pearl 20.5 60 8.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[2.0d,0.0d,0.0d]}}"))
     got = pass_ticks((a,), lambda got: any(name == "player_position" for _, name, _ in got), ticks=2000)
@@ -25121,6 +25118,34 @@ def a_pearl_flies_on_with_nobody_near(srv: Server):
     r.varint()
     x, y = r.f64(), r.f64()
     assert x > 100.0 and -60.0 <= y < -55.0, (x, y)
+
+
+@test(chunk_unload_seconds=1, view_distance=2)
+def blocks_run_about_a_pearl_with_nobody_near(srv: Server):
+    """The chunks about a pearl that hangs in the air are there and run (TicketType.ENDER_PEARL: "FLAG_LOADING | FLAG_SIMULATION", of a
+    radius of two: the one beside its own has its scheduled ticks) for longer than a chunk nobody needs stays: sand that a command
+    sets there, two hundred blocks from anybody, falls. The pearl gone, they are."""
+    a = srv.client()
+    ja = join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+    sent_to_chunk(srv, a, ja, "Alice", 200.5, SPAWN[1], 8.5)
+    run_command(a, f"summon ender_pearl 200.5 -40 8.5 {{Owner:[I;{owner}],LeftOwner:1b,NoGravity:1b}}")
+    collect(a, ticks=5)
+    sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
+    collect(a, ticks=150)
+    # (In the chunk beside the pearl's, on either side: "keep" sets a block where there is none, and only there.)
+    setblock = lambda x, what: run_command(a, f"setblock {x} -55 8 {what}")["said"][0]      # noqa: E731
+    for x in (188, 212):
+        assert setblock(x, "sand").get("translate") == "commands.setblock.success"
+    collect(a, ticks=10)
+    for x in (188, 212):
+        assert setblock(x, "stone keep").get("translate") == "commands.setblock.success", "the sand has fallen"
+    run_command(a, "kill @e[type=ender_pearl]")
+    collect(a, ticks=150)
+    assert "argument.pos.unloaded" in repr(setblock(212, "stone"))
 
 
 @test()
@@ -38343,7 +38368,7 @@ def a_player_breaks_an_armor_stand(srv: Server):
         marks = len(a.entity_log), len(a.sounds), len(a.particles)
         a.send_together(("attack", varint(stand.id)), ("punch",))
         settle(a)
-        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[sounds:]],
+        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[marks[1]:]],
                 a.particles[marks[2]:], not of_type(a, "kArmorStand"))
 
     change_mode(a, "gamemode survival")

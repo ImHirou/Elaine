@@ -278,9 +278,10 @@ class Dimension {
     // narrower than the simulation distance ends the second before the first, a chunk further than entities tick - where the
     // scheduled ticks end, too: `further`, for as long as the server runs (Game::simulated_radius).
     void random_ticks_go_further(bool further) { random_further_ = further; }
-    bool ticks_at_random(const Chunk& c) const { return c.ticking && (random_further_ ? c.block_refs : c.sim_refs) != 0; }
-    // A player's simulation distance came to cover the chunk, or ceased to (see Chunk::sim_refs).
-    void simulate(Chunk& c, i32 sim_delta, i32 block_delta);
+    bool ticks_at_random(const Chunk& c) const { return c.ticking && c.random_refs != 0; }
+    // A player's simulation distance came to cover the chunk, or ceased to (see Chunk::sim_refs) - or a ticket's (`ticket`),
+    // whose random ticks go as far as its entities tick, whatever the views are.
+    void simulate(Chunk& c, i32 sim_delta, i32 block_delta, bool ticket = false);
 
     // ---- block entities (LevelChunk.blockEntities). The dimension keeps where they are and of
     // which type - what a chunk packet says; `data` belongs to the caller.

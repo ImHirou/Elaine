@@ -1772,7 +1772,9 @@ mobs come by themselves that far, and the ticks of blocks, the random ones too
 (`Dimension::ticks_at_random`), a chunk further.
 `Chunk::sim_refs` and `block_refs` count the players that cover a chunk, and are changed when
 a player crosses into another chunk, joins or leaves, and when a chunk is adopted
-(`Game::move_simulation`, `simulate_adopted`) - nothing is worked out per tick. Entities do not
+(`Game::move_simulation`, `simulate_adopted`) - nothing is worked out per tick. A ticket - where something came
+through a portal, about a pearl in the air (`Game::place_ticket`) - covers chunks as a player does; its random
+ticks end where its entities' do, whatever the views are (`Chunk::random_refs`). Entities do not
 follow it yet: they tick wherever their chunk ticks (see "Physics"), where vanilla's stop a
 chunk short of the scheduled ticks - `Chunk::sim_refs` is what its `inEntityTickingRange` would
 read here.

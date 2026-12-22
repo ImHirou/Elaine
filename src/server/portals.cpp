@@ -992,7 +992,7 @@ bool Game::chunk_held(i32 cx, i32 cz) {
     if (!world_.find(cx, cz)) return false;
     for (u32 pi = 0; pi < players_.size(); ++pi)
         if (std::abs(pcx_[pi] - cx) <= s_.view_distance && std::abs(pcz_[pi] - cz) <= s_.view_distance) return true;
-    return ticketed(cx, cz);
+    return ticketed(cx, cz, true);
 }
 
 // PortalForcer.createPortal(origin, portalAxis): a frame of obsidian, two by three inside, as near `origin` as

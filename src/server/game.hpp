@@ -4129,11 +4129,12 @@ class Game {
         // ServerChunkCache's level of it: 33 - radius at the middle, one more a chunk; at 31 entities tick, at 32 blocks do.
         i32 entities() const { return radius - 2; }
         i32 blocks() const { return radius - 1; }
+        i32 held() const { return radius + 1; }  // ...of which those need two about them in the world (Dimension::promote_around)
     };
     void place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks);
     void run_ticketed(const Ticket& t, i32 by);
     void tend_tickets();
-    bool ticketed(i32 cx, i32 cz) const;
+    bool ticketed(i32 cx, i32 cz, bool its_own = false) const;
     i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
 

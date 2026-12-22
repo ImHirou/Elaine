@@ -268,7 +268,9 @@ void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i
 
 // TicketStorage.addTicketWithRadius, of a ticket that is there for a while (TicketType.PORTAL, ENDER_PEARL): the chunks about
 // something that is there without a player are in the world, tick, and are simulated as those near a player are - "FLAG_LOADING |
-// FLAG_SIMULATION". One that is there already begins anew ("resetTicksLeft").
+// FLAG_SIMULATION". One that is there already begins anew ("resetTicksLeft"). Its chunks are those within `radius`, as in
+// vanilla; one more about them is in the world with them, for here a chunk runs anything only with two about it there. (Left out:
+// FLAG_PERSIST, of a portal's - it is kept over a restart, for what is left of its three hundred ticks.)
 void Game::place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks) {
     for (Ticket& t : tickets_) {
         if (t.cx != cx || t.cz != cz || t.radius != radius) continue;
@@ -278,7 +280,7 @@ void Game::place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks) {
     const Ticket placed{cx, cz, radius, ticks};
     tickets_.push_back(placed);
     run_ticketed(placed, 1);
-    for (i32 ring = 0; ring <= radius; ++ring)
+    for (i32 ring = 0; ring <= placed.held(); ++ring)
         for (i32 z = cz - ring; z <= cz + ring; ++z)
             for (i32 x = cx - ring; x <= cx + ring; ++x)
                 if (std::max(std::abs(x - cx), std::abs(z - cz)) == ring && !world_.find(x, z)) world_.request(x, z);
@@ -289,7 +291,7 @@ void Game::run_ticketed(const Ticket& t, i32 by) {
     for (i32 z = t.cz - r; z <= t.cz + r; ++z)
         for (i32 x = t.cx - r; x <= t.cx + r; ++x)
             if (world::Chunk* c = world_.find(x, z))
-                world_.simulate(*c, std::max(std::abs(x - t.cx), std::abs(z - t.cz)) <= t.entities() ? by : 0, by);
+                world_.simulate(*c, std::max(std::abs(x - t.cx), std::abs(z - t.cz)) <= t.entities() ? by : 0, by, true);
 }
 
 // TicketStorage.purgeStaleTickets, once a tick of a game that runs: "decreaseTicksLeft(); return isTimedOut()" - below nought it
@@ -298,8 +300,8 @@ void Game::run_ticketed(const Ticket& t, i32 by) {
 void Game::tend_tickets() {
     const auto on_their_way = [&](const Ticket& t) {
         if (world_.loading_count() == 0) return false;
-        for (i32 z = t.cz - t.radius; z <= t.cz + t.radius; ++z)
-            for (i32 x = t.cx - t.radius; x <= t.cx + t.radius; ++x)
+        for (i32 z = t.cz - t.held(); z <= t.cz + t.held(); ++z)
+            for (i32 x = t.cx - t.held(); x <= t.cx + t.held(); ++x)
                 if (world_.loading(x, z)) return true;
         return false;
     };
@@ -315,14 +317,18 @@ void Game::tend_tickets() {
     }
 }
 
-bool Game::ticketed(i32 cx, i32 cz) const {
+// Whether a ticket holds the chunk in the world (`its_own`: whether it is one of the ticket's in vanilla too).
+bool Game::ticketed(i32 cx, i32 cz, bool its_own) const {
     for (const Ticket& t : tickets_)
-        if (std::abs(t.cx - cx) <= t.radius && std::abs(t.cz - cz) <= t.radius) return true;
+        if (std::max(std::abs(t.cx - cx), std::abs(t.cz - cz)) <= (its_own ? t.radius : t.held())) return true;
     return false;
 }
 
-// A chunk that has just entered the world: the players that have it within their simulation distance, and the tickets.
+// A chunk that has just entered the world: the players that have it within their simulation distance, and the tickets. (All of
+// them, whatever has been counted so far: one that was waited for - Dimension::load - was there, and seen by a ticket that was
+// placed or a player who moved, before this is asked.)
 void Game::simulate_adopted(world::Chunk& c) {
+    c.sim_refs = c.block_refs = c.random_refs = 0;
     const i32 r = simulated_radius();
     i32 sim = 0, block = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
@@ -331,6 +337,8 @@ void Game::simulate_adopted(world::Chunk& c) {
         sim += d <= r;
         block += d <= r + 1;
     }
+    world_.simulate(c, sim, block);
+    sim = block = 0;
     if (arena_runs(c.x, c.z)) {  // TicketType.DRAGON: "FLAG_LOADING | FLAG_SIMULATION" (Game::hold_arena)
         const i32 d = std::max(std::abs(c.x), std::abs(c.z));
         sim += d <= kArenaEntities;
@@ -341,7 +349,7 @@ void Game::simulate_adopted(world::Chunk& c) {
         sim += d <= t.entities();
         block += d <= t.blocks();
     }
-    if (sim | block) world_.simulate(c, sim, block);
+    if (UNLIKELY(sim | block)) world_.simulate(c, sim, block, true);
 }
 
 // ChunkMap.onChunkReadyToSend: a chunk began to tick - whoever has it in view is to be sent it.

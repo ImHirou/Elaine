@@ -679,13 +679,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     };
     in_grid(item_grid_, entity_type::kItem);
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
-    // The arrows in the ground, tridents too, and those that a push has just brought out of it (sync_arrow_grid). (Not one on its
-    // way back to its owner, which goes through everything. Left out: whatever else flies - it is by before the block is.)
+    // The arrows in the ground, tridents too, those that a push has just brought out of it, and a trident on its way back, which
+    // goes through everything and is shifted all the same (sync_arrow_grid; Entity.move: "if (noPhysics) setPos(...)"). (Left
+    // out: whatever else flies - it is by before the block is.)
     if (UNLIKELY(arrow_grid_.size() != 0)) {
         arrow_grid_.for_each(item_cell_of(box.min[0] - 0.25), item_cell_of(box.min[2] - 0.25), item_cell_of(box.max[0] + 0.25),
-                             item_cell_of(box.max[2] + 0.25), [&](u32 slot) {
-                                 if (!movers_[slot].body.no_physics) take(ents_.by_slot(slot));
-                             });
+                             item_cell_of(box.max[2] + 0.25), [&](u32 slot) { take(ents_.by_slot(slot)); });
     }
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
