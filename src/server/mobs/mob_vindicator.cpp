@@ -13,12 +13,15 @@
 //   Vindicator.setCustomName               one that is called Johnny goes for whatever lives:
 //   Vindicator.VindicatorJohnnyAttackGoal  a NearestAttackableTargetGoal of any LivingEntity
 //   add / readAdditionalSaveData of the three
-// Its arms are its client's: AbstractIllager.getArmPose is ATTACKING while DATA_MOB_FLAGS_ID says it is aggressive, which
-// its MeleeAttackGoal sets as every mob's does, and CROSSED else (CELEBRATING is a raid's that was won).
+// Its arms are its client's: Vindicator.getArmPose is ATTACKING while DATA_MOB_FLAGS_ID says it is aggressive, which its
+// MeleeAttackGoal sets as every mob's does, and CROSSED else - as AbstractIllager's is always - (CELEBRATING is a raid's that
+// was won).
 //
 // What is NOT here: raids and patrols, and with them
-//   * the goals that are rows and never run (gen_mobs.GOALS): each asks hasActiveRaid, getCurrentRaid or isPatrolling before
-//     it does or draws anything. Of the last a tag may say yes ("Patrolling"): it is kept, and nothing is done about it;
+//   * the goals that are rows and never run (gen_mobs.GOALS): the canUse of each answers no where no raid is and nothing
+//     patrols, and draws nothing before it does. (Two do something first that nobody sees: RaiderOpenDoorGoal looks for its
+//     door, RaiderMoveThroughVillageGoal forgets a place it has been to.) That it patrols a tag may say ("Patrolling"): it
+//     is kept, and nothing is done about it;
 //   * the raid it joins, its waves, its horn, its celebration (IS_CELEBRATING is never set), applyRaidBuffs' enchanted axe,
 //     the banner it picks up (Raider.pickUpItem), "RaidId".
 #include "server/mobs/goals.hpp"
@@ -80,7 +83,8 @@ ItemStack ominous_banner() {
 // Raider.finalizeSpawn, and PatrollingMonster's behind it - both before Mob's: "setCanJoinRaid(!is(EntityTypes.WITCH) ||
 // spawnReason != NATURAL)"; then, of one that no patrol, event or structure makes, "level.getRandom().nextFloat() < 0.06f &&
 // canBeLeader()" - and a leader has the banner on its head, by a chance of two to drop it: it always does, and whole.
-// (No reason here is one of the three: what a structure places is made of its tag - worldgen/template_pieces.cpp.)
+// (No reason here is one of the three: what a structure places is a tag, which its chunk keeps and nothing makes a mob of
+// yet - worldgen/template_pieces.cpp.)
 void Game::finalize_raider(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassRaider)) return;

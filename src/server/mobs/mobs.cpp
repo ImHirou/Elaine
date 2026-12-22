@@ -19,7 +19,7 @@
 // What is NOT here:
 //   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
-//   * teams (Entity.isAlliedTo: nobody is anybody's ally);
+//   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
 //   * what a mob picks up (Mob.aiStep: canPickUpLoot), and a weapon's reach in a mob's hand (ATTACK_RANGE: a
 //     spear's - it reaches as a fist does);
 //   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);

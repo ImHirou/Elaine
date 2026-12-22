@@ -1107,17 +1107,18 @@ PORTED_MOBS = {
             "canBeLeader": "ported", "finalizeSpawn": "ported", "checkPatrollingMonsterSpawnRules": "elsewhere",
             "removeWhenFarAway": "ported", "setPatrolTarget": PATROLS, "getPatrolTarget": PATROLS, "hasPatrolTarget": PATROLS,
             "setPatrolLeader": PATROLS, "isPatrolLeader": "ported", "canJoinPatrol": PATROLS, "findPatrolTarget": PATROLS,
-            "isPatrolling": "ported", "setPatrolling": PATROLS,
+            "isPatrolling": PATROLS, "setPatrolling": PATROLS,      # (its two goals ask it; removeWhenFarAway reads the field)
         },
     },
     "Raider": {
         "class": ENTITY + "raid.Raider",
         "goals": RAIDER_GOALS,
         "declares": {
-            "registerGoals": "ported", "defineSynchedData": RAIDS, "applyRaidBuffs": RAIDS, "canJoinRaid": "ported",
+            "registerGoals": "ported", "defineSynchedData": RAIDS, "applyRaidBuffs": RAIDS, "canJoinRaid": RAIDS,
             "setCanJoinRaid": "ported", "aiStep": RAIDS, "updateNoActionTime": "ported", "die": RAIDS, "canJoinPatrol": PATROLS,
-            "setCurrentRaid": RAIDS, "getCurrentRaid": RAIDS, "isCaptain": RAIDS, "hasRaid": RAIDS, "hasActiveRaid": RAIDS,
-            "setWave": RAIDS, "getWave": "ported", "isCelebrating": RAIDS, "setCelebrating": RAIDS,
+            "setCurrentRaid": RAIDS, "getCurrentRaid": RAIDS, "hasRaid": RAIDS, "hasActiveRaid": RAIDS,
+            "isCaptain": "left out: the raider predicate of a loot table asks it, a pillager's alone (gen_mining: never)",
+            "setWave": RAIDS, "getWave": RAIDS, "isCelebrating": RAIDS, "setCelebrating": RAIDS,
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": RAIDS,
             "removeWhenFarAway": "ported", "requiresCustomPersistence": RAIDS, "getTicksOutsideRaid": RAIDS,
             "setTicksOutsideRaid": RAIDS, "hurtServer": RAIDS, "finalizeSpawn": "ported", "getCelebrateSound": RAIDS,

@@ -21881,13 +21881,12 @@ def a_zombie_breaks_a_door_down(srv: Server):
 
 @test()
 def a_door_stands_where_a_zombie_may_not_break_it(srv: Server):
-    """A door is let be by a zombie that does not break doors - it finds no way through one, and has no such goal -, by
-    one that does while the game is not hard (Zombie.DOOR_BREAKING_PREDICATE), and one of iron by any. What a tag
-    changes while it lives counts at once: CanBreakDoors given to it, it begins; taken from it in the middle of a door,
-    the goal is gone and so are the cracks (GoalSelector.removeGoal stops it) - as they are when the game gets easier."""
+    """A door is let be by a zombie that does not break doors - on hard, too: it finds no way through one, and has no such
+    goal - and by one that does while the game is not hard (Zombie.DOOR_BREAKING_PREDICATE): that one begins as the game
+    gets hard, and as it gets easier again it stops and the cracks go. A door of iron is let be by any."""
     a = monster_start(srv)
     run_command(a, "difficulty hard")
-    (lower, _), (upper, _) = _door_cell(a)
+    _, (upper, _) = _door_cell(a)
     change_mode(a, "gamemode survival")
     x, y, z = SPAWN
 
@@ -21898,22 +21897,15 @@ def a_door_stands_where_a_zombie_may_not_break_it(srv: Server):
             step_game(a, 1)
         return "BreakDoorGoal" in _running(a, zombie)
 
-    # ---- one that does not: no way through, no goal, no cracks.
-    zombie = _mob(a, "kZombie", f'summon zombie {x + 6} {y} {z} {{Tags:["z"],{_hurt_by("Alice")}}}')
-    step_game(a, 30)
-    assert BREAKS_DOORS not in _goals_told(a, zombie) and not a.crack_log, a.crack_log
-    # ---- ...and then does. (Its attack looks for a way again twenty ticks after it last did.)
-    run_command(a, "data merge entity @e[tag=z,limit=1] {CanBreakDoors:1b}")
-    assert begins(zombie, 60), _running(a, zombie)
-    assert a.crack_log[0] == (zombie.id, upper, 0) and zombie.id in a.cracks, a.crack_log
-    run_command(a, "data merge entity @e[tag=z,limit=1] {CanBreakDoors:0b}")
-    assert a.crack_log[-1] == (zombie.id, upper, 255) and zombie.id not in a.cracks, a.crack_log
-    step_game(a, 2)
-    assert BREAKS_DOORS not in _goals_told(a, zombie), _goals_told(a, zombie)
+    # ---- one that does not: no way through, no goal, no cracks - in the sixty ticks one that does has begun in.
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{{_hurt_by('Alice')}}}")
+    assert not begins(zombie, 60) and not a.crack_log, a.crack_log
+    assert "ZombieAttackGoal" in [name for _, name in _goals_told(a, zombie)] and BREAKS_DOORS not in _goals_told(a, zombie)
     run_command(a, "kill @e[type=zombie]")
     step_game(a, 22)
 
-    # ---- on normal it stands at the door and beats on nothing; on hard it begins; on normal again it stops.
+    # ---- one whose tag says it does: on normal it stands at the door and beats on nothing; on hard it begins; on
+    # normal again it stops.
     run_command(a, "difficulty normal")
     told = len(a.crack_log)
     zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
@@ -21922,6 +21914,8 @@ def a_door_stands_where_a_zombie_may_not_break_it(srv: Server):
     assert zombie.pos[0] < upper[0] + 1.35 and len(a.crack_log) == told, (zombie.pos, a.crack_log[told:])  # (shut, one that faces west is the east side of its block: 1 + 0.3)
     run_command(a, "difficulty hard")
     assert begins(zombie, 4), _running(a, zombie)
+    step_game(a, 1)
+    assert a.crack_log[told:] == [(zombie.id, upper, 0)], a.crack_log[told:]
     run_command(a, "difficulty normal")
     step_game(a, 3)
     assert "BreakDoorGoal" not in _running(a, zombie) and a.crack_log[-1] == (zombie.id, upper, 255), a.crack_log[told:]
@@ -24149,7 +24143,8 @@ def monsters_are_kept():
     that does - and the chances it drops what it holds by, a husk that is becoming a zombie and a skeleton a stray, a
     bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar bear - is angry at and
     until when - and a snow golem without its pumpkin, an iron golem a player built and whom it is angry at; of a
-    vindicator that it is Johnny, that it leads, patrols and where to, its raid's wave and that it may join one."""
+    vindicator that it is Johnny, that it leads, patrols and where to, its raid's wave and that it may join one - and
+    that one is Johnny, or leads, of which a tag said nothing else."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -24199,6 +24194,13 @@ def monsters_are_kept():
         bear_until = _entity_tag(a, "@e[tag=pb,limit=1]", "anger_end_time")
         assert bear_until.endswith("L") and bear_until != "-1L", bear_until
         golem_until = _entity_tag(a, "@e[tag=i,limit=1]", "anger_end_time")
+        # ...and two vindicators of which nothing is told but what is a vindicator's own. (They think: shut in, they see
+        # nobody to go for - and near enough to who comes back to be kept.)
+        vx, vz = math.floor(x), math.floor(z) + 20
+        run_command(a, f"fill {vx - 1} -60 {vz - 1} {vx + 2} -58 {vz + 1} stone")
+        run_command(a, f"fill {vx} -60 {vz} {vx + 1} -59 {vz} air")
+        run_command(a, f"summon vindicator {vx + 0.5} -60 {vz + 0.5} {{Johnny:1b}}")
+        run_command(a, f"summon vindicator {vx + 1.5} -60 {vz + 0.5} {{PatrolLeader:1b,Wave:3}}")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
@@ -24253,6 +24255,8 @@ def monsters_are_kept():
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
         assert _goals_told(c, zombie)[-1] == BREAKS_DOORS, _goals_told(c, zombie)     # (...and the zombie's, of its tag)
+        assert _entity_tag(c, "@e[type=vindicator,tag=!v,nbt={Johnny:1b},limit=1]", "Johnny") == "1b"
+        assert _entity_tag(c, "@e[type=vindicator,tag=!v,nbt={PatrolLeader:1b},limit=1]", "Wave") == "3"
     finally:
         if srv is not None:
             srv.stop()

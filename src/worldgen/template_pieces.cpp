@@ -321,22 +321,10 @@ TemplateSettings mansion_settings(u32 rotation, u32 mirror) {
     return s;
 }
 
-// A vindicator, as add_mob has any mob, with what its class's finalizeSpawn makes of one that a structure places
-// (EntitySpawnReason STRUCTURE): the iron axe in its hand (Vindicator.populateDefaultEquipmentSlots), and that it may join a raid
-// (Raider). It leads nothing: that is asked of one that no structure made (PatrollingMonster.finalizeSpawn).
-void add_vindicator(Region& region, Pos at) {
-    base::ByteBuf tag;
-    nbt::Writer w(tag);
-    w.root(nbt::kCompound);
-    w.put_string("id", "minecraft:vindicator");
-    w.begin_list("Pos", nbt::kDouble, 3);
-    w.put_double(static_cast<double>(at.x) + 0.5);
-    w.put_double(static_cast<double>(at.y));
-    w.put_double(static_cast<double>(at.z) + 0.5);
-    w.begin_list("Rotation", nbt::kFloat, 2);
-    w.put_float(0.0f);
-    w.put_float(0.0f);
-    w.put_byte("PersistenceRequired", 1);
+// What a vindicator's own finalizeSpawn makes of one that a structure places (EntitySpawnReason STRUCTURE): the iron axe in
+// its hand (Vindicator.populateDefaultEquipmentSlots), and that it may join a raid (Raider). It leads nothing: that is asked
+// of one that no structure made (PatrollingMonster.finalizeSpawn).
+void vindicator_keys(nbt::Writer& w) {
     w.put_byte("CanJoinRaid", 1);
     w.begin_compound("equipment");
     w.begin_compound("mainhand");
@@ -344,8 +332,6 @@ void add_vindicator(Region& region, Pos at) {
     w.put_int("count", 1);
     w.end_compound();
     w.end_compound();
-    w.end_compound();
-    region.add_entity(at.x, at.z, {tag.data, tag.len});
 }
 
 // WoodlandMansionPiece.handleDataMarker: a chest that looks the way the marker says - as the piece
@@ -376,15 +362,14 @@ void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
         return;
     }
     WorldRandom& source = region.random();
-    const auto mob = [&](std::string_view id) {
-        add_mob(region, id, at);
+    const auto mob = [&](std::string_view id, void (*more)(nbt::Writer&) = nullptr) {
+        add_mob(region, id, at, more);
         finalize_mob(source);
     };
     if (word == "Mage") {
         mob("minecraft:evoker");
     } else if (word == "Warrior") {
-        add_vindicator(region, at);
-        finalize_mob(source);
+        mob("minecraft:vindicator", vindicator_keys);
         source.next_float();
     } else if (word == "Group of Allays") {
         const i32 allays = source.next_int(3) + 1;

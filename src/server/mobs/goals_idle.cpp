@@ -347,7 +347,7 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
 
 // ---------------------------------------------------------------------------- LookAtPlayerGoal
 
-// (Of Player.class, which is every one that is built: another class looks through the entities about.)
+// (Of Player.class - or, kOptMobs, of Mob.class, which looks through the entities about. No other class has one here.)
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     LookAtState& s = *static_cast<LookAtState*>(state);
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none

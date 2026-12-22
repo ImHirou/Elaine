@@ -170,10 +170,10 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 
 // HurtByTargetGoal.alertOthers - and ZombifiedPiglin.alertOthers, which is the same walk: whoever of `types` is about -
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
-// (there are no teams), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar
-// bear's alertOther, "!other.isBaby()" - a cub is not called. (Not here:
-// HurtByTargetGoal's test of a TamableAnimal - one whose owner is not this one's is not called -, as no tamable
-// animal thinks; ZombifiedPiglin's walk has none.)
+// (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be), is after `whom` too
+// ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther, "!other.isBaby()" - a cub is not
+// called. (Not here: HurtByTargetGoal's test of a TamableAnimal - one whose owner is not this one's is not called -, as no
+// tamable animal thinks; ZombifiedPiglin's walk has none.)
 void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only) {
     if (count_of_types(types) <= 1) return;
     const double within = ents_.attrs.value(t.slot, attr::kFollowRange);

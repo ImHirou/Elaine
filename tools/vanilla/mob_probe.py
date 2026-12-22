@@ -4216,9 +4216,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["on normal again"] = cracks(eid, 6)
         lock.console("difficulty hard")
         facts["on hard again"] = cracks(eid, 30)    # (from the beginning: "breakTime = 0")
-        lock.console(f"data merge entity @e[tag={tag},limit=1] {{CanBreakDoors:0b}}")
-        facts["told to break none"] = cracks(eid, 6)
-        facts["goals"] = goals(eid)
         out.append(("a zombie at a door, as the difficulty changes", facts))
         # ---- a door of iron, and a zombie that does not break doors: no way to B, and no crack
         for name, kind, more in (("a door of iron", "iron_door", BREAKS), ("a zombie that breaks no doors", "oak_door", "")):

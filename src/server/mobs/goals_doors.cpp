@@ -11,8 +11,8 @@
 // whatever led the mob there - its attack - goes on beside it.
 //
 // What is NOT here:
-//   * the rest of DoorInteractGoal - `passed`, and the way the mob came from: its own canContinueToUse reads them, and a
-//     BreakDoorGoal has another in that one's place (OpenDoorGoal has not, and no mob that runs one is here yet);
+//   * the rest of DoorInteractGoal - `passed`, by the way the mob came from: its own canContinueToUse asks that, and
+//     BreakDoorGoal's, which is in its place, does not (OpenDoorGoal's asks it too: no mob that runs one is here yet);
 //   * the game rule mob_griefing: as it is made, on - doors are broken.
 #include "server/mobs/goals.hpp"
 
@@ -166,6 +166,8 @@ void Game::set_can_break_doors(u32 row, bool on) {
         m->absent &= ~(1u << goal);
         return;
     }
+    // Taken from one that has it - vanilla's method, and nothing comes here yet: whoever calls this says yes, or reads the
+    // tag of a zombie just made, which has no such goal to lose (a tag is read by nobody that lives: no `/data merge`).
     if (m->running[0] >> goal & 1) {
         MobTick t = tick_of(slot, row, *m, kind_of(slot, row));
         remove_goal(t, goal);
