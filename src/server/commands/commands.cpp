@@ -813,7 +813,8 @@ Seat Game::carried(u32 row, u32 vehicle) const {
     s.turned[0] = ents_.yaw[row] - ents_.yaw[vehicle], s.turned[1] = ents_.pitch[row] - ents_.pitch[vehicle];
     s.yaw = ents_.yaw[row], s.pitch = ents_.pitch[row];
     const double v[3] = {ents_.vx[row], ents_.vy[row], ents_.vz[row]};
-    std::copy_n(row < players_.size() ? players_[row].known : v, 3, s.v);  // (getKnownMovement)
+    // (A player's own: it has left its seat by the time ServerPlayer.teleport into another level asks getKnownMovement.)
+    std::copy_n(row < players_.size() ? players_[row].known : v, 3, s.v);
     return s;
 }
 
@@ -826,6 +827,7 @@ void Game::teleport_riders(u32 row, const Transition& t) {
     std::vector<Transition> to;  // (all of them first: each is taken from where they were)
     for (const u32 slot : all) {
         const Seat seat = carried(ents_.by_slot(slot), row);
+        const std::array<double, 3> had = known_movement(ents_.by_slot(slot));  // (it sits there still: whoever steers moves it)
         Transition of = t;
         of.as_passenger = true;
         if (!(t.relatives & kRelX)) of.x = t.x + seat.at[0];
@@ -834,7 +836,7 @@ void Game::teleport_riders(u32 row, const Transition& t) {
         if (!(t.relatives & kRelYRot)) of.yaw = t.yaw + seat.turned[0];
         if (!(t.relatives & kRelXRot)) of.pitch = t.pitch + seat.turned[1];
         Coming who;
-        who.yaw = seat.yaw, who.pitch = seat.pitch, who.vx = seat.v[0], who.vy = seat.v[1], who.vz = seat.v[2];
+        who.yaw = seat.yaw, who.pitch = seat.pitch, who.vx = had[0], who.vy = had[1], who.vz = had[2];
         Placed at;
         settle_motion(who, of.yaw, of.pitch, t.relatives, at);
         of.moves = true, of.v[0] = at.vx, of.v[1] = at.vy, of.v[2] = at.vz;
