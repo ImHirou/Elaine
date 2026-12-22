@@ -7,8 +7,8 @@
 //   SnifferEggBlock (onPlace, hatchBoost, tick)
 //   FrogspawnBlock (canSurvive, mayPlaceOn, onPlace, tick, hatchFrogspawn, spawnTadpoles)
 //
-// What hatches is an entity as /summon makes one: no mob has a brain, so a small turtle and the tadpoles stay
-// where they come out and a small sniffer falls and is pushed. The two that are not grown up grow
+// What hatches is an entity as /summon makes one. A small sniffer has its mind (server/mobs/mob_sniffer.cpp); a turtle's
+// and a tadpole's are not there yet: those stay where they come out. The two that are not grown up grow
 // (server/mobs/ageable.cpp).
 //
 // What is NOT here:
@@ -39,8 +39,7 @@ constexpr u32 kLevelEventTurtleEggPlacement = 2012;  // LevelEvent.PARTICLES_TUR
 constexpr u32 kLevelEventEggCrack = 3009;            // LevelEvent.PARTICLES_EGG_CRACK
 constexpr i32 kSnifferHatchTicks = 24000, kSnifferBoostedHatchTicks = 12000, kSnifferHatchOffset = 300;
 constexpr i32 kFrogspawnMinDelay = 3600, kFrogspawnMaxDelay = 12000;
-constexpr i32 kTurtleBabyAge = -24000;   // AgeableMob.BABY_START_AGE ("turtle.setAge(-24000)")
-constexpr i32 kSnifferBabyAge = -48000;  // Sniffer.getBabyStartAge, which setBaby(true) sets
+constexpr i32 kTurtleBabyAge = -24000;  // AgeableMob.BABY_START_AGE ("turtle.setAge(-24000)")
 
 template <usize N>
 bool one_of(const unsigned short (&blocks)[N], BlockState state) {
@@ -102,7 +101,8 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
         // "Mth.wrapDegrees(level.getRandom().nextFloat() * 360.0f)"
         float yaw = random_float() * 360.0f;
         if (yaw >= 180.0f) yaw = yaw - 360.0f;
-        set_age(ents_.by_slot(summon(entity_type::kSniffer, cx, cy, cz, yaw)), kSnifferBabyAge);
+        // "sniffer.setBaby(true)"
+        set_age(ents_.by_slot(summon(entity_type::kSniffer, cx, cy, cz, yaw)), baby_start_age(entity_type::kSniffer));
         return;
     }
     const bool stays = frogspawn_survives(pos);

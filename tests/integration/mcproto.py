@@ -96,6 +96,7 @@ SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SK
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
+SNIFFER_DATA = _constants("entities.hpp", "sniffer")      # ...of a sniffer: SNIFFER_DATA["kState"] (a Sniffer.State's id), ["kDropSeedAtTick"]
 ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
@@ -109,6 +110,7 @@ MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGe
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
+AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
@@ -1579,8 +1581,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.bool()
         elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
             value = r.svarint()
-        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"]):
-            value = r.varint()                          # (an armadillo's state, a Direction: ByteBufCodecs.idMapper)
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
+                     SERIALIZER["kSnifferState"]):
+            value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:

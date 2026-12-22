@@ -1016,9 +1016,10 @@ class Game {
     void brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out);
     void write_brain_tag(u32 row, nbt::Writer& w) const;
     bool has_brain_tag(u32 row) const;
-    struct SavedMemory {  // a memory a tag kept (Brain.Packed): which, its value - a flag, a number - and what it has left
+    struct SavedMemory {  // a memory a tag kept (Brain.Packed): its type, its value - a number, or places - and what it has left
         u8 memory;
         i64 value, ttl;
+        std::vector<ai::Place> places;
     };
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
@@ -1052,6 +1053,13 @@ class Game {
     bool zoglin_attack(MobTick& t, u32 target);
     void zoglin_hurt(u32 row, const entity::DamageSource& source);
     void set_baby_zoglin(u32 row, bool baby);
+    // The sniffer (server/mobs/mob_sniffer.cpp).
+    void sniffer_made(ai::Mind& mind);
+    void sniffer_step(MobTick& t);
+    void sniffer_to(u32 row, u8 state);
+    bool sniffer_before(u32 slot, u32& row);
+    void sniffer_lays(u32 row);
+    void sniffer_eats(u32 row);
     ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
     void make_mind(u32 slot);
     void end_mind(u32 slot);
@@ -1157,6 +1165,14 @@ class Game {
         return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
                (cold.monster & entity::cold::kBabyZombie);
     }
+    // Is its body of another size than its type's now: a young one's, or that of a sniffer that digs (it lies down:
+    // Sniffer.getDefaultDimensions)? size_of_ageable says which.
+    bool resized(u32 row, const entity::Cold& cold) const {
+        return is_small(row, cold) ||
+               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer);
+    }
+    // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
+    static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
     void set_baby_zombie(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
     void explode_creeper(u32 slot);

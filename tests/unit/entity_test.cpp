@@ -122,7 +122,8 @@ struct Client {
                      ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
                      ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant)
                 into[accessor] = ser * 100.0 + r.varint();
-            else if (ser == ed::serializer::kDirection)  // Direction.STREAM_CODEC: its id (kept with its serializer too)
+            else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
+                     ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
             else
                 FAIL() << "serializer " << ser;
@@ -1634,6 +1635,33 @@ TEST(Tracker, AShulkerIsShownWithItsFaceItsLidAndItsColour) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(wall_id)).data,
               (std::map<u32, double>{
                   {ed::shulker::kAttachFace, kFace + 3.0}, {ed::shulker::kPeek, 100.0}, {ed::shulker::kColor, 14.0}}));
+}
+
+TEST(Tracker, ASnifferIsShownWithWhatItDoes) {
+    // Sniffer.DATA_STATE is a SNIFFER_STATE (ByteBufCodecs.idMapper: a VarInt), DATA_DROP_SEED_AT_TICK an INT. Told when
+    // they change, and to who comes to see it: a state it no longer has is nothing, the tick it last dug by is (nothing
+    // takes it back).
+    const double kState = ed::serializer::kSnifferState * 100.0;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kSniffer, 2, 64, 2), digs = w.add(et::kSniffer, 6, 64, 2);
+    w.store.set_state(digs, entity::sniffer::kDigging, ed::sniffer::kState);
+    w.store.make_cold(digs).drop_seed_at = 345;
+    w.store.dirty[digs] |= 1u << ed::sniffer::kDropSeedAtTick;
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, digs).data,
+              (std::map<u32, double>{{ed::sniffer::kState, kState + 5.0}, {ed::sniffer::kDropSeedAtTick, 345.0}}));
+    w.store.set_state(digs, entity::sniffer::kIdling, ed::sniffer::kState);
+    w.tick();
+    EXPECT_EQ(w.view(a, digs).data.at(ed::sniffer::kState), kState);
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 digs_id = w.store.net_id(digs);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(digs_id)).data, (std::map<u32, double>{{ed::sniffer::kDropSeedAtTick, 345.0}}));
 }
 
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {

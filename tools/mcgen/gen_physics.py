@@ -241,6 +241,8 @@ LIVING_DECLARES = {
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
 # LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
 # Strider walks on lava - canStandOnFluid, and a collision shape of lava that depends on who asks: OWN_MOVEMENT.
+# Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -
+# of a sniffer's mind alone (phys::Steer::pushes_off, which server/mobs/mob_sniffer.cpp sets): no OWN_MOVEMENT.
 # Turtle: its MoveControl gives it a speed that is not its attribute's, in water and out of it - a turtle on a
 # vanilla server cannot be made to stand still, so there is no recording to hold a port to: OWN_MOVEMENT.
 NOT_PUSHED_BY_FLUID = {"Axolotl", "Frog", "AbstractNautilus", "AgeableWaterCreature", "WaterAnimal"}

@@ -328,3 +328,40 @@ TEST(Brain, AGateRunsOneOfItsChildren) {
     EXPECT_EQ(b.running >> 7 & 1, 0u);
     EXPECT_TRUE(h.log.empty());
 }
+
+// A memory that lists places (SNIFFER_EXPLORED_POSITIONS: a List<GlobalPos>). Sniffer.storeExploredPosition puts the
+// new one first and keeps twenty of those there were: twenty-one, and no more.
+TEST(Brain, PlacesAreListedTheLastOneFirst) {
+    constexpr u32 kPlaces = mobs::kMemorySnifferExploredPositions;
+    ASSERT_EQ(mobs::kMemoryValue[kPlaces], mobs::kValuePlaces);
+    ASSERT_NE(mobs::kMemorySaved >> kPlaces & 1, 0u);
+    Fixture f;
+    f.type.slot_of[kCount] = mobs::kNoSlot, f.type.slot_of[kPlaces] = 3;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+    for (i32 i = 0; i < 25; ++i) ai::remember_place(b, f.def, kPlaces, {{i, -61, -i}, 1});
+    std::span<const ai::Place> known = ai::places_of(b, f.def, kPlaces);
+    ASSERT_EQ(known.size(), 21u);
+    for (i32 i = 0; i < 21; ++i) EXPECT_EQ(known[static_cast<usize>(i)], (ai::Place{{24 - i, -61, i - 24}, 1})) << i;
+    EXPECT_NE(known[0], (ai::Place{{24, -61, -24}, 0})) << "the same block of another dimension is another place";
+    // Forgotten, it lists none - and what is remembered after that is the first of a new list.
+    ai::erase_memory(b, f.def, kPlaces);
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+    ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
+    ASSERT_EQ(ai::places_of(b, f.def, kPlaces).size(), 1u);
+    // What a tag lists is as many as that, the first of them; "setMemory" of an empty list is "eraseMemory".
+    const std::vector<ai::Place> many(300, ai::Place{{1, 2, 3}, 2});
+    ai::set_places(b, f.def, kPlaces, many, 40);
+    EXPECT_EQ(ai::places_of(b, f.def, kPlaces).size(), 21u);
+    EXPECT_EQ(ai::time_until_expiry(b, f.def, kPlaces), 40);
+    ai::set_places(b, f.def, kPlaces, {});
+    EXPECT_FALSE(ai::has_memory(b, f.def, kPlaces));
+    // A brain that has no such memory keeps nothing.
+    ai::free_lists(b, f.def);
+    EXPECT_EQ(ai::memories(b, f.def)[3].v.places.items, nullptr);
+    f.type.slot_of[kPlaces] = mobs::kNoSlot;
+    ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+}

@@ -12,8 +12,8 @@
 // The behaviours are server/mobs/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
 //
 // What is NOT here:
-//   * a memory of what is no entity, place or number (a GlobalPos, a set of block positions, a UUID): the brains
-//     that are built keep none;
+//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions, a
+//     UUID): the brains that are built keep none;
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
@@ -23,6 +23,7 @@
 #include "server/mobs/behaviors.hpp"
 
 #include "nbt/nbt.hpp"
+#include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -162,6 +163,8 @@ void Game::brain_tick(MobTick& t) {
         armadillo_step(t);
     else if (t.type.classes & mobs::kClassZoglin)
         zoglin_step(t);
+    else if (t.type.classes & mobs::kClassSniffer)
+        sniffer_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -178,11 +181,16 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 }
 
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
-// that hides is not heard.
+// that hides is not heard, nor is a sniffer that digs or searches ("Set.of(State.DIGGING, State.SEARCHING)
+// .contains(getState()) ? null : SNIFFER_IDLE").
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
     if (classes & mobs::kClassArmadillo) return ents_.state(row) != 0 ? u32{mobs::kNoSound} : sound;
+    if (classes & mobs::kClassSniffer) {
+        const u8 state = ents_.state(row);
+        return state == entity::sniffer::kDigging || state == entity::sniffer::kSearching ? u32{mobs::kNoSound} : sound;
+    }
     return sound;
 }
 
@@ -555,11 +563,12 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
         const u32 who = ents_.resolve(handle);
         return who == kNone ? std::string{"-"} : debug_name(who);
     };
+    const auto short_of_block = [](const i32(&pos)[3]) -> std::string {  // Vec3i.toString
+        return "BlockPos{x=" + std::to_string(pos[0]) + ", y=" + std::to_string(pos[1]) + ", z=" + std::to_string(pos[2]) + "}";
+    };
     const auto short_of_tracker = [&](ai::Tracker& tr) -> std::string {
         if (tr.entity != 0) return short_of_entity(tr.entity);
-        // "getShortDescription(level, tracker.currentBlockPosition())": Vec3i.toString
-        return "BlockPos{x=" + std::to_string(tr.block[0]) + ", y=" + std::to_string(tr.block[1]) +
-               ", z=" + std::to_string(tr.block[2]) + "}";
+        return short_of_block(tr.block);  // "getShortDescription(level, tracker.currentBlockPosition())"
     };
     for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
         if (d.type->slot_of[memory] == mobs::kNoSlot) continue;
@@ -581,6 +590,17 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += m->v.hurt.by ? short_of_entity(m->v.hurt.by) : std::string{"DamageSource"};
                     break;
                 case mobs::kValuePath: line += "Path(length=" + std::to_string(m->v.number) + ")"; break;
+                case mobs::kValueUnit: line += "INSTANCE"; break;  // (Unit is an enum: its toString)
+                case mobs::kValueBlock: line += short_of_block(m->v.block); break;
+                case mobs::kValuePlaces: {  // each GlobalPos by its block
+                    line += "[";
+                    for (u32 i = 0; i < m->v.places.count; ++i) {
+                        if (i) line += ", ";
+                        line += short_of_block(m->v.places.items[i].pos);
+                    }
+                    line += "]";
+                    break;
+                }
                 default: {  // a list: "[" + its entities, joined by "," + "]"
                     line += "[";
                     const ai::EntityList& list = m->v.list;
@@ -624,6 +644,18 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
             switch (mobs::kMemoryValue[memory]) {
                 case mobs::kValueFlag: w.put_byte("value", m->v.flag ? 1 : 0); break;
                 case mobs::kValueNumber: w.put_int("value", m->v.number); break;
+                case mobs::kValueUnit:  // Unit.CODEC: a map of nothing
+                    w.begin_compound("value");
+                    w.end_compound();
+                    break;
+                case mobs::kValuePlaces:  // GlobalPos.CODEC, each: {dimension, pos}
+                    w.begin_list("value", nbt::kCompound, m->v.places.count);
+                    for (const ai::Place& place : ai::places_of(*b, d, memory)) {
+                        w.put_string("dimension", kDimensions[place.dimension].name);
+                        w.put_int_array("pos", place.pos);
+                        w.end_compound();
+                    }
+                    break;
                 default: w.put_long("value", m->v.time);
             }
             if (m->ttl != ai::kNeverExpires) w.put_long("ttl", m->ttl);
@@ -645,6 +677,22 @@ bool Game::has_brain_tag(u32 row) const {
     return false;
 }
 
+namespace {
+
+// GlobalPos.CODEC, of a dimension there is here: anything else is no place a mob will be asked about. (An
+// Identifier with no namespace is of minecraft.)
+bool place_of(nbt::Tag tag, ai::Place& out) {
+    if (tag.type != nbt::kCompound || !three_ints(tag.get("pos"), out.pos)) return false;
+    const nbt::Tag in = tag.get("dimension");
+    if (in.type != nbt::kString) return false;
+    std::string name{in.str()};
+    if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
+    out.dimension = dimension_named(name);
+    return out.dimension != kDimensionCount;
+}
+
+}  // namespace
+
 // What read_entity_tag reads of `Brain` (Brain.Packed.CODEC): the memories that are kept, of the types that are ported.
 bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
     const nbt::Tag brain = tag.get("Brain");
@@ -657,9 +705,25 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
         key += mobs::kMemoryNames[memory];
         const nbt::Tag kept = memories.get(key);
         const nbt::Tag value = kept.type == nbt::kCompound ? kept.get("value") : nbt::Tag{};
-        if (!value.numeric()) continue;
-        const nbt::Tag ttl = kept.get("ttl");
-        out.push_back({static_cast<u8>(memory), value.as_long(), ttl.numeric() ? ttl.as_long() : ai::kNeverExpires});
+        const nbt::Tag ttl = kept.type == nbt::kCompound ? kept.get("ttl") : nbt::Tag{};
+        SavedMemory saved{static_cast<u8>(memory), 0, ttl.numeric() ? ttl.as_long() : ai::kNeverExpires, {}};
+        switch (mobs::kMemoryValue[memory]) {
+            case mobs::kValueUnit:
+                if (value.type != nbt::kCompound) continue;
+                break;
+            case mobs::kValuePlaces:
+                if (!value.collection()) continue;
+                // (As many as a sniffer keeps, however many the tag lists: ai::kPlacesMost.)
+                for (const nbt::Tag e : value.elements()) {
+                    if (saved.places.size() == ai::kPlacesMost) break;
+                    if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
+                }
+                break;
+            default:
+                if (!value.numeric()) continue;
+                saved.value = value.as_long();
+        }
+        out.push_back(std::move(saved));
     }
     return true;
 }
@@ -680,11 +744,16 @@ void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
     } draws{*this};
     ai::brain_init(*b, d, def, draws);
     for (const SavedMemory& s : kept) {
+        if (mobs::kMemoryValue[s.memory] == mobs::kValuePlaces) {
+            ai::set_places(*b, d, s.memory, s.places, s.ttl);
+            continue;
+        }
         ai::Memory* m = ai::set_memory(*b, d, s.memory, s.ttl);
         if (!m) continue;
         switch (mobs::kMemoryValue[s.memory]) {
             case mobs::kValueFlag: m->v.flag = s.value != 0; break;
             case mobs::kValueNumber: m->v.number = static_cast<i32>(s.value); break;
+            case mobs::kValueUnit: break;  // (it is there: that is all of it)
             default: m->v.time = s.value;
         }
     }

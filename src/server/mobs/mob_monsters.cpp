@@ -216,7 +216,9 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // What a monster's classes do before the rest of its tick. Creeper.tick: its fuse, and the end of it - false: it
 // is gone. Monster.aiStep: "updateNoActionTime()" - in the light it counts itself idle three times as fast,
 // and does not stroll. Endermite.tick, Silverfish.tick: its body, the way it is turned (mob_mites.cpp).
+// (Sniffer.tick - no monster's - has its own there too: mob_sniffer.cpp.)
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
+    if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))

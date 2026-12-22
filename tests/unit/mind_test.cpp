@@ -394,6 +394,50 @@ TEST(Mind, AWallClimberGoesOnAndAPathEndsWhereTheSunBegins) {
     }
 }
 
+// Mob.onPathfindingStart / onPathfindingDone: a search may go by other maluses than the mob's own (Self::search_malus) -
+// a sniffer's in water or on fire, to which water costs nothing. An island behind two blocks of water is reached so,
+// and is not by one that minds the water.
+TEST(Mind, ASearchGoesByTheMalusesItIsGiven) {
+    namespace path = proto::gen::path;
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    for (i32 x = 4; x <= 8; ++x)
+        for (i32 z = -2; z <= 2; ++z)
+            if (x != 6 || z != 0) dim.set_block(x, -61, z, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Mind mind;
+    ai::nav_init(mind.nav, 16.0);
+    mind.nav.can_float = true;
+    mind.nav.max_visited = 4096;  // (what lies beside water costs: it looks far about before it goes in)
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.who.somebody = true, self.who.bottom = self.y;
+    float minds[path::kTypeCount], wades[path::kTypeCount];
+    std::copy_n(proto::gen::mobs::kMalus[0], path::kTypeCount, minds);
+    std::copy_n(proto::gen::mobs::kMalus[0], path::kTypeCount, wades);
+    minds[path::kWater] = -1.0f, wades[path::kWater] = 0.0f;
+    self.malus = minds;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    const auto reaches = [&] {
+        ai::Path* found = ai::nav_create_path(mind, self, env, {6, -60, 0}, 0);
+        const bool reached = found && found->reached;
+        pool.drop(found);
+        return reached;
+    };
+    EXPECT_FALSE(reaches());
+    self.search_malus = wades;
+    EXPECT_TRUE(reaches());
+    self.search_malus = nullptr;
+    EXPECT_FALSE(reaches());
+}
+
 // GroundPathNavigation.createPath: a target in the air is the ground below it, one in solid blocks the first
 // cell over them - and a mob that is asked again for where it is going is handed the path it has.
 TEST(Mind, ANavigationKeepsThePathItHas) {

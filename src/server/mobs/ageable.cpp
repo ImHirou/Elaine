@@ -43,7 +43,7 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kSniffer || type == entity_type::kHappyGhast;
+    return type == entity_type::kTurtle || type == entity_type::kHappyGhast;
 }
 
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
@@ -51,7 +51,7 @@ PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_size(row);
-    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && is_small(row, *c)) return size_of_ageable(row);
+    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && resized(row, *c)) return size_of_ageable(row);
     return {info.width, info.height, info.eye_height};
 }
 
@@ -59,13 +59,19 @@ PoseSize Game::size_of(u32 row) const {
 PoseSize Game::size_of_ageable(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
+    // Sniffer.DIGGING_DIMENSIONS: "scalable(SNIFFER.getWidth(), SNIFFER.getHeight() - 0.4f).withEyeHeight(0.81f)" - and
+    // of a young one (none digs by itself) "scale(getAgeScale())", a half.
+    if (UNLIKELY(ents_.type[row] == entity_type::kSniffer) && c && c->state == entity::sniffer::kDigging) {
+        const float scale = is_small(row, *c) ? 0.5f : 1.0f;
+        return {info.width * scale, (info.height - 0.4f) * scale, 0.81f * scale};
+    }
     if (c && is_small(row, *c)) {
         // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
         if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
             return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
         // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
         if (ents_.type[row] == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
-        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; a sniffer's are LivingEntity's: getAgeScale, a half.
+        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
         const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
         return {info.width * scale, info.height * scale, info.eye_height * scale};
     }

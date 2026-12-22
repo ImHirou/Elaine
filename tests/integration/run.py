@@ -18651,8 +18651,12 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     events = len(a.level_events)
     put((4, -60, 4), "sniffer_egg")
     assert [e[:3] for e in a.level_events[events:] if e[0] == 3009] == [(3009, (4, -60, 4), 0)], a.level_events[events:]
+    # Walls two high about its cell: what comes out thinks, and would go about.
+    for walls in ("3 -60 3 5 -59 3", "3 -60 5 5 -59 5", "3 -60 4 3 -59 4", "5 -60 4 5 -59 4"):
+        run_command(a, f"fill {walls} stone")
     put((12, -61, 4), "water")
     put((12, -60, 4), "frogspawn")
+    a.send("debug_subscription_request", mc.debug_subscription_request("kBrains"))
     # A third of 12000 ticks and up to 300 more a crack; frogspawn 3600 to 12000.
     a.ignore |= {"sound"}
     mark = len(srv.read_log())
@@ -18662,8 +18666,14 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     changes = collect(a, ticks=4)
     a.mark_chat_read()
     assert changes.get((4, -60, 4)) == AIR and changes.get((12, -60, 4)) == AIR, changes
+    # The sniffer has its mind - its Brain's activities are told -, and is a baby, two days from grown: it came out after three
+    # cracks of 4000 to 4299 ticks, so at least 103 of the 13000 that were run are its own, and at most 1000 (and those since).
+    # (Its cell has 0.025 to spare on either side of it: it is 0.95 wide.)
     (sniffer,) = of_type(a, "kSniffer").values()
-    assert sniffer.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and abs(sniffer.pos[0] - 4.5) < 0.01 and abs(sniffer.pos[2] - 4.5) < 0.01, sniffer.pos
+    assert sniffer.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True), sniffer.data
+    assert abs(sniffer.pos[0] - 4.5) < 0.03 and abs(sniffer.pos[2] - 4.5) < 0.03 and abs(sniffer.pos[1] - -60.0) < 1.3, sniffer.pos
+    assert _brain(a, sniffer)["activities"][0] == "core", _brain(a, sniffer)
+    assert -48000 + 100 <= int(_entity_tag(a, "@e[type=sniffer,limit=1]", "Age")) <= -48000 + 5000
     tadpoles = of_type(a, "kTadpole")
     assert 2 <= len(tadpoles) <= 5, tadpoles
     assert all(12.2 <= t.pos[0] <= 12.8 and t.pos[1] == -60.5 and 4.2 <= t.pos[2] <= 4.8 for t in tadpoles.values()), tadpoles
@@ -24238,7 +24248,7 @@ def a_zoglin_fights(srv: Server):
 def brains_are_kept():
     """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
     rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
-    scute -, a zoglin that is a baby."""
+    scute -, a zoglin that is a baby, a sniffer's list of the places it dug at and the time it does not sniff for."""
     world = tempfile.mkdtemp(prefix="world-brains-")
     srv = None
     try:
@@ -24255,6 +24265,14 @@ def brains_are_kept():
         shy = _mob(a, "kArmadillo", f'summon armadillo {x} {y} {z} {{{NO_SPEED},OnGround:1b,scute_time:5000,Tags:["shy"]}}')
         run_command(a, f'summon zombie {x + 3} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}')
         run_command(a, f'summon zoglin {x} {y} {z + 20} {{NoAI:1b,IsBaby:1b,PersistenceRequired:1b,Tags:["baby"]}}')
+        # A sniffer that remembers where it dug - twenty-three places, one of no dimension there is and one that is none
+        # - and that it does not sniff for a while: it does not think, and so nothing of that runs out.
+        places = ['{dimension:"minecraft:overworld",pos:[I;0,-61,0]}', '{dimension:"minecraft:nowhere",pos:[I;5,5,5]}',
+                  '{dimension:"minecraft:overworld"}', '{dimension:"minecraft:the_nether",pos:[I;1,-61,0]}']
+        places += ['{dimension:"minecraft:overworld",pos:[I;%d,-61,0]}' % i for i in range(2, 23)]
+        run_command(a, f'summon sniffer {x} {y} {z - 20} {{NoAI:1b,Tags:["dug"],Brain:{{memories:{{'
+                       '"minecraft:sniff_cooldown":{value:{},ttl:8000L},'
+                       '"minecraft:sniffer_explored_positions":{value:[' + ",".join(places) + ']}}}}')
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
         assert srv.stop() == 0, srv.read_log()
@@ -24273,6 +24291,11 @@ def brains_are_kept():
         assert 4500 < int(_entity_tag(c, "@e[tag=shy,limit=1]", "scute_time")) < 5000
         kept = _entity_tag(c, "@e[tag=shy,limit=1]", "Brain")
         assert "danger_detected_recently" in kept and "ttl" in kept, kept
+        # The first twenty-one places a mob can be asked about, in their order (ai::kPlacesMost).
+        kept = _entity_tag(c, "@e[tag=dug,limit=1]", "Brain")
+        assert re.search(r'"minecraft:sniff_cooldown": \{(?=[^}]*\{\})(?=.*ttl: 8000L)', kept), kept
+        assert re.findall(r"\[I; (-?\d+), -61, 0\]", kept) == [str(i) for i in range(21)], kept
+        assert kept.count("minecraft:the_nether") == 1 and kept.count("minecraft:overworld") == 20 and "nowhere" not in kept, kept
         (baby,) = of_type(c, "kZoglin").values()
         assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
         assert _entity_tag(c, "@e[tag=baby,limit=1]", "IsBaby") == "1b"
@@ -24282,6 +24305,258 @@ def brains_are_kept():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+def _sniffer_state(e) -> int:
+    """Sniffer.State: 0 idling, 1 feeling happy, 2 scenting, 3 sniffing, 4 searching, 5 digging, 6 rising."""
+    return e.data.get(mc.SNIFFER_DATA["kState"], (0, 0))[1]
+
+
+def _about_to_dig(a: Client, x: float, z: float, tag: str, memories: str = "", more: str = ""):
+    """A sniffer that faces south and digs from its next tick on, if it can: its Brain's tag says that it was about to
+    (sniffer_digging). In its first tick it is idle yet, and what it begins in that is drawn: one that strolls has somewhere to
+    go first, and one that sniffs would call its own digging off as the sniffing ends (vanilla's too). So one that did not begin
+    with doing nothing (it, a stroll and a sniff are all that can begin then, at weights of 2, 1 and 1) is put away, and
+    another is summoned."""
+    for _ in range(40):
+        one = _mob(a, "kSniffer", f'summon sniffer {x} {SPAWN[1]} {z} {{{NO_SPEED},OnGround:1b,Rotation:[0f,0f],Tags:["{tag}"]{more},'
+                                  f'Brain:{{memories:{{"minecraft:sniffer_digging":{{value:1b}}{memories}}}}}}}')
+        step_game(a, 1)
+        if any("DoNothing" in line for line in _brain(a, one)["behaviors"]):
+            return one
+        run_command(a, f"kill @e[tag={tag}]")
+        step_game(a, 22)
+    raise AssertionError("forty sniffers, and none of them did nothing at first")
+
+
+@test()
+def a_sniffer_digs_up_a_seed(srv: Server):
+    """A sniffer that digs (SnifferAi.Digging): it lies down to it, and a hundred and twenty ticks later a seed of
+    gameplay/sniffer_digging lies at the block its nose is over; it gets up (FinishedDigging: forty ticks), remembers
+    the block it stands on, is happy, and does not sniff for eight minutes. What a client sees of it is its state."""
+    a = brain_start(srv)
+    (x, y, z), S, D = SPAWN, mc.SOUND, mc.SNIFFER_DATA
+    x, one = x + 10, "@e[tag=one,limit=1]"
+    sniffer = _about_to_dig(a, x, z, "one")
+    told = _brain(a, sniffer)
+    assert (told["health"], told["max_health"], told["activities"]) == (14.0, 14.0, ["core", "dig"]), told
+    assert [line.partition(": ")[0] for line in told["memories"]] == [
+        "breed_target", "cant_reach_walk_target_since", "hurt_by", "hurt_by_entity", "is_panicking", "look_target", "mobs",
+        "nearest_players", "nearest_visible_player", "nearest_visible_targetable_player", "nearest_visible_targetable_players",
+        "path", "sniff_cooldown", "sniffer_digging", "sniffer_explored_positions", "sniffer_happy", "sniffer_sniffing_target",
+        "temptation_cooldown_ticks", "tempting_player", "visible_mobs", "walk_target"], told["memories"]
+    assert a.debug_values.get((sniffer.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) == [], "a sniffer has no goals"
+    assert not sniffer.data.get(D["kState"]) and not sniffer.data.get(D["kDropSeedAtTick"]), sniffer.data
+
+    # Its second tick: it digs - and says when it will have a seed, by its own count of ticks.
+    mark = len(a.entity_log)
+    step_game(a, 1)
+    assert sniffer.data[D["kState"]] == (mc.SERIALIZER["kSnifferState"], 5), sniffer.data
+    assert sniffer.data[D["kDropSeedAtTick"]] == (mc.SERIALIZER["kInt"], 2 + 120), sniffer.data
+    assert [what for name, eid, what in a.entity_log[mark:] if name == "entity_event" and eid == sniffer.id] == [63]
+    assert _does(a, sniffer, "Digging"), _brain(a, sniffer)
+    step_game(a, 119)
+    assert _sniffer_state(sniffer) == 5 and not of_type(a, "kItem"), "a seed before its time"
+    del a.sounds[:]
+    step_game(a, 1)
+    (seed,) = of_type(a, "kItem").values()
+    assert seed.data[mc.ITEM_DATA["kItem"]][1][0] in (I["kTorchflowerSeeds"], I["kPitcherPod"]), seed.data
+    # Where its nose is: two blocks and a quarter ahead of it, at the corner of that block. (It flies off from there.)
+    nose = (math.floor(x), math.floor(y + 0.2), math.floor(z + 2.25))
+    assert math.dist(seed.spawned[0], nose) < 0.5, (seed.spawned, nose)
+    assert [sound[0] for sound in a.sounds].count(S["kEntitySnifferDropSeed"]) == 1, a.sounds
+
+    # It digs for 160 to 180 ticks: the first tick after those ends it, the next has it get up. Two and 120 of its ticks are
+    # over, so that is 42 to 62 from here.
+    del a.sounds[:]
+    rises = _until(a, lambda: _sniffer_state(sniffer) != 5, 70)
+    assert rises is not None and 42 <= rises <= 62 and _sniffer_state(sniffer) == 6, (rises, sniffer.data)
+    assert S["kEntitySnifferDiggingStop"] in [sound[0] for sound in a.sounds], a.sounds
+    memory = _memories(a, sniffer)
+    assert (memory["sniff_cooldown"], memory["sniffer_digging"], memory["sniffer_explored_positions"]) == ("INSTANCE (ttl)", "true", "-"), memory
+    # Forty ticks, and the one that ends it.
+    assert _until(a, lambda: _sniffer_state(sniffer) != 6, 60) == 41 and _sniffer_state(sniffer) == 0, sniffer.data
+    under = "BlockPos{x=%d, y=%d, z=%d}" % (math.floor(x), math.floor(y) - 1, math.floor(z))
+    memory = _memories(a, sniffer)
+    assert (memory["sniffer_digging"], memory["sniffer_happy"], memory["sniffer_explored_positions"]) == ("-", "true", f"[{under}]"), memory
+    # It is happy for 40 to 100 ticks and the one that ends that.
+    step_game(a, 1)
+    assert _sniffer_state(sniffer) == 1 and _does(a, sniffer, "FeelingHappy"), _brain(a, sniffer)
+    assert S["kEntitySnifferHappy"] in [sound[0] for sound in a.sounds], a.sounds
+    ends = _until(a, lambda: _sniffer_state(sniffer) != 1, 110)
+    assert ends is not None and 41 <= ends <= 101, ends
+    assert _memories(a, sniffer)["sniffer_happy"] == "-", _memories(a, sniffer)
+    # What of that its tag keeps: the place, and what is left of its eight minutes (it had 9600 ticks as the digging ended;
+    # since then one until it got up, 41, one, and the happy ones).
+    kept = _entity_tag(a, one, "Brain")
+    assert "[I; %d, %d, %d]" % (math.floor(x), math.floor(y) - 1, math.floor(z)) in kept and "minecraft:overworld" in kept, kept
+    left = int(re.search(r"ttl: (\d+)L", kept).group(1))
+    assert left == 9600 - (1 + 41 + 1 + ends), (left, ends, kept)
+
+
+@test()
+def a_sniffer_does_not_dig(srv: Server):
+    """What keeps a sniffer from digging (Sniffer.canDig, canSniff): a block under its nose that is none of
+    #sniffer_diggable_block, one it dug at before - in this dimension -, its being young; and what ends its digging:
+    food in a hand near it, being hurt, its death. Then it forgets that it dug, and nothing of it is left: no seed,
+    no eight minutes without a sniff."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    x += 8
+    nose = (math.floor(x), math.floor(y) - 1, math.floor(z + 2.25))
+    at = "%d,%d,%d" % nose
+
+    def clear() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+    def refused(sniffer) -> None:
+        """It lies down (the event says so) and gets up in the same tick: resetSniffing."""
+        mark = len(a.entity_log)
+        step_game(a, 1)
+        assert (sniffer.id, 63) in [(eid, what) for name, eid, what in a.entity_log[mark:] if name == "entity_event"]
+        memory = _memories(a, sniffer)
+        assert _sniffer_state(sniffer) == 0 and (memory["sniffer_digging"], memory["sniff_cooldown"]) == ("-", "-"), (sniffer.data, memory)
+
+    # Stone under its nose. (It has said when its seed would come: none does, for it does not dig then.)
+    run_command(a, "setblock %d %d %d stone" % nose)
+    refused(_about_to_dig(a, x, z, "stone"))
+    step_game(a, 122)
+    assert not of_type(a, "kItem"), "a seed out of stone"
+    clear()
+    run_command(a, "setblock %d %d %d grass_block" % nose)
+    # Dug at before - and, of the same block of the nether, not.
+    known = ',"minecraft:sniffer_explored_positions":{value:[{dimension:"minecraft:%s",pos:[I;' + at + "]}]}"
+    refused(_about_to_dig(a, x, z, "again", known % "overworld"))
+    clear()
+    elsewhere = _about_to_dig(a, x, z, "elsewhere", known % "the_nether")
+    step_game(a, 1)
+    assert _sniffer_state(elsewhere) == 5, elsewhere.data
+    # Killed while it digs: it is up again (Sniffer.die).
+    run_command(a, "kill @e[tag=elsewhere]")
+    step_game(a, 1)
+    assert _sniffer_state(elsewhere) == 0, elsewhere.data
+    clear()
+    # A young one.
+    refused(_about_to_dig(a, x, z, "young", more=",Age:-48000"))
+    clear()
+
+    # What it eats in a hand: it gets up with its sensor's next turn, and would come.
+    tempted = _about_to_dig(a, x, z, "tempted")
+    step_game(a, 5)
+    assert _sniffer_state(tempted) == 5, tempted.data
+    give(a, 36, I["kTorchflowerSeeds"])
+    hold(a, 0)
+    settle(a)
+    assert _until(a, lambda: _sniffer_state(tempted) != 5, 25) is not None, tempted.data
+    memory = _memories(a, tempted)
+    assert (memory["tempting_player"], memory["sniffer_digging"], memory["sniff_cooldown"]) == ("Alice", "-", "-"), memory
+    assert _until(a, lambda: _memories(a, tempted)["walk_target"] == "Alice", 5) is not None, _memories(a, tempted)
+    give(a, 36, 0)
+    settle(a)
+    clear()
+    # Fire: it panics.
+    hurt = _about_to_dig(a, x, z, "hurt")
+    step_game(a, 5)
+    assert _sniffer_state(hurt) == 5, hurt.data
+    run_command(a, f"setblock {math.floor(x)} {math.floor(y)} {math.floor(z)} fire")
+    assert _until(a, lambda: _memories(a, hurt)["is_panicking"] == "true", 40) is not None, _memories(a, hurt)
+    memory = _memories(a, hurt)
+    assert _sniffer_state(hurt) == 0 and (memory["sniffer_digging"], memory["sniff_cooldown"]) == ("-", "-"), (hurt.data, memory)
+    assert not of_type(a, "kItem"), "a seed of one that was disturbed"
+
+
+@test()
+def a_sniffer_finds_a_place_to_dig(srv: Server):
+    """A sniffer left to itself (SnifferAi, all of it): sooner or later it sniffs (Sniffing), smells a place on land it
+    can dig at (calculateDigPosition), goes there with its nose down (Searching), digs, gets up, and is happy - each of
+    its states told as it comes to be in it."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    # In a pen, so that it stays where Alice is shown it - and she over it, where nothing looks at her or lies to be picked up.
+    for walls in ("-5 -60 -5 22 -59 -5", "-5 -60 22 22 -59 22", "-5 -60 -5 -5 -59 22", "22 -60 -5 22 -59 22"):
+        run_command(a, f"fill {walls} stone")
+    run_command(a, f"tp @s {x} {y + 10} {z}")
+    sniffer = _mob(a, "kSniffer", f"summon sniffer {x} {y} {z} {{OnGround:1b}}")
+    STATE, told = mc.SNIFFER_DATA["kState"], []
+    # (Which of the things it may do it does is drawn: a sniff is one of five, each of a second or three.)
+    for _ in range(8):
+        mark, since = len(srv.read_log()), len(a.entity_log)
+        srv.console("tick sprint 1500")
+        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
+        collect(a, ticks=4)
+        a.mark_chat_read()
+        told += [data[STATE][1] for name, eid, data in a.entity_log[since:] if name == "set_entity_data" and eid == sniffer.id and STATE in data]
+        if 1 in told:
+            break
+    # (Between them it is idle - 0 -, or scents: 2.)
+    assert [state for state in told if state not in (0, 2)][-5:] == [3, 4, 5, 6, 1], (told, sniffer.pos, _brain(a, sniffer))
+    # While it searches, what it walks to is what it smelt (Searching.canStillUse) - but in the tick it is there: what walks it
+    # (MoveToTargetSink) is ticked behind its search and forgets the place then, and the search ends in the next.
+    searches = [dump for eid, sub, dump in a.debug_log if eid == sniffer.id and sub == mc.DEBUG_SUBSCRIPTION["kBrains"] and dump
+                and "Searching" in dump["behaviors"]]
+    assert any(dump["activities"] == ["core", "sniff"] for dump in searches), (searches, _brain(a, sniffer))
+    for dump in searches:
+        memory = dict(line.split(": ", 1) for line in dump["memories"])
+        smelt = memory["sniffer_sniffing_target"]
+        assert smelt.startswith("BlockPos{") and (memory["walk_target"], dump["activities"]) in (
+            (smelt, ["core", "sniff"]), ("-", ["core", "idle"])), dump
+    assert len(of_type(a, "kItem")) == 1, "a seed"
+    memory = _memories(a, sniffer)
+    assert memory["sniffer_explored_positions"].count("BlockPos{") == 1 and memory["sniff_cooldown"] == "INSTANCE (ttl)", memory
+
+
+@test()
+def two_sniffers_leave_an_egg(srv: Server):
+    """Two sniffers that are fed go to each other and leave an egg, as an item: no young one (Sniffer.spawnChildFromBreeding);
+    the two are as other parents are, and there is experience. What they eat is heard twice each time (Animal.mobInteract's
+    playEatingSound, and Sniffer.mobInteract's own). A young one that is fed is a tenth nearer to grown; a sniffer's egg
+    to spawn it by, used on one, makes a young one, which is two days from grown."""
+    a = brain_start(srv)
+    (x, y, z), S = SPAWN, mc.SOUND
+    young = _mob(a, "kSniffer", f'summon sniffer {x + 3} {y} {z - 3} {{{NO_SPEED},OnGround:1b,Age:-48000,Tags:["young"]}}')
+    assert young.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), young.data
+    before = int(_entity_tag(a, "@e[tag=young,limit=1]", "Age"))
+
+    def eaten(e) -> list:
+        """What was heard of it eating: how high each was."""
+        heard = [sound for sound in a.entity_sounds if sound[0] == S["kEntitySnifferEat"] and sound[2] == e.id]
+        assert all(source == 6 and volume == 1.0 and 0.8 <= pitch <= 1.2001 for _, source, _, volume, pitch in heard), heard
+        del a.entity_sounds[:]
+        return heard
+
+    del a.entity_sounds[:]
+    _use_on(a, young, I["kWheatSeeds"])
+    assert not eaten(young) and int(_entity_tag(a, "@e[tag=young,limit=1]", "Age")) == before, "it does not eat wheat's seeds"
+    _use_on(a, young, I["kTorchflowerSeeds"])
+    assert len(eaten(young)) == 2
+    # "(int) ((float) (48000 / 20) * 0.1f)" seconds: 240, which are 4800 ticks.
+    assert int(_entity_tag(a, "@e[tag=young,limit=1]", "Age")) == before + 4800
+    run_command(a, "kill @e[tag=young]")
+    step_game(a, 22)
+
+    one = _mob(a, "kSniffer", f'summon sniffer {x + 4} {y} {z} {{OnGround:1b,Tags:["one"]}}')
+    two = _mob(a, "kSniffer", f'summon sniffer {x + 4} {y} {z + 3} {{OnGround:1b,Tags:["two"]}}')
+    mark = len(a.entity_log)
+    for e in (one, two):
+        _use_on(a, e, I["kTorchflowerSeeds"])
+        assert len(eaten(e)) == 2
+    give(a, 36, 0)
+    settle(a)
+    assert sorted(eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18) == sorted([one.id, two.id])
+    del a.sounds[:]
+    assert _until(a, lambda: bool(of_type(a, "kItem")), 500) is not None, (_brain(a, one), _brain(a, two))
+    (egg,) = of_type(a, "kItem").values()
+    assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kSnifferEgg"], 1), egg.data
+    assert set(of_type(a, "kSniffer")) == {one.id, two.id}, "a young one, of two sniffers"
+    assert len(of_type(a, "kExperienceOrb")) == 1
+    assert S["kBlockSnifferEggPlop"] in [sound[0] for sound in a.sounds], a.sounds
+    assert all(int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Age")) in (5999, 6000) for tag in ("one", "two"))
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    _use_on(a, one, I["kSnifferSpawnEgg"])
+    (born,) = [e for i, e in of_type(a, "kSniffer").items() if i not in (one.id, two.id)]
+    assert born.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), born.data
+    assert int(_entity_tag(a, "@e[type=sniffer,tag=!one,tag=!two,limit=1]", "Age")) == -48000
 
 
 @test(alone=True, slow=True)

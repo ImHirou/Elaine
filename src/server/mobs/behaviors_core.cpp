@@ -13,6 +13,7 @@
 //   AnimalMakeLove                 in love, it goes to another of its kind that is, and they have a young one
 //   FollowTemptation               it follows a player who holds what it likes
 //   BabyFollowAdult                a young one keeps near a grown one
+//   SetEntityLookTarget            it looks at somebody it sees, whenever it is asked
 // and the table of every kind (kBehaviorOps). docs/conventions/mob-ai.md has the rules: a draw is made in the
 // form vanilla makes it and as often, and where in a function it is made is vanilla's place. (Vanilla draws some
 // from the level's generator and some from the mob's; here both are the game's.)
@@ -250,14 +251,10 @@ void Behaviors::look_around_start(T& t, const Row& row, void*) {
     const float max_yaw = row.f[0], min_pitch = row.f[1], pitch_range = row.f[2] - row.f[1];
     const float pitch = ai::clamp_f(t.next_float() * pitch_range + min_pitch, -90.0f, 90.0f);
     const float rotation = ai::wrap_degrees(t.self.yaw + 2.0f * t.next_float() * max_yaw - max_yaw);
-    // Vec3.directionFromRotation(pitch, rotation)
-    const float y_cos = phys::mth_cos(static_cast<double>(-rotation * 0.017453292f - 3.1415927f));
-    const float y_sin = phys::mth_sin(static_cast<double>(-rotation * 0.017453292f - 3.1415927f));
-    const float x_cos = -phys::mth_cos(static_cast<double>(-pitch * 0.017453292f));
-    const float x_sin = phys::mth_sin(static_cast<double>(-pitch * 0.017453292f));
+    double look[3];
+    phys::direction_from_rotation(pitch, rotation, look);
     // "new BlockPosTracker(body.getEyePosition().add(newLookVec))"
-    const double at[3] = {t.self.x + static_cast<double>(y_sin * x_cos), t.self.eye_y() + static_cast<double>(x_sin),
-                          t.self.z + static_cast<double>(y_cos * x_cos)};
+    const double at[3] = {t.self.x + look[0], t.self.eye_y() + look[1], t.self.z + look[2]};
     set_look_target(t, place_tracker(at));
     ai::set_number(*t.brain, *t.def, mobs::kMemoryGazeCooldownTicks,
                    row.n[0] + static_cast<i32>(t.next_int(static_cast<u32>(row.n[1] - row.n[0] + 1))));
@@ -324,6 +321,10 @@ void Behaviors::panic_stop(T& t, const Row&, void*) { ai::erase_memory(*t.brain,
 
 // Animal.canMate(partner): another of its class, both in love.
 bool Behaviors::can_mate(T& t, u32 partner) {
+    // (Sniffer.canMate, before it: both of them idle, happy or scenting.)
+    if (UNLIKELY(t.type.classes & mobs::kClassSniffer) &&
+        (t.g.ents_.state(t.row) > entity::sniffer::kScenting || t.g.ents_.state(partner) > entity::sniffer::kScenting))
+        return false;
     return partner != t.row && t.g.ents_.type[partner] == t.mind.type && t.g.in_love(t.row) && t.g.in_love(partner);
 }
 // findValidBreedPartner: the nearest it sees of the partner's type that it can mate with and that does not panic.
@@ -446,6 +447,21 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
     return true;
 }
 
+// ---------------------------------------------------------------------------- SetEntityLookTarget
+
+// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
+// "new EntityTracker(mob, true)". (Whoever rides it is not looked at: nothing rides here.)
+bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
+    Game& g = t.g;
+    const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
+    const u32 target = visible_closest(t, [&](u32 who) {
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far;
+    });
+    if (target == kNone) return false;
+    set_look_target(t, entity_tracker(g, target, true));
+    return true;
+}
+
 // ---------------------------------------------------------------------------- every kind
 
 const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
@@ -492,6 +508,32 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     {Behaviors::ball_up_can_start, Behaviors::ball_up_start, Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
      Behaviors::ball_up_stop, sizeof(BallUpState)},
     /* kBehaviorArmadilloRollOut */ {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorSetEntityLookTarget */ {Behaviors::look_at_entity_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    // (mob_sniffer.cpp: SnifferAi's inner classes - an AnimalPanic, an AnimalMakeLove and a FollowTemptation that end its
+    // sniffing as they start, and what it does all day)
+    /* kBehaviorSnifferPanic */
+    {Behaviors::panic_can_start, Behaviors::sniffer_panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
+     Behaviors::panic_stop, 0},
+    /* kBehaviorSnifferMakeLove */
+    {Behaviors::make_love_can_start, Behaviors::sniffer_love_start, Behaviors::make_love_can_still_use, Behaviors::make_love_tick,
+     Behaviors::make_love_stop, sizeof(MakeLoveState)},
+    /* kBehaviorSnifferFollowTemptation */
+    {nullptr, Behaviors::sniffer_tempt_start, Behaviors::tempt_can_still_use, Behaviors::tempt_tick, Behaviors::tempt_stop, 0},
+    /* kBehaviorSnifferDigging */
+    {Behaviors::digging_can_start, Behaviors::digging_start, Behaviors::digging_can_still_use, nullptr, Behaviors::digging_stop,
+     0},
+    /* kBehaviorSnifferFinishedDigging */
+    {nullptr, Behaviors::rising_start, Behaviors::rising_can_still_use, nullptr, Behaviors::rising_stop, 0},
+    /* kBehaviorSnifferFeelingHappy */
+    {nullptr, Behaviors::happy_start, Behaviors::sniffer_goes_on, nullptr, Behaviors::happy_stop, 0},
+    /* kBehaviorSnifferScenting */
+    {Behaviors::scenting_can_start, Behaviors::scenting_start, Behaviors::sniffer_goes_on, nullptr, Behaviors::scenting_stop, 0},
+    /* kBehaviorSnifferSearching */
+    {Behaviors::searching_can_start, Behaviors::searching_start, Behaviors::searching_can_still_use, nullptr,
+     Behaviors::searching_stop, 0},
+    /* kBehaviorSnifferSniffing */
+    {Behaviors::sniffing_can_start, Behaviors::sniffing_start, Behaviors::sniffing_can_still_use, nullptr,
+     Behaviors::sniffing_stop, 0},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -502,6 +544,11 @@ static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 &
               mobs::kBehaviorSetWalkTargetFromAttackTargetIfTargetOutOfReach == 15 && mobs::kBehaviorMeleeAttack == 16 &&
               mobs::kBehaviorStopAttackingIfTargetInvalid == 17 && mobs::kBehaviorArmadilloPanic == 18 &&
               mobs::kBehaviorArmadilloMoveToTargetSink == 19 && mobs::kBehaviorArmadilloBallUp == 20 &&
-              mobs::kBehaviorArmadilloRollOut == 21 && mobs::kBehaviorKinds == 22);
+              mobs::kBehaviorArmadilloRollOut == 21);
+static_assert(mobs::kBehaviorSetEntityLookTarget == 22 && mobs::kBehaviorSnifferPanic == 23 &&
+              mobs::kBehaviorSnifferMakeLove == 24 && mobs::kBehaviorSnifferFollowTemptation == 25 &&
+              mobs::kBehaviorSnifferDigging == 26 && mobs::kBehaviorSnifferFinishedDigging == 27 &&
+              mobs::kBehaviorSnifferFeelingHappy == 28 && mobs::kBehaviorSnifferScenting == 29 &&
+              mobs::kBehaviorSnifferSearching == 30 && mobs::kBehaviorSnifferSniffing == 31 && mobs::kBehaviorKinds == 32);
 
 }  // namespace server

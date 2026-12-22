@@ -367,8 +367,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Kind own;
     if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
-    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
-    const bool small = UNLIKELY(cold != nullptr) && is_small(row, *cold);
+    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer that of what it
+    // does: it may lie down to dig, or get up, in the middle of this tick.
+    const bool sniffer = UNLIKELY(ents_.type[row] == entity_type::kSniffer);
+    const bool small = sniffer || (UNLIKELY(cold != nullptr) && is_small(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = size_of_ageable(row);
@@ -413,7 +415,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Fate fate;
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
-        if (!thought && UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & mobs::kClassMonster)) {
+        if (!thought &&
+            UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & (mobs::kClassMonster | mobs::kClassSniffer))) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
         }
@@ -436,6 +439,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                     m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
                     m.pos[2] = before[2] = ents_.z[row];
                 }
+                if (UNLIKELY(sniffer)) own.width = t.self.width, own.height = t.self.height, own.eye_height = t.self.eye_height;
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;

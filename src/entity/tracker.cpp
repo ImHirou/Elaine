@@ -369,6 +369,10 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
             }
             if (c->state && s_.type[e] == entity_type::kArmadillo) mask |= bit_of(ed::armadillo::kArmadilloState);
+            if (UNLIKELY(s_.type[e] == entity_type::kSniffer)) {
+                if (c->state) mask |= bit_of(ed::sniffer::kState);
+                if (c->drop_seed_at) mask |= bit_of(ed::sniffer::kDropSeedAtTick);
+            }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
@@ -545,6 +549,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // A polar bear that stands up: PolarBear.DATA_STANDING_ID.
             if ((mask & bit_of(ed::polar_bear::kStanding)) && s_.type[e] == entity_type::kPolarBear)
                 p = cb::put_entity_bool(p, ed::polar_bear::kStanding, (c->monster & cold::kStanding) != 0);
+            // A sniffer's state: an id (Sniffer.State.STREAM_CODEC: ByteBufCodecs.idMapper) - and the tick its digging gives
+            // a seed at.
+            if (UNLIKELY(s_.type[e] == entity_type::kSniffer)) {
+                if (mask & bit_of(ed::sniffer::kState))
+                    p = cb::put_entity_varint(p, ed::sniffer::kState, ed::serializer::kSnifferState, c->state);
+                if (mask & bit_of(ed::sniffer::kDropSeedAtTick))
+                    p = cb::put_entity_varint(p, ed::sniffer::kDropSeedAtTick, ed::serializer::kInt,
+                                              static_cast<u32>(c->drop_seed_at));
+            }
             return p;
         }
     }
