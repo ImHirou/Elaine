@@ -136,4 +136,23 @@ ALWAYS_INLINE FrameStatus frame_split(const u8* p, const u8* end, u32 max_len, s
 // Returns false on a malformed or oversized frame.
 bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body);
 
+// How large the body of a frame is, before anything is inflated: what the frame says of it, and frame_inflate holds it to
+// that. 0: the frame is malformed.
+ALWAYS_INLINE u32 body_size(std::span<const u8> frame, i32 threshold) {
+    const u32 whole = static_cast<u32>(frame.size());
+    if (threshold < 0) return whole;
+    if (LIKELY(frame[0] == 0)) return whole - 1;  // stored
+    u32 inflated = 0;
+    const u32 n = get_varint(frame.data(), frame.data() + frame.size(), inflated);
+    if (UNLIKELY(n == 0 || n == ~0u)) return 0;
+    return inflated ? inflated : whole - n;
+}
+
+// How large the payload of a packet can be - what stands behind the id -, and whether anybody here reads it
+// (proto/body_limits.hpp has the table).
+struct BodyLimit {
+    u32 bytes;
+    bool read;
+};
+
 }  // namespace proto

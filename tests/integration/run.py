@@ -1945,6 +1945,34 @@ def heavy_stacks(srv: Server):
     assert slots[10] is None
 
 
+# At vanilla's rate, at which nine megabytes come within one tick: as they are deflated to a few kilobytes.
+@test(tick_rate=20)
+def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
+    """Nine stacks of a megabyte at once - a saved hotbar - are more than the ring holds that everyone's packets go
+    through. They wait for their turn: neither their sender nor who speaks beside it is dropped, and nothing is lost."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(b, a)
+    value = varint(260000) + struct.pack(">f", 1.0) * 260000 + varint(0) * 3
+    stack = mc.item_stack(I["kStone"], 1, {"kCustomModelData": value})
+    before = len(b.menu_log)
+    b.send_together(*[("set_creative_mode_slot", struct.pack(">h", 36 + i) + stack) for i in range(9)],
+                    ("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kDirt"], 7)))
+    for i in range(20):
+        a.send("ping_request", struct.pack(">q", i))
+    for i in range(20):
+        assert a.expect("pong_response").i64() == i
+    settle(b, a)
+    # Four megabytes is what a client may send of them in a burst: the others are refused, each with its slot as it is here.
+    assert b.menu_log[before:] == [("container_set_slot", 40 + i, None) for i in range(5)], [m[:2] for m in b.menu_log[before:]]
+    # ...and what it sent behind them has come.
+    assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
+
+
 @test()
 def equipment_is_shown(srv: Server):
     """What Bob holds and wears, as Alice sees it."""

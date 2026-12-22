@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/clock.hpp"
+#include "item/components.hpp"
 #include "server/mail.hpp"
 #include "server/setting.hpp"
 #include "server/travel.hpp"
@@ -230,6 +231,16 @@ TEST(Strays, KeepTheOrderAndTheirBound) {
     EXPECT_TRUE(strays.full);
     EXPECT_FALSE(add(strays, "small"));
     EXPECT_EQ(packets(strays).size(), 4u);
+}
+
+// The most an honest client can bring while its player is on its way: a saved hotbar of the heaviest stacks that are kept,
+// behind it what it says of itself while the other side of a portal loads, here for half a minute.
+TEST(Strays, ASavedHotbarIsNotTooMuch) {
+    Strays strays;
+    const std::string stack(item::kMaxPatchBytes + 16, 'x'), move(34, 'm');
+    for (u32 slot = 0; slot < 9; ++slot) EXPECT_TRUE(add(strays, stack));
+    for (u32 i = 0; i < 40 * 30; ++i) ASSERT_TRUE(add(strays, move));
+    EXPECT_FALSE(strays.full);
 }
 
 // The new owner of a connection: its Routed and the packets behind it may come before the player's

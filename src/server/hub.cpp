@@ -189,7 +189,8 @@ void Hub::drain(u32 ri) {
             case InKind::Join: on_join(ri, h, payload, plen); break;
             case InKind::Packet:
                 // Nobody holds this connection's player yet: what it sends goes along with it. One
-                // that sends more than is kept is closed, as one that fills a ring is.
+                // that sends more than is kept is closed. (None does: the reactor gives the hub 64
+                // KiB of a connection, and keeps the rest for its game - Reactor::Port.)
                 // (One that is being routed may be its game's already: that closes it, when it has it.)
                 if (Joining* j = joining(conn); j && !j->strays.full && !j->strays.add(payload, plen)) {
                     LOG_WARN("%s sent too much before it was a player: its connection is closed", j->name.c_str());

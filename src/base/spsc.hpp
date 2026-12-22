@@ -107,6 +107,24 @@ class SpscBytes {
     // Make everything committed so far visible to the consumer (one shared-line write per batch).
     ALWAYS_INLINE void publish() { tail_.store(tail_local_, std::memory_order_release); }
 
+    // Producer: whether alloc(n) finds room now, and leaves `spare` bytes free. Never of more than largest().
+    bool has_room(u32 n, u32 spare) {
+        const u32 need = kHdr + ((n + 7u) & ~7u);
+        if (UNLIKELY(need > cap_ / 2)) return false;
+        const u32 pos = static_cast<u32>(tail_local_ & mask_);
+        const u64 end = tail_local_ + (pos + need > cap_ ? cap_ - pos : 0) + need + spare;
+        if (LIKELY(end - head_cache_ <= cap_)) return true;
+        head_cache_ = head_.load(std::memory_order_acquire);
+        return end - head_cache_ <= cap_;
+    }
+    // Producer: how far the consumer has come - it moves when a drain ends (release()) - and what was written so far: the
+    // same number when nothing waits to be read.
+    u64 consumed() const { return head_.load(std::memory_order_acquire); }
+    u64 produced() const { return tail_local_; }
+    u32 capacity() const { return cap_; }
+    // The largest record there is room for whenever the ring has been emptied, wherever its end is.
+    u32 largest() const { return cap_ / 2 - kHdr; }
+
     // Consumer: view the next record; valid until pop().
     bool front(const u8*& payload, u32& n) {
         for (;;) {
