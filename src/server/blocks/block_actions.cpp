@@ -13,6 +13,7 @@
 // BlockInfo::flags placement kind, see tools/mcgen/gen.py placement_kind), so the world never holds
 // a block whose reaction to being clicked, updated or broken we would have to invent.
 #include <cmath>
+#include <utility>
 
 #include "base/log.hpp"
 #include "item/codec.hpp"
@@ -857,50 +858,97 @@ void Game::pick_item(u32 pi, const ItemStack& stack) {
 // ---------------------------------------------------------------------------- broadcast
 
 // ChunkHolder.broadcastBlockEntityIfNeeded: what the block entity at a block shows, if it shows something (a sign's text),
-// into scratch_, for those in viewers_. It is copied to each of them: paid for, or it is owed them (tell_owed_tags).
+// into scratch_, for those in viewers_ - or it is owed them, and told once they have been told of the blocks (settle_debts).
 void Game::tell_block_entity(BlockPos at) {
-    const std::span<const u8> tag = world_.block_entity_tag(at.x, at.y, at.z);
-    if (tag.empty()) return;
+    world::BlockEntityTag* const t = world_.shown_tag(at.x, at.y, at.z);
+    if (!t) return;
     // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
     // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
+    if (world_.block_entity(at.x, at.y, at.z)->type == gen::block_entity_type::kPiston) return;
+    entity::Purses& purses = tracker_.purses();
+    const bool owed = t->debt != 0 && purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), true);
+    if (LIKELY(!owed && t->len <= entity::Tracker::kHeavyBytes) &&
+        LIKELY(purses.pay(tracker_.purse_of(t->by, at.x >> 4, at.z >> 4), static_cast<u64>(t->len) * viewers_.size())))
+        return write_tag(at, {t->bytes, t->len});
+    owe_tag(*t, at);
+}
+
+void Game::write_tag(BlockPos at, std::span<const u8> tag) {
     const u32 type = world_.block_entity(at.x, at.y, at.z)->type;
-    if (type == gen::block_entity_type::kPiston) return;
-    const u32 copies = static_cast<u32>(viewers_.size());
-    const bool heavy = tag.size() > entity::Tracker::kHeavyBytes;
-    if (UNLIKELY(heavy ? !tracker_.afford(tag.size(), copies) : tags_left_ <= 0)) {
-        if (!world_.owe_tag(at.x, at.y, at.z, true)) owed_tags_.push_back(at);
-        return;
-    }
-    if (!heavy) tags_left_ -= static_cast<i64>(tag.size()) * (copies + 1);
-    world_.owe_tag(at.x, at.y, at.z, false);
-    // (Noise of more than a frame holds: a block entity that shows nothing, as in the chunk's packet.)
+    // (Noise of more than a frame holds: a block entity that shows nothing.)
     static constexpr u8 kNothing[] = {nbt::kCompound, nbt::kEnd};
     if (UNLIKELY(!try_write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, tag})))
         write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{at.x, at.y, at.z, type, kNothing});
 }
 
-// What earlier ticks had nothing left to pay for, in the order it was put off, before anything that has changed since: as it is
-// by now, once, however often it changed meanwhile.
-void Game::tell_owed_tags() {
-    std::vector<BlockPos> owed;
-    owed.swap(owed_tags_);
-    const BlockPos* last = nullptr;
-    for (const BlockPos& at : owed) {
-        if (!world_.owe_tag(at.x, at.y, at.z, false)) continue;  // it is gone, or was told with its block since
-        if (!last || at.x >> 4 != last->x >> 4 || at.z >> 4 != last->z >> 4) find_viewers(at.x >> 4, at.z >> 4, false);
-        last = &at;
-        if (viewers_.empty()) continue;  // (who comes later has it in the chunk's packet)
-        scratch_.clear();
-        tell_block_entity(at);  // (or back it goes)
-        for (u32 pi : viewers_) out(pi).append(scratch_.data, scratch_.len);
+// The tag of a block entity is owed: to everyone who sees it, or to one (its seat).
+void Game::owe_tag(world::BlockEntityTag& t, BlockPos at, u32 seat) {
+    entity::Purses& purses = tracker_.purses();
+    const i32 cx = at.x >> 4, cz = at.z >> 4;
+    t.debt = 1 + purses.owe(t.debt - 1,
+                            {pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag, t.len, tracker_.purse_of(t.by, cx, cz),
+                             purses.ground(cx, cz)},
+                            seat);
+}
+
+// What found no room in the packet of a chunk that a player has just been sent (world::TagCut) comes behind it, each tag in a
+// packet of its own: the sign it drew blank is written on by and by.
+void Game::owe_cut_tags(u32 pi, world::Chunk& c) {
+    world::TagCut cut = c.frame_cut;
+    for (u32 i = 0; i < c.block_entity_count; ++i) {
+        const world::BlockEntityRef& be = c.block_entities[i];
+        world::BlockEntityTag& t = c.block_entity_tags[i];
+        if (t.len <= 2 || cut.takes(t.len) || be.type == gen::block_entity_type::kPiston) continue;
+        owe_tag(t, {c.x * 16 + (be.xz >> 4), be.y, c.z * 16 + (be.xz & 15)}, ents_.slot[pi]);
     }
+}
+
+// The block entity at a block is about to go: nobody is owed what it showed any more.
+void Game::tag_goes(BlockPos at) {
+    const world::BlockEntityTag* t = world_.shown_tag(at.x, at.y, at.z);
+    if (LIKELY(!t || t->debt == 0)) return;
+    entity::Purses& purses = tracker_.purses();
+    if (purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), true)) purses.no_more(t->debt - 1, entity::Purses::kTag);
+}
+
+i64 Game::tell_owed_tag(entity::Purses::Debt& d, i64 most) {
+    const BlockPos at = unpack_block_pos(d.what);
+    world::BlockEntityTag* const t = world_.shown_tag(at.x, at.y, at.z);
+    viewers_.clear();
+    // (Its chunk may have left and come back meanwhile: then this is owed nobody.)
+    if (t && t->debt != 0 && tracker_.purses().find(t->debt - 1, d.what, true) == &d) {
+        find_viewers(at.x >> 4, at.z >> 4, false);
+        std::erase_if(viewers_, [&](u32 pi) { return !d.owes(ents_.slot[pi]); });
+    }
+    if (viewers_.empty()) {  // (who comes later has it in the chunk's packet)
+        d.done = true;
+        return 0;
+    }
+    if (std::exchange(t->changed, false)) d.framed.clear();
+    i64 spent = 0;
+    std::span<const u8> packets(d.framed);
+    if (packets.empty()) {
+        scratch_.clear();
+        write_tag(at, {t->bytes, t->len});
+        packets = {scratch_.data, scratch_.len};
+        spent = static_cast<i64>(entity::Purses::framing(t->len));
+    }
+    return spent + tracker_.purses().hand_out(d, viewers_, ents_.slot, packets, most - spent, out_.data());
+}
+
+// What is owed of names, stacks and block entities is told, as far as whoever has to pay for it and this tick go
+// (entity/purses.hpp): behind the blocks that changed, and once more at the end of the loop, of what came since.
+void Game::settle_debts() {
+    entity::Purses& purses = tracker_.purses();
+    if (LIKELY(!purses.waiting())) return;
+    purses.settle([&](entity::Purses::Debt& d, i64 most) {
+        return d.parts == entity::Purses::kTag ? tell_owed_tag(d, most) : tracker_.tell_owed(d, most, out_.data());
+    });
 }
 
 // ChunkHolder.broadcastChanges for every changed chunk. Each packet is serialized once and copied
 // to its readers. (The block-change acknowledgements follow in tick_players.)
 void Game::broadcast_changes() {
-    tags_left_ = std::min(tags_left_ + kTagsPerTick, kTagsPerTick);
-    if (UNLIKELY(!owed_tags_.empty())) tell_owed_tags();
     world_.update_light();
     const i32 threshold = s_.compression_threshold;
 

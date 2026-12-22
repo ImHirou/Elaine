@@ -293,6 +293,7 @@ void Game::send_chunks() {
             if (sent != 0 && bytes + frame.size() > kMaxBatchBytes) break;
             if (sent == 0) write_packet(o, threshold, cb::ChunkBatchStart{});
             o.append(frame.data(), frame.size());  // one cached frame per chunk, whoever asks
+            if (UNLIKELY(c->frame_cut.any())) owe_cut_tags(pi, *c);
             ++sent;
             bytes += frame.size();
             const u32 i = static_cast<u32>(at.z - cs.z0) * cs.side + static_cast<u32>(at.x - cs.x0);

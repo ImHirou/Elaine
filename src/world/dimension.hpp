@@ -286,9 +286,11 @@ class Dimension {
     // as a compound of nothing.)
     void set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag);
     std::span<const u8> block_entity_tag(i32 x, i32 y, i32 z) const;
-    // Whether those who see it have still to be told of that tag, from now on - for whoever tells them later
-    // (Game::broadcast_changes). What it was; false where there is no such tag.
-    bool owe_tag(i32 x, i32 y, i32 z, bool owed);
+    // ...with what is kept beside it for whoever tells those who see it (Game::tell_block_entity); null where there is none.
+    BlockEntityTag* shown_tag(i32 x, i32 y, i32 z);
+    // Whose packet is being handled, as a handle of the game's; 0: nobody's. What a block entity is made to show meanwhile is
+    // that player's doing (BlockEntityTag::by).
+    void set_acting(u64 who) { acting_ = who; }
     // What the chunk at a block holds changed in a way only its owner knows (a container's
     // contents): it is to be saved again.
     void mark_dirty(i32 x, i32 z) {
@@ -362,6 +364,7 @@ class Dimension {
     base::ByteBuf scratch_;
     usize frame_bytes_ = 0;
     usize framed_here_ = 0;  // bytes of packets this tick has framed itself (frame_if_ready)
+    u64 acting_ = 0;         // set_acting
     u64 versions_ = 0;
     u64 tick_ = 0;
     std::vector<Adopted> adopted_;

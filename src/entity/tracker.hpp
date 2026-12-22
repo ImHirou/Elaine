@@ -40,6 +40,7 @@
 
 #include "base/buf.hpp"
 #include "entity/grid.hpp"
+#include "entity/purses.hpp"
 #include "entity/store.hpp"
 #include "item/stack.hpp"
 
@@ -132,9 +133,8 @@ class Tracker {
     // per EquipmentSlot. Whoever sees it is told about the slots that differ from what they were
     // told last (set_equipment; a plain swap of the hands is entity event 55 instead), and
     // whoever comes to see it later is shown all of it with the entity (ServerEntity.sendPairingData).
-    // False: they were not told - heavy stacks, more than is left of what a tick copies of them (afford) - and whoever
-    // calls asks again with the next tick.
-    bool show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs);
+    // What is heavy of it is owed them (Purses), and told by the end of the tick or a later one.
+    void show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* const* outs);
     // ...and what it holds as the last they were told: a stack per EquipmentSlot, or null for an
     // entity that never showed anything.
     const item::ItemStack* shown_equipment(u32 e) const { return equip_[e] == kNone ? nullptr : equipment_[equip_[e]].slot; }
@@ -143,18 +143,24 @@ class Tracker {
     // (not to `e` itself, if it is a player).
     void broadcast(u32 e, std::span<const u8> framed, base::ByteBuf* const* outs);
 
-    // The purse that whatever heavy is copied to those who look at it is paid from - stacks of more than
-    // item::kHeavyPatchBytes, names of more than kHeavyBytes, and the game's own of that size (what a block entity shows, the
-    // name of a sound): the bytes of one copy, times those who get one, and once more for framing it. True: it goes now, and
-    // is paid for. False: nothing is left for this tick, and whoever asks does so again with a later one. What costs more than
-    // there is goes all the same, or it never would - and nothing heavy goes until the ticks behind it have paid the rest.
-    bool afford(u64 bytes, u32 copies) {
-        if (heavy_left_ <= 0) return false;
-        heavy_left_ -= static_cast<i64>(bytes * (static_cast<u64>(copies) + 1));
-        return true;
-    }
+    // ---- what a player decides the size of - an entity's name, the stack it is, those it holds and wears -, and who pays for
+    // the copies its viewers get (entity/purses.hpp; the purses are the game's too: what a block entity shows is paid for out
+    // of them). A stack of more than item::kHeavyPatchBytes and a name of more than kHeavyBytes are never told on the spot:
+    // the entity is shown, or changes, without them, and they are owed.
     // (Fifty characters, which is what an anvil gives a name, are two hundred bytes at the most.)
     static constexpr u32 kHeavyBytes = 1024;
+    Purses& purses() { return purses_; }
+    // Whose packet is being handled, as a handle; 0: nobody's. What is made meanwhile is that player's to pay for.
+    void set_acting(Handle who) { acting_ = who; }
+    // ...and what is changed about an entity that is there: its name.
+    void answers_for(u32 e) { by_[e] = acting_; }
+    // Whose purse pays for what is done by `by`, while that player is here; and for what happens in a chunk by itself.
+    u32 purse_of(Handle by, i32 cx, i32 cz) const {
+        const u32 row = by ? s_.resolve(by) : kNone;
+        return row < s_.players() ? s_.slot[row] : purses_.ground(cx, cz);
+    }
+    // What is owed of an entity, to as many of those it is owed to as `most` bytes last for (Purses::settle).
+    i64 tell_owed(Purses::Debt& d, i64 most, base::ByteBuf* const* outs);
 
     bool sees(u32 player, u32 ei) const { return (row(player)[ei >> 6] >> (ei & 63)) & 1; }
     u32 viewers(u32 ei) const { return sent_[ei].viewers; }
@@ -202,9 +208,9 @@ class Tracker {
     void regrid(u32 e, u64 from_section, u64 to_section);
     void partial_row(u32 w, base::ByteBuf& out);
     void pair(u32 w, u32 e, base::ByteBuf& out);
+    void write_bundle(u32 e, u32 but);
     void unpair(u32 w, u32 e, base::ByteBuf& out);
     void find_hiding();
-    void look_again();
     void drop_bundles();
     void send_changes(u32 e);
     void fan_out(const u64* bits, u32 n, base::ByteBuf& out);
@@ -234,20 +240,25 @@ class Tracker {
     // an index per row.
     struct Equipment {
         item::ItemStack slot[item::equip::kCount];
-        u32 heavy = 0;  // bytes of the heavy stacks among them (item::heavy_bytes)
     };
-    // What a tick may copy of what is heavy to those who look, and what is left of it: less than nothing where the last
-    // that went was more than there was.
-    static constexpr i64 kHeavyPerTick = 8 << 20;
-    i64 heavy_left_ = kHeavyPerTick;
-    std::vector<u32> retry_;  // viewers a pairing was put off for: their rows are looked at again next tick
-    // What of an entity's synchronized data is heavy: how many bytes, and which of the values (bit = accessor).
-    struct Heavy {
-        u64 bytes = 0;
-        u32 bits = 0;
+    // Which of an entity's parts (Purses::kSlots, kName, kStack) have a size, which of them are heavy, and the bytes of those
+    // that are not.
+    struct Sizes {
+        u32 sized = 0, heavy = 0;
+        u64 light = 0;
     };
-    Heavy heavy_data(u32 e, u32 mask) const;
-    u32* equip_ = nullptr;  // per entity: its record in equipment_, kNone = shows nothing
+    Sizes sizes(u32 e, u32 parts) const;
+    u32 part_bytes(u32 e, u32 part) const;
+    u32 purse_of(u32 e) const;
+    u32 parts_changed(u32 e, u32 parts);
+    void owe(u32 e, u32 parts, u32 seat);
+    void owe_no_more(u32 e, u32 parts);
+    Purses purses_;
+    Handle acting_ = 0;
+    Handle* by_ = nullptr;      // per entity that is no player: who made it, or changed last what has a size about it; 0: nobody
+    u32* debt_of_ = nullptr;    // per entity: the last debt there was of it, kNone = none (purses_.find: is it one still?)
+    std::vector<u32> looking_;  // scratch: who is owed something, as rows
+    u32* equip_ = nullptr;      // per entity: its record in equipment_, kNone = shows nothing
     std::vector<Equipment> equipment_;
     std::vector<u32> equipment_free_;
     Grid grid_;                  // the entities that are not players, by where they are
@@ -263,14 +274,20 @@ class Tracker {
         u32 entity, off, len;
         bool own;  // in own_, not in arena_: what only the entity's own client - and who looks through it - is told
     };
-    std::vector<Self> self_;      // packets that also go to the entity's own client
-    base::ByteBuf own_;           // step B: the packets of this tick that no mere viewer gets
-    base::ByteBuf bundles_;       // pairing bundles encoded this tick, each once
-    std::vector<u32> bundle_at_;  // per entity: offset + 1 in bundles_, 0 = not encoded this tick
-    std::vector<u32> bundle_len_;
-    std::vector<u32> bundled_;  // entities with a bundle_at_ to reset
-    std::vector<u32> changed_;  // step A: entities to re-evaluate
-    std::vector<u64> vis_;      // step A: one freshly computed row
+    std::vector<Self> self_;  // packets that also go to the entity's own client
+    base::ByteBuf own_;       // step B: the packets of this tick that no mere viewer gets
+    // The pairing bundles encoded this tick, each once: an entity's as it is but for what is heavy of it - and, for those who
+    // came when its purse had nothing left, without anything of it that has a size.
+    struct Bundle {
+        u32 entity;
+        Sizes sizes;
+        u32 at[2] = {}, len[2] = {};  // in bundles_; 0 long: not needed yet
+    };
+    base::ByteBuf bundles_;
+    std::vector<Bundle> bundled_;
+    std::vector<u32> bundle_of_;  // per entity: its place in bundled_ + 1, 0 = it has none this tick
+    std::vector<u32> changed_;    // step A: entities to re-evaluate
+    std::vector<u64> vis_;        // step A: one freshly computed row
     Stats stats_;
 };
 

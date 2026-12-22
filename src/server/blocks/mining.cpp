@@ -431,17 +431,14 @@ void Game::set_damage(u32 row, u32 slot, i32 value) {
 // is shown them. (None of it was set by setItemSlot - a helmet the sun wears does not begin the drawing of a skeleton's
 // bow anew -, or it was by equip_in_world, which has looked at its goals already.)
 void Game::show_worn() {
-    usize later = 0;
     for (usize i = 0; i < worn_pending_.size(); ++i) {
-        const entity::Handle wearer = worn_pending_[i];
-        const u32 row = ents_.resolve(wearer);
+        const u32 row = ents_.resolve(worn_pending_[i]);
         if (row == kNone || !ents_.cold(row)) continue;
         entity::Cold& c = ents_.make_cold(row);
         equipment_changed(row, tracker_.shown_equipment(row), c.worn, false);
-        // (Not shown: heavy stacks that this tick has no more room for. It is asked again with the next.)
-        if (UNLIKELY(!tracker_.show_equipment(row, c.worn, out_.data()))) worn_pending_[later++] = wearer;
+        tracker_.show_equipment(row, c.worn, out_.data());
     }
-    worn_pending_.resize(later);
+    worn_pending_.clear();
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,

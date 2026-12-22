@@ -592,6 +592,7 @@ TEST(ChunkWire, AChunkOfMoreThanAFrameHoldsGoesWhole) {
     const auto told = block_entities_in(frame, 256);
     EXPECT_EQ(told.size(), 300u);
     EXPECT_EQ(with_tag(told, 9000), 300u);
+    EXPECT_FALSE(dim.find(0, 0)->frame_cut.any());
 }
 
 // What no frame holds however it is written goes without the longest of its tags; every block entity is there, and so is
@@ -619,7 +620,50 @@ TEST(ChunkWire, AChunkThatFitsNoFrameGoesWithoutItsLongestTags) {
         };
         EXPECT_EQ(tag_at(last), 9000u);
         EXPECT_EQ(tag_at(next), 0u);
+        // The chunk knows which those are: whoever is sent the frame is told them behind it (Game::owe_cut_tags).
+        const Chunk& c = *dim.find(0, 0);
+        ASSERT_TRUE(c.frame_cut.any());
+        TagCut cut = c.frame_cut;
+        for (u32 i = 0; i < c.block_entity_count; ++i) {
+            const BlockEntityRef& be = c.block_entities[i];
+            const u32 place = static_cast<u32>(static_cast<u16>(be.y)) << 8 | be.xz;
+            EXPECT_EQ(cut.takes(c.block_entity_tags[i].len), told.at(place).tag != 0) << i;
+        }
     }
+}
+
+// Beside a tag is whose doing it is, and what the game owes of it: that stays with the block entity while it stands, whatever
+// it shows and whichever others go.
+TEST(Dimension, ATagKnowsWhoseDoingItIs) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+    dim.frame(0, 0);
+    dim.set_acting(77);
+    add_tagged(dim, 0, 3, 40);
+    dim.set_acting(0);
+    const auto at = [&](u32 i) { return dim.shown_tag(spot_of(i).x, spot_of(i).y, spot_of(i).z); };
+    EXPECT_EQ(at(3), nullptr);
+    for (u32 i = 0; i < 3; ++i) {
+        ASSERT_NE(at(i), nullptr);
+        EXPECT_EQ(at(i)->by, 77u);
+        EXPECT_EQ(at(i)->debt, 0u);
+        EXPECT_TRUE(at(i)->changed);
+        at(i)->debt = 10 + i;
+        at(i)->changed = false;
+    }
+    const Spot last = spot_of(2), first = spot_of(0);
+    dim.set_block_entity_tag(last.x, last.y, last.z, tag_of(50));  // (a hopper's doing, say)
+    EXPECT_EQ(at(2)->by, 0u);
+    EXPECT_EQ(at(2)->debt, 12u);
+    EXPECT_TRUE(at(2)->changed);
+    u32 data = 0;
+    EXPECT_TRUE(dim.remove_block_entity(first.x, first.y, first.z, data));  // (the last of the list takes its place there)
+    EXPECT_EQ(at(0), nullptr);
+    EXPECT_EQ(at(1)->debt, 11u);
+    EXPECT_EQ(at(2)->debt, 12u);
+    EXPECT_EQ(at(2)->len, 50u);
+    dim.set_block_entity_tag(last.x, last.y, last.z, {});
+    EXPECT_EQ(at(2), nullptr);  // (it shows nothing any more)
 }
 
 // FriendlyByteBuf.readNbt of a client: 2 MiB as NbtAccounter counts them and 512 compounds and lists in one another, or it closes

@@ -685,9 +685,25 @@ TEST(Persistence, AChunkThatChangesWithEveryTickIsSentAllTheSame) {
             u32 asked = 0;
             while (got.empty() && asked < 50) got = ask(true), ++asked;
             EXPECT_LE(asked, Dimension::kFrameTries + 1);
-            const std::span<const u8> now = dim.frame(0, 0);
-            EXPECT_EQ(got, std::vector<u8>(now.begin(), now.end()));  // and as it is now
+            EXPECT_EQ(block_in(got, 256, 3, 60, 3), tick % 2 ? blk::kGlass : blk::kStone);  // and as it is now
+            EXPECT_FALSE(c.frame_cut.any());
         }
+        // With nearly three megabytes of tags beside the clock there is no time to find out that a frame would hold them all:
+        // some are left out, and the chunk says so - until it rests, and a worker has the time.
+        add_tagged(dim, 0, 300, 9000);
+        std::vector<u8> got;
+        for (u32 asked = 0; got.empty() && asked < 50; ++asked) got = ask(true);
+        ASSERT_FALSE(got.empty());
+        EXPECT_EQ(block_in(got, 256, 3, 60, 3), tick % 2 ? blk::kGlass : blk::kStone);
+        EXPECT_TRUE(c.frame_cut.any());
+        ask(false);
+        for (got.clear(); got.empty() && tick < 1000000;) {
+            dim.pump(++tick);
+            const std::span<const u8> f = dim.frame_if_ready(c);
+            got.assign(f.begin(), f.end());
+            std::this_thread::yield();
+        }
+        EXPECT_FALSE(c.frame_cut.any());
         while (dim.pump(++tick), c.frame_job != 0) std::this_thread::yield();  // (what is still with a worker comes back)
     }
 }
@@ -715,6 +731,7 @@ TEST(Persistence, AWorkerFramesWhatIsTooLongAsTheTickDoes) {
         ASSERT_FALSE(by_worker.empty());
         EXPECT_TRUE(frame_of(at_once, 0, 0) == by_worker);
         EXPECT_EQ(by_worker.size() > 2000000u, noise);
+        for (const TagCut& cut : {c.frame_cut, at_once.find(0, 0)->frame_cut}) EXPECT_EQ(cut.any(), noise);
     }
 }
 

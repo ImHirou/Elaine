@@ -83,8 +83,11 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
     if (name.state != item::Patches::State::kSet || name.value.empty() || row < players_.size()) return Used::kPass;
     if (alive(row)) {
         entity::Cold& c = ents_.make_cold(row);
-        c.name.assign(name.value.begin(), name.value.end());
-        ents_.dirty[row] |= 1u << ed::entity::kCustomName;
+        if (!std::ranges::equal(c.name, name.value)) {  // (SynchedEntityData.set tells nobody of the value there was before)
+            c.name.assign(name.value.begin(), name.value.end());
+            ents_.dirty[row] |= 1u << ed::entity::kCustomName;
+            tracker_.answers_for(row);
+        }
         if (entity_type::kInfo[ents_.type[row]].mob) c.bits |= entity::cold::kPersistent;
         mob_named(row);     // (its class's setCustomName: a vindicator's)
         consume(pi, hand);  // "itemStack.shrink(1)" - and Player.interactOn gives a creative player its count back

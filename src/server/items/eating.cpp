@@ -85,13 +85,22 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
     p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
     p.stabbed.clear();  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
     // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more. (That is a copy of the whole
-    // stack to each of them for every click, and nothing of vanilla's counts those. They were shown it when it came into the
-    // hand, and are at the end of this tick if that was just now: so a heavy one is not copied again, and of the
-    // others as many as a client's packets may have others told.)
-    const u32 bytes = stack.patch() ? static_cast<u32>(item::patches().wire(stack.patch()).size()) : 0;
-    if (tracker_.viewers(pi) != 0 && !item::heavy_bytes(stack) && may_be_loud(1 + bytes / kLoudBytes)) {
-        const cb::EquipmentEntry entry{static_cast<u8>(hand == 0 ? item::equip::kMainhand : item::equip::kOffhand),
-                                       item::view(stack)};
+    // stack to each of them for every click, and nothing of vanilla's counts those: here there are as many as a client's packets
+    // may have others told. A heavy one is not copied again - but where it came into the hand in this very tick they have not
+    // been shown it yet, and a client that is told of the use takes the stack from that hand as it knows it
+    // (LivingEntity.onSyncedDataUpdated: "useItem = getItemInHand(...)"). Then it goes now, in front of the flag, if the
+    // player's purse and the tick have that much: with thirty kilobytes, before some sixty who look.)
+    const u32 slot = hand == 0 ? item::equip::kMainhand : item::equip::kOffhand, bytes = item::patch_bytes(stack);
+    const u32 viewers = tracker_.viewers(pi);
+    const auto known = [&] {
+        const ItemStack* shown = tracker_.shown_equipment(pi);
+        return shown && item::same_item_same_components(shown[slot], stack);
+    };
+    if (viewers != 0 && (LIKELY(bytes <= item::kHeavyPatchBytes)
+                             ? may_be_loud(1 + bytes / kLoudBytes)
+                             : !known() && tracker_.purses().pay(ents_.slot[pi], entity::Purses::framing(bytes) +
+                                                                                     static_cast<u64>(bytes) * viewers))) {
+        const cb::EquipmentEntry entry{static_cast<u8>(slot), item::view(stack)};
         scratch_.clear();
         write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
         tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());

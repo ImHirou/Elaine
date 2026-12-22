@@ -617,7 +617,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // part of how the entity appears).
     if (worn || tracker_.shown_equipment(row)) {
         equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (its attributes, as with its first tick)
-        if (!tracker_.show_equipment(row, c.worn, out_.data())) worn_pending_.push_back(ents_.handle(row));
+        tracker_.show_equipment(row, c.worn, out_.data());
     }
     if (affected) load_effects(row, std::move(effects));
     of_its_class();

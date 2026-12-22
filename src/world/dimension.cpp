@@ -70,6 +70,7 @@ struct Dimension::FrameJob {
     base::ByteBuf body;
     base::ByteBuf sure;  // empty; or a body that is sure to fit, for when no frame holds the one above (write_chunk_body)
     base::ByteBuf out;
+    TagCut cut, sure_cut;  // which tags the first has - in the end, the one that was framed - and the second
 };
 
 Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 compression_threshold, base::Workers* workers,
@@ -406,7 +407,7 @@ void Dimension::squeeze(Chunk& c) {
 void Dimension::encode(Chunk& c, bool sure) {
     squeeze(c);
     scratch_.clear();
-    write_chunk_packet(scratch_, threshold_, c, sure);
+    c.frame_cut = write_chunk_packet(scratch_, threshold_, c, sure);
     frame_bytes_ += scratch_.len;
     frame_bytes_ -= c.frame_len;
     // (aligned_*: the frame may be a ByteBuf's storage, which frame_done hands over.)
@@ -435,12 +436,12 @@ std::span<const u8> Dimension::frame_if_ready(Chunk& c, bool due) {
         return {c.frame, c.frame_len};
     }
     if (UNLIKELY(light_.has_work())) update_light();  // as in frame(); may make the version a newer one
-    auto* job = new FrameJob{this, c.x, c.z, c.frame_version, threshold_, {}, {}, {}};
+    auto* job = new FrameJob{this, c.x, c.z, c.frame_version, threshold_, {}, {}, {}, {}, {}};
     squeeze(c);
     // The packet's body for a worker to frame and deflate. One that is more than a frame holds as it is may deflate to one -
     // which the worker finds out: it is given what is sure to fit beside it.
-    write_chunk_body(job->body, c, threshold_ >= 0 ? proto::kMaxBody : proto::kMaxFrame - 1);
-    if (UNLIKELY(job->body.len >= proto::kMaxFrame)) write_chunk_body(job->sure, c, proto::kMaxFrame - 1);
+    job->cut = write_chunk_body(job->body, c, threshold_ >= 0 ? proto::kMaxBody : proto::kMaxFrame - 1);
+    if (UNLIKELY(job->body.len >= proto::kMaxFrame)) job->sure_cut = write_chunk_body(job->sure, c, proto::kMaxFrame - 1);
     c.frame_job = c.frame_version;
     ++c.frame_tries;
     workers_.submit({&frame_work, &frame_done, this, job, 0, 0, 0, 0}, 1);
@@ -452,6 +453,7 @@ void Dimension::frame_work(base::Task& t) {
     if (LIKELY(proto::frame_raw(job->out, job->threshold, {job->body.data, job->body.len}))) return;
     [[maybe_unused]] const bool fits = proto::frame_raw(job->out, job->threshold, {job->sure.data, job->sure.len});
     DCHECK(fits && job->sure.len != 0);
+    job->cut = job->sure_cut;
 }
 
 void Dimension::frame_done(base::Task& t) {
@@ -467,6 +469,7 @@ void Dimension::frame_done(base::Task& t) {
         base::aligned_delete(c->frame);
         c->frame = job->out.data;  // the buffer's memory is the frame's from here on
         c->frame_len = job->out.len;
+        c->frame_cut = job->cut;
         c->frame_valid = true;
         job->out.data = nullptr;
         job->out.len = job->out.cap = 0;
@@ -743,7 +746,7 @@ void Dimension::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> ta
     }
     BlockEntityTag& t = c->block_entity_tags[found - c->block_entities];
     std::free(t.bytes);
-    t = {nullptr, 0, t.owed};
+    t = {nullptr, 0, t.debt, acting_, true};
     if (!tag.empty()) {
         t.bytes = static_cast<u8*>(std::malloc(tag.size()));
         if (UNLIKELY(!t.bytes)) std::abort();
@@ -761,12 +764,13 @@ std::span<const u8> Dimension::block_entity_tag(i32 x, i32 y, i32 z) const {
     return {t.bytes, t.len};
 }
 
-bool Dimension::owe_tag(i32 x, i32 y, i32 z, bool owed) {
-    Chunk* c = map_.find(x >> 4, z >> 4);
-    if (!c || !c->block_entity_tags) return false;
+BlockEntityTag* Dimension::shown_tag(i32 x, i32 y, i32 z) {
+    const Chunk* c = map_.find(x >> 4, z >> 4);
+    if (!c || !c->block_entity_tags) return nullptr;
     const BlockEntityRef* found = block_entity(x, y, z);
-    if (!found) return false;
-    return std::exchange(c->block_entity_tags[found - c->block_entities].owed, owed);
+    if (!found) return nullptr;
+    BlockEntityTag& t = c->block_entity_tags[found - c->block_entities];
+    return t.len != 0 ? &t : nullptr;
 }
 
 // ---------------------------------------------------------------------------- per tick

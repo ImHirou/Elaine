@@ -119,8 +119,9 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const bool kept =
         (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
         (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
-    if (old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity) &&
-        world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
+    const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
+    if (goes) tag_goes(pos);
+    if (goes && world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...
         // ...unless the change says to leave that out: then what it held is gone with it.
         gone_kind = was.kind;

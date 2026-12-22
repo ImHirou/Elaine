@@ -201,12 +201,6 @@ usize chunk_body_bound(const Chunk& c) {
 
 namespace {
 
-// Which tags of a chunk's block entities travel: those shorter than `len`, and the first `as_long` of just that length.
-struct TagCut {
-    u32 len = ~0u;
-    u32 as_long = 0;
-};
-
 TagCut cut_tags(const Chunk& c, usize most) {
     if (LIKELY(!c.block_entity_tags || chunk_body_bound(c) <= most)) return {};
     std::vector<u32> lens;
@@ -249,9 +243,7 @@ u8* put_chunk(u8* p, const Chunk& c, TagCut cut) {
         p = put_varint(p, be.type);
         // ("tag.isEmpty() ? null : tag": a compound of nothing - a head nobody named - is no tag either.)
         const u32 len = c.block_entity_tags ? c.block_entity_tags[i].len : 0;
-        bool told = len > 2 && len < cut.len;
-        if (UNLIKELY(len == cut.len && cut.as_long)) told = true, --cut.as_long;
-        if (told)
+        if (len > 2 && LIKELY(cut.takes(len)))
             p = put_bytes(p, c.block_entity_tags[i].bytes, len);
         else
             p = put_u8(p, 0);
@@ -261,21 +253,26 @@ u8* put_chunk(u8* p, const Chunk& c, TagCut cut) {
 
 }  // namespace
 
-void write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most) {
+TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most) {
+    const TagCut cut = cut_tags(c, most);
     u8* p = out.reserve(std::min(chunk_body_bound(c), most));
-    out.commit(put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut_tags(c, most)));
+    out.commit(put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut));
+    return cut;
 }
 
-void write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure) {
+TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure) {
+    TagCut cut;
     const auto framed = [&](usize most) {
+        cut = cut_tags(c, most);
         FrameMark m;
         u8* p = frame_begin(out, threshold, std::min(chunk_body_bound(c), most), m);
-        return frame_end(out, threshold, m, put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut_tags(c, most)));
+        return frame_end(out, threshold, m, put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut));
     };
     // What is more than a frame holds as it is may deflate to one.
-    if (threshold >= 0 && !sure && framed(kMaxBody)) return;
+    if (threshold >= 0 && !sure && framed(kMaxBody)) return cut;
     [[maybe_unused]] const bool fits = framed(kMaxFrame - 1);
     DCHECK(fits);
+    return cut;
 }
 
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask) {

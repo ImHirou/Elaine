@@ -309,6 +309,7 @@ void Game::run() {
         }
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
+        settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
         tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         const u64 t1 = base::now_ns();
         prepare_tracker();
@@ -378,7 +379,9 @@ void Game::run() {
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
-        send_chunks();    // MinecraftServer.tickChildren ends with "send chunks"
+        settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)
+        tracker_.purses().next_tick();
+        send_chunks();  // MinecraftServer.tickChildren ends with "send chunks"
         workers_.kick();
         const u64 t2 = base::now_ns();
         sent_bytes += flush();

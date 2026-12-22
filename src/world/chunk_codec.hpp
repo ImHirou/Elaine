@@ -37,8 +37,9 @@ u8* put_section(u8* p, const Section& s, u32 biome, const BiomeSection* biomes =
 // ones further down the chunk's list -, as if their block entities had nothing to show: a client draws a blank sign, an empty
 // shelf, and all the rest as it is. (Vanilla closes the connection of whoever comes near: CompressionEncoder and
 // Varint21LengthFieldPrepender throw.)
+// What comes back says which: a tag that finds no room here fits a packet of its own, and is told in one (Game::send_chunks).
 usize chunk_body_bound(const Chunk& c);  // with every tag it has
-void write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most);
+TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most);
 // Light data for the light sections named in the two masks (all of them for a chunk packet).
 usize light_wire_bound(const Chunk& c, u32 sky_mask, u32 block_mask);
 u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
@@ -46,7 +47,7 @@ u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
 // Whole packets, framed (and compressed past the threshold) onto `out`. A chunk's with every tag, or - where no frame
 // holds that - with as many as are sure to fit one. `sure`: with no more than those from the start, for whoever has not
 // the time to deflate four times as much first and find that it does not fit.
-void write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure = false);
+TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure = false);
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask);
 
 }  // namespace world

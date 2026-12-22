@@ -356,9 +356,11 @@ struct World {
         store.z[e] = z;
         if (e < store.players()) store.flags[e] |= flag::kMoved;  // what a movement packet does
     }
-    // One server tick: the tracker, then the players' own tick (the head follows the body).
+    // One server tick: the tracker, what is owed (Game::settle_debts), then the players' own tick (the head follows the body).
     void tick() {
         tracker.tick(outs.data());
+        tracker.purses().settle([&](entity::Purses::Debt& d, i64 most) { return tracker.tell_owed(d, most, outs.data()); });
+        tracker.purses().next_tick();
         for (u32 p = 0; p < store.players(); ++p) {
             store.head_yaw[p] = store.yaw[p];
             clients[p]->feed(*bufs[p]);
@@ -1278,20 +1280,19 @@ item::ItemStack damaged(u32 item_id, u32 damage) {
     return s;
 }
 
-// A stack of about a megabyte: custom model data of 250 000 floats.
-item::ItemStack heavy(u32 item_id) {
-    constexpr u32 kFloats = 250000;
-    std::vector<u8> buf(64 + 4 * kFloats);
+// A stack of about a megabyte: custom model data of 250 000 floats - or of so many.
+item::ItemStack heavy(u32 item_id, u32 floats = 250000) {
+    std::vector<u8> buf(64 + 4 * floats);
     u8* p = put_varint(put_varint(buf.data(), 1), item_id);
     p = put_varint(put_varint(p, 1), 0);
     p = put_varint(p, proto::gen::component::kCustomModelData);
-    p = put_varint(p, varint_size(kFloats) + 4 * kFloats + 3);
-    p = put_varint(p, kFloats) + 4 * kFloats;  // (zeroes)
-    p += 3;                                    // no flags, no strings, no colours
+    p = put_varint(p, varint_size(floats) + 4 * floats + 3);
+    p = put_varint(p, floats) + 4 * floats;  // (zeroes)
+    p += 3;                                  // no flags, no strings, no colours
     Reader r(buf.data(), static_cast<usize>(p - buf.data()));
     item::ItemStack s;
     EXPECT_EQ(item::read_untrusted(r, s), item::Verdict::kOk);
-    EXPECT_GT(item::heavy_bytes(s), 1000000u);
+    EXPECT_GE(item::heavy_bytes(s), 4 * floats);
     return s;
 }
 
@@ -1418,64 +1419,60 @@ TEST(Tracker, NewcomersAreShownEquipmentWithTheEntityAndRowsKeepTheirs) {
     w.tick();
 }
 
-TEST(Tracker, HeavyEquipmentWaitsForATickThatCanPayForIt) {
+static Log equips(const Log& log) {
+    Log out;
+    for (const std::string& line : log)
+        if (line.rfind("equip", 0) == 0) out.push_back(line);
+    return out;
+}
+
+// What is heavy is owed to those who look, and told as the purse of whoever shows it and the tick allow (entity/purses.hpp).
+// Nobody waits for what somebody else shows; and nobody is kept out of sight for it.
+TEST(Tracker, WhatOnePlayerShowsKeepsNobodyElseWaiting) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10), c = w.add_player(0, 64, 5, 10);
     w.ticks(2);
-    const std::string idb = std::to_string(w.store.net_id(b)), idc = std::to_string(w.store.net_id(c));
-    take(w.client(a).log), take(w.client(b).log), take(w.client(c).log);
-    const auto equips = [](Log log) {
-        Log out;
-        for (std::string& line : log)
-            if (line.rfind("equip", 0) == 0) out.push_back(std::move(line));
-        return out;
-    };
-    // (Five megabytes are more than a frame holds: a packet a slot.)
-    const auto five = [](const std::string& id) {
-        Log out;
-        for (u32 slot = 0; slot < 5; ++slot) out.push_back("equip " + id + " " + std::to_string(slot));
-        return out;
-    };
+    const auto sees_all = [&](u32 viewer) { return w.view(viewer, b).equipment.size() == 5; };
 
-    // B and C each put on five megabytes, in one tick. Two players look at each: twenty megabytes
-    // to copy, where a tick copies eight. The first goes (or one larger than eight never would)...
+    // B puts on five megabytes, C a stack of five kilobytes and a light one, in one tick. Two look at each.
     Worn wb, wc;
     const item::ItemStack megabyte = heavy(it::kStone);
-    for (u32 slot = 0; slot < 5; ++slot) wb.slot[slot] = wc.slot[slot] = megabyte;
-    EXPECT_TRUE(w.tracker.show_equipment(b, wb.slot, w.outs.data()));
-    EXPECT_FALSE(w.tracker.show_equipment(c, wc.slot, w.outs.data()));  // (told: whoever calls asks again)
+    for (u32 slot = 0; slot < 5; ++slot) wb.slot[slot] = megabyte;
+    wc.slot[equip::kMainhand] = heavy(it::kDirt, 1250);
+    wc.slot[equip::kHead] = damaged(it::kDiamondHelmet, 3);
+    w.tracker.show_equipment(b, wb.slot, w.outs.data());
+    w.tracker.show_equipment(c, wc.slot, w.outs.data());
     w.tick();
-    EXPECT_EQ(equips(take(w.client(a).log)), five(idb));
-    EXPECT_EQ(w.view(a, b).equipment.at(0), (Stack{it::kStone, 1, -2}));
-    EXPECT_TRUE(w.view(a, c).equipment.empty());
-    // ...and the other when it is asked about again, with the next tick.
-    EXPECT_TRUE(w.tracker.show_equipment(b, wb.slot, w.outs.data()));
-    EXPECT_TRUE(w.tracker.show_equipment(c, wc.slot, w.outs.data()));
-    w.tick();
-    EXPECT_EQ(equips(take(w.client(a).log)), five(idc));
-    EXPECT_EQ(w.view(a, c).equipment.size(), 5u);
-    take(w.client(b).log), take(w.client(c).log);
+    for (const u32 viewer : {a, b}) {
+        EXPECT_EQ(w.view(viewer, c).equipment.at(equip::kMainhand).item, it::kDirt);
+        EXPECT_EQ(w.view(viewer, c).equipment.at(equip::kHead), (Stack{it::kDiamondHelmet, 1, 3}));
+    }
+    // To tell one of B's is several ticks' worth: the other waits for them to pass - and C goes on showing what it likes.
+    EXPECT_EQ(sees_all(a) + sees_all(c), 1);
+    int waited = 0;
+    for (; waited < 100 && !(sees_all(a) && sees_all(c)); ++waited) {
+        const u32 item = waited % 2 ? it::kDirt : it::kStone;
+        wc.slot[equip::kMainhand] = heavy(item, 1250);
+        w.tracker.show_equipment(c, wc.slot, w.outs.data());
+        w.tick();
+        EXPECT_EQ(w.view(a, c).equipment.at(equip::kMainhand).item, item);
+    }
+    EXPECT_GT(waited, 5);
+    EXPECT_LT(waited, 40);
+    EXPECT_EQ(w.view(a, b).equipment.at(4), (Stack{it::kStone, 1, -2}));
 
-    // A newcomer is shown what they wear with them: B this tick, C - that was more than was left - the next.
+    // A newcomer sees both of them at once, with what there is room for; the rest comes when it can, and once.
     const u32 d = w.add_player(3, 64, 3, 10);
     w.tick();
-    {
-        const Log log = take(w.client(d).log);
-        EXPECT_NE(std::find(log.begin(), log.end(), "add " + idb), log.end());
-        EXPECT_EQ(std::find(log.begin(), log.end(), "add " + idc), log.end());
-        EXPECT_EQ(equips(log), five(idb));
-    }
-    w.tick();
-    {
-        Log bundle{"bundle", "add " + idc, "data " + idc};
-        for (std::string& line : five(idc)) bundle.push_back(std::move(line));
-        bundle.push_back("bundle");
-        EXPECT_EQ(take(w.client(d).log), bundle);
-    }
-    EXPECT_EQ(w.view(d, c).equipment.size(), 5u);
-    w.tick();
-    EXPECT_TRUE(w.client(d).log.empty());  // and once
-    (void)a;
+    ASSERT_TRUE(w.shown(d, b));
+    ASSERT_TRUE(w.shown(d, c));
+    EXPECT_EQ(w.view(d, c).equipment.size(), 2u);
+    EXPECT_TRUE(w.view(d, b).equipment.empty());
+    for (waited = 0; waited < 100 && w.view(d, b).equipment.empty(); ++waited) w.tick();
+    EXPECT_EQ(w.view(d, b).equipment.size(), 5u);
+    for (const u32 p : {a, b, c, d}) take(w.client(p).log);
+    w.ticks(30);
+    for (const u32 p : {a, b, c, d}) EXPECT_TRUE(equips(w.client(p).log).empty()) << p;
 }
 
 // A name of `bytes` bytes. (No text a client would read, but as long as one: the tracker does not look into it.)
@@ -1486,81 +1483,183 @@ static std::vector<u8> heavy_name(u32 bytes) {
     return tag;
 }
 
-// ...and so do names: what a tag of a name in a creative hand gives a mob goes to everyone who sees that mob.
-TEST(Tracker, HeavyNamesWaitForATickThatCanPayForThem) {
+// ...and so it is with names: what a tag of a name in a creative hand gives a mob goes to everyone who sees that mob, and it is
+// who used the tag that pays for it.
+TEST(Tracker, ANameIsPaidForByWhoGaveIt) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10);
     std::vector<u32> pigs;
-    for (int i = 0; i < 6; ++i) pigs.push_back(w.add(et::kPig, 3 + i, 64, 3));
+    for (int i = 0; i < 7; ++i) pigs.push_back(w.add(et::kPig, 3 + i, 64, 3));
     w.ticks(2);
     constexpr u32 kName = ed::entity::kCustomName, kHeavy = 1000000;
-    const auto named = [&](u32 viewer, u32 bytes) {
+    const auto name = [&](u32 by, u32 pig, u32 bytes) {  // Game::name_with_tag, of a packet of `by`
+        w.tracker.set_acting(w.store.handle(by));
+        w.store.make_cold(pig).name = heavy_name(bytes);
+        w.store.dirty[pig] |= 1u << kName;
+        w.tracker.answers_for(pig);
+        w.tracker.set_acting(0);
+    };
+    const auto called = [&](u32 viewer, u32 pig) {
+        const auto& data = w.view(viewer, pig).data;
+        return data.count(kName) ? data.at(kName) : 0.0;
+    };
+    // A name as an anvil gives it is told with what else is new.
+    for (const u32 pig : pigs) name(a, pig, 150);
+    w.tick();
+    for (const u32 pig : pigs) EXPECT_EQ(called(b, pig), 150.0);
+
+    // Six of a megabyte, by A, before two who look: that is four times what a purse holds. B gives a seventh a long one, and
+    // it is told. Whatever else is to be said of any of them does not wait.
+    for (usize i = 0; i < 6; ++i) name(a, pigs[i], kHeavy);
+    name(b, pigs[6], 2000);
+    for (const u32 pig : pigs) w.store.shared_flags[pig] = 0x20, w.store.dirty[pig] |= 1u << kFlags;
+    w.tick();
+    const auto heavy_ones = [&] {
         u32 n = 0;
-        for (const u32 pig : pigs) {
-            const auto& data = w.view(viewer, pig).data;
-            n += data.count(kName) && data.at(kName) == bytes;
-        }
+        for (const u32 pig : pigs) n += (called(a, pig) == kHeavy) + (called(b, pig) == kHeavy);
         return n;
     };
-    // A name as an anvil gives it costs nothing worth counting: they are told at once.
-    for (const u32 pig : pigs) w.store.make_cold(pig).name = heavy_name(150), w.store.dirty[pig] |= 1u << kName;
-    w.tick();
-    EXPECT_EQ(named(a, 150), 6u);
-
-    // Six of a megabyte to two who look, and written once: eighteen megabytes, where a tick copies eight. Three go, the
-    // third of them on credit, which the next tick pays back - and has enough left for the others. Whatever else is
-    // to be said of them does not wait.
-    for (const u32 pig : pigs) {
-        w.store.make_cold(pig).name = heavy_name(kHeavy);
-        w.store.dirty[pig] |= 1u << kName | 1u << kFlags;
-        w.store.shared_flags[pig] = 0x20;
-    }
-    w.tick();
-    EXPECT_EQ(named(a, kHeavy), 3u);
-    EXPECT_EQ(named(b, kHeavy), 3u);
+    EXPECT_EQ(called(a, pigs[6]), 2000.0);
+    EXPECT_EQ(called(b, pigs[6]), 2000.0);
+    EXPECT_EQ(heavy_ones(), 1u);
     for (const u32 pig : pigs) EXPECT_EQ(w.view(a, pig).data.at(kFlags), 0x20);
-    w.tick();
-    EXPECT_EQ(named(a, kHeavy), 6u);
-    EXPECT_EQ(named(b, kHeavy), 6u);
+    int ticks = 0;
+    for (; ticks < 300 && heavy_ones() < 12; ++ticks) {
+        // (One that is changed again before it was told is told once, as it is.)
+        if (ticks == 0) name(a, pigs[5], kHeavy - 1), name(a, pigs[5], kHeavy);
+        // (B's go on as they come.)
+        name(b, pigs[6], 2001 + static_cast<u32>(ticks));
+        w.tick();
+        EXPECT_EQ(called(a, pigs[6]), 2001.0 + ticks);
+    }
+    EXPECT_EQ(heavy_ones(), 12u);
+    EXPECT_GT(ticks, 20);
     take(w.client(a).log);
-    w.tick();
+    w.ticks(20);
     for (const std::string& line : take(w.client(a).log)) EXPECT_NE(line.rfind("data", 0), 0u) << line;  // and once
-    w.ticks(3);  // (what was borrowed is paid)
 
-    // A newcomer is shown them with their names, two megabytes each: five in its first tick, the sixth a tick later.
+    // Whoever A was, the mobs stay when it has left, and are the ground's to pay for.
+    const entity::Handle first = w.store.handle(pigs[0]);
+    w.remove(a);
     const u32 c = w.add_player(3, 64, 0, 10);
-    std::replace(pigs.begin(), pigs.end(), c,
-                 w.store.size() - 1);  // (players have the first rows: who had this one has the last)
-    const auto shown = [&] { return std::count_if(pigs.begin(), pigs.end(), [&](u32 pig) { return w.shown(c, pig); }); };
     w.tick();
-    EXPECT_EQ(shown(), 5);
-    w.tick();
-    EXPECT_EQ(shown(), 6);
-    EXPECT_EQ(named(c, kHeavy), 6u);
+    ASSERT_TRUE(w.shown(c, w.store.resolve(first)));
+    for (ticks = 0; ticks < 300 && !w.view(c, w.store.resolve(first)).data.count(kName); ++ticks) w.tick();
+    EXPECT_EQ(called(c, w.store.resolve(first)), static_cast<double>(kHeavy));
 }
 
-// One who comes into a level is shown what is there at once (Tracker::appear). What there was nothing left to pay for it is
-// shown with the next tick, though it stands still and nobody else moves.
-TEST(Tracker, WhatWasPutOffIsShownToOneWhoStandsStill) {
+// Of one whose purse is empty even what is light waits - and it is seen all the same, by one who comes into a level and is shown
+// what is there at once (Tracker::appear), too.
+TEST(Tracker, OneWhoseBundleIsPutTogetherWithAnEmptyPurseIsSeenAllTheSame) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10);
     Worn worn;
-    worn.slot[0] = heavy(it::kStone);
+    worn.slot[equip::kHead] = damaged(it::kDiamondHelmet, 3);
     w.tracker.show_equipment(b, worn.slot, w.outs.data());
     w.ticks(3);
-    ASSERT_TRUE(w.shown(a, b));
+    ASSERT_EQ(w.view(a, b).equipment.size(), 1u);
     w.tracker.vanish(a, w.outs.data());
     w.ticks(3);
     ASSERT_FALSE(w.shown(a, b));
-    EXPECT_TRUE(w.tracker.afford(8u << 20, 0));  // (all of what a tick has)
+    entity::Purses& purses = w.tracker.purses();
+    while (purses.pay(w.store.slot[b], entity::Purses::kAtOnce)) purses.next_tick();
     w.store.flags[a] &= static_cast<u16>(~flag::kGone);
     w.tracker.appear(a, w.outs.data());
     w.client(a).feed(*w.bufs[a]);
-    EXPECT_FALSE(w.shown(a, b));
-    EXPECT_FALSE(w.tracker.afford(1, 0));
+    ASSERT_TRUE(w.shown(a, b));
+    EXPECT_TRUE(w.view(a, b).equipment.empty());
+    int ticks = 0;
+    for (; ticks < 100 && w.view(a, b).equipment.empty(); ++ticks) w.tick();
+    EXPECT_GT(ticks, 1);
+    EXPECT_EQ(w.view(a, b).equipment.at(equip::kHead), (Stack{it::kDiamondHelmet, 1, 3}));
+}
+
+// What is owed is told as it is when its turn comes - of a thing that some have been told of before it changed, too.
+TEST(Tracker, WhatIsOwedIsToldAsItIs) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10), c = w.add_player(0, 64, 5, 10);
+    w.ticks(2);
+    Worn worn;
+    worn.slot[equip::kMainhand] = heavy(it::kStone);
+    worn.slot[equip::kOffhand] = damaged(it::kShield, 4);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
     w.tick();
-    EXPECT_TRUE(w.shown(a, b));
-    EXPECT_EQ(w.view(a, b).equipment.size(), 1u);
+    const auto in_hand = [&](u32 viewer, u32 hand) {
+        const auto& shown = w.view(viewer, b).equipment;
+        return shown.count(hand) ? shown.at(hand).item : 0;
+    };
+    EXPECT_EQ((in_hand(a, 0) == it::kStone) + (in_hand(c, 0) == it::kStone), 1);  // (the other has still to wait)
+    EXPECT_EQ(in_hand(a, 1), it::kShield);
+    EXPECT_EQ(in_hand(c, 1), it::kShield);
+    take(w.client(a).log), take(w.client(c).log);
+
+    // It swaps its hands: viewers do that themselves (entity event 55) - who has not seen what one of them held is told both.
+    std::swap(worn.slot[equip::kMainhand], worn.slot[equip::kOffhand]);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    for (int i = 0; i < 20; ++i) w.tick();
+    for (const u32 viewer : {a, c}) {
+        EXPECT_EQ(in_hand(viewer, 0), it::kShield);
+        EXPECT_EQ(in_hand(viewer, 1), it::kStone);
+    }
+    EXPECT_EQ(equips(take(w.client(a).log)).size() + equips(take(w.client(c).log)).size(), 1u);
+
+    // Another heavy one: one of the two is told of it. Then both look away, and it is a third.
+    worn.slot[equip::kMainhand] = heavy(it::kDirt);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    w.tick();
+    EXPECT_EQ((in_hand(a, 0) == it::kDirt) + (in_hand(c, 0) == it::kDirt), 1);
+    w.move(a, 500, 64, 500), w.move(c, 500, 64, 505);
+    w.tick();
+    ASSERT_FALSE(w.shown(a, b) || w.shown(c, b));
+    worn.slot[equip::kMainhand] = heavy(it::kSponge);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    w.tick();
+    w.move(a, 0, 64, 0), w.move(c, 0, 64, 5);
+    for (int i = 0; i < 40; ++i) {
+        w.tick();
+        for (const u32 viewer : {a, c}) EXPECT_NE(in_hand(viewer, 0), it::kDirt) << i;
+    }
+    for (const u32 viewer : {a, c}) {
+        EXPECT_EQ(in_hand(viewer, 0), it::kSponge);
+        EXPECT_EQ(in_hand(viewer, 1), it::kStone);
+    }
+
+    // A light one in its place before they were told: everyone is told that, and nobody the other behind it.
+    worn.slot[equip::kMainhand] = heavy(it::kStone);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    w.tick();
+    worn.slot[equip::kMainhand] = item::ItemStack(it::kStick, 1);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    for (int i = 0; i < 20; ++i) {
+        w.tick();
+        for (const u32 viewer : {a, c}) EXPECT_EQ(in_hand(viewer, 0), it::kStick) << i;
+    }
+    EXPECT_FALSE(w.tracker.purses().waiting());
+
+    // What is gone is owed nobody.
+    worn.slot[equip::kMainhand] = heavy(it::kDirt);
+    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    EXPECT_TRUE(w.tracker.purses().waiting());
+    w.remove(b);
+    EXPECT_FALSE(w.tracker.purses().waiting());
+    w.ticks(3);
+}
+
+// An arrow keeps the stack it is picked up as, and nobody is told of that: the value of that number is its flags, which wait
+// for nothing.
+TEST(Tracker, AnArrowIsNotWhatItIsPickedUpAs) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 arrow = w.add(et::kArrow, 2, 64, 2);
+    w.store.item[arrow] = heavy(it::kArrow);
+    for (int i = 0; i < 6; ++i) {
+        w.store.set_arrow_flag(arrow, entity::shot::kCritical, i % 2 == 0);
+        w.tick();
+        ASSERT_TRUE(w.shown(a, arrow));
+        EXPECT_EQ(w.view(a, arrow).data.at(ed::abstract_arrow::kIdFlags), i % 2 == 0 ? entity::shot::kCritical : 0) << i;
+        EXPECT_FALSE(w.tracker.purses().waiting());
+    }
 }
 
 TEST(Tracker, ItemEntitiesCarryTheirStack) {
