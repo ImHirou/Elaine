@@ -1255,16 +1255,21 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options of their own
+    u32 particle;  // particle_type id; only particles without options of their own, and those of an item (`item`)
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
     float speed_x, speed_y, speed_z;
     i32 count;
     u32 randomization = 0;  // RandomizationType: DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED
-    usize bound() const { return 5 + 2 + 24 + 24 + 5 + 5; }
+    // ItemParticleOption (ITEM: its crumbs), behind the particle: an ItemStackTemplate - the item, how many (1), a
+    // patch of nothing. 0, which is air: the particle has no such option.
+    u32 item = 0;
+    usize bound() const { return 5 + 8 + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
-        p = put_bool(put_bool(put_varint(p, particle), override_limiter), always_show);
+        p = put_varint(p, particle);
+        if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
+        p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);
         p = put_f32(put_f32(put_f32(p, speed_x), speed_y), speed_z);

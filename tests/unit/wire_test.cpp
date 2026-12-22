@@ -1405,6 +1405,35 @@ TEST(Packets, AttackInteractAnimateAndParticlesLayouts) {
     }
 }
 
+// ItemParticleOption (ItemStackTemplate.STREAM_CODEC: the item's id, the count, a DataComponentPatch - how many
+// components are added, how many removed) stands behind its particle's id, before the two booleans
+// (ParticleTypes.STREAM_CODEC: the type, then the type's own).
+TEST(Packets, ParticlesOfAnItemLayout) {
+    cb::LevelParticles pkt{42, false, false, 0.5, -59.3, 8.5, 0.01f, -0.02f, 0.03f, 0.15f, 0.15f, 0.15f, 3, 0};
+    pkt.item = 1148;
+    u8 buf[96];
+    const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 42u);
+    EXPECT_EQ(r.varint(), 1148u);  // the item
+    EXPECT_EQ(r.varint(), 1u);     // one of it
+    EXPECT_EQ(r.varint(), 0u);     // no component added
+    EXPECT_EQ(r.varint(), 0u);     // ...none removed
+    EXPECT_FALSE(r.boolean());
+    EXPECT_FALSE(r.boolean());
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.3);
+    EXPECT_EQ(r.f64(), 8.5);
+    EXPECT_EQ(r.f32(), 0.01f);
+    EXPECT_EQ(r.f32(), -0.02f);
+    EXPECT_EQ(r.f32(), 0.03f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(r.f32(), 0.15f);
+    EXPECT_EQ(r.varint(), 3u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
+}
+
 TEST(Packets, ChunkBatchReceivedLayout) {
     const u8 body[] = {0x41, 0x48, 0x00, 0x00};  // 12.5f
     Reader r(body, sizeof body);

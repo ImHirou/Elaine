@@ -182,6 +182,14 @@ struct PolarBearOwn {  // PolarBear
 struct IronGolemOwn {  // IronGolem (its attackAnimationTick and offerFlowerTick are counted for nobody on a server)
     NeutralOwn anger;
 };
+// The fields of MoveToBlockGoal (goals_blocks.cpp): a goal that is one begins with them.
+struct MoveToBlockState {
+    proto::BlockPos at;  // blockPos: the block it goes to
+    i32 next_start;      // nextStartTick: the selector's looks until it searches again
+    i32 try_ticks;       // tryTicks: up while it is on its way, down while it is there
+    i32 max_stay;        // maxStayTicks
+    bool reached;        // reachedTarget
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -231,6 +239,17 @@ struct GoalOps {
 };
 // By kind (gen::mobs::kGoal*). A kind that is left out has no functions, and its rows never run.
 extern const GoalOps kGoalOps[mobs::kGoalKinds];
+
+// What a class of MoveToBlockGoal says of itself (goals_blocks.cpp). isValidTarget is two questions: `wanted`, of the
+// block alone - it is asked of the palettes of whole sections before a block is looked at -, and `fits`, of what is
+// about it (none: nothing more).
+struct BlockGoal {
+    bool (*wanted)(world::BlockState state);
+    bool (*fits)(Game::MobTick& t, proto::BlockPos pos) = nullptr;
+    i32 range = 0;          // searchRange: a block less than that to each side
+    i32 level_start = 0;    // verticalSearchStart (verticalSearchRange is the row's: GoalRow::n)
+    double accepted = 1.0;  // acceptedDistance
+};
 
 // The goals, by family (a friend of the game: what a goal reads is the game's).
 struct Goals {
@@ -387,6 +406,21 @@ struct Goals {
     static void polar_bear_attack(T& t, i32& until_attack, u32 target);
     static void polar_bear_hurt_by_start(T& t, const Row& row, void* state);
     static bool polar_bear_attack_players_can_use(T& t, const Row& row, void* state);
+    // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
+    static i32 next_start_tick(T& t);
+    static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
+    static bool move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
+    static bool move_to_block_can_continue(T& t, const MoveToBlockState& s, const BlockGoal& goal);
+    static void move_to_block_start(T& t, double speed, MoveToBlockState& s);
+    static void move_to_block_tick(T& t, double speed, MoveToBlockState& s, const BlockGoal& goal);
+    static bool block_goal_valid(T& t, const BlockGoal& goal, proto::BlockPos pos);
+    static bool open_above(T& t, proto::BlockPos pos);
+    static bool trample_can_use(T& t, const Row& row, void* state);
+    static bool trample_can_continue(T& t, const Row& row, void* state);
+    static void trample_start(T& t, const Row& row, void* state);
+    static void trample_stop(T& t, const Row& row, void* state);
+    static void trample_tick(T& t, const Row& row, void* state);
+    static const u16 kTrampleState;
 };
 
 }  // namespace server

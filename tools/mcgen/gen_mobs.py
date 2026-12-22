@@ -202,7 +202,11 @@ GOALS = {
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
-    "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
+    # (...and this one, whose id stands here, does: goals_blocks.cpp.)
+    "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
+                                         "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                         "digest": {ENTITY_ + "monster.zombie.Zombie$ZombieAttackTurtleEggGoal": "fcdfbddc7147",
+                                                    "RemoveBlockGoal": "35e0422d4252", "MoveToBlockGoal": "82c14b21f458"}},
     # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mobs/mob_mites.cpp)
     "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
                                    "digest": {"ClimbOnTopOfPowderSnowGoal": "aa28882b876a"}},
@@ -663,7 +667,7 @@ PORTED_MOBS = {
         "class": ENTITY + "monster.zombie.Zombie",
         "ambient": "entity.zombie.ambient", "baby": (0.49, 0.98, 0.775),
         "goals": [
-            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {"speed": 1.0, "levels": 3}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
@@ -1000,7 +1004,7 @@ PORTED_MOBS = {
         "ambient": "entity.zombified_piglin.ambient", "baby": (0.49, 0.98, 0.78),
         "ambient_lines": ["if (!this.isAngry()) goto L13;", "goto L16;  // carrying SoundEvents.ZOMBIFIED_PIGLIN_ANGRY"],
         "goals": [
-            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {"speed": 1.0, "levels": 3}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
@@ -1779,6 +1783,10 @@ inline constexpr unsigned char kFloor[] = {
             # (RangedAttackGoal(mob, speedModifier, attackInterval, attackRadius): its least and its most interval are
             # the one it is given.)
             n, f[0] = params["interval"], params["radius"]
+        if "MoveToBlockGoal" in kind.get("digest", {}):
+            # MoveToBlockGoal(mob, speedModifier, searchRange, verticalSearchRange) and its classes: goals_blocks.cpp has the
+            # range each gives it.
+            speed, n = params["speed"], params["levels"]
         if "selector" in params:
             opts.append(SELECTORS[params["selector"]])
         return (f"    {{kGoal{goal_id(cls)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "

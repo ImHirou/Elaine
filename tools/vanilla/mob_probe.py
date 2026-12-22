@@ -2842,6 +2842,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         polar_bears()
         dressed()
         out.extend(zombies_call(begin, answer))
+        out.extend(zombies_on_eggs(begin))
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
@@ -2898,6 +2899,59 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a zombie is hurt where no mobs spawn", calls("zombie", by, 4, rule="false")))
         lock.console("difficulty normal")
         out.append(("a zombie is hurt on normal", calls("zombie", by, 4)))
+        return out
+
+    def zombies_on_eggs(begin) -> list:
+        """Zombie$ZombieAttackTurtleEggGoal, step by step: (name, {fact: value}). Which eggs it goes for, tick by tick how
+        it comes and hops on them, and what is heard and seen of it. (An egg of the block may break under its step before -
+        one time in a hundred of them -: how often one is heard to break is not compared, nor where its body is turned: it
+        looks about while it stands.)"""
+        out = []
+        GOAL = "ZombieAttackTurtleEggGoal"
+        (cx, cy, cz), eggs = w(START), "minecraft:turtle_egg[eggs=4]"
+        SOUTH, NORTH, EAST = ((START[0], 0, START[2] + 4), (START[0], 0, START[2] - 4), (START[0] + 4, 0, START[2]))
+
+        def comes(mob: str, *build, ticks: int = 220) -> dict:
+            begin("creative")
+            for place, block in build:
+                lock.console(f"setblock {at(place)} {block}")
+            lock.sync()
+            eid, tag = summon_even(mob, cx + 0.5, float(cy), cz + 0.5, ",OnGround:1b")
+            sounds, crumbs = len(a.sounds), len(a.particles)
+            states, facts = [], {}
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                if tick == 6:
+                    facts["goes for them"] = GOAL in running(eid)
+                    path = a.values.get((eid, PATHS))
+                    facts["to"] = tuple(v - o for v, o in zip(path["target"], w((0, 0, 0)))) if path else None
+                    if not facts["goes for them"]:
+                        break
+                st = asked(tag)
+                states.append(st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"]))
+                gone = [place for place, block in build if block == eggs and a.block(*w(place)) == 0]
+                if gone:
+                    facts["gone"] = (tick, gone)
+                    break
+            facts.update({f"tick {i + 1}": st for i, st in enumerate(states)} if facts["goes for them"] else {})
+            facts["heard"] = a.sounds[sounds:].count(mc.SOUND["kEntityZombieDestroyEgg"])
+            facts["crumbs"] = a.particles[crumbs:].count(mc.PARTICLE["kItem"])
+            facts["puffs"] = a.particles[crumbs:].count(mc.PARTICLE["kPoof"])
+            facts["the last heard to break"] = mc.SOUND["kEntityTurtleEggBreak"] in a.sounds[sounds:]
+            return facts
+
+        # (B stands at GOAL, given everything: it is after nobody.)
+        out.append(("a zombie and turtle eggs", comes("zombie", (SOUTH, eggs))))
+        out.append(("a husk and turtle eggs", comes("husk", (EAST, eggs))))
+        out.append(("a zombified piglin and turtle eggs", comes("zombified_piglin", (SOUTH, eggs))))
+        out.append(("a zombie and eggs as far to the north, the south and the east",
+                    comes("zombie", (EAST, eggs), (NORTH, eggs), (SOUTH, eggs))))
+        out.append(("a zombie and eggs under a stone", comes("zombie", ((SOUTH[0], 2, SOUTH[2]), "minecraft:stone"), (SOUTH, eggs))))
+        out.append(("a zombie and eggs two above its feet",
+                    comes("zombie", ((SOUTH[0], 1, SOUTH[2]), "minecraft:stone"), ((SOUTH[0], 2, SOUTH[2]), eggs), ticks=6)))
+        out.append(("a zombie and eggs three above its feet",
+                    comes("zombie", ((SOUTH[0], 2, SOUTH[2]), "minecraft:stone"), ((SOUTH[0], 3, SOUTH[2]), eggs))))
         return out
 
     def iron_golems(begin, flag, goals) -> list:

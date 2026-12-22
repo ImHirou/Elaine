@@ -22552,6 +22552,93 @@ def a_hurt_zombie_calls_another(srv: Server):
 
 
 @test()
+def a_zombie_tramples_a_turtles_eggs(srv: Server):
+    """A zombie goes for a turtle's eggs that are near (Zombie$ZombieAttackTurtleEggGoal: a RemoveBlockGoal, a
+    MoveToBlockGoal) - the nearest by rings about it, and in a ring the ones along its z axis first -, steps on them and
+    hops for sixty-two ticks: heard with every sixth, crumbs of egg flying with each but the first, and then the block is
+    gone, whatever eggs were in it, in twenty puffs, heard to break and with nothing left lying. Then it is after the next.
+    It lets be the ones that have something in the two cells over them, and the ones three above its feet; ones that
+    are gone it is after no more. A zombified piglin does it too."""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    EGGS, GOAL = mc.BLOCK["kTurtleEgg"], "ZombieAttackTurtleEggGoal"    # (`eggs` 1..4 by three states, `hatch` 0..2)
+    CRUMB, PUFF = mc.PARTICLE["kItem"], mc.PARTICLE["kPoof"]
+
+    def zombie(kind: str = "kZombie", mob: str = "zombie"):
+        # (OnGround: in the air - a summoned mob's first tick - no path is asked for, and it asks again forty ticks on.)
+        return _mob(a, kind, f"summon {mob} {x - 4.5} {y} {z + 0.5} {{OnGround:1b}}")
+
+    def eggs(at: tuple, count: int) -> None:
+        run_command(a, f"setblock {at[0]} {at[1]} {at[2]} turtle_egg[eggs={count}]")
+
+    # ---- under something (two over them), and three above its feet (its search ends at two): it is after neither, though
+    # its first look is where one it may have is found at once (below).
+    south, east = (x - 5, y, z + 4), (x - 1, y, z)      # each four blocks from the block it stands in
+    high = (x - 5, y + 3, z - 2)
+    eggs(east, 4)
+    run_command(a, f"setblock {east[0]} {y + 2} {east[2]} stone")
+    run_command(a, f"setblock {high[0]} {y + 2} {high[2]} stone")
+    eggs(high, 1)
+    first = zombie()
+    step_game(a, 8)
+    assert GOAL not in _running(a, first), _running(a, first)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+    run_command(a, "kill @e[type=item]")
+    run_command(a, f"setblock {east[0]} {y + 2} {east[2]} air")
+
+    # ---- two blocks of eggs as far: the one along z.
+    eggs(south, 4)
+    second = zombie()
+    step_game(a, 4)
+    assert GOAL in _running(a, second), _running(a, second)
+    path = a.debug_values[(second.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"])]
+    assert path["target"] == (south[0], y + 1, south[2]), path      # the cell above them (MoveToBlockGoal.moveMobToBlock)
+    sounds, particles, crumbs, events = len(a.sounds), len(a.particles), len(a.particle_items), len(a.level_events)
+    left = EGGS + 9
+    for _ in range(250):        # (four blocks at a tenth of a block a tick or so, and the sixty-two)
+        left = step_game(a, 1).get(south, left)
+        if left == AIR:
+            break
+    assert left == AIR, "the eggs are there still"
+    middle = (south[0] + 0.5, y + 0.5, south[2] + 0.5)
+    heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombieDestroyEgg"]]
+    # ticksSinceReachedGoal 0, 6, ... 60: eleven; and a crumb's packet in each of 1 ... 61.
+    assert len(heard) == 11 and all(s[1] == 5 and s[2] == middle and s[3] == 0.5 and 0.89 < s[4] < 1.11 for s in heard), heard
+    flew = [p for p in a.particles[particles:] if p[0] == CRUMB]
+    assert len(flew) == 61 and all(p[1] == (south[0] + 0.5, y + 0.7, south[2] + 0.5) and p[4] == 3 for p in flew), flew[:3]
+    assert all(abs(v) <= 0.04 for p in flew for v in p[2]) and all(p[3] == flew[0][3] and abs(p[3][0] - 0.15) < 1e-6 for p in flew)
+    assert [i[:2] for i in a.particle_items[crumbs:]] == [(I["kEgg"], 1)] * 61, a.particle_items[crumbs:][:3]
+    puffs = [p for p in a.particles[particles:] if p[0] == PUFF]
+    assert len(puffs) == 20 and all(p[1] == (south[0] + 0.5, float(y), south[2] + 0.5) and p[4] == 1 for p in puffs), puffs
+    broke = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityTurtleEggBreak"]]
+    assert broke and broke[-1][1] == 4 and broke[-1][2] == middle and abs(broke[-1][3] - 0.7) < 1e-6, broke
+    # (An egg of the four may have broken under its step before: one time in a hundred of those, TurtleEggBlock.stepOn -
+    # that is a level event; this is none, and drops nothing.)
+    assert len([e for e in a.level_events[events:] if e[0] == 2001 and e[1] == south]) == len(broke) - 1, a.level_events[events:]
+    assert not of_type(a, "kItem"), of_type(a, "kItem")
+
+    # ---- ...and then the other, ten of its looks after it was done with these. It is taken away: it is after nothing.
+    for _ in range(40):
+        step_game(a, 1)
+        if GOAL in _running(a, second) and (now := a.debug_values.get((second.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))):
+            if now["target"] == (east[0], y + 1, east[2]):
+                break
+    else:
+        raise AssertionError(f"it is not after the others: {_running(a, second)}")
+    run_command(a, f"setblock {east[0]} {east[1]} {east[2]} air")
+    step_game(a, 3)
+    assert GOAL not in _running(a, second), _running(a, second)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    eggs(south, 1)
+    third = zombie("kZombifiedPiglin", "zombified_piglin")
+    step_game(a, 4)
+    assert GOAL in _running(a, third), _running(a, third)
+
+
+@test()
 def a_polar_bear_minds_its_cubs(srv: Server):
     """A polar bear (PolarBear, NeutralMob) lets a survivor be - until she comes within ten blocks with a cub of its
     kind about it (PolarBearAttackPlayersGoal: half its follow range of twenty), or hurts it. After her, it hits at

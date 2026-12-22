@@ -13,7 +13,7 @@
 //
 // What is NOT here:
 //   * the game rule mob_griefing and spawn protection (canDestroyEgg): whatever lives may break an egg, but a
-//     turtle and a bat;
+//     turtle and a bat (a zombie that sets out to: server/mobs/goals_blocks.cpp);
 //   * a turtle's home (Turtle.setHomePos): data of its own, which nothing keeps of an entity here;
 //   * a tadpole growing into a frog (Tadpole.ageUp), and a frog's kind by the biome it grows up in;
 //   * a falling block that lands in frogspawn (entityInside), game events.
