@@ -426,9 +426,10 @@ is put.
   flies on from there.
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
-- **Left out**: a gateway that has no exit yet and stands in the end (vanilla finds an island of the end's
-  terrain for it and builds a gateway back there - `findOrCreateValidTeleportPos`, `spawnGatewayPortal` - which is
-  not ported: such a gateway takes nothing); the world border as anything but its default; an import's portals, which the index
+- **A gateway in the end that has no exit yet** finds one (`find_gateway_exit`, `server/end/gateways.cpp`; `end.md`): who
+  goes in waits in `locals_` as a `kGatewayWithoutExit` until it is there, and is then a `kGateway` like any other. In
+  any other dimension such a gateway takes nothing, as in vanilla.
+- **Left out**: the world border as anything but its default; an import's portals, which the index
   learns as their chunks are first read (`index_portals`) - until then a portal that leads there builds a new
   one.
 - **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`

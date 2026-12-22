@@ -1058,7 +1058,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
     // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
-    if (!living(ents_.by_slot(slot))) mv = {};
+    if (!living(ents_.by_slot(slot)) && mv.kind == gp::kMoverNone) mv = {};  // (a crystal has just been given a new one)
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;

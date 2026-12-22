@@ -146,6 +146,12 @@ inline constexpr u8 kItemSet = 8;
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
+// Store::shot_flags, of an end crystal: EndCrystal.DATA_BEAM_TARGET is present (where it goes is in start_pos), and
+// DATA_SHOW_BOTTOM is false.
+namespace crystal {
+inline constexpr u8 kBeam = 1, kNoBottom = 2;
+}  // namespace crystal
+
 // The columns as plain C data: what the plugin API will hand to LuaJIT FFI, so that a script
 // loops over `x[i]` without a call per entity. Valid until the next create/destroy.
 struct Columns {
@@ -648,6 +654,27 @@ class Store {
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
     void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
 
+    // ---- an end crystal (server/end/crystals.cpp)
+    // EndCrystal.setBeamTarget: the block its beam goes to, as the wire packs one, or none - in the column a falling
+    // block's start has. And setShowBottom.
+    bool crystal_beam(u32 ei, u64& packed) const {
+        packed = start_pos[ei];
+        return (shot_flags[ei] & crystal::kBeam) != 0;
+    }
+    void set_crystal_beam(u32 ei, bool some, u64 packed = 0) {
+        if (!some) packed = 0;
+        if (((shot_flags[ei] & crystal::kBeam) != 0) == some && start_pos[ei] == packed) return;
+        shot_flags[ei] = static_cast<u8>(some ? shot_flags[ei] | crystal::kBeam : shot_flags[ei] & ~crystal::kBeam);
+        start_pos[ei] = packed;
+        dirty[ei] |= 1u << proto::gen::entity_data::end_crystal::kBeamTarget;
+    }
+    bool crystal_bottom(u32 ei) const { return !(shot_flags[ei] & crystal::kNoBottom); }
+    void set_crystal_bottom(u32 ei, bool shown) {
+        if (crystal_bottom(ei) == shown) return;
+        shot_flags[ei] ^= crystal::kNoBottom;
+        dirty[ei] |= 1u << proto::gen::entity_data::end_crystal::kShowBottom;
+    }
+
     Columns columns() const { return {n_, players_, x, y, z, vx, vy, vz, yaw, pitch, head_yaw, flags, type, slot}; }
 
     // ---- columns, index = dense entity index. Read freely; write positions and rotations
@@ -674,7 +701,9 @@ class Store {
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
+                                                         // (what flies: who shot it; an end crystal: where its beam goes)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
+                                                         // (an end crystal: crystal::k*)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 

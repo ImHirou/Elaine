@@ -228,6 +228,8 @@ void Game::tick_entities() {
             tick_shot(slot, row);
         else if (kind == gp::kMoverDragon)
             tick_dragon(slot, row);
+        else if (UNLIKELY(kind == kMoverCrystal))
+            tick_crystal(slot, row);  // server/end/crystals.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else
@@ -361,10 +363,11 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
 
 // Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid, an elder guardian). A velocity it was given would
 // stay with it for good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something
-// does move it: it is given none, whatever throws it.
+// does move it: it is given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
-    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone);
+    return row >= players_.size() &&
+           (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone || movers_[slot].kind == kMoverCrystal);
 }
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.

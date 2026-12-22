@@ -175,11 +175,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         float exposure = 0;
         float damage = 0;  // ExplosionDamageCalculator.getEntityDamageAmount
     };
-    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and nothing
-    // here has an owner (who lit a TNT is not kept), so it is never a player_explosion.
+    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and a TNT has
+    // none here (who lit it is not kept), so its is never a player_explosion.
     entity::DamageSource blast = entity::damage_of(kind.damage_type == kNone ? gen::damage::kExplosion : kind.damage_type);
     blast.direct = source == kNone ? entity::kNoEntity : source;
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
+    if (kind.cause != kNone && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = kind.cause;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
     // ServerExplosion.shouldAffectBlocklikeEntities, with the game rule mob_griefing as it is made, on: false of a wind
     // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE: none flies here yet), true of all else - a mace's burst of wind
@@ -304,7 +305,18 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
-            if (row < np || !living(row) || out_of_sections(row, area)) continue;
+            if (row < np) continue;
+            // An end crystal within reach is destroyed, whether or not the centre can see it (hurtServer: whatever the damage) -
+            // but the one that blows up, which is no part of its own blast.
+            if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal) && slot != source && kind.damages) {
+                const float eyes = entity_type::kInfo[entity_type::kEndCrystal].eye_height;
+                if (const Hit h =
+                        hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(eyes));
+                    h.in_reach)
+                    struck.emplace_back(ents_.handle(row), h.damage);
+                continue;
+            }
+            if (!living(row) || out_of_sections(row, area)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
@@ -344,7 +356,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // ---- interactWithBlocks: every block drops what its loot table gives without a tool (TNT
     // does not: it goes off), stacks of one kind are gathered up to 16, and the block is gone.
     collected_.clear();
-    for (const world::BlockAt at : blown_) {
+    for (const world::BlockAt at :
+         kind.keeps_blocks ? std::span<const world::BlockAt>{} : std::span<const world::BlockAt>{blown_}) {
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
@@ -401,7 +414,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     pkt.radius = radius;
     pkt.block_count = static_cast<i32>(blown_.size());
     // ServerExplosion.isSmall: a radius under 2 (or one that leaves the blocks alone).
-    pkt.particle = radius < 2.0f ? kind.small_particle : kind.large_particle;
+    pkt.particle = radius < 2.0f || kind.keeps_blocks ? kind.small_particle : kind.large_particle;
     pkt.sound = kind.sound;
     if (kind.block_particles) pkt.block_particles = kBlockParticles;
     pkt.play_sound = true;

@@ -399,6 +399,8 @@ void Game::dragon_lost_crystal(u32 row, entity::Handle crystal, BlockPos at, con
         blast.direct = static_cast<u32>(crystal) & entity::kMaxEntities;
         blast.direct_gone = true;
         blast.pos[0] = at.x + 0.5, blast.pos[1] = at.y, blast.pos[2] = at.z + 0.5;
+        if (const u32 there = ents_.resolve(crystal); there != kNone)  // (/kill tells the fight before it takes it away)
+            blast.pos[0] = ents_.x[there], blast.pos[1] = ents_.y[there], blast.pos[2] = ents_.z[there];
         hurt_dragon(row, dragon_part::kHead, blast, 10.0f);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }

@@ -67,7 +67,9 @@ bool Game::make_generated_entity(nbt::Tag tag) {
     const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
     double at[3] = {};
     // (A player is made of no tag, whatever a file says: EntityTypes.PLAYER is "Builder.createNothing(MobCategory.MISC)".)
-    if (type == world::kNoId || !entity_type::kInfo[type].living || !world::summonable(type) || !place_in_tag(tag, at))
+    // (Of what does not live, the crystal of a spike of the end is made: what else there is has no class here.)
+    if (type == world::kNoId || !(entity_type::kInfo[type].living || type == entity_type::kEndCrystal) ||
+        !world::summonable(type) || !place_in_tag(tag, at))
         return false;
     // "EntityType.create(input, level, reason)" gives nobody in peace of a type that is not allowed in it, nor who rides it
     // ("Skipping Entity with id"): gone for good, as from a vanilla world. And who comes riding has made its mount itself

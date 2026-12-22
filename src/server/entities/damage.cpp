@@ -362,6 +362,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
         if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
+        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
     }
@@ -711,6 +712,8 @@ void Game::kill(u32 row) {
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return kill_dragon(row);  // (server/end/dragon.cpp)
     if (living(row) && ents_.type[row] != entity_type::kArmorStand)
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
+    else if (ents_.type[row] == entity_type::kEndCrystal)
+        kill_crystal(row);
     else
         remove_entity(ents_.slot[row]);
 }

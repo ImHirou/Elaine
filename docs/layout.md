@@ -93,7 +93,8 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               templates a placer names for it), stronghold.cpp (strongholds: pieces drawn by weight from every door),
               fortress.cpp (nether fortresses: a bridge's and a castle's pieces drawn by weight from every end), end_city.cpp (the
               end city's plan: houses, towers, bridges and the ship, as a list of templates),
-              nether_feature.cpp and end_feature.cpp (the feature types only the nether's and the end's biomes place),
+              nether_feature.cpp and end_feature.cpp (the feature types only the nether's and the end's biomes place - and the way
+              home that the dragon's fight builds), end_spikes.hpp (where the end's ten spikes stand, for both),
               monument.cpp (the ocean monument: its one piece, and the rooms kept behind it), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
               assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
@@ -118,7 +119,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
-              fight.cpp; docs/conventions/end.md),
+              fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
               reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp, structure_mobs.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
               chat.cpp, boss_bars.*, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
@@ -290,7 +291,8 @@ bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that wa
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
               both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
-              `steps`: what is heard of a player that walks); refusal_probe.py, which sends one packet that should end a connection
+              `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
+              middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every

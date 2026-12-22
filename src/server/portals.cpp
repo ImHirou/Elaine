@@ -330,24 +330,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 // false).above()" - of the columns within five blocks, the exit's own left out, the highest block
                 // that is whole and no bedrock; where there is none, two blocks over the exit.
                 if (!chunks_here(to.x - 5, to.z - 5, to.x + 5, to.z + 5, at_once)) return Found::kWaits;
-                const u32 bedrock = world::block_of(static_cast<world::BlockState>(gen::block::kBedrock));
-                BlockPos tallest{to.x, to.y + 2, to.z};
-                bool any = false;
-                for (i32 xd = -5; xd <= 5; ++xd) {
-                    for (i32 zd = -5; zd <= 5; ++zd) {
-                        if (xd == 0 && zd == 0) continue;
-                        for (i32 y = world_.max_y(); y > (any ? tallest.y : world_.min_y()); --y) {
-                            const world::BlockState s = world_.block(to.x + xd, y, to.z + zd);
-                            // BlockState.isCollisionShapeFullBlock (gen_physics: that is kShapeCube)
-                            if ((gen::physics::kState[s] & gen::physics::kShapeMask) != gen::physics::kShapeCube ||
-                                world::block_of(s) == bedrock)
-                                continue;
-                            tallest = {to.x + xd, y, to.z + zd};
-                            any = true;
-                            break;
-                        }
-                    }
-                }
+                const BlockPos tallest = tallest_block({to.x, to.y + 2, to.z}, 5, false);  // server/end/gateways.cpp
                 to = {tallest.x, tallest.y + 1, tallest.z};
             }
             // (What is moved into a chunk that is not in the world would be nobody's to keep: it waits for it.)
@@ -605,7 +588,7 @@ bool Game::handle_portal(u32 i) {
 
 // ...of everything that has a cooldown or a process: a player's with its own tick (`players`), the others' with the
 // entities', at the head of the pass (Entity.baseTick begins with it) - but for what flies and what falls, which have it in
-// the middle of their tick (by_portal).
+// the middle of their tick (by_portal), and an end crystal, which has it behind what the blocks do to it.
 void Game::handle_portals(bool players) {
     for (u32 i = 0; i < in_portal_.size();) {
         const entity::Handle who = in_portal_[i].who;
@@ -624,9 +607,9 @@ void Game::handle_portals(bool players) {
         // Nor does anything of what is no player count where its chunk does not tick: it has no tick there (passed_by).
         const u8 kind = slot < movers_.size() ? movers_[slot].kind : u8{gen::physics::kMoverNone};
         const bool waits =
-            in_portal_[i].waits ||
-            (players ? (dirty_[row] & kLeaving) != 0
-                     : kind == gen::physics::kMoverShot || kind == gen::physics::kMoverFallingBlock || !ticks_where_it_is(row));
+            in_portal_[i].waits || (players ? (dirty_[row] & kLeaving) != 0
+                                            : kind == gen::physics::kMoverShot || kind == gen::physics::kMoverFallingBlock ||
+                                                  kind == kMoverCrystal || !ticks_where_it_is(row));
         if (!waits) handle_portal(i);
         // (Wherever it is now - here, on its way, or in the list no more - that is walked on by who it holds.)
         if (i < in_portal_.size() && in_portal_[i].who == who) ++i;
@@ -1316,6 +1299,16 @@ void Game::place_locals() {
             in->waits = false;
             continue;
         }
+        if (l.arrival.kind == Arrival::kGatewayWithoutExit) {
+            BlockPos exit{};
+            if (!find_gateway_exit({static_cast<i32>(l.arrival.x), static_cast<i32>(l.arrival.y), static_cast<i32>(l.arrival.z)},
+                                   exit)) {
+                locals_.push_back(l);
+                continue;
+            }
+            l.arrival.kind = Arrival::kGateway;
+            l.arrival.x = exit.x, l.arrival.y = exit.y, l.arrival.z = exit.z;
+        }
         Arrival a = l.arrival;
         describe_arrival(row, a);  // (as it is now: it has not left)
         Coming who = coming(a, player, player ? &players_[row].respawn : nullptr);
@@ -1337,13 +1330,17 @@ void Game::place_locals() {
 
 // EndGatewayBlock.getPortalDestination: where the gateway's block entity says (TheEndGatewayBlockEntity.
 // getPortalPosition, of what server/blocks/portal_blocks.cpp keeps of it). One that keeps no exit leads nowhere - but in
-// the end, where vanilla finds an island for it and builds the gateway back there (findOrCreateValidTeleportPos,
-// spawnGatewayPortal): NOT here - the end has no islands yet (docs/status.md), and such a gateway takes nothing.
+// the end, where one is found for it: "if (this.exitPortal == null && currentLevel.dimension() == Level.END)"
+// (server/end/gateways.cpp).
 void Game::go_through_gateway(u32 row, const InPortal& st) {
     BlockPos exit{};
-    if (!gateway_exit_portal(st.entry, exit)) return;
     Arrival a;
     a.kind = Arrival::kGateway;
+    if (!gateway_exit_portal(st.entry, exit)) {
+        if (dimension_ != kEndDimension || !gateway_at(st.entry)) return;
+        a.kind = Arrival::kGatewayWithoutExit;
+        exit = st.entry;
+    }
     a.x = exit.x, a.y = exit.y, a.z = exit.z;
     a.axis = gateway_exact_teleport(st.entry) ? 1 : 0;
     a.from = static_cast<u8>(dimension_);
