@@ -33053,6 +33053,7 @@ OWN_KEYS = {
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
+    "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "polar_bear": ANGER,
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
@@ -35447,6 +35448,461 @@ def a_herd_of_a_thousand(srv: Server):
     assert float(report.group(2)) < 10.0, report.group(0)
     a.mark_chat_read()
     settle(a)
+
+
+# ---- the creaking and its heart (server/mobs/mob_creaking.cpp, server/blocks/creaking_hearts.cpp; compared by
+# tools/vanilla/mob_probe.py, part creaking, and block_probe.py)
+
+HEART = (8, -59, 14)            # where these scenarios have it: upright, a log of pale oak under it and one on it
+CREAKING = mc.CREAKING_DATA
+A_BODY = "[I; 1, 2, 3, 4]"      # the UUID of a creaking that a tag makes: whose heart it is can be said before there is one
+
+
+def heart(state: str = "uprooted", axis: str = "y", natural: bool = False) -> int:
+    """creaking_heart: axis (6; x, y, z), creaking_heart_state (2), natural (1; true, false). The default: upright, uprooted."""
+    return mc.BLOCK["kCreakingHeart"] - 7 + "xyz".index(axis) * 6 + ("uprooted", "dormant", "awake").index(state) * 2 + (0 if natural else 1)
+
+
+def heart_stands(a: Client, what: str = "creaking_heart") -> None:
+    """HEART between its logs, and a comparator south of it that reads it."""
+    x, y, z = HEART
+    for at, block in (((x, y - 1, z), "pale_oak_log"), ((x, y + 1, z), "pale_oak_log"), ((x, y - 1, z + 1), "stone"),
+                      ((x, y, z + 1), "comparator[facing=north]"), (HEART, what)):
+        setblock(a, at, block)
+
+
+def heart_tag(a: Client) -> str | None:
+    """Whose heart it is, as its tag says; None: nobody's."""
+    said = run_command(a, "data get block %d %d %d" % HEART)["said"][0]
+    return _entries(shown(said["with"][-1])).get("creaking")
+
+
+def heart_signal(a: Client) -> int:
+    x, y, z = HEART
+    return int(shown(run_command(a, f"data get block {x} {y} {z + 1} OutputSignal")["said"][0]["with"][-1]))
+
+
+def bound_creaking(a: Client, x: float, z: float, more: str = "NoAI:1b", heart_is: str = "creaking_heart"):
+    """A creaking on the ground at (x, z) that the heart at HEART holds to be its own. (Each is told of the other before either is
+    asked about it: nothing ticks meanwhile.)"""
+    e = _mob(a, "kCreaking", f'summon creaking {x} -60 {z} {{UUID:{A_BODY},home_pos:[I;8,-59,14],Tags:["c"],OnGround:1b,{more}}}')
+    heart_stands(a, f"{heart_is}{{creaking:{A_BODY}}}")
+    return e
+
+
+def heart_makes(a: Client):
+    """The one creaking there is when a heart that is awake has made it. (It makes none where no monster spawns by itself -
+    ServerLevel.isSpawningMonsters -: the rule is on for as long as that takes, and what else came by it is gone.)"""
+    run_command(a, "gamerule minecraft:spawn_mobs true")
+    assert _until(a, lambda: of_type(a, "kCreaking"), 80) is not None
+    run_command(a, "gamerule minecraft:spawn_mobs false")
+    run_command(a, "kill @e[type=!player,type=!creaking]")
+    # (It goes about: from here on it stands.)
+    assert run_command(a, "attribute @e[type=creaking,limit=1] minecraft:movement_speed base set 0")["said"][0].get("translate")
+    step_game(a, 10)
+    (e,) = of_type(a, "kCreaking").values()
+    return e
+
+
+def _shows(e) -> tuple:
+    """What a client is told of a creaking: (it may move, it is after somebody, it falls to pieces)."""
+    return tuple(e.data.get(CREAKING[key], (0, made))[1] for key, made in (("kCanMove", True), ("kIsActive", False), ("kIsTearingDown", False)))
+
+
+def _heard(a: Client, sound: str) -> int:
+    return sum(s[0] == mc.SOUND[sound] for s in a.sounds + a.entity_sounds)
+
+
+@test()
+def a_creaking_heart_sleeps_by_day_and_wakes_by_night(srv: Server):
+    """CreakingHeartBlock: a heart that has a log of pale oak at either end, each lying as it does, is dormant by day and awake
+    from the tick 12600 of a day to the tick 23401 (its block entity looks every 22 to 26 ticks); one that has not is uprooted. Placed by
+    hand it lies along the face that was clicked, and is what it finds at once. A comparator reads nothing: there is no creaking,
+    and on peaceful none is made."""
+    a = wet_start(srv)
+    run_command(a, "difficulty peaceful")
+    run_command(a, "time set 6000")
+    x, y, z = HEART
+    up, down = (x, y + 1, z), (x, y - 1, z)
+    assert setblock(a, HEART, "creaking_heart") == {HEART: heart()}
+    assert setblock(a, down, "pale_oak_log")[down] == mc.BLOCK["kPaleOakLog"]
+    assert HEART not in step_game(a, 30)
+    # A log that lies another way is none, nor is one of another tree.
+    for other in ("pale_oak_log[axis=x]", "oak_log"):
+        setblock(a, up, other)
+        assert HEART not in step_game(a, 3), other
+    # The next tick after its second log is there: dormant, for it is day.
+    setblock(a, up, "stripped_pale_oak_wood")
+    assert step_game(a, 1) == {HEART: heart("dormant")}
+    run_command(a, "time set 12500")
+    assert step_game(a, 60) == {}
+    assert step_game(a, 70) == {HEART: heart("awake")}
+    assert not of_type(a, "kCreaking")
+    run_command(a, "time set 23300")
+    assert step_game(a, 60) == {}
+    assert step_game(a, 80) == {HEART: heart("dormant")}
+    # A log gone: uprooted, when it looks the next time.
+    setblock(a, up, "air")
+    assert step_game(a, 27) == {HEART: heart()}
+
+    # By hand, against the east side of a log that lies from west to east, with another behind the gap; and against its top.
+    give(a, 36, mc.ITEM["kCreakingHeart"])
+    hold(a, 0)
+    for at in ((6, -60, 10), (8, -60, 10)):
+        setblock(a, at, "pale_oak_log[axis=x]")
+    click(a, (6, -60, 10), 5, seq=1, cursor=upper(5))
+    assert collect(a).get((7, -60, 10)) == heart("dormant", "x")
+    click(a, (6, -60, 10), 1, seq=2)
+    assert collect(a).get((6, -59, 10)) == heart()
+    run_command(a, "time set 18000")
+    setblock(a, (7, -60, 10), "air")
+    collect(a)
+    click(a, (6, -60, 10), 5, seq=3, cursor=upper(5))
+    assert collect(a).get((7, -60, 10)) == heart("awake", "x")
+
+
+@test()
+def a_creaking_heart_makes_a_creaking(srv: Server):
+    """CreakingHeartBlockEntity: awake, with a player within thirty-two blocks, it makes a creaking within sixteen - heard, and seen
+    to appear -, which each knows the other by; a comparator reads how near that one is. Further off than thirty-four blocks it
+    falls to pieces, and another is made. By day it goes, but not one that is said to stay. With its heart it is gone."""
+    a = brain_start(srv)
+    heart_stands(a)
+    step_game(a, 60)
+    assert not of_type(a, "kCreaking") and heart_tag(a) is None
+    del a.sounds[:], a.entity_sounds[:]
+    mark = len(a.entity_log)
+    one = heart_makes(a)
+    assert abs(one.pos[0] - 8.5) <= 16 and abs(one.pos[2] - 14.5) <= 16 and one.pos[1] == -60, one.pos
+    assert one.data[CREAKING["kHomePos"]] == (mc.SERIALIZER["kOptionalBlockPos"], HEART), one.data
+    # (Its own sound is where it is, and is heard for sixteen blocks; the heart is seven off.)
+    near = math.dist(one.pos, SPAWN) < 16.0
+    assert (_heard(a, "kEntityCreakingSpawn"), _heard(a, "kBlockCreakingHeartSpawn")) == (int(near), 1), (one.pos, a.sounds, a.entity_sounds)
+    assert ("entity_event", one.id, 60) in a.entity_log[mark:], a.entity_log[mark:]
+    ints = lambda e: "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(e.uuid))      # noqa: E731
+    assert heart_tag(a) == ints(one)
+    assert _entity_tag(a, "@e[type=creaking,limit=1]", "home_pos") == "[I; 8, -59, 14]"
+    # How near it is, from the middle of the heart's floor: fifteen less so many fifteenths of thirty-two blocks.
+    for off, signal in ((2, 14), (8, 12), (16, 8), (20, 6), (31, 1), (33.5, 0)):       # (and it stands a block lower)
+        run_command(a, f"tp @e[type=creaking] {8.5 + off} -60 14.5")
+        step_game(a, 4)
+        assert heart_signal(a) == signal, (off, heart_signal(a), signal)
+    step_game(a, 30)
+    assert heart_tag(a) == ints(one)        # (it is out of her view by now: the heart is asked)
+    # Too far: chips of pale oak and of its heart where it stood, and it is gone; its heart makes another before long.
+    run_command(a, "tp @e[type=creaking] 42.6 -60 14.5")
+    del a.particle_crumbs[:]
+    assert _until(a, lambda: heart_tag(a) is None, 27) is not None
+    assert run_command(a, f"data get entity {_dashed(one)}")["said"] == [failure(tr("argument.entity.notfound.entity"))]
+    assert not a.particle_crumbs        # (more than thirty-two blocks from her: she is not shown it)
+    two = heart_makes(a)
+    assert two.uuid != one.uuid and heart_tag(a) == ints(two)
+    # By day: it goes, before a player's eyes - and is heard to.
+    run_command(a, "tp @e[type=creaking] 10.5 -60 12.5")
+    run_command(a, "time set 6000")
+    del a.particles[:], a.particle_crumbs[:], a.sounds[:], a.entity_sounds[:]
+    assert _until(a, lambda: not of_type(a, "kCreaking"), 27) is not None
+    crumbs = [p for p in a.particles if p[0] == mc.PARTICLE["kBlockCrumble"]]
+    assert [p[4] for p in crumbs] == [100, 10] and a.particle_crumbs == [mc.BLOCK["kPaleOakWood"], heart("awake")], (crumbs, a.particle_crumbs)
+    # (From the middle of its body, 0.9 wide and 2.7 high, three tenths of that to each side.)
+    assert [round(v, 5) for v in crumbs[0][1]] == [10.5, -58.65, 12.5] and [round(v, 5) for v in crumbs[0][2]] == [0.27, 0.81, 0.27], crumbs
+    assert _heard(a, "kEntityCreakingDeath") == 1, (a.sounds, a.entity_sounds)
+    assert heart_tag(a) is None
+    step_game(a, 4)
+    assert heart_signal(a) == 0
+    # One that is to stay stays by day - until its heart is destroyed: at once.
+    stays = bound_creaking(a, 10.5, 12.5, more="NoAI:1b,PersistenceRequired:1b")
+    step_game(a, 60)
+    assert stays.id in a.entities and heart_tag(a) == A_BODY
+    run_command(a, "setblock %d %d %d air destroy" % HEART)
+    assert not of_type(a, "kCreaking")
+    # A heart that a command replaces says nothing as it goes (UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS): its creaking looks for it, finds
+    # none, and has no health left - it dies, as anything does.
+    # (One that she looks at, and that is at rest for it: nothing but that wakes it.)
+    run_command(a, "time set 18000")
+    lost = bound_creaking(a, 12.5, 8.5, more=NO_SPEED)
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    settle(a)
+    assert _until(a, lambda: _shows(lost) == (False, True, False), 25) is not None, lost.data
+    step_game(a, 20)
+    setblock(a, HEART, "air")
+    mark = len(a.entity_log)
+    assert lost.id in a.entities
+    step_game(a, 2)
+    assert lost.data[D_HEALTH][1] == 0.0, lost.data
+    assert _until(a, lambda: lost.id not in a.entities, 20) is not None
+    assert ("entity_event", lost.id, 60) in a.entity_log[mark:]
+
+
+@test()
+def a_creaking_does_not_move_while_it_is_looked_at(srv: Server):
+    """Creaking.checkCanMove: a player it may attack who looks at it from within twelve blocks wakes it, and holds it where it is
+    for as long as she looks - through glass too, not through stone, and not from under a carved pumpkin; when she looks away it
+    comes and hits. Whoever has everything is nobody to it. One that no heart made is hurt like any other."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    look(a, -90.0, 0.0)
+    e = _mob(a, "kCreaking", f'summon creaking {x + 8} {y} {z} {{OnGround:1b,Tags:["c"],{NO_SPEED}}}')
+    step_game(a, 25)
+    assert _shows(e) == (True, False, False) and _brain(a, e)["activities"] == ["core", "idle"], (e.data, _brain(a, e))
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    settle(a)
+    del a.sounds[:], a.entity_sounds[:]
+    assert _until(a, lambda: _shows(e) == (False, True, False), 22) is not None, (e.data, _memories(a, e))
+    assert [_heard(a, f"kEntityCreaking{what}") for what in ("Activate", "Freeze", "Unfreeze", "Deactivate")] == [1, 1, 0, 0], a.entity_sounds
+    step_game(a, 1)
+    assert _memories(a, e)["attack_target"] == "Alice" and _brain(a, e)["activities"] == ["core", "idle"], _brain(a, e)
+    # (It is fast from here on, and goes nowhere.)
+    run_command(a, "attribute @e[tag=c,limit=1] minecraft:movement_speed base set 0.4")
+    stood = e.pos
+    step_game(a, 40)
+    assert e.pos == stood and _shows(e) == (False, True, False), (e.pos, stood)
+    # Glass between them hides nothing, stone does.
+    run_command(a, f"fill {math.floor(x) + 4} -60 {math.floor(z) - 3} {math.floor(x) + 4} -57 {math.floor(z) + 3} glass")
+    step_game(a, 5)
+    assert _shows(e) == (False, True, False) and e.pos == stood
+    del a.sounds[:], a.entity_sounds[:]
+    run_command(a, f"fill {math.floor(x) + 4} -60 {math.floor(z) - 3} {math.floor(x) + 4} -57 {math.floor(z) + 3} stone")
+    step_game(a, 1)
+    assert _shows(e)[0] is True and _heard(a, "kEntityCreakingUnfreeze") == 1, (e.data, a.entity_sounds)
+    run_command(a, f"fill {math.floor(x) + 4} -60 {math.floor(z) - 3} {math.floor(x) + 4} -57 {math.floor(z) + 3} air")
+    step_game(a, 1)
+    assert _shows(e)[0] is False, e.data
+    # Under a pumpkin she looks at nothing; and as she looks away it comes, and hits: three points on normal.
+    for worn, held in ((I["kCarvedPumpkin"], False), (0, True)):
+        change_mode(a, "gamemode creative")     # (which alone may put a stack anywhere - and no tick passes meanwhile)
+        give(a, 5, worn, 1 if worn else 0)
+        change_mode(a, "gamemode survival")
+        look(a, -90.0, 0.0)
+        settle(a)
+        step_game(a, 1)
+        assert _shows(e) == (not held, True, False), (worn, e.data)
+    look(a, 90.0, 0.0)
+    settle(a)
+    had, mark = a.health, len(a.entity_log)
+    del a.sounds[:], a.entity_sounds[:]
+    assert _until(a, lambda: a.health < had, 120) is not None, (e.pos, _brain(a, e))
+    assert had - a.health == 3.0 and "fight" in _brain(a, e)["activities"], (had, a.health, _brain(a, e))
+    assert ("entity_event", e.id, 4) in a.entity_log[mark:] and _heard(a, "kEntityCreakingAttack") == 1, a.entity_sounds
+    # She is given everything: it lets her be.
+    change_mode(a, "gamemode creative")
+    del a.sounds[:], a.entity_sounds[:]
+    step_game(a, 2)
+    assert _shows(e) == (True, False, False) and _heard(a, "kEntityCreakingDeactivate") == 1, (e.data, a.entity_sounds)
+    assert _memories(a, e)["attack_target"] == "-", _memories(a, e)
+    run_command(a, "kill @e[type=creaking]")
+    step_game(a, 22)
+
+    # Thirteen blocks off it is not woken, and goes about while she looks.
+    run_command(a, f"tp @s {x} {y} {z} -90 0")
+    far = _mob(a, "kCreaking", f'summon creaking {x + 13} {y} {z} {{OnGround:1b,Tags:["far"],{NO_SPEED}}}')
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    settle(a)
+    step_game(a, 30)
+    assert _shows(far) == (True, False, False), far.data
+    run_command(a, f"tp @e[tag=far] {x + 11} {y} {z}")
+    step_game(a, 3)
+    assert _shows(far) == (False, True, False), far.data
+    # It has one point of health, and nothing keeps that for it.
+    run_command(a, "damage @e[tag=far,limit=1] 1 minecraft:generic")
+    assert far.data[D_HEALTH][1] == 0.0, far.data
+
+
+@test()
+def a_creaking_feels_no_blow_while_its_heart_stands(srv: Server):
+    """Creaking.hurtServer, CreakingHeartBlockEntity.creakingHurt: a blow does it nothing - it sways, twenty trails fly to its heart,
+    more go to and fro for fifty ticks, the blow is heard on its way ten times, and resin comes out on the logs. For eight ticks
+    another is not felt at all; what nobody deals does nothing, fire neither; what bypasses that kills it."""
+    a = brain_start(srv)
+    e = bound_creaking(a, 10.5, 8.5)
+    step_game(a, 30)
+    assert e.id in a.entities and heart_tag(a) == A_BODY, a.entities
+    assert _shows(e) == (True, False, False)
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    step_game(a, 1)
+    health = lambda: _entity_tag(a, "@e[tag=c,limit=1]", "Health")      # noqa: E731
+    hurt_sound = lambda: _heard(a, "kEntityCreakingSway")               # noqa: E731
+    for of in (a.particles, a.particle_trails, a.sounds, a.entity_sounds):
+        del of[:]
+    mark = len(a.entity_log)
+    a.send_together(("attack", varint(e.id)), ("punch",))
+    grown = {at for at, state in collect(a).items() if mc.BLOCK["kResinClump"] - 127 <= state < mc.BLOCK["kResinClump"]}
+    assert ("entity_event", e.id, 66) in a.entity_log[mark:] and hurt_sound() == 1, (a.entity_log[mark:], a.entity_sounds)
+    assert health() == "1.0f"
+    GRAY, ORANGE = 6250335, 16545810
+    assert len(a.particle_trails) == 20, len(a.particle_trails)
+    inside = lambda p, low, high: all(lo <= v <= hi for v, lo, hi in zip(p, low, high))     # noqa: E731
+    body, block = ((10.05, -60.0, 8.05), (10.95, -57.3, 8.95)), (HEART, tuple(v + 1 for v in HEART))
+    for start, to, colour, ticks, *loud in a.particle_trails:
+        assert inside(start, *body) and inside(to, *block) and colour == GRAY and 10 <= ticks < 50 and loud == [True, True], (start, to, colour, ticks)
+    clumps = _heard(a, "kBlockResinPlace")
+    # (On a free side of a log each time - or once more in a block that has one.)
+    beside = {(HEART[0] + dx, HEART[1] + dy, HEART[2] + dz) for up in (-1, 1) for dx, dy, dz in (
+        (1, up, 0), (-1, up, 0), (0, up, 1), (0, up, -1), (0, 2 * up, 0))}
+    assert clumps in (2, 3) and 1 <= len(grown) <= clumps and grown <= beside, (a.sounds, grown)
+    # Again at once: it does not feel it. Then its heart alone has something to do.
+    del a.particle_trails[:], a.sounds[:], a.entity_sounds[:]
+    a.send_together(("attack", varint(e.id)), ("punch",))
+    settle(a)
+    assert not a.particle_trails and not hurt_sound()
+    step_game(a, 50)
+    assert sorted(t[2] for t in a.particle_trails) == [GRAY] * 50 + [ORANGE] * 50, len(a.particle_trails)
+    for start, to, colour, *_ in a.particle_trails:
+        assert (inside(start, *block) and inside(to, *body)) if colour == ORANGE else (inside(start, *body) and inside(to, *block)), (start, to, colour)
+    step_game(a, 60)
+    hurts = [s for s in a.sounds if s[0] == mc.SOUND["kBlockCreakingHeartHurt"]]
+    assert len(hurts) == 10 and len(a.particle_trails) == 100, (hurts, len(a.particle_trails))
+    # What nobody deals: nothing. (Water, fire, a fall.)
+    for kind in ("generic", "in_fire", "fall", "drown"):
+        assert run_command(a, f"damage @e[tag=c,limit=1] 5 minecraft:{kind}")["said"] == [failure(tr("commands.damage.invulnerable"))], kind
+    mark = len(a.entity_log)
+    # What somebody does who is no player: it sways, and its heart feels nothing.
+    run_command(a, "summon zombie 12.5 -60 8.5 {NoAI:1b}")
+    del a.particle_trails[:], a.sounds[:], a.entity_sounds[:]
+    step_game(a, 100)       # (she hit it, and is forgotten after a hundred ticks)
+    assert run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:mob_attack by @e[type=zombie,limit=1]")["said"][0]["translate"] == \
+        "commands.damage.success"
+    settle(a)
+    assert ("entity_event", e.id, 66) in a.entity_log[mark:] and hurt_sound() == 1 and not a.particle_trails and health() == "1.0f"
+    run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:out_of_world")
+    assert e.data[D_HEALTH][1] == 0.0, e.data
+    assert _until(a, lambda: e.id not in a.entities, 21) is not None
+
+
+@test()
+def a_creaking_falls_to_pieces_with_its_heart(srv: Server):
+    """CreakingHeartBlockEntity.removeProtector: a player who breaks the heart is its creaking's death - it twitches for forty-five
+    ticks, then is torn down -, and has experience for one that a tree was grown with; an explosion does the same."""
+    a = brain_start(srv)
+    # In a hand that breaks anything at once: no experience.
+    e = bound_creaking(a, 10.5, 10.5, heart_is="creaking_heart[natural=true]")
+    step_game(a, 30)
+    del a.sounds[:], a.entity_sounds[:]
+    mark = len(a.entity_log)
+    dig(a, HEART, 1)
+    assert collect(a).get(HEART) == 0
+    assert _shows(e) == (True, False, True) and e.data[D_HEALTH][1] == 0.0, e.data
+    assert _heard(a, "kEntityCreakingTwitch") == 1 and ("entity_event", e.id, 3) in a.entity_log[mark:], a.entity_sounds
+    step_game(a, 45)
+    assert e.id in a.entities and not a.particle_crumbs
+    step_game(a, 1)
+    assert e.id not in a.entities and a.particle_crumbs == [mc.BLOCK["kPaleOakWood"], heart("awake")], a.particle_crumbs
+    assert not of_type(a, "kExperienceOrb")
+
+    # A survivor's axe: twenty to twenty-four points, and a heart that somebody placed gives none.
+    run_command(a, "give @s netherite_axe[enchantments={efficiency:5}]")
+    hold(a, 0)
+    for natural, points in ((True, range(20, 25)), (False, range(1))):
+        e = bound_creaking(a, 10.5, 10.5, heart_is=f"creaking_heart[natural={str(natural).lower()}]")
+        step_game(a, 3)
+        change_mode(a, "gamemode survival")
+        run_command(a, "tp @s 8.5 -60 11.5")
+        run_command(a, "tick unfreeze")
+        a.send("move_player_status_only", b"\x01")      # (on the ground: five times as fast as in the air)
+        mark = len(a.entity_log)
+        dig(a, HEART, 2)
+        mine_for(a, HEART, 9)       # (ten to break, at a speed of 35: a tick more than eight)
+        dig(a, HEART, 3, STOP_DESTROY)
+        until(a, lambda got: got.get(HEART) == 0, ticks=20)
+        assert sum(orbs_at(a, HEART, mark)) in points, (natural, orbs_at(a, HEART, mark))
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        assert _shows(e)[2] is True or e.id not in a.entities, e.data
+        change_mode(a, "gamemode creative")
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 50)
+
+    # Blown up, by nobody: the same end, and nothing for anybody.
+    e = bound_creaking(a, 16.5, 8.5, heart_is="creaking_heart[natural=true]", more="NoAI:1b,Invulnerable:0b")
+    step_game(a, 30)
+    del a.sounds[:], a.entity_sounds[:]
+    run_command(a, "summon tnt 9.5 -59 14.5 {fuse:1s}")
+    step_game(a, 3)
+    assert _heard(a, "kEntityCreakingTwitch") == 1 and _shows(e)[2] is True, (e.data, a.entity_sounds)
+    assert not of_type(a, "kExperienceOrb")
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", spawn_mobs="true")
+def a_pale_garden_has_its_hearts(srv: Server):
+    """Pale oaks are grown with a heart now and then: of this seed's garden, two in the chunks whose decoration is vanilla's to the block
+    (tests/unit/data/worldgen_features.bin, "ported": the sixteen from 116, 80). Each is a heart as it comes - dormant, of a tree,
+    nobody's -, and by night it makes a creaking for who stands about."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    srv.console("time set 6000")
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    make_op(srv, a, "Alice")
+    taken_to(srv, a, "Alice", 1896, 130, 1304, 2)
+    collect(a)
+    hearts = [at for at in blocks_in(a.chunks, heart("uprooted", "x", True), 18) if 1856 <= at[0] < 1920 and 1280 <= at[2] < 1344]
+    assert hearts == [(1905, 110, 1293), (1912, 100, 1317)], hearts
+    for x, y, z in hearts:
+        chunk = a.chunks[(x >> 4, z >> 4)]
+        assert mc.chunk_block(chunk, x & 15, y, z & 15) == heart("dormant", natural=True)
+        assert ((x & 15, y, z & 15), mc.BLOCK_ENTITY["kCreakingHeart"]) in [entry[:2] for entry in chunk["block_entities"]], chunk["block_entities"]
+        assert "creaking: " not in block_data(srv, (x, y, z))
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 18000")
+    assert _until(a, lambda: any("creaking: [I;" in block_data(srv, at) for at in hearts), 300) is not None
+
+
+@test()
+def a_creaking_and_its_heart_are_kept_across_a_restart():
+    """Both are saved, each with the other's name: after a restart the creaking stands where it stood, held by its heart and holding to
+    it. A heart that a tree was grown with while this server knew no such block - its chunk has it kept with no tag - is a heart now."""
+    world = tempfile.mkdtemp(prefix="world-creaking-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = brain_start(srv)
+        bound_creaking(a, 10.5, 8.5, more="NoAI:1b,PersistenceRequired:1b")
+        step_game(a, 5)
+        x, y, z = 24, -59, 8        # (another chunk than the first's, and what it makes is within her view)
+        for at, what in (((x, y - 1, z), "pale_oak_log"), ((x, y + 1, z), "pale_oak_log"), ((x, y, z), "creaking_heart[natural=true]")):
+            setblock(a, at, what)
+        step_game(a, 1)
+        run_command(a, "time set 6000")     # (it is day until the game stands again: no heart makes one unseen)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        def forgotten(raw: bytes) -> bytes:
+            """The heart's record as a server wrote it that did not know it: kept (0), and no tag."""
+            kind = mc.varint(mc.BLOCK_ENTITY["kCreakingHeart"])
+            head = bytes([(x & 15) << 4 | z & 15]) + struct.pack(">h", y) + kind
+            at = raw.index(head + bytes([6]))
+            have = head + bytes([6]) + bytes(4) + bytes([2]) + mc.nbt({})
+            assert raw[at:at + len(have)] == have, raw[at:at + 20]
+            size, = struct.unpack_from("<I", raw, at - 6)       # (the part: a version and a count of one before the record)
+            now = head + bytes([0, 0])
+            assert size == 2 + len(have) and raw[at - 1] == 1, (size, raw[at - 6:at])
+            return raw[:at - 6] + struct.pack("<I", 2 + len(now)) + raw[at - 2:at] + now + raw[at + len(have):]
+        rewrite_chunk(world, x >> 4, z >> 4, forgotten)
+
+        srv = Server(EXE, world=world)
+        a = brain_start(srv)
+        (e,) = of_type(a, "kCreaking").values()
+        assert e.data[CREAKING["kHomePos"]] == (mc.SERIALIZER["kOptionalBlockPos"], HEART), e.data
+        assert heart_tag(a) == A_BODY and _entity_tag(a, "@e[tag=c,limit=1]", "home_pos") == "[I; 8, -59, 14]"
+        step_game(a, 5)
+        assert e.id in a.entities and heart_tag(a) == A_BODY and heart_signal(a) == 12, heart_signal(a)
+        said = block_data(srv, (x, y, z))
+        assert "minecraft:creaking_heart" in said, said
+        run_command(a, "gamerule minecraft:spawn_mobs true")
+        # (The heart is asked: what it makes may stand further off than she sees.)
+        assert _until(a, lambda: "creaking: [I;" in block_data(srv, (x, y, z)), 80) is not None
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 def main() -> int:
