@@ -29,7 +29,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
-// (...and the bed of what sleeps: eleven.)
+// (...and the bed of what sleeps: eleven. A camel, whose one LONG takes twelve, has no pose of a stand's.)
 constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score; a monster's own four)
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
@@ -374,6 +374,10 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
                 if (c->variant) mask |= bit_of(ed::shulker::kColor);
             }
+            if (UNLIKELY(is_camel(s_.type[e]))) {
+                if (c->horse) mask |= bit_of(ed::abstract_horse::kIdFlags);
+                if (c->last_pose_tick) mask |= bit_of(ed::camel::kLastPoseChangeTick);
+            }
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -545,6 +549,13 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // A polar bear that stands up: PolarBear.DATA_STANDING_ID.
             if ((mask & bit_of(ed::polar_bear::kStanding)) && s_.type[e] == entity_type::kPolarBear)
                 p = cb::put_entity_bool(p, ed::polar_bear::kStanding, (c->monster & cold::kStanding) != 0);
+            // A camel's, and a camel husk's: AbstractHorse.DATA_ID_FLAGS, and when it lay down or stood up.
+            if (UNLIKELY(is_camel(s_.type[e]))) {
+                if (mask & bit_of(ed::abstract_horse::kIdFlags))
+                    p = cb::put_entity_byte(p, ed::abstract_horse::kIdFlags, c->horse);
+                if (mask & bit_of(ed::camel::kLastPoseChangeTick))
+                    p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
+            }
             return p;
         }
     }

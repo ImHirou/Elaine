@@ -105,6 +105,8 @@ FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FI
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
+HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
+CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -1579,6 +1581,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.bool()
         elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
             value = r.svarint()
+        elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
+            value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"]):
             value = r.varint()                          # (an armadillo's state, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)

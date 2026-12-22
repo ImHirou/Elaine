@@ -1386,7 +1386,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (a polar bear - server/mobs/mob_polar_bear.cpp)
           "entity.polar_bear.warning", "entity.polar_bear.ambient", "entity.polar_bear.ambient_baby",
           # (an iron golem - server/mobs/mob_iron_golem.cpp)
-          "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair"]
+          "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
+          # a camel, and how whatever is a horse lands
+          "entity.camel.ambient", "entity.camel.eat", "entity.camel.sit", "entity.camel.stand", "entity.horse.land",
+          "entity.baby_horse.land"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

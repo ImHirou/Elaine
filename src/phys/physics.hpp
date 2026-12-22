@@ -244,6 +244,7 @@ struct Body {
     u8 hurts = 0;                     // kHurt*
     bool eyes_in_water = false;       // EntityFluidInteraction: its eyes were in water when it last looked
     bool climbs = false;              // Spider.isClimbing: it ran into something as its last tick moved it (the game's to set)
+    bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =

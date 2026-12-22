@@ -24234,11 +24234,271 @@ def a_zoglin_fights(srv: Server):
     assert _entity_tag(a, "@e[tag=baby,limit=1]", 'attributes[{id:"minecraft:attack_damage"}].base') == "0.5d"
 
 
+# ---- a camel (server/mobs/mob_camel.cpp; compared by tools/vanilla/mob_probe.py, part camel)
+
+LONG = mc.SERIALIZER["kLong"]
+D_LAST_POSE, D_HORSE = mc.CAMEL_DATA["kLastPoseChangeTick"], mc.HORSE_DATA["kIdFlags"]
+
+
+def camel_start(srv: Server) -> Client:
+    """`brain_start`, on a floor of stone - a horse grazes where it stands on grass, one tick in three hundred, and wants
+    nothing meanwhile - in a game old enough for a camel to have lain in it for a hundred ticks."""
+    a = brain_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x - 6} {y - 1} {z - 6} {x + 14} {y - 1} {z + 6} stone")
+    step_game(a, 120)
+    return a
+
+
+def _game_time(a: Client) -> int:
+    (said,) = run_command(a, "time query gametime")["said"]
+    return int(said["with"][0])
+
+
+def _posed(e) -> tuple[int, int]:
+    """(its pose, the tick it changed in: less than nothing where it lies), as a client was told them."""
+    return e.data.get(D_POSE, (POSE_T, mc.POSE["kStanding"]))[1], e.data.get(D_LAST_POSE, (LONG, 0))[1]
+
+
+@test()
+def a_camel_lies_down_and_gets_up(srv: Server):
+    """A camel that lies (Camel.isCamelSitting: LAST_POSE_CHANGE_TICK below nought) and is to go somewhere gets up first
+    (CamelMoveControl) - once it has lain down altogether, forty ticks - and goes when it has got up, fifty-two ticks on
+    (refuseToMove). Where it does not fit standing it stays down, however it is tempted (canCamelChangePose). By itself
+    one lies down when it has stood for twenty seconds, and not before (CamelAi.RandomSitting)."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    SITTING, STANDING = mc.POSE["kSitting"], mc.POSE["kStanding"]
+    give(a, 36, I["kCactus"])
+    hold(a, 0)
+    settle(a)
+    now = _game_time(a)
+    one = _mob(a, "kCamel", f'summon camel {x + 7} {y} {z} {{OnGround:1b,LastPoseTick:{-now}L,Tags:["one"]}}')
+    assert one.data[D_LAST_POSE] == (LONG, -now) and one.data[D_POSE] == (POSE_T, SITTING), one.data
+    del a.sounds[:]
+    # (What it eats is seen with its sensor's first turn, within twenty ticks: it would go long before it may.)
+    assert _until(a, lambda: _posed(one)[0] == STANDING, 60) == 40, (_posed(one), _brain(a, one))
+    assert one.data[D_LAST_POSE] == (LONG, now + 40) and [sound[0] for sound in a.sounds] == [S["kEntityCamelStand"]], (one.data, a.sounds)
+    assert _does(a, one, "FollowTemptation") and _flat_distance(one, x + 7, z) == 0.0, one.pos
+    assert _until(a, lambda: _flat_distance(one, x + 7, z) > 0.0, 70) == 52, one.pos
+    step_game(a, 80)
+    assert _flat_distance(one, x, z) < 3.5, one.pos
+    run_command(a, "kill @e[type=camel]")
+    step_game(a, 22)
+
+    # Under a ceiling a block over the floor: tempted - it has somewhere to go, and there is a way for what is as low as it
+    # is now - and it stays down; the ceiling gone, it gets up.
+    now = _game_time(a)
+    bx, by, bz = math.floor(x + 7), math.floor(y), math.floor(z)
+    over = f"{bx - 1} {by + 1} {bz - 1} {bx + 1} {by + 1} {bz + 1}"
+    run_command(a, f"fill {over} stone")
+    low = _mob(a, "kCamel", f'summon camel {x + 7} {y} {z} {{OnGround:1b,LastPoseTick:{100 - now}L,Tags:["low"]}}')
+    del a.sounds[:]
+    step_game(a, 45)
+    assert _does(a, low, "FollowTemptation") and _memories(a, low)["walk_target"] == "Alice", _brain(a, low)
+    assert _posed(low) == (SITTING, 100 - now) and _flat_distance(low, x + 7, z) == 0.0 and a.sounds == [], (low.data, low.pos, a.sounds)
+    run_command(a, f"fill {over} air")
+    assert _until(a, lambda: _posed(low)[0] == STANDING, 5) is not None, (_posed(low), _brain(a, low))
+    assert any(sound[0] == S["kEntityCamelStand"] for sound in a.sounds), a.sounds
+    hold(a, 1)
+    run_command(a, "kill @e[type=camel]")
+    step_game(a, 22)
+
+    # Sixteen with nobody to follow, each on its feet since the same tick: none lies down before its four hundredth, and
+    # with so many some do soon after (one in three or so of what their brains pick once they have arrived somewhere).
+    now = _game_time(a)
+    stood = min(now - 1, 350)
+    since = now - stood
+    herd = [_mob(a, "kCamel", f'summon camel {x + 2 + 3 * (i % 4)} {y} {z - 5 + 3 * (i // 4)} {{OnGround:1b,LastPoseTick:{since}L}}')
+            for i in range(16)]
+    del a.sounds[:]
+    step_game(a, 399 - stood)
+    assert [_posed(e) for e in herd] == [(STANDING, since)] * 16, [_posed(e) for e in herd]
+    assert S["kEntityCamelSit"] not in [sound[0] for sound in a.sounds]
+    step_game(a, 200)
+    lying = [_posed(e) for e in herd if _posed(e) != (STANDING, since)]
+    assert lying and all(pose == SITTING and since + 400 <= -last <= now + 399 - stood + 200 for pose, last in lying), (since, lying)
+    # (Heard within sixteen blocks: one may have strolled off.)
+    assert 0 < [sound[0] for sound in a.sounds].count(S["kEntityCamelSit"]) <= len(lying), (lying, a.sounds)
+
+
+@test()
+def a_camel_is_got_up(srv: Server):
+    """What hurts a camel that lies has it on its feet at once, unheard, and as if it had been for fifty-three ticks
+    (Camel.actuallyHurt, standUpInstantly) - what does not hurt it does not; and so does water. What it panics of it runs
+    from in that tick (CamelAi.CamelPanic). A camel husk has no mind here, and the same body."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    SITTING, STANDING = mc.POSE["kSitting"], mc.POSE["kStanding"]
+    now = _game_time(a)
+    lain = f"OnGround:1b,LastPoseTick:{100 - now}L"
+    hit = _mob(a, "kCamel", f'summon camel {x + 5} {y} {z - 4} {{{lain},Tags:["hit"]}}')
+    safe = _mob(a, "kCamel", f'summon camel {x + 5} {y} {z} {{{lain},Invulnerable:1b,Tags:["safe"]}}')
+    husk = _mob(a, "kCamelHusk", f'summon camel_husk {x + 5} {y} {z + 4} {{{lain},Tags:["husk"]}}')
+    del a.sounds[:]
+    for tag in ("hit", "husk"):
+        assert run_command(a, f"damage @e[tag={tag},limit=1] 1 generic")["said"][0]["translate"] == "commands.damage.success"
+    assert run_command(a, "damage @e[tag=safe,limit=1] 1 generic")["said"] == [failure(tr("commands.damage.invulnerable"))]
+    assert _posed(hit) == _posed(husk) == (STANDING, now - 53), (hit.data, husk.data)
+    assert _posed(safe) == (SITTING, 100 - now), safe.data
+    assert S["kEntityCamelStand"] not in [sound[0] for sound in a.sounds], a.sounds
+    # (Nobody panics of `generic`, and one that does nothing is left alone.)
+    step_game(a, 25)
+    assert _posed(hit) == (STANDING, now - 53) and _posed(safe) == (SITTING, 100 - now), (hit.data, safe.data)
+    assert _brain(a, husk) == {} and _flat_distance(husk, x + 5, z + 4) == 0.0, (_brain(a, husk), husk.pos)
+
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # What a player's hand does to one it panics of, with its sensor's next turn, and it is gone from there.
+    now = _game_time(a)
+    runs = _mob(a, "kCamel", f'summon camel {x + 5} {y} {z} {{OnGround:1b,LastPoseTick:{100 - now}L,Tags:["runs"]}}')
+    run_command(a, "damage @e[tag=runs,limit=1] 1 minecraft:player_attack by @s")
+    assert _posed(runs) == (STANDING, now - 53), runs.data
+    assert _until(a, lambda: _does(a, runs, "CamelPanic"), 30) is not None, _brain(a, runs)
+    assert _memories(a, runs)["is_panicking"] == "true", _memories(a, runs)
+    assert _until(a, lambda: _flat_distance(runs, x + 5, z) > 1.0, 60) is not None, runs.pos
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # Water about one that lies.
+    now = _game_time(a)
+    wet = _mob(a, "kCamel", f'summon camel {x + 5} {y} {z} {{OnGround:1b,LastPoseTick:{100 - now}L,Tags:["wet"]}}')
+    step_game(a, 20)
+    assert _posed(wet) == (SITTING, 100 - now), wet.data
+    run_command(a, f"setblock {math.floor(x + 5)} {math.floor(y)} {math.floor(z)} water")
+    assert _until(a, lambda: _posed(wet)[0] == STANDING, 5) == 1, wet.data
+    assert _posed(wet)[1] == now + 21 - 53, (now, wet.data)
+
+
+@test()
+def a_hand_and_a_camel(srv: Server):
+    """What a camel does with its food (Camel.handleEating, #camel_food: a cactus): it mends by two points, falls in love,
+    grows by ten seconds - and where none of the three is to be had it takes nothing. Who sneaks would see its
+    inventory, and feeds nobody. Any other hand would have who it is get on: here it only has it graze no more; a young
+    one does not mind it."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    EAT = mc.SOUND["kEntityCamelEat"]
+    now = _game_time(a)
+    stands = f"OnGround:1b,LastPoseTick:{now - 60}L"
+    kind = lambda tag, at, more: _mob(a, "kCamel", f'summon camel {at[0]} {y} {at[1]} {{{stands},{more}Tags:["{tag}"]}}')      # noqa: E731
+    of = lambda tag, path: _entity_tag(a, f"@e[tag={tag},limit=1]", path)       # noqa: E731
+    left = lambda: _entity_tag(a, "@s", "SelectedItem.count")       # noqa: E731
+    well = kind("well", (x + 2.5, z), "")
+    hurt = kind("hurt", (x - 2.5, z), "Health:20.0f,InLove:600,")
+    baby = kind("baby", (x, z + 2.5), "Age:-24000,EatingHaystack:1b,")
+    grazes = kind("grazes", (x, z - 2.5), "EatingHaystack:1b,Health:20.0f,")
+    assert grazes.data[D_HORSE] == baby.data[D_HORSE] == (BYTE, 16) and D_HORSE not in well.data, (grazes.data, well.data)
+    change_mode(a, "gamemode survival")
+    hold(a, 0)
+    run_command(a, "give @s cactus 4")
+    assert left() == "4"
+
+    def fed(e) -> tuple:
+        """What is left in the hand, how often one was heard to eat, whether there were hearts."""
+        del a.sounds[:]
+        mark = len(a.entity_log)
+        _use_on(a, e, None)
+        return left(), [sound[0] for sound in a.sounds].count(EAT), ("entity_event", e.id, 18) in a.entity_log[mark:]
+
+    assert fed(well) == ("3", 1, True) and of("well", "InLove") == "600"
+    assert fed(well) == ("3", 0, False)         # (whole, and in love already)
+    assert fed(hurt) == ("2", 1, False) and (of("hurt", "Health"), of("hurt", "InLove")) == ("22.0f", "600")
+    assert fed(baby) == ("1", 1, False) and of("baby", "Age") == "-23800"
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    assert fed(grazes) == ("1", 0, False) and of("grazes", "Health") == "20.0f"
+    assert grazes.data[D_HORSE] == (BYTE, 16)
+    a.send("player_input", bytes([0]))
+    hold(a, 1)
+    _use_on(a, grazes, None)
+    _use_on(a, baby, None)
+    settle(a)
+    assert grazes.data[D_HORSE] == (BYTE, 0) and baby.data[D_HORSE] == (BYTE, 16), (grazes.data, baby.data)
+
+
+@test()
+def camels_have_a_young_one(srv: Server):
+    """Two camels in love have a young one (AnimalMakeLove) - when neither is hurt (AbstractHorse.canParent). It stands, and
+    has since the world began: nobody told it how long (no finalizeSpawn on this way), and it is no tamed one's young."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    now = _game_time(a)
+    # (On their feet since now: neither lies down in what follows.)
+    loves = f"OnGround:1b,InLove:600,LastPoseTick:{now}L"
+    one = _mob(a, "kCamel", f'summon camel {x + 6} {y} {z - 2.5} {{{loves},Health:20.0f,Tags:["old","one"]}}')
+    two = _mob(a, "kCamel", f'summon camel {x + 6} {y} {z + 2.5} {{{loves},Tags:["old","two"]}}')
+    for _ in range(10):
+        step_game(a, 5)
+        assert not _does(a, one, "AnimalMakeLove") and not _does(a, two, "AnimalMakeLove"), "one of them is hurt"
+    run_command(a, "effect give @e[tag=one] instant_health 1 3")
+    loved, young = False, []
+    for _ in range(300):
+        step_game(a, 1)
+        loved = loved or _does(a, one, "AnimalMakeLove") or _does(a, two, "AnimalMakeLove")
+        young = [e for e in of_type(a, "kCamel").values() if e.id not in (one.id, two.id)]
+        if young:
+            break
+    assert young and loved, (_brain(a, one), _brain(a, two))
+    assert young[0].data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), young[0].data
+    assert D_LAST_POSE not in young[0].data and D_HORSE not in young[0].data, young[0].data
+    child = "@e[type=camel,tag=!old,limit=1]"
+    assert _entity_tag(a, child, "LastPoseTick") == "0L" and -24000 <= int(_entity_tag(a, child, "Age")) <= -23999
+    assert int(_entity_tag(a, "@e[tag=one,limit=1]", "Age")) in (5999, 6000) and _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+
+
+@test()
+def a_camel_grazes_and_falls(srv: Server):
+    """A horse that grazes wants nothing for fifty ticks (AbstractHorse.isImmobile), whatever is held out to it. One that
+    comes down from over a block is heard as a horse is - and not by the thuds everything else lands with -, and is
+    hurt by half of what is past six blocks, before the floor is heard (AbstractHorse.causeFallDamage)."""
+    a = camel_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    give(a, 36, I["kCactus"])
+    hold(a, 0)
+    settle(a)
+    now = _game_time(a)
+    one = _mob(a, "kCamel", f'summon camel {x + 7} {y} {z} {{OnGround:1b,EatingHaystack:1b,LastPoseTick:{now - 60}L,Tags:["one"]}}')
+    assert one.data[D_HORSE] == (BYTE, 16), one.data
+    # ("if (isEating() && ++eatingCounter > 50)": the fifty-first tick.)
+    assert _until(a, lambda: one.data[D_HORSE] == (BYTE, 0), 60) == 51, one.data
+    assert not _does(a, one, "FollowTemptation") and _flat_distance(one, x + 7, z) == 0.0, (_brain(a, one), one.pos)
+    assert _until(a, lambda: _does(a, one, "FollowTemptation"), 30) is not None, _brain(a, one)
+    hold(a, 1)
+    run_command(a, "kill @e[type=camel]")
+    step_game(a, 22)
+
+    THUDS = {S["kEntityGenericSmallFall"], S["kEntityGenericBigFall"]}
+
+    def falls(kind: str, name: str, blocks: int, more: str = "") -> tuple:
+        """(its health, the sounds of its fall)"""
+        del a.sounds[:]
+        _mob(a, kind, f'summon {name} {x + 7} {y + blocks} {z} {{{NO_SPEED}{more},Tags:["falls"]}}')
+        assert _until(a, lambda: a.sounds, 25) is not None, "it has not come down"
+        health, heard = _entity_tag(a, "@e[tag=falls,limit=1]", "Health"), [(s[0], round(s[3], 3), s[4]) for s in a.sounds]
+        assert not THUDS & {s[0] for s in a.sounds}, heard
+        run_command(a, "kill @e[tag=falls]")
+        step_game(a, 22)
+        return health, heard
+
+    # Four blocks: heard, and no harm. Eleven: floor((11 - 6) * 0.5) of its thirty-two points, and the floor behind its pain.
+    assert falls("kCamel", "camel", 4) == ("32.0f", [(S["kEntityHorseLand"], 0.4, 1.0)])
+    assert falls("kCamel", "camel", 4, ",Age:-24000")[1] == [(S["kEntityBabyHorseLand"], 0.4, 1.0)]
+    for kind, name in (("kCamel", "camel"), ("kCamelHusk", "camel_husk")):
+        health, heard = falls(kind, name, 11)
+        # (In the same tick it mends by a point, one time in nine hundred.)
+        assert health in ("30.0f", "31.0f") and len(heard) == 3, (name, health, heard)
+        assert heard[0] == (S["kEntityHorseLand"], 0.4, 1.0) and heard[2][1:] == (0.5, 0.75) and heard[1][1:] != (0.5, 0.75), (name, heard)
+
+
 @test()
 def brains_are_kept():
     """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
     rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
-    scute -, a zoglin that is a baby."""
+    scute -, a zoglin that is a baby, a camel that lies - since when, and what it is as a horse."""
     world = tempfile.mkdtemp(prefix="world-brains-")
     srv = None
     try:
@@ -24255,6 +24515,9 @@ def brains_are_kept():
         shy = _mob(a, "kArmadillo", f'summon armadillo {x} {y} {z} {{{NO_SPEED},OnGround:1b,scute_time:5000,Tags:["shy"]}}')
         run_command(a, f'summon zombie {x + 3} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}')
         run_command(a, f'summon zoglin {x} {y} {z + 20} {{NoAI:1b,IsBaby:1b,PersistenceRequired:1b,Tags:["baby"]}}')
+        # (On a stone: on grass it might be grazing by the time it is looked at.)
+        run_command(a, f"setblock {math.floor(x)} {math.floor(y) - 1} {math.floor(z) + 10} stone")
+        run_command(a, f'summon camel {x} {y} {z + 10} {{NoAI:1b,OnGround:1b,LastPoseTick:-50L,Bred:1b,Temper:7,Tags:["lies"]}}')
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
         assert srv.stop() == 0, srv.read_log()
@@ -24273,6 +24536,9 @@ def brains_are_kept():
         assert 4500 < int(_entity_tag(c, "@e[tag=shy,limit=1]", "scute_time")) < 5000
         kept = _entity_tag(c, "@e[tag=shy,limit=1]", "Brain")
         assert "danger_detected_recently" in kept and "ttl" in kept, kept
+        (lies,) = of_type(c, "kCamel").values()
+        assert _posed(lies) == (mc.POSE["kSitting"], -50) and lies.data[D_HORSE] == (BYTE, 2 | 8), lies.data
+        assert [_entity_tag(c, "@e[tag=lies,limit=1]", key) for key in ("LastPoseTick", "Bred", "Temper", "Tame")] == ["-50L", "1b", "7", "1b"]
         (baby,) = of_type(c, "kZoglin").values()
         assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
         assert _entity_tag(c, "@e[tag=baby,limit=1]", "IsBaby") == "1b"

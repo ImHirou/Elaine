@@ -268,7 +268,7 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
 # Their types are left where they are put, as before there was physics.
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
+OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
@@ -295,6 +295,12 @@ FALL_KEPT_FIRST = {"Blaze": 0.6}
 # how far it is open (Game::box_of) and its push does nothing (nobody pushes it). It stays where it is, as a mob whose
 # tag says NoAI does (phys::living_stay), and thinks.
 NEVER_MOVES = {"Shulker"}
+# ...and the one whose own way is a line at the head of its travel, which is ported with its mind (gen_mobs.PORTED_MOBS:
+# Camel). Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0.0, 1.0, 0.0));
+# input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
+# nowhere. phys::Body::holds_still is refuseToMove(), the game's to set (Game::camel_holds_still); the size it has while it
+# sits is its pose's (Game::size_of). A camel husk is a Camel that says nothing of its body itself: it moves as one,
+# with no mind yet. A camel's walks are in mob_probe.py walks(); how both fall and are pushed, in its part `camel`.
 # Entity.getMoveSimulationType(): the classes that declare it, and those of them that answer
 # SERVER_AND_CLIENT - what a client moves by itself between the server's updates. (The dragon
 # does while it dies; a player answers AUTHORITATIVE_SIDE_AND_SERVER.)

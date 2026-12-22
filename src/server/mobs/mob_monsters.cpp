@@ -262,6 +262,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
     // IronGolem.aiStep, behind Mob's: "updatePersistentAnger(level, true)" (its two counters are nobody's here).
     if (UNLIKELY(type.classes & mobs::kClassIronGolem) && (row = ents_.by_slot(slot)) != kNone)
         update_persistent_anger(row, m, true);
+    // AbstractHorse.aiStep, behind Animal's: it mends, and it grazes (mob_camel.cpp).
+    if (UNLIKELY(type.classes & mobs::kClassAbstractHorse) && (row = ents_.by_slot(slot)) != kNone) horse_step(row, m);
     return false;
 }
 

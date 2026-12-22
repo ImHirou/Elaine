@@ -94,6 +94,7 @@ struct BrainHost {
     ALWAYS_INLINE bool gone() const { return UNLIKELY(t.row == kNoRow); }
     bool pre(u32 r) {
         if (gone()) return false;
+        if (row(r).pre == mobs::kPreMayMove) return !Behaviors::refuses_to_move(t);  // "Predicate.not(Camel::refuseToMove)"
         const bool baby = Behaviors::is_baby(t.g, t.row);
         return row(r).pre == mobs::kPreBaby ? baby : !baby;
     }
@@ -162,6 +163,8 @@ void Game::brain_tick(MobTick& t) {
         armadillo_step(t);
     else if (t.type.classes & mobs::kClassZoglin)
         zoglin_step(t);
+    else if (t.type.classes & mobs::kClassCamel)
+        camel_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -190,6 +193,7 @@ u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
 // behind that. True: its body's rotation is done (ai::body_rotation is not asked).
 bool Game::turn_body(u32 row, ai::Mind& mind, ai::Self& self) {
     if (mobs::kMobs[mobs::kMobOf[mind.type]].classes & mobs::kClassArmadillo) return armadillo_tail(row, mind, self);
+    if (mobs::kMobs[mobs::kMobOf[mind.type]].classes & mobs::kClassCamel) return camel_tail(row, mind, self);
     return false;
 }
 

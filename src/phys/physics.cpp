@@ -1513,6 +1513,13 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s) {
 // From "travel" on: travel(input), applyEffectsFromBlocks. `s`: null for what nobody steers.
 void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // Camel.travel, before LivingEntity's: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement()
+    // .multiply(0.0, 1.0, 0.0)); input = input.multiply(0.0, 1.0, 0.0); }" - whatever pushed it, and wherever it wants to.
+    Steer held;
+    if (UNLIKELY(b.holds_still) && b.on_ground) {
+        m.vel[0] = m.vel[0] * 0.0, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * 0.0;
+        if (s) held = *s, held.xxa = 0.0f, held.zza = 0.0f, s = &held;
+    }
     // "if (hasEffect(MobEffects.SLOW_FALLING) || hasEffect(MobEffects.LEVITATION)) resetFallDistance()", before it travels.
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
 

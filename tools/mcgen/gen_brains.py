@@ -189,10 +189,16 @@ BEHAVIORS = {
                                     "digest": {ENTITY + "animal.armadillo.ArmadilloAi$ArmadilloBallUp": "29b0b8528009"}},
     "ArmadilloAi.ARMADILLO_ROLLING_OUT": {"id": "ArmadilloRollOut", "shape": "oneshot", "requires": [("danger_detected_recently", A)],
                                           "digest": {ENTITY + "animal.armadillo.ArmadilloAi": "e17983340c1e"}},
+    # ---- a camel's own (mob_camel.cpp): the inner classes of CamelAi
+    "CamelAi$CamelPanic": {"shape": "behavior", "requires": [("is_panicking", R), ("hurt_by", R)], "duration": (100, 120),
+                           "digest": {ENTITY + "animal.camel.CamelAi$CamelPanic": "f5a52e933600", "AnimalPanic": "7ea32970ee32"}},
+    # ("super(ImmutableMap.of())": Behavior's own sixty ticks - it goes on for none of them.)
+    "CamelAi$RandomSitting": {"shape": "behavior", "requires": [], "duration": (60, 60),
+                              "digest": {ENTITY + "animal.camel.CamelAi$RandomSitting": "cd0be8049a18"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
-PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby"}
+PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby", "not refuseToMove": "kPreMayMove"}
 # Whom a StartAttacking takes (its TargetFinder): a word of the port for the method it names.
 FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin"}
 
@@ -296,6 +302,45 @@ BRAINS = {
             ]},
         ],
         "update": ["fight", "idle"],
+    },
+    "Camel": {
+        "class": ENTITY + "animal.camel.Camel",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY", "FOOD_TEMPTATIONS", "NEAREST_ADULT"],
+        "ai": ENTITY + "animal.camel.CamelAi", "ai_digest": "164dd7e0bb21",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new Swim(0.8f)", "Swim", f=[0.8]),
+                b("new CamelAi$CamelPanic(4.0f)", "CamelAi$CamelPanic", f=[4.0]),
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.GAZE_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="gaze_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                # ("this(partnerType, 1, 2)": AnimalMakeLove's constructor of one argument.)
+                (1, b("new AnimalMakeLove(EntityTypes.CAMEL)", "AnimalMakeLove", type="camel", f=[1.0], n=[2])),
+                # (The two lambdas: "return Float.valueOf(2.5f);" and "isBaby() ? 2.5d : 3.5d" - f[1] a young one's, f[2] a grown one's.)
+                (2, run_one([(b("new FollowTemptation(&CamelAi.lambda$initIdleActivity$0, &CamelAi.lambda$initIdleActivity$1)",
+                                "FollowTemptation", f=[2.5, 2.5, 3.5]), 1),
+                             (b("BehaviorBuilder.triggerIf(Predicate.not(&Camel.refuseToMove), BabyFollowAdult.create(ADULT_FOLLOW_RANGE, 2.5f))",
+                                "BabyFollowAdult", pre="not refuseToMove", f=[2.5], n=[5, 16]), 1)])),
+                (3, b("new RandomLookAround(UniformInt.of(150, 250), 30.0f, 0, 0)", "RandomLookAround", n=[150, 250], f=[30.0, 0.0, 0.0])),
+                (4, run_one([(b("BehaviorBuilder.triggerIf(Predicate.not(&Camel.refuseToMove), RandomStroll.stroll(2))", "RandomStroll",
+                                pre="not refuseToMove", f=[2.0]), 1),
+                             (b("BehaviorBuilder.triggerIf(Predicate.not(&Camel.refuseToMove), SetWalkTargetFromLookTarget.create(2, 3))",
+                                "SetWalkTargetFromLookTarget", pre="not refuseToMove", f=[2.0], n=[3]), 1),
+                             # (minimalPoseTimeSec: twenty seconds)
+                             (b("new CamelAi$RandomSitting(20)", "CamelAi$RandomSitting", n=[20]), 1),
+                             (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)],
+                            requires=[("walk_target", A)])),
+            ]},
+        ],
+        "update": ["idle"],
+        "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)"},
     },
 }
 
@@ -614,6 +659,7 @@ inline constexpr unsigned char kRowRunOne = 8;      // a gate's RunningPolicy.RU
 inline constexpr unsigned char kRowChild = 16;      // a gate's child: Brain.tick does not walk it
 // What BehaviorBuilder.triggerIf(predicate, behaviour) asks of the mob before the behaviour.
 inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
+inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
 // Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
 """ + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
 // A behaviour of a brain, with what it was made with, by kind:
@@ -623,7 +669,8 @@ inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 //       looks. RandomLookAround: maxYaw, minPitch, maxPitch.
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
-//       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*.
+//       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. RandomSitting: the seconds it keeps a pose
+//       at the least.
 //   type    SetEntityLookTargetSometimes: the entity type it looks at (kAnyType: anybody). AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down.
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows

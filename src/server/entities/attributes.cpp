@@ -164,6 +164,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
         return;
     // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
+    if (UNLIKELY(entity::is_camel(ents_.type[row]))) camel_finalized(row);  // Camel.finalizeSpawn (a camel husk's too)
     SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)

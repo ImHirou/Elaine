@@ -182,6 +182,9 @@ struct PolarBearOwn {  // PolarBear
 struct IronGolemOwn {  // IronGolem (its attackAnimationTick and offerFlowerTick are counted for nobody on a server)
     NeutralOwn anger;
 };
+struct HorseOwn {        // AbstractHorse
+    i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -194,7 +197,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
     {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
     {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)}};
+    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
+    {mobs::kClassAbstractHorse, sizeof(HorseOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {

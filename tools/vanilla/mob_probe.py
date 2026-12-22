@@ -23,7 +23,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             one; MeleeAttackGoal: of nought; MoveTowardsTargetGoal: of one, to a place it drew) - a path of
             another goal is no recording, and the scenario is played again.
 
-  walk      the same plot and the same lure: a cow (a pig) that is led over a fixture, for as long as it takes it to
+  walk      the same plot and the same lure: a cow (a pig, a camel) that is led over a fixture, for as long as it takes it to
             come and stand - where it is, how fast, how turned, tick by tick, as `/data get entity` shows it (the
             shortest decimals that name the doubles: the state bit for bit). Which of two ticks a mob thinks in is
             the parity of its id: a mob that was given an odd one is put away and summoned again, so a walk is
@@ -56,6 +56,12 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
             beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
             made of its UUID: the recording says whether that is the name it was told.
+  camel     a camel (and a camel husk, for its body): what its Brain and its tag hold with nobody about; one that has just
+            lain down and is led (when it gets up, when it goes, and the way, tick by tick), the same under a ceiling;
+            twelve that have stood for nearly twenty seconds (none lies down sooner, some do then); one that lies hurt, in
+            water, in fire; what a hand does with a cactus and with nothing - whole, hurt, in love, young, grazing -; two
+            in love, one of them hurt, then whole; for how long one that grazes wants nothing; a fall and a push, tick by
+            tick. The tick a pose changed in is told from the step's first: the servers are not of one age.
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
             hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite
@@ -137,6 +143,8 @@ MOBS = {
     "chicken": {"lure": "kWheatSeeds", "floats": True},           # #chicken_food
     "pig": {"lure": "kCarrot", "floats": True},                   # #pig_food
     "horse": {"lure": "kGoldenCarrot", "floats": True},           # #horse_tempt_items (AbstractHorse.addBehaviourGoals)
+    # (Its Brain leads it: `follows`, the behaviour that does. What of that is drawn - `walk` waits until it is over.)
+    "camel": {"lure": "kCactus", "floats": True, "follows": "FollowTemptation"},    # #camel_food
     "iron_golem": {"prey": "husk", "floats": False},              # NearestAttackableTargetGoal: an Enemy that is no creeper
 }
 # Who asks for a path, by the goal that runs when it is there: the reach it asks with, and whether the mob has
@@ -147,7 +155,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "camel"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -454,6 +462,16 @@ def walks() -> list[dict]:
     add("walk: a chicken off a drop of three", ((1, 0, 7), (3, 2, 9), "stone"), start=(2, 3, 8), mob="chicken")
     add("walk: a chicken down stairs", ((1, 0, 6), (5, 1, 10), "stone"), ((6, 1, 8), "oak_stairs[facing=west]"), ((6, 0, 8), "stone"),
         ((7, 0, 8), "oak_stairs[facing=west]"), start=(3, 2, 8), mob="chicken")
+    # A camel: two cells wide, a step of a block and a half, over fences too (setCanWalkOverFences). The floor it walks on
+    # is stone: on grass it would graze, one tick in three hundred, and stand.
+    floor = ((1, -1, 6), (13, -1, 12), "stone")
+    add("walk: a camel, flat", floor, mob="camel")
+    add("walk: a camel, flat, askew", ((1, -1, 2), (11, -1, 12), "stone"), start=(2, 0, 3), goal=(9, 0, 10), mob="camel")
+    add("walk: a camel and a block to step on", floor, across(6, 0, 0, "stone"), mob="camel")
+    add("walk: a camel and a fence to step over", floor, across(6, 0, 0, "oak_fence"), mob="camel")
+    add("walk: a camel off a drop of three", floor, ((1, 0, 6), (4, 2, 11), "stone"), start=(2, 3, 8), mob="camel")
+    add("walk: a camel and a gap of one, a gap of two", floor, across(6, 0, 2, "stone"), ((6, 0, 8), (6, 2, 8), air), ((6, 0, 10), (6, 2, 11), air),
+        mob="camel")
     return out
 
 
@@ -608,11 +626,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         kind = mc.ENTITY_TYPE["k" + "".join(part.capitalize() for part in sc["mob"].split("_"))]
         out = {"name": sc["name"], "mob": "minecraft:" + sc["mob"], "lure": [gx + 0.5, float(gy), gz + 0.5], "id": None, "states": [],
                "blocks": []}
+        # What thinks with a Brain is tempted when its sensor has its turn, and may stroll before that: it stands, its speed
+        # nought, until it has the path to B. (And, a camel, on its feet since now: it does not lie down in the next 400.)
+        follows = mob.get("follows")
+        stands = "" if not follows else ',OnGround:1b,LastPoseTick:%dL,attributes:[{id:"minecraft:movement_speed",base:0d}]' % game_time()
         for _ in range(8):      # (an id is the next one, or a slot that was free: until it is even)
             known = set(a.mobs)
             summoned[0] += 1
             tag = f"mw{summoned[0]}"
-            lock.console(f'summon minecraft:{sc["mob"]} {sx!r} {sy} {sz!r} {{Tags:["mp","{tag}"],PersistenceRequired:1b}}')
+            lock.console(f'summon minecraft:{sc["mob"]} {sx!r} {sy} {sz!r} {{Tags:["mp","{tag}"],PersistenceRequired:1b{stands}}}')
             lock.sync()
             a.absorb()
             made = [eid for eid, (etype, _) in a.mobs.items() if eid not in known and etype == kind]
@@ -626,6 +648,20 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             print(f"{sc['name']}: no even id in eight")
             return out
         out["id"] = made[0]
+        if follows:
+            for _ in range(45):
+                lock.run(1)
+                a.absorb()
+                path = a.values.get((made[0], PATHS))
+                told = a.values.get((made[0], BRAINS)) or {}
+                if path and tuple(path["target"]) == (gx, gy, gz) and any(follows in line for line in told.get("behaviors", [])):
+                    break
+            else:
+                print(f"{sc['name']}: it never had the way to who leads it")
+                return out
+            lock.run(5)
+            lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
+            lock.sync()
         first = asked(tag)
         if first is None:
             print(f"{sc['name']}: /data get entity said nothing of the mob")
@@ -4100,6 +4136,262 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def game_time() -> int:
+        """`/time query gametime`, as an operator is answered."""
+        mark = len(a.log)
+        a.c.send("chat_command", mc.mc_str("time query gametime"))
+        lock.sync()
+        for kind, data in a.log[mark:]:
+            if kind == "system_chat":
+                said = mc.Reader(bytes.fromhex(data)).nbt()
+                if isinstance(said, dict) and said.get("translate") == "commands.time.query.gametime":
+                    return int(said["with"][0])
+        raise SystemExit("/time query gametime was not answered")
+
+    def camel_part() -> list:
+        """A camel, step by step: (name, {fact: value}). The two servers are not of one age: the tick its pose changed in
+        is said from the tick a step begins with (`since`)."""
+        out = []
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+        SOUND, LAST, FLAGS, POSE = mc.SOUND, mc.CAMEL_DATA["kLastPoseChangeTick"], mc.HORSE_DATA["kIdFlags"], mc.DATA["kPose"]
+        SITTING = mc.POSE["kSitting"]
+        began = [0]
+
+        def begin(stands: tuple | None = None) -> None:
+            """A plot with nothing on it but a floor of stone (on grass a horse grazes, one tick in three hundred, and wants
+            nothing meanwhile), by night; B whole, its hand empty, where a step wants it."""
+            away()
+            clear_plot()
+            lock.console(f"fill {at((-1, -1, -1))} {at((SIZE, -1, SIZE))} minecraft:stone")
+            lock.console("time set 18000")
+            if stands is None:
+                lock.console("tp %s %r %d %r" % (name_b, *park))
+            else:
+                x, y, z = w(stands)
+                lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            began[0] = game_time()
+            a.absorb()
+            b.absorb()
+            del a.sounds[:]
+            del a.events[:]
+
+        def camel(more: str, last: int | None = None, x: float = sx + 0.5, y: float = float(sy), z: float = sz + 0.5,
+                  kind: str = "camel") -> tuple:
+            """One of an even id that stands; `last`: the tick its pose changed in, from the step's beginning."""
+            pose = "" if last is None else f",LastPoseTick:{began[0] + last}L"
+            return summon_even(kind, x, y, z, pose + more)
+
+        def lying(more: str, ago: int, **where) -> tuple:
+            """...and one that has lain for so many ticks."""
+            return camel(f",LastPoseTick:{ago - began[0]}L,OnGround:1b" + more, None, **where)
+
+        def posed(eid: int) -> tuple:
+            """(is it shown lying, the tick that began in from the step's beginning, does its clock say it lies), as a client is told."""
+            data = a.data.get(eid, {})
+            last = data.get(LAST, 0)
+            return data.get(POSE, 0) == SITTING, (abs(last) - began[0] if last else None), last < 0
+
+        def dump(eid: int) -> dict:
+            return a.values.get((eid, BRAINS)) or {}
+
+        def runs(eid: int, behavior: str) -> bool:
+            return any(behavior in line for line in dump(eid).get("behaviors", []))
+
+        def wait(what, ticks: int) -> int | None:
+            """The tick - of at most so many - in which `what` is so; None: it never was."""
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+                if what():
+                    return tick
+            return None
+
+        def path_of(tag: str, ticks: int) -> dict:
+            """Where it is and how fast, tick by tick."""
+            facts = {}
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                st = asked(tag)
+                facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
+            a.absorb()
+            b.absorb()
+            return facts
+
+        HEARD = {SOUND[name]: name for name in ("kEntityCamelEat", "kEntityCamelSit", "kEntityCamelStand", "kEntityHorseLand",
+                                                "kEntityBabyHorseLand", "kEntityGenericSmallFall", "kEntityGenericBigFall")}
+
+        def heard() -> list:
+            """What was heard of those, in order (what it says of itself is drawn, and left out)."""
+            return [HEARD[sound] for sound in a.sounds if sound in HEARD]
+
+        def tags(tag: str) -> dict:
+            return {key: of_tag(tag, key) for key in ("Tame", "Bred", "Temper", "EatingHaystack", "InLove", "Age", "Health")}
+
+        lock.console("difficulty easy")
+        lock.console("weather clear")
+        lock.run(max(0, 400 - game_time()))     # (a camel that has lain for a while, in a game that is younger than that)
+        # ---- one with nobody about: its Brain, its tag, what is told of it - and one that was made without a tag
+        begin()
+        eid, tag = camel(STILL + ",OnGround:1b", -60)
+        lock.run(25)
+        a.absorb()
+        told = dump(eid)
+        out.append(("a camel", {"activities": told.get("activities"), "keys": [line.partition(": ")[0] for line in told.get("memories", [])],
+                                "health": (told.get("health"), told.get("max_health")), "tag": tags(tag), "posed": posed(eid),
+                                "flags": a.data.get(eid, {}).get(FLAGS), "goals": len(a.values.get((eid, GOALS)) or [])}))
+        begin()
+        known = len(a.added)
+        lock.console(f"summon minecraft:camel {sx + 0.5!r} {sy} {sz + 0.5!r}")
+        lock.sync()
+        a.absorb()
+        made = new_of("kCamel", known)
+        out.append(("a camel without a tag", {"made": len(made), "posed": [posed(eid) for eid in made],
+                                              "flags": [a.data.get(eid, {}).get(FLAGS) for eid in made]}))
+        # ---- one that has just lain down, and what it eats at the other end: when it gets up, when it goes, and the way
+        # it comes, tick by tick (nothing of it is drawn: it is tempted long before it may get up)
+        begin(GOAL)
+        b.give(36, "kCactus")
+        lock.sync()
+        eid, tag = lying("", 0)
+        facts = {"at first": posed(eid)}
+        facts["gets up in"] = wait(lambda: not posed(eid)[0], 70)
+        facts["then"], facts["heard"], facts["follows"] = posed(eid), heard(), runs(eid, "FollowTemptation")
+        facts.update(path_of(tag, 110))
+        out.append(("a camel that lies, and what it eats", facts))
+        # ---- the same under a ceiling a block over the floor, and the ceiling gone
+        begin(GOAL)
+        x, y, z = START
+        over = f"{at((x - 1, y + 1, z - 1))} {at((x + 1, y + 1, z + 1))}"
+        lock.console(f"fill {over} minecraft:stone")
+        b.give(36, "kCactus")
+        lock.sync()
+        eid, tag = lying("", 100)
+        lock.run(45)
+        st = asked(tag)
+        a.absorb()
+        facts = {"follows": runs(eid, "FollowTemptation"), "posed": posed(eid), "at": st and tuple(st["pos"]), "heard": heard()}
+        lock.console(f"fill {over} minecraft:air")
+        lock.sync()
+        facts["gets up within 3"] = wait(lambda: not posed(eid)[0], 3) is not None
+        out.append(("a camel under a ceiling", facts))
+        # ---- twelve on their feet for just under twenty seconds: none lies down before, some do soon after
+        begin()
+        herd = []
+        for i in range(12):
+            hx, _, hz = w((2 + 3 * (i % 4), 0, 3 + 4 * (i // 4)))
+            herd.append(camel(",OnGround:1b", -350, hx + 0.5, float(sy), hz + 0.5)[0])
+        lock.run(399 - 350)
+        a.absorb()
+        facts = {"lie before": sum(posed(eid)[0] for eid in herd)}
+        lock.run(200)
+        a.absorb()
+        lie = [posed(eid) for eid in herd if posed(eid)[0]]
+        facts.update({"some lie after": bool(lie), "none sooner than it may": all(since >= 50 for _, since, _ in lie),
+                      "heard": "kEntityCamelSit" in heard()})
+        out.append(("twelve camels with nobody about", facts))
+        # ---- hurt while it lies: by what it does not panic of, by nothing (invulnerable), and in water; a camel husk too
+        for name, kind, more in (("a camel", "camel", ""), ("a camel that cannot be hurt", "camel", ",Invulnerable:1b"),
+                                 ("a camel husk", "camel_husk", "")):
+            begin()
+            eid, tag = lying(STILL + more, 100, kind=kind)
+            lock.run(10)
+            a.absorb()
+            facts = {"before": posed(eid)}
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
+            lock.sync()
+            lock.run(1)
+            a.absorb()
+            facts.update({"after": posed(eid), "health": of_tag(tag, "Health"), "heard": heard()})
+            out.append((f"{name} hurt as it lies", facts))
+        for kind in ("camel", "camel_husk"):
+            begin()
+            eid, tag = lying(STILL, 100, kind=kind)
+            lock.console(f"setblock {sx} {sy} {sz} minecraft:water")
+            lock.sync()
+            facts = {"gets up in": wait(lambda: not posed(eid)[0], 5)}
+            facts.update({"posed": posed(eid), "heard": heard()})
+            out.append((f"a {kind.replace('_', ' ')} that lies, and water", facts))
+        # ---- in fire: it is up, and runs
+        begin()
+        eid, tag = lying(STILL, 100)
+        lock.console(f"setblock {sx} {sy} {sz} minecraft:fire")
+        lock.sync()
+        panics = wait(lambda: runs(eid, "CamelPanic"), 40)
+        out.append(("a camel in fire", {"panics within 40": panics is not None, "lies": posed(eid)[0],
+                                        "is_panicking": [line for line in dump(eid).get("memories", []) if line.startswith("is_panicking")]}))
+        lock.console(f"setblock {sx} {sy} {sz} minecraft:air")
+        # ---- a hand: what it eats, whole and hurt, in love and not, young; nothing; a tag that says it grazes
+        for name, more in (("whole", ""), ("whole and in love", ",InLove:600"), ("hurt", ",Health:20.0f"),
+                           ("hurt and in love", ",Health:20.0f,InLove:600"), ("young", ",Age:-24000"), ("a parent a while ago", ",Age:3000"),
+                           ("grazing", ",EatingHaystack:1b"), ("young and grazing", ",Age:-24000,EatingHaystack:1b")):
+            begin((START[0] + 2, 0, START[2]))
+            eid, tag = camel(STILL + ",OnGround:1b" + more, -60)
+            before = a.data.get(eid, {}).get(FLAGS)
+            use_on(eid, "kCactus" if "graz" not in name else None)
+            a.absorb()
+            out.append((f"a hand and a camel: {name}", {"tag": tags(tag), "flags": (before, a.data.get(eid, {}).get(FLAGS)), "heard": heard(),
+                                                        "hearts": (eid, 18) in a.events}))
+            # (An empty hand had B get on a grown one where there is riding: off, or it goes where that is put away.)
+            lock.console(f"ride {name_b} dismount")
+            lock.console("tp %s %r %d %r" % (name_b, *park))
+            lock.sync()
+        # ---- two of them in love: nothing while one is hurt; whole, a young one - which stands, and has since the world began
+        begin()
+        (x1, y1, z1), (x2, _, z2) = w((5, 0, 5)), w((5, 0, 11))
+        one, tag1 = camel(",OnGround:1b,InLove:600,Health:20.0f", 0, x1 + 0.5, float(y1), z1 + 0.5)
+        two, tag2 = camel(",OnGround:1b,InLove:600", 0, x2 + 0.5, float(y1), z2 + 0.5)
+        a.ran.clear()
+        lock.run(50)
+        a.absorb()
+        loves = lambda: any("AnimalMakeLove" in line for mob in (one, two) for line in a.ran.get(mob, ()))     # noqa: E731
+        facts = {"while one is hurt": loves()}
+        lock.console(f"effect give @e[tag={tag1}] minecraft:instant_health 1 3")
+        lock.sync()
+        known = len(a.added)
+        born = wait(lambda: bool(new_of("kCamel", known)), 260)
+        young = new_of("kCamel", known)
+        child = "@e[type=camel,tag=!mp,limit=1]"
+        facts.update({"a young one within 260": born is not None, "went": loves(), "young": len(young), "its age": query(child, "Age"),
+                      "its tag": [query(child, key) for key in ("LastPoseTick", "Tame", "Bred")],
+                      "told": [sorted((key, value) for key, value in a.data.get(eid, {}).items() if key in (LAST, FLAGS, POSE)) for eid in young],
+                      "in love": [of_tag(tag1, "InLove"), of_tag(tag2, "InLove")]})
+        out.append(("two camels in love", facts))
+        # ---- a tag that says it grazes, and something to eat: for how long it wants nothing
+        begin(GOAL)
+        b.give(36, "kCactus")
+        lock.sync()
+        eid, tag = camel(",OnGround:1b,EatingHaystack:1b", -60)
+        facts = {"grazes for": wait(lambda: not a.data.get(eid, {}).get(FLAGS, 0) & 16, 60), "follows": runs(eid, "FollowTemptation")}
+        st = asked(tag)
+        facts["at"] = st and tuple(st["pos"])
+        facts["follows within 30"] = wait(lambda: runs(eid, "FollowTemptation"), 30) is not None
+        out.append(("a camel that grazes", facts))
+        # ---- a fall, and a push - standing, lying, in the air -, tick by tick
+        for name, kind, more, up in (("a camel off four blocks", "camel", "", 4), ("a young camel off four blocks", "camel", ",Age:-24000", 4),
+                                     ("a camel off eleven blocks", "camel", "", 11), ("a camel husk off eleven blocks", "camel_husk", "", 11)):
+            begin()
+            eid, tag = camel(STILL + more, -60, y=float(sy + up), kind=kind)
+            facts = {key: value and (value[0], value[1], value[3]) for key, value in path_of(tag, 22).items()}      # (its yaw may be drawn)
+            facts.update({"health": of_tag(tag, "Health"), "heard": heard()})
+            out.append((name, facts))
+        for kind in ("camel", "camel_husk"):
+            for name, lies, up in (("standing", False, 0), ("lying", True, 0), ("lying, in the air", True, 3)):
+                begin()
+                more = f",LastPoseTick:{100 - began[0] if lies else 0}L" + ("" if up else ",OnGround:1b")
+                eid, tag = camel(STILL + ",Motion:[0.4d,0.0d,0.2d]" + more, y=float(sy + up), kind=kind)
+                facts = {key: value and (value[0], value[1], value[3]) for key, value in path_of(tag, 15).items()}
+                out.append((f"a {kind.replace('_', ' ')} pushed, {name}", facts))
+        away()
+        clear_plot()
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     told_goals, idle = [], {}
     bred, farm = [], []
@@ -4108,6 +4400,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         thought = brain_part()
         for name, facts in thought:
             print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
+    camels = []
+    if not only & PARTS or "camel" in only:
+        camels = camel_part()
+        for name, facts in camels:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "breed" in only:
         lock.console("difficulty peaceful")
         bred = breed_part()
@@ -4185,7 +4482,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs, "camel": camels},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -4218,7 +4515,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "camel"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):
