@@ -81,7 +81,7 @@ void keep_flag(entity::Cold& c, std::string_view key, bool value) {
 
 // What the one hands the other of what both save under the same names and nothing here reads - its trades, what it has heard of
 // whom, its experience - as entity::Cold::unread keeps it. `cured_by`: the player it owes its life to.
-void hand_over(const entity::Cold& was, const Uuid* cured_by, nbt::Writer& w) {
+void carry_over(const entity::Cold& was, const Uuid* cured_by, nbt::Writer& w) {
     nbt::Doc doc;
     nbt::Tag own;
     if (!was.unread.empty() && doc.parse(was.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) own = doc.root();
@@ -154,7 +154,7 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     base::ByteBuf kept;
     nbt::Writer w(kept);
     w.root(nbt::kCompound);
-    hand_over(was, nullptr, w);
+    carry_over(was, nullptr, w);
     // ("setTradeOffers(villager.getOffers().copy())": who has no trade has no offers, and that is what it is asked for. No offers
     // are {}: "optionalFieldOf("Recipes", List.of())".)
     if (trades_nothing(was)) {
@@ -266,7 +266,7 @@ bool Game::finish_curing(u32 row, const Curing& how) {
     base::ByteBuf kept;
     nbt::Writer w(kept);
     w.root(nbt::kCompound);
-    hand_over(was, how.has_starter && here() ? &how.starter : nullptr, w);
+    carry_over(was, how.has_starter && here() ? &how.starter : nullptr, w);
     w.end_compound();
     c.unread.assign(kept.data, kept.data + kept.len);
     // (Villager's constructor: "setCanPickUpLoot(true)" - and preserveCanPickUpLoot is not asked for. Which hand it uses is drawn
