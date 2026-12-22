@@ -24932,8 +24932,10 @@ def an_enderman_in_the_end_knows_no_day(srv: Server):
     make_op(srv, b, "Bob")
     run_command(b, "fill 4 119 4 12 119 12 stone")
     run_command(b, f'summon enderman 10.5 120 10.5 {{{NO_SPEED},Tags:["e"]}}', ticks=8)
-    run_command(a, f'summon enderman {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},Tags:["o"]}}')
+    # (It is kept: a monster that has gone further than 32 blocks from everybody is let go after six hundred ticks, by a draw.)
+    run_command(a, f'summon enderman {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},PersistenceRequired:1b,Tags:["o"]}}')
     run_command(a, "tick freeze")
+
     def at(c: Client, tag: str) -> str:
         # (What one operator does the other is told of: the answer is the one that is a query's.)
         said = [m for m in run_command(c, f"data get entity @e[tag={tag},limit=1] Pos", ticks=8)["said"]
