@@ -10,7 +10,8 @@
 //   Level.destroyBlock / removeBlock, Block.dropResources / popResource, ServerLevel.levelEvent
 //   ServerLevel.tick (tickTime, then blockTicks.tick), tickBlock; LevelTicks is world/ticks.hpp
 //   (the fluids' ticks, which run next, and what a fluid does are server/blocks/fluids.cpp)
-//   ServerChunkCache.tickChunks, ServerLevel.tickChunk, Level.getBlockRandomPos (random ticks)
+//   ServerChunkCache.tickChunks, ServerLevel.tickChunk, Level.getBlockRandomPos (random ticks; what
+//   falls and freezes ahead of them is server/precipitation.cpp, lightning server/lightning.cpp)
 // and, for the blocks that have a part in any of it:
 //   SnowyBlock, SpreadingSnowyBlock (grass, mycelium), NyliumBlock, ChangeOverTimeBlock /
 //   WeatheringCopper, BuddingAmethystBlock, AmethystClusterBlock, BaseTorchBlock, WallTorchBlock,
@@ -33,8 +34,6 @@
 // What is NOT here:
 //   * comparators (Level.updateNeighbourForOutputSignal, affectNeighborsAfterRemoval of the
 //     containers), redstone wire's updateIndirectNeighbourShapes: there are none;
-//   * tickPrecipitation and tickThunder (ice, snow layers, lightning): the weather has its cycle
-//     (server/weather.cpp) and takes from the sky's light, and that is all it does so far;
 //   * game rules: random-tick-speed is a setting, blocks and entities always drop.
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -109,7 +108,11 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     if (const u32 portal = world::block_of(static_cast<BlockState>(gen::block::kNetherPortal));
         UNLIKELY((old_block == portal) != (new_block == portal)))
         portal_block_changed(pos, new_block == portal);
-    if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron)) note_cauldron(pos.x >> 4, pos.z >> 4);
+    if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron))
+        sky_chunk(pos.x >> 4, pos.z >> 4, kSkyCauldron);
+    // ...and where the lightning rods are, by chunk (server/lightning.cpp).
+    if (UNLIKELY(now.kind == block_kind::kLightningRod && was.kind != block_kind::kLightningRod))
+        note_rod(pos.x >> 4, pos.z >> 4);
     // A block entity that went with the old block: its entry stays (dead, and empty) until the
     // menus that are open on it have been closed.
     u32 gone_kind = block_kind::kPlain, gone = 0;

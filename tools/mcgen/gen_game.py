@@ -615,7 +615,7 @@ PORTED_BLOCKS = {
         "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"}),
     "WeatheringCopperBulbBlock": ("kCopperBulb", "kPlaceDefault", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"} | _WEATHERS),
-    # LightningRodBlock: powered for eight ticks by a bolt that strikes it - and there is no lightning: it stands.
+    # LightningRodBlock: powered for eight ticks by a bolt that strikes it (server/lightning.cpp: onLightningStrike).
     "LightningRodBlock": ("kLightningRod", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getDirectSignal", "getFluidState", "getShape",
         "getStateForPlacement", "isPathfindable", "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "tick",
@@ -1367,7 +1367,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # tests name the first)
           "item.lodestone_compass.lock", "item.spyglass.use", "item.spyglass.stop_using", "item.goat_horn.sound.0",
           # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
-          "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
+          "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk", "entity.mooshroom.convert",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
           "item.golden_dandelion.use", "item.golden_dandelion.unuse",
           # (the monsters - server/mobs/mob_monsters.cpp - and what the tests hear of them)

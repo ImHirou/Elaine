@@ -17,9 +17,10 @@
 // physics (phys::Body::told: the cells an entity's box passed through), and looks for itself
 // with a box when its tick comes (Game::count_entities).
 //
+// A rod is set off by a bolt (server/lightning.cpp: LightningRodBlock.onLightningStrike), a target by what flies
+// (server/entities/projectiles.cpp, Game::shot_hits_block).
+//
 // What is NOT here:
-//   * lightning: the rod is placed, shown and saved, and nothing sets it off (a target is set off by what
-//     flies: server/entities/projectiles.cpp, Game::shot_hits_block);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
 //     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
 //     nothing; game events, statistics, the note's particle (the client's, by the block event).

@@ -23,8 +23,8 @@
 // whoever sees it.
 //
 // What is NOT here:
-//   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
-//     that becomes a zombified piglin);
+//   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
+//     pig: server/lightning.cpp);
 //   * a pig's saddle and whoever rides it; a chicken's jockey; leashes and what shears cut of them;
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
 //   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);

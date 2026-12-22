@@ -215,6 +215,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()
+    thunder_in_ = draws_before_hit(random_double(), kStrikesOneIn);
+    settles_in_ = draws_before_hit(random_double(), kSettlesOneIn);
     // Each game counts its own ticks; all begin where the world was saved (a dimension that has
     // none of its own yet: at the overworld's).
     time_ = static_cast<u64>(world.kept.game_time(dimension));
@@ -354,6 +356,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
@@ -1834,6 +1837,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
         case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
+        case Setting::kMaxSnowAccumulationHeight: max_snow_height_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});

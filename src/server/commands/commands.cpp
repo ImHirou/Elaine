@@ -926,6 +926,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         load_cloud(slot, {});
         return slot;
     }
+    if (type == entity_type::kLightningBolt) return add_bolt(uuid, x, y, z, yaw, 0);  // server/lightning.cpp
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
@@ -961,6 +962,7 @@ void Game::remove_entity(u32 slot) {
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
     if (is_cloud(slot)) return remove_cloud(slot);
+    if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -2750,6 +2752,7 @@ struct Game::Commands {
         std::string_view name;
         i32 Game::* field;
         Setting setting;
+        const char* value;  // (its IntegerArgumentType, by the rule's least and most)
     };
     static constexpr BoolRule kBoolRules[] = {
         {"command_blocks_work", &Game::command_blocks_work_, Setting::kCommandBlocksWork},
@@ -2766,7 +2769,10 @@ struct Game::Commands {
         {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},
     };
     static constexpr IntRule kIntRules[] = {
-        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength}};
+        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength,
+         " [<value:int(0)>]"},
+        // How many layers of snow a snowfall lays (server/precipitation.cpp).
+        {"max_snow_accumulation_height", &Game::max_snow_height_, Setting::kMaxSnowAccumulationHeight, " [<value:int(0,8)>]"}};
     static i32 gamerule_bool(Invocation& in) {
         const BoolRule& rule = *static_cast<const BoolRule*>(in.user);
         bool& field = in.game.*rule.field;
@@ -3097,7 +3103,7 @@ void Game::init_commands() {
     for (const C::BoolRule& rule : C::kBoolRules)
         rule_named(rule.name, " [<value:bool>]", &C::gamerule_bool, const_cast<C::BoolRule*>(&rule));
     for (const C::IntRule& rule : C::kIntRules)
-        rule_named(rule.name, " [<value:int(0)>]", &C::gamerule_int, const_cast<C::IntRule*>(&rule));
+        rule_named(rule.name, rule.value, &C::gamerule_int, const_cast<C::IntRule*>(&rule));
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

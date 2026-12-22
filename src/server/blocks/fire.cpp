@@ -21,7 +21,7 @@
 // server/blocks/portal_blocks.cpp's.
 //
 // What is NOT here:
-//   * lightning (LightningBolt.spawnFire), fireballs, a campfire: none of them is here to light one;
+//   * fireballs, a campfire: none of them is here to light one (lightning does: server/lightning.cpp, bolt_lights);
 //   * the game events of a fire that is lit (BLOCK_PLACE): nothing listens.
 #include <cmath>
 

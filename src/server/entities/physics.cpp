@@ -232,6 +232,8 @@ void Game::tick_entities() {
             tick_crystal(slot, row);  // server/end/crystals.cpp
         else if (UNLIKELY(kind == gp::kMoverCloud))
             tick_cloud(slot, row);  // server/entities/clouds.cpp
+        else if (UNLIKELY(kind == gp::kMoverBolt))
+            tick_lightning(slot, row);  // server/lightning.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else

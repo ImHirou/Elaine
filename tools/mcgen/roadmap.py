@@ -109,7 +109,7 @@ MILESTONES = [
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
     ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides (a detector rail feels nothing), lightning on a rod, and what a dispenser does with an item besides "
+     "not there: what rides (a detector rail feels nothing), and what a dispenser does with an item besides "
      "shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"

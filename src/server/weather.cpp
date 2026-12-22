@@ -16,10 +16,7 @@
 // Where rain falls is Level.isRainingAt (raining_at): fire asks it (server/blocks/fire.cpp), and whatever
 // burns and stands in the rain (Entity.isInRain, through phys::World).
 //
-// What is NOT here, and waits for the blocks and entities it is about: snow and ice
-// (tickPrecipitation - of which what a cauldron is told is server/blocks/cauldrons.cpp), lightning
-// (tickThunder), and the others that ask whether they are in the rain - farmland, a trident's
-// riptide, an enderman.
+// What falls and what freezes is server/precipitation.cpp, lightning server/lightning.cpp.
 #include "server/game.hpp"
 #include "worldgen/material.hpp"
 
@@ -42,7 +39,7 @@ bool Game::raining_at(BlockPos pos) const {
                : 0);
     if (top > pos.y) return false;
     const u16 biome = biome_at(pos.x, pos.y, pos.z);
-    return worldgen::has_precipitation(biome) && worldgen::warm_enough_to_rain(biome, pos.x, pos.y, pos.z);
+    return worldgen::has_precipitation(biome) && worldgen::warm_enough_to_rain(biome, pos.x, pos.y, pos.z, sea_level_);
 }
 
 // ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go, the two

@@ -383,8 +383,8 @@ void Game::pump_chunks(u64 tick_start_ns) {
         read_block_entities(*a.chunk, a.from->parts.block_entities);
         read_made_block_entities(*a.chunk, a.from->parts.made_block_entities);
         read_entities(*a.chunk, a.from->parts.entities);
-        a.chunk->dirty = dirty;  // what it came with is what is on disk
-        find_cauldrons(*a.chunk);
+        a.chunk->dirty = dirty;       // what it came with is what is on disk
+        look_at_new_chunk(*a.chunk);  // (server/precipitation.cpp)
         index_portals(*a.chunk);
         simulate_adopted(*a.chunk);
     }
@@ -497,6 +497,7 @@ void Game::tend_chunks() {
         // (Who appears at the world's spawn while its chunk is away does so where there is room for one now.)
         if (const BlockPos begin = world_begins(); UNLIKELY(c->x == begin.x >> 4 && c->z == begin.z >> 4)) place_spawn(false);
         save_chunk(*c, true);
+        sky_chunk_gone(c->x, c->z);
         world_.unload(*c);
     }
     if (!leaving_.empty()) LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded", leaving_.size(), world_.chunk_count());

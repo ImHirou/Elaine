@@ -42,5 +42,8 @@ bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z,
                          i32 sea_level = proto::gen::worldgen::kPresets[proto::gen::worldgen::preset::kOverworld].sea_level);
 // Biome.hasPrecipitation
 bool has_precipitation(u16 biome);
+// Whether there is any place in such a biome, up to the height `max_y`, where it is not (warm_enough_to_rain): false of the
+// plains, of a desert - nothing freezes there and no snow lies, whatever is asked about.
+bool may_freeze(u16 biome, i32 max_y, i32 sea_level);
 
 }  // namespace worldgen

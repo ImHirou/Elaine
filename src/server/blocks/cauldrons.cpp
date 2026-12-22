@@ -7,21 +7,16 @@
 //   receiveStalactiteDrip, getAnalogOutputSignal), LavaCauldronBlock.getAnalogOutputSignal
 //   CauldronInteractions (bootStrap and its lambdas, fillBucket, emptyBucket, the three fill...Interactions,
 //   shulkerBoxInteraction, bannerInteraction, dyedItemIteration, isUnderWater), CauldronInteraction.Dispatcher.get
-//   ItemUtils.createFilledResult (Game::filled_result), ServerLevel.tickChunk and tickPrecipitation - of the latter
-//   what a cauldron is told - and Biome.getPrecipitationAt
+//   ItemUtils.createFilledResult (Game::filled_result)
 // What is in one does to an entity is physics' (phys::check_inside_leg: kInsideCauldron, kInsideLavaCauldron); what
 // drips into one is a stalactite's to say (server/blocks/speleothems.cpp).
 //
-// Which chunks the rain is asked about: vanilla draws a column in every chunk that ticks, and only a cauldron
-// under it does anything about it - so the chunks that may hold one are listed (when one is set, when a chunk comes
-// with one) and the others are not drawn for.
+// When rain or snow falls into one is server/precipitation.cpp's to say.
 //
 // What is NOT here:
-//   * the rest of tickPrecipitation: water that freezes and snow that lies down where it is cold;
 //   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX), game events.
 #include "item/codec.hpp"
 #include "server/game.hpp"
-#include "worldgen/material.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -238,66 +233,6 @@ u32 Game::cauldron_output_signal(BlockState state) const {
 }
 
 // ---------------------------------------------------------------------------- rain
-
-// A cauldron was set at `pos`, or a chunk came with one: its chunk is asked about the rain from now on.
-void Game::note_cauldron(i32 cx, i32 cz) {
-    for (const ChunkXz& c : rained_chunks_)
-        if (c.x == cx && c.z == cz) return;
-    rained_chunks_.push_back({cx, cz});
-}
-
-// A chunk that has just entered the world: does it hold a cauldron? (By its sections' palettes.)
-void Game::find_cauldrons(const world::Chunk& c) {
-    const auto is = [](BlockState s) { return world::block_info_of(s).kind == block_kind::kCauldron; };
-    for (u32 si = 0; si < c.sections_count; ++si) {
-        const world::Section& s = c.sections[si];
-        bool found = false;
-        if (s.bits == 0) {
-            found = is(s.single);
-        } else if (s.bits == world::Section::kDirectBits) {
-            for (u32 i = 0; i < world::Section::kVolume && !found; ++i) found = is(s.get(i));
-        } else {
-            const u16* refs = s.refs();
-            for (u32 i = 0; i < s.palette_len && !found; ++i) found = refs[i] && is(s.palette[i]);
-        }
-        if (found) return note_cauldron(c.x, c.z);
-    }
-}
-
-// ServerLevel.tickChunk, "iceandsnow", in the rain: random-tick-speed times a tick, one time in forty-eight, a
-// column of each chunk that is simulated is picked and what stands highest in it is told of what falls there
-// (tickPrecipitation: Block.handlePrecipitation, which only cauldrons have) - of the chunks that may hold one.
-// A chunk that is gone leaves the list here.
-void Game::tick_precipitation() {
-    if (LIKELY(rained_chunks_.empty()) || !raining()) return;
-    const u32 speed = static_cast<u32>(random_tick_speed_);
-    for (usize k = 0; k < rained_chunks_.size();) {
-        const ChunkXz at = rained_chunks_[k];
-        const world::Chunk* c = world_.find(at.x, at.z);
-        if (!c) {
-            rained_chunks_[k] = rained_chunks_.back();
-            rained_chunks_.pop_back();
-            continue;
-        }
-        ++k;
-        if (!world_.ticks_at_random(*c)) continue;  // (ServerLevel.tickChunk has both)
-        for (u32 i = 0; i < speed; ++i) {
-            if (random_int(48) != 0) continue;
-            const u32 lx = random_int(16), lz = random_int(16);
-            // getHeightmapPos(MOTION_BLOCKING, pos).below(): the highest block that stops what moves
-            const u32 top = c->motion_blocking.get(lx + lz * 16);
-            if (top == 0) continue;
-            const BlockPos below{at.x * 16 + static_cast<i32>(lx), world_.min_y() + static_cast<i32>(top) - 1,
-                                 at.z * 16 + static_cast<i32>(lz)};
-            const BlockState state = world_.block(below.x, below.y, below.z);
-            if (world::block_info_of(state).kind != block_kind::kCauldron) continue;
-            // Biome.getPrecipitationAt(belowPos), of the biome over it: none, or snow where it is cold, or rain
-            const u16 biome = biome_at(below.x, below.y + 1, below.z);
-            if (!worldgen::has_precipitation(biome)) continue;
-            handle_precipitation(state, below, !worldgen::warm_enough_to_rain(biome, below.x, below.y, below.z));
-        }
-    }
-}
 
 // CauldronBlock.handlePrecipitation, LayeredCauldronBlock's: now and then (shouldHandlePrecipitation: rain one
 // time in twenty, snow one in ten) an empty one has a level of what falls, and one that holds that a level more.

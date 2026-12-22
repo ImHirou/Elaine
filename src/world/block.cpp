@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/block.hpp"
 
+#include <array>
+
 #include PROTO_GEN_BLOCK_TABLES_HPP
 #include PROTO_GEN_COMMAND_DATA_HPP
 #include PROTO_GEN_ENTITIES_HPP
@@ -89,6 +91,26 @@ std::string_view entity_type_name(u32 type) { return type < gen::entity_type::kC
 bool summonable(u32 type) { return type < gen::entity_type::kCount && cmd::kSummonable[type]; }
 u32 spawn_egg_of(u32 type) { return type < std::size(gen::kSpawnEggOf) ? gen::kSpawnEggOf[type] : 0; }
 u32 waxed_block(u32 block) { return block < std::size(gen::kWaxed) ? gen::kWaxed[block] : 0; }
+// (Both maps are the others turned about, as in the jar: "NEXT_BY_BLOCK.get().inverse()", "WAXABLES.get().inverse()".)
+namespace {
+struct CopperBack {
+    std::array<u16, std::size(gen::kBlocks)> from{};
+    std::array<bool, std::size(gen::kBlocks)> waxed{};
+    CopperBack() {
+        for (u32 b = 0; b < std::size(gen::kBlocks); ++b) {
+            if (const u32 next = gen::kBlocks[b].next_stage)
+                from[block_of(static_cast<BlockState>(next))] = gen::kBlocks[b].first_state;
+            if (const u32 with_wax = gen::kWaxed[b]) waxed[block_of(static_cast<BlockState>(with_wax))] = true;
+        }
+    }
+};
+const CopperBack& copper_back() {
+    static const CopperBack back;
+    return back;
+}
+}  // namespace
+u32 weathered_from(u32 block) { return block < std::size(gen::kBlocks) ? copper_back().from[block] : 0; }
+bool has_wax_on(u32 block) { return block < std::size(gen::kBlocks) && copper_back().waxed[block]; }
 u32 transformer_of(u32 item) { return item < std::size(gen::kTransformerOf) ? gen::kTransformerOf[item] : 0; }
 bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, BlockTransform& out) {
     if (transformer == 0 || transformer >= std::size(gen::kTransformerFirst)) return false;
