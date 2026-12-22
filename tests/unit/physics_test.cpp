@@ -314,10 +314,16 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kFallingBlock: return phys::kFallingBlock;
         case Kind::kOrb: return phys::kOrb;
         case Kind::kShot:
-            return s.type == entity_type::kArrow || s.type == entity_type::kSpectralArrow ? phys::kArrow
-                   : s.type == entity_type::kEnderPearl                                   ? phys::kPearl
-                   : s.type == entity_type::kFireworkRocket                               ? phys::kRocket
-                                                                                          : phys::kThrown;
+            switch (s.type) {
+                case entity_type::kArrow:
+                case entity_type::kSpectralArrow: return phys::kArrow;
+                case entity_type::kEnderPearl: return phys::kPearl;
+                case entity_type::kSplashPotion:
+                case entity_type::kLingeringPotion: return phys::kPotion;
+                case entity_type::kExperienceBottle: return phys::kExperienceBottle;
+                case entity_type::kFireworkRocket: return phys::kRocket;
+                default: return phys::kThrown;
+            }
         case Kind::kArmorStand:
         case Kind::kPig:
         case Kind::kLiving: break;
@@ -491,7 +497,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                         // (Game::tick_rocket, of one with no star in it: what it hits it goes along.)
                         phys::Flight f;
                         fate = phys::rocket_tick(world, l.m, l.b, l.sc->name.starts_with("rocket_shot_"), l.rot, f);
-                    } else if (l.kind.gravity == phys::kArrow.gravity) {
+                    } else if (l.kind.width == phys::kArrow.width) {  // (a potion falls as fast as an arrow)
                         fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
                     } else {
                         phys::Flight f;

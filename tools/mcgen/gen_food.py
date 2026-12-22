@@ -280,6 +280,22 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if not songs:
         die("gen_food: no jukebox songs in the jar: the directory moved")
 
+    # ---- Instrument, by its id in minecraft:instrument (a synchronized registry: its entries sorted by name).
+    prefix = "data/minecraft/instrument/"
+    instruments = []
+    for path in sorted(n for n in vanilla.names if n.startswith(prefix) and n.endswith(".json")):
+        played = json.loads(vanilla.zip.read(path))
+        # (InstrumentItem.use: "if (durabilityDamage > 0) itemStack.hurtAndBreak(...)" - none of the jar's has any)
+        if set(played) != {"description", "range", "sound_event", "use_duration"}:
+            die(f"{path}: an instrument with {sorted(played)} - read InstrumentItem.use again (server/items/held_up.cpp)")
+        # "Mth.floor(useDuration * 20.0f)", in floats
+        ticks = math.floor(f32(f32(played["use_duration"]) * 20.0))
+        if not 0 < ticks < 0x10000 or played["sound_event"] not in sounds:
+            die(f"{path}: {ticks} ticks of {played['sound_event']}")
+        instruments.append((sounds[played["sound_event"]], ticks, f32(played["range"]), path[len(prefix):-5]))
+    if not instruments:
+        die("gen_food: no instruments in the jar: the directory moved")
+
     o = [hdr, f"""
 #include "effects.hpp"
 
@@ -362,6 +378,11 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr JukeboxSong kJukeboxSongs[{len(songs)}] = {{\n")
     for ticks, comparator, name in songs:
         o.append(f"    {{{ticks}, {comparator}}},  // {name}\n")
+    o.append(f"}};\n// Instrument, by its id in minecraft:instrument: the sound_event id, for how many ticks it is held up, how far it is heard.\n"
+             f"struct Instrument {{\n    unsigned short sound, ticks;\n    float range;\n}};\n"
+             f"inline constexpr Instrument kInstruments[{len(instruments)}] = {{\n")
+    for sound, ticks, reach, name in instruments:
+        o.append(f"    {{{sound}, {ticks}, {cfloat32(reach)}}},  // {name}\n")
     o.append("};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for i, kind in enumerate(CONSUME_KINDS):

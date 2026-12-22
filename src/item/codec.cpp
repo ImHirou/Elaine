@@ -2067,6 +2067,10 @@ bool contained_sizes_fit(const ItemStack& stack, u32& count, u32& max) {
 }
 
 ItemStack stack_of(const Contained& c) {
+    if (c.patch.size() == 2 && (c.patch[0] | c.patch[1]) == 0) {  // no patch, as nearly all: nothing to read
+        const ItemStack plain(c.item, c.count);
+        return plain.count() > plain.max_stack() || plain.damageable_and_stackable() ? ItemStack() : plain;
+    }
     PatchId patch = 0;
     if (nested_patch(c.patch, patch) != kOk) return {};
     ItemStack stack(c.item, c.count, sanitized(c.item, patch));

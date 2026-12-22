@@ -209,10 +209,14 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     wake(slot);
     // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
     const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
-    if (left <= 0)
+    if (left <= 0) {
+        const ItemStack gone = stack;  // "getItem().onDestroyed(this); discard();"
+        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
         remove_item(slot);
-    else
+        spill_destroyed(gone, x, y, z);
+    } else {
         item_health_[item_of_slot_[slot]] = static_cast<i16>(left);  // (no more than it had, which was a short)
+    }
     return true;
 }
 
@@ -474,8 +478,10 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             double xd = 0.0, zd = 0.0;
             const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
             // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
-            // rocket, which has its own: away from where it is.)
-            if (direct != kNone && is_shot(source.direct) && shots_[source.direct].kind != kShotRocket)
+            // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
+            // (FireworkRocketEntity's).)
+            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
+                shots_[source.direct].kind != kShotRocket)
                 xd = -ents_.vx[direct], zd = -ents_.vz[direct];
             else if (source.has_position)
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];

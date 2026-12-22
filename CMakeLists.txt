@@ -243,13 +243,22 @@ set(MC_GAME_SOURCES
   src/server/chat.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
+  src/server/commands/bossbar.cpp
   src/server/save/entity_tags.cpp
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp
   src/server/end/fight.cpp
   src/server/entities/clouds.cpp
+  src/server/entities/potions.cpp
+  src/server/items/bottles.cpp
+  src/server/save/particle_tags.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
+  src/server/items/bundles.cpp
+  src/server/items/books.cpp
+  src/server/items/held_up.cpp
+  src/server/items/compasses.cpp
+  src/server/items/debug_stick.cpp
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp
@@ -386,6 +395,7 @@ add_library(core STATIC
   src/ai/control.cpp
   src/ai/random_pos.cpp
   src/item/components.cpp
+  src/item/bundle.cpp
   src/item/codec.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
@@ -423,6 +433,7 @@ add_library(core STATIC
   src/server/commands/command_args.cpp
   src/server/console.cpp
   src/server/hub.cpp
+  src/server/custom_bars.cpp
   src/server/mail.cpp
 )
 target_link_libraries(core
@@ -500,6 +511,7 @@ if(MC_TESTS)
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
       tests/unit/player_data_test.cpp
@@ -526,6 +538,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/clouds_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
@@ -534,6 +547,7 @@ if(MC_TESTS)
       tests/unit/pickup_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
+      tests/unit/bundle_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

@@ -198,6 +198,8 @@ void Game::release_using(u32 pi) {
                 release_bow(pi, hand, kWeaponUse - p.use.remaining);  // "getUseDuration(stack, entity) - remainingTime"
             else if (stack.info().kind == item_kind::kCrossbow)
                 tick_use(pi);
+            else if (stack.info().kind == item_kind::kSpyglass)
+                spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.releaseUsing
         }
     }
     stop_using(pi);

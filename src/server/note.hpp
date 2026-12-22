@@ -18,12 +18,14 @@
 //               of it yet), and from then on what changes on it: it is told to all the others until that one has
 //               answered, and to that one from there on.
 //   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
+//   kMapBanner  a map that is not game `from`'s was used on a banner there (MapItem.useOn): a MapBannerSaid and its name
+//               (server/items/maps.hpp), for the game whose map it is - for every other, while `from` does not know whose.
 #include "base/types.hpp"
 
 namespace server {
 
 struct Note {
-    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart };
+    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner };
     enum To : u8 { kEveryOther = 0xFF, kWhoHas = 0xFE };  // ...or a dimension's index
     u8 kind = 0;
     u8 from = 0;  // the dimension that wrote it

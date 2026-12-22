@@ -120,9 +120,23 @@ ItemStack with_effect_added(const ItemStack& stack, const EffectInstance& effect
     return ItemStack(stack.item(), stack.count(), sanitized(stack.item(), id));
 }
 
-i32 potion_color(const ItemStack& stack) {
+namespace {
+
+constexpr i32 kBasePotionColour = -13083194;  // PotionContents.BASE_POTION_COLOR
+
+constexpr u32 potion_named(std::string_view name) {
+    for (u32 i = 0; i < proto::gen::static_registry::kPotionCount; ++i)
+        if (proto::gen::static_registry::kPotionNames[i] == name) return i;
+    return ~0u;
+}
+constexpr u32 kWater = potion_named("minecraft:water");  // Potions.WATER
+static_assert(kWater != ~0u);
+
+// PotionContents.getColor, and whether the contents are EMPTY.
+i32 contents_color(const ItemStack& stack, bool& empty) {
+    empty = true;
     const Patches::Found f = effective(stack, component::kPotionContents);
-    if (f.state != Patches::State::kSet || f.value.empty()) return -1;
+    if (f.state != Patches::State::kSet || f.value.empty()) return kBasePotionColour;
     proto::Reader r(f.value.data(), f.value.size());
     i64 red = 0, green = 0, blue = 0, weight = 0;
     const auto mix = [&](u32 effect, u32 amplifier, bool visible) {
@@ -155,14 +169,65 @@ i32 potion_color(const ItemStack& stack) {
         mix(effect, amplifier, visible);
     }
     const bool named = r.u8v() != 0;
-    if (!r.ok) return -1;
-    if (!has_potion && !has_colour && custom == 0 && !named) return -1;  // PotionContents.EMPTY
+    if (!r.ok) return kBasePotionColour;
+    empty = !has_potion && !has_colour && custom == 0 && !named;  // PotionContents.EMPTY
     if (has_colour) return colour;
-    if (weight == 0) return -13083194;  // PotionContents.getColor: BASE_POTION_COLOR
+    if (weight == 0) return kBasePotionColour;
     // "ARGB.color(red / totalWeight, green / totalWeight, blue / totalWeight)": opaque
     return static_cast<i32>(0xFF000000u | static_cast<u32>(red / weight) << 16 | static_cast<u32>(green / weight) << 8 |
                             static_cast<u32>(blue / weight));
 }
+
+}  // namespace
+
+i32 potion_color(const ItemStack& stack) {
+    bool empty;
+    const i32 colour = contents_color(stack, empty);
+    return empty ? -1 : colour;
+}
+
+bool PotionFacts::is_water() const { return plain && potion == kWater; }
+
+PotionFacts potion_facts(const ItemStack& stack) {
+    PotionFacts out;
+    out.colour = contents_color(stack, out.empty);
+    if (out.empty) return out;
+    const Patches::Found f = effective(stack, component::kPotionContents);
+    proto::Reader r(f.value.data(), f.value.size());
+    u32 custom = 0;
+    if (r.u8v() != 0) {
+        const u32 potion = r.varint();
+        if (potion < proto::gen::effect::kPotionCount) out.some = true, out.potion = potion;
+    }
+    if (r.u8v() != 0) r.be32();
+    custom = r.varint();
+    if (!r.ok) return {};
+    out.has_effects = custom != 0;
+    if (out.some) {
+        const proto::gen::effect::Potion& p = proto::gen::effect::kPotions[out.potion];
+        out.has_effects |= p.count != 0;
+        for (u32 i = 0; i < p.count; ++i)
+            out.instant |= proto::gen::effect::kInfo[proto::gen::effect::kPotionEffects[p.first + i].effect].instantaneous;
+        out.plain = custom == 0;
+        if (out.plain) out.tags = p.tags;
+    }
+    return out;
+}
+
+ItemStack potion_stack(u32 item, u32 potion) {
+    u8 value[16];  // (put_varint stores eight bytes, whatever the number's length)
+    u8* p = value;
+    *p++ = 1;
+    p = proto::put_varint(p, potion);
+    *p++ = 0, *p++ = 0, *p++ = 0;
+    PatchBuilder patch;
+    patch.set(component::kPotionContents, {value, static_cast<usize>(p - value)});
+    PatchId id = 0;
+    if (patch.build(id) != Verdict::kOk) return ItemStack(item, 1);
+    return ItemStack(item, 1, sanitized(item, id));
+}
+
+ItemStack water_bottle() { return potion_stack(proto::gen::item::kPotion, kWater); }
 
 float potion_duration_scale(const ItemStack& stack) {
     // (The stack's own, or its item's: an arrow with a potion gives an eighth of the time, by its item.)
@@ -277,6 +342,20 @@ bool song_of(const ItemStack& stack, Song& out) {
     if (!r.ok || holder == 0 || holder > std::size(gf::kJukeboxSongs)) return false;
     out = song_by_id(holder - 1);
     return true;
+}
+
+const Instrument* instrument_of(const ItemStack& stack) {
+    if (stack.empty()) return nullptr;
+    const Patches::Found played = effective(stack, component::kInstrument);
+    if (played.state != Patches::State::kSet) return nullptr;
+    const u32 holder = proto::Reader(played.value).varint();  // (a Holder: its id + 1 - one that is written out is not read)
+    static constexpr auto kAll = [] {
+        std::array<Instrument, std::size(gf::kInstruments)> all{};
+        for (usize i = 0; i < all.size(); ++i)
+            all[i] = {gf::kInstruments[i].sound, gf::kInstruments[i].ticks, gf::kInstruments[i].range};
+        return all;
+    }();
+    return holder == 0 || holder > kAll.size() ? nullptr : &kAll[holder - 1];
 }
 
 bool is_note_block_top(u32 item) {

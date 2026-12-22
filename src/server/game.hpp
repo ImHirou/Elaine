@@ -38,6 +38,7 @@
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/console.hpp"
+#include "server/custom_bars.hpp"
 #include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
 #include "server/everyone.hpp"
@@ -49,6 +50,7 @@
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/save/files.hpp"
+#include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
@@ -289,8 +291,12 @@ class Game {
         // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
-        MapThrottle maps_made;        // the maps it made of late
-        MapThrottle maps_carried;     // ...and those it began to carry (MapThrottle::kCarry)
+        MapThrottle maps_made;     // the maps it made of late
+        MapThrottle maps_carried;  // ...and those it began to carry (MapThrottle::kCarry)
+        // The compasses it carries whose lodestone's chunk was not there and has been asked for (look_for_lodestone), and when
+        // last.
+        std::vector<item::PatchId> lodestones_sought;
+        u64 lodestone_sought_at = 0;
         u16 map_at[inv::kSize] = {};  // where among the holders of the map in each slot it was found last: looked at first
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
@@ -493,9 +499,10 @@ class Game {
         entity::Handle who = 0;
         u32 to = 0;  // the owner it goes to
         Arrival arrival;
-        base::ByteBuf before;  // framed packets of its leaving this level: behind `respawn` and the permission level
-        base::ByteBuf after;   // framed packets its client is to have behind what its arrival sends
-        Strays early;          // what its connection sent behind the mark, in this loop: read where it arrives
+        base::ByteBuf before;       // framed packets of its leaving this level: behind `respawn` and the permission level
+        base::ByteBuf after;        // framed packets its client is to have behind what its arrival sends
+        Strays early;               // what its connection sent behind the mark, in this loop: read where it arrives
+        std::vector<BarSeen> bars;  // the bars of /bossbar its client has: Traveller::bars
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -663,6 +670,7 @@ class Game {
     void owner_died(Uuid who);
     void map_watched(const Note& note, std::span<const u8> tail);
     void map_part(const Note& note, std::span<const u8> tail);
+    void map_banner(const Note& note, std::span<const u8> tail);
     std::vector<std::vector<u8>> notes_in_;
     void take_out(u32 pi, Departure& d);
     Departure* departure_of(u32 pi);
@@ -924,9 +932,10 @@ class Game {
         i16 health = 5;                // health: what fire, lava and an explosion take of
         bool alive = false;
     };
-    void award_experience(double x, double y, double z, i32 amount);
+    // `roughly`: the way they fly off, all but by a draw (awardWithDirection); null: whichever way is drawn.
+    void award_experience(double x, double y, double z, i32 amount, const double* roughly = nullptr);
     bool merge_into_orb(double x, double y, double z, i32 value, i32 alike);
-    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1);
+    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1, const double* roughly = nullptr);
     u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
                 i32 age, i32 health);
     void remove_orb(u32 slot);
@@ -958,8 +967,13 @@ class Game {
         kShotPearl,
         kShotBullet,
         kShotSmallFireball,
-        kShotRocket
+        kShotSplashPotion,
+        kShotLingeringPotion,
+        kShotExperienceBottle,
+        kShotDragonFireball,
+        kShotRocket,
     };
+    static constexpr u32 kShotKinds = kShotRocket + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1005,6 +1019,16 @@ class Game {
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
     static bool arrow_kind(u8 kind) { return kind == kShotArrow || kind == kShotSpectral; }
+    static bool potion_kind(u8 kind) {
+        return kind == kShotSplashPotion || kind == kShotLingeringPotion;
+    }  // AbstractThrownPotion
+    static bool fireball_kind(u8 kind) {
+        return kind == kShotSmallFireball || kind == kShotDragonFireball;
+    }  // AbstractHurtingProjectile
+    static bool has_item(u8 kind) {
+        return kind != kShotBullet && kind != kShotDragonFireball;
+    }  // shown, or picked up, as a stack
+    static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
                  ItemStack stack, u32 owner);
@@ -1028,6 +1052,16 @@ class Game {
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void thrown_hit(u32 slot);
+    // ---- what breaks and spills (server/entities/potions.cpp): a splash potion, a lingering one, a bottle o' enchanting.
+    // `at`: where it hit; `block`: ...a block, null: `victim`.
+    void potion_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    void potion_reaches(u32 slot, const item::PotionFacts& potion);
+    void splash_effects(u32 slot, const ItemStack& stack, const double at[3]);
+    void lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle victim);
+    void douse_fire(proto::BlockPos pos);
+    bool on_fire(u32 row) const;
+    void extinguish(u32 row);
+    void experience_bottle_hit(u32 slot, const double at[3], const world::ClipHit* block);
     void egg_hit(u32 slot);
     void pearl_hit(u32 slot);
     void pearl_takes(u32 pi, const double to[3], bool mite, bool cooldown);
@@ -1478,12 +1512,13 @@ class Game {
         return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
-    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open)? What
-    // size that is, size_of says.
+    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
+    // (as wide as it is now)? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
-               jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker;
+               jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud;
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -1752,6 +1787,54 @@ class Game {
         std::vector<entity::Effect> effects;  // addEffect: what it gives beside its potion's
     };
     u32 spawn_cloud(const CloudSpec& made);  // its row; kNone: there is no room for one
+    // What a cloud's class saves of it (AreaEffectCloud.addAdditionalSaveData), and so what there is of one beside its row of the
+    // entity table - which has what is shown: how wide it is, whether it waits, the particle.
+    struct CloudState {
+        i32 age = 0;  // Entity.tickCount, which this class saves
+        i32 duration = -1, wait = 20, reapplication = 20, duration_on_use = 0;
+        float radius_on_use = 0.0f, radius_per_tick = 0.0f;
+        float duration_scale = 1.0f;  // potionDurationScale
+        entity::Ref owner;
+        ItemStack potion;  // potionContents, as those of a stack; empty: PotionContents.EMPTY
+        Particle custom;   // customParticle
+    };
+    struct CloudTag {
+        CloudState state;
+        float radius = 3.0f;
+    };
+    struct Cloud : CloudState {
+        u32 slot = 0;
+        // What its potion gives, for as long as that is here (forEachEffect by the scale), and which effects those are.
+        std::vector<entity::Effect> gives;
+        u64 effects = 0;
+        // Who was reached (victims), and at what age of its they may be again.
+        struct Victim {
+            entity::Handle who;
+            i32 until;
+        };
+        std::vector<Victim> victims;
+    };
+    std::vector<Cloud> clouds_;
+    std::vector<u32> cloud_of_slot_;  // by entity slot: its place in clouds_, kNone for what is none
+    std::vector<entity::Handle> cloud_near_;
+    bool is_cloud(u32 slot) const { return slot < cloud_of_slot_.size() && cloud_of_slot_[slot] != kNone; }
+    u32 add_cloud(Uuid uuid, double x, double y, double z, float yaw, float pitch);
+    void remove_cloud(u32 slot);
+    void load_cloud(u32 slot, CloudTag&& tag);
+    static bool read_cloud_tag(nbt::Tag tag, CloudTag& out, std::string& why);
+    void write_cloud_tag(u32 slot, nbt::Writer& w) const;
+    void cloud_contents(Cloud& c);
+    void tick_cloud(u32 slot, u32 row);
+    bool cloud_shrinks(u32 slot, float by, float& radius);
+    void creeper_cloud(u32 row);
+    void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    // BottleItem.use, PotionItem.useOn (server/items/bottles.cpp)
+    Used use_bottle(u32 pi, u32 hand);
+    Used use_potion_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void water_into_mud(proto::BlockPos splash_at, proto::BlockPos ground);
+    bool dispense_bottle(proto::BlockPos front, ItemStack& filled);
+    bool dispense_potion(proto::BlockPos pos, proto::BlockPos front, const ItemStack& stack);
+    void dispenser_remainder(u32 id, u32 slot, proto::BlockPos pos, u32 facing, ItemStack remainder);
     // new DragonFireball(level, dragon, direction), put at `from` and let go; its row, kNone: there is no room for one.
     u32 shoot_dragon_fireball(u32 dragon, const double from[3], const double direction[3]);
     // ---- boss bars (server/boss_bars.cpp: ServerBossEvent)
@@ -1763,6 +1846,33 @@ class Game {
     void bar_style(BossBar& bar, u8 color, u8 overlay);
     void bar_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog);
     void bar_visible(BossBar& bar, bool visible);
+    static u8 bar_properties_of(const BossBar& bar);
+    static proto::cb::BossEvent bar_event(const BossBar& bar, u8 operation);  // (proto::cb::BossEvent::Operation)
+    void bar_send(const BossBar& bar, u32 pi, u8 operation);
+    void bar_tell(const BossBar& bar, u8 operation);
+    bool bar_joins(BossBar& bar, u32 pi);
+    bool bar_parts(BossBar& bar, u32 pi);
+    void bar_unseen(const BossBar& bar);
+    void leave_bars(u32 pi);
+    void drop_from_bars(u32 pi);
+    std::vector<BossBar*> shown_bars_;  // those that somebody sees: who goes is taken off each
+    // ---- the bars of /bossbar (server/commands/bossbar.cpp): this game's copy of them all (server/custom_bars.hpp; docs/
+    // conventions/dimensions.md, "What everyone hears"), and each as its own players are shown it.
+    CustomBars custom_bars_;
+    std::unordered_map<Uuid, std::unique_ptr<BossBar>, UuidHash> custom_shown_;
+    void load_bars(const CustomBars& kept);
+    BossBar& shown_of(const CustomBar& bar);
+    void bar_gone(const Uuid& uuid);
+    void bar_changed(const CustomBar& bar, Setting what);
+    void hear_bar(std::span<const u8> record);
+    void tell_bar(Setting what, const Uuid& key, std::span<const u8> value);
+    void write_bar(CustomBar& bar, Setting what, i64 number);
+    void bars_for(u32 pi);
+    void bars_seen(u32 pi, std::vector<BarSeen>& out);
+    void follow_bars(u32 pi, std::span<const BarSeen> seen, base::ByteBuf& to);
+    void suggest_bars(std::string_view typed, std::vector<std::string>& out) const;
+    std::vector<text::Text> bar_players_online(const CustomBar& bar) const;
+    i32 run_bossbar(cmd::Invocation& in);
 
     // ---- where a mob may spawn (server/mobs/spawn_rules.cpp; docs/conventions/spawning.md): SpawnPlacements and what
     // a mob's classes say of a place, by the tables of its type.
@@ -1914,6 +2024,7 @@ class Game {
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
+    void complete_using(u32 pi);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
@@ -2054,7 +2165,9 @@ class Game {
     bool remove_all_effects(u32 row);
     void effects_of_the_dead(u32 row, bool killed);
     void effects_come_along(u32 pi);
-    void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
+    // `direct`, `owner`: what gives it - a potion, a cloud, who drinks - and whose doing that is, as slots; kNone: nobody.
+    void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 direct, u32 owner);
+    static bool can_be_affected_by(u32 type, u64 effects);
     bool tick_effects(u32 row);
     void queue_effects(u32 row);
     void tick_untickable_effects();
@@ -2147,6 +2260,8 @@ class Game {
         // The command is about whom it names: it is run where they are. Else it reads them - where a destination
         // stands, the names in a message - and whoever runs it is handed that (cmd::Named).
         bool about = false;
+        // It reads no more of them than who they are, and what the roster knows of who is between two games does (name_listed).
+        bool listed = false;
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
     struct Share {
@@ -2188,6 +2303,7 @@ class Game {
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const;
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
     void run_errands();
@@ -2318,6 +2434,7 @@ class Game {
         u8 bullet_dir = kNoBulletDir;
         i32 bullet_steps = 0;
         double bullet_steer[3] = {0, 0, 0};
+        CloudTag cloud;  // an AreaEffectCloud's
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
@@ -2518,6 +2635,27 @@ class Game {
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
+    // ---- bundles (server/items/bundles.cpp; in a menu: Menu::bundle_click)
+    static constexpr u32 kBundleTicks = 200;  // BundleItem.getUseDuration
+    void on_bundle_item_selected(u32 pi, const proto::sb::BundleItemSelected& b);
+    void bundle_sound(u32 pi, u32 sound);
+    void bundle_tick(u32 pi, u32 hand, i32 remaining);
+    void spill_destroyed(const ItemStack& stack, double x, double y, double z);
+    // ---- books in a hand (server/items/books.cpp)
+    void open_book(u32 pi, u32 hand);
+    void on_edit_book(u32 pi, const proto::sb::EditBook& e);
+    // ---- what is held up and only seen and heard: a horn, a spyglass (server/items/held_up.cpp)
+    static constexpr u32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
+    void play_instrument(u32 pi, const ItemStack& held, u32 hand);
+    void raise_spyglass(u32 pi, u32 hand);
+    void spyglass_sound(u32 pi, u32 sound);
+    // ---- a compass on a lodestone (server/items/compasses.cpp)
+    Used use_compass(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void tick_compass(u32 pi, ItemStack& stack);
+    void look_for_lodestone(u32 pi, item::PatchId compass, proto::BlockPos pos);
+    static void forget_lodestones(Player& p);
+    // ---- the debug stick (server/items/debug_stick.cpp)
+    bool use_debug_stick(u32 pi, u32 hand, proto::BlockPos pos, bool cycle);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
@@ -3116,6 +3254,7 @@ class Game {
     // BeehiveBlockEntity.BeeReleaseStatus
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
     Hive* hive_of(u32 gadget);
+    bool hive_gives_honey(proto::BlockPos pos);
     void new_hive(u32 gadget);
     void hive_freed(u32 gadget);
     void tick_hives();
@@ -3531,6 +3670,11 @@ class Game {
     bool is_removed(u32 pi);
     void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id, bool hides);
     void bring_marks(MapData& map, const ItemStack& stack);
+    // ...marked with a banner it is used on (MapItem.useOn), for as long as that stands there.
+    Used use_map(const ItemStack& held, proto::BlockPos pos);
+    bool banner_at(proto::BlockPos pos, MapData::Banner& out) const;
+    bool banner_stands(MapData::Banner& banner) const;
+    void draw_map(u32 pi, MapData& map, MapData::Holder& holder);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3900,6 +4044,7 @@ class Game {
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
     std::deque<u32> loot_waits_;                                 // containers that are to be filled when those have room
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
+    std::vector<u32> map_passed_;                                // draw_map: the banners that were passed
     bool copies_changed_ = false;
     u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at

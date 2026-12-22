@@ -7,7 +7,8 @@ Emitted file:
                 and colour, the particle it shows, the sound it is heard by, the attribute modifiers it
                 adds (MobEffect.attributeModifiers: amount times the amplifier and one); kImmune: the
                 effects an entity type cannot have (LivingEntity.canBeAffected and what overrides it);
-                kInverted: whom healing harms; kPotions: the effects of every entry of minecraft:potion.
+                kInverted: whom healing harms; kPotions: the effects of every entry of minecraft:potion and the
+                potion tags it is in; kParticleOptions: what every particle type carries besides its type.
 
 Inputs: gamedata/registries.json (the effects and potions as the game built them), entities.json (class
 chains), statics.json; the jar's classes for what no dump has - the particle an effect is constructed with,
@@ -63,6 +64,25 @@ PARTICLES = {
 # LivingEntity.canBeAffected: the first of these tags an entity type is in decides, and nothing after it.
 TAG_IMMUNITY = [("IMMUNE_TO_INFESTED", ["INFESTED"]), ("IMMUNE_TO_OOZING", ["OOZING"]),
                 ("IGNORES_POISON_AND_REGEN", ["REGENERATION", "POISON"])]
+# The tags of potions that code asks (AbstractThrownPotion: PotionTags) -> the bit of Potion::tags.
+POTION_TAGS = ["douses_fire", "hurts_water_sensitive_entities", "extinguishes_entities", "rehydrates_axolotls"]
+# ParticleTypes: the class of a type's options -> what the server knows it as (server/save/particle_tags.cpp has a case each: the
+# option's codec both ways). A class that is new stops the generator.
+PARTICLE_OPTIONS = {
+    None: "kOptionNone",                                  # a SimpleParticleType: nothing
+    "BlockParticleOption": "kOptionBlock",                # block_state
+    "ColorParticleOption": "kOptionColor",                # color: ARGB
+    "PowerParticleOption": "kOptionPower",                # power
+    "SpellParticleOption": "kOptionSpell",                # color, power
+    "DustParticleOptions": "kOptionDust",                 # color, scale
+    "DustColorTransitionOptions": "kOptionDustTransition",  # from_color, to_color, scale
+    "SculkChargeParticleOptions": "kOptionRoll",          # roll
+    "ShriekParticleOption": "kOptionDelay",               # delay
+    "ItemParticleOption": "kOptionNotRead", "VibrationParticleOption": "kOptionNotRead", "TrailParticleOption": "kOptionNotRead",
+    "GeyserParticleOptions": "kOptionNotRead", "GeyserBaseParticleOptions": "kOptionNotRead",
+}
+PARTICLE_OPTION_ORDER = ["kOptionNone", "kOptionBlock", "kOptionColor", "kOptionPower", "kOptionSpell", "kOptionDust",
+                         "kOptionDustTransition", "kOptionRoll", "kOptionDelay", "kOptionNotRead"]
 # Entity classes with a canBeAffected of their own ("effect.is(X) ? false : super"): class -> the effects.
 CLASS_IMMUNITY = {
     "Spider": ["POISON"],
@@ -123,6 +143,28 @@ def effect_fields(version: str) -> dict[str, str]:
             out[m.group(1)] = "minecraft:" + name
             name = None
     return out
+
+
+def particle_options(version: str, particles: dict[str, int]) -> list[str]:
+    """What each particle type carries, by id: the type argument of its field of ParticleTypes (javap -p)."""
+    out: dict[str, str] = {}    # by the field's name
+    for line in mcgen.javap_text(version, ["-p"], ["net.minecraft.core.particles.ParticleTypes"]).splitlines():
+        m = re.match(r"^  public static final net\.minecraft\.core\.particles\.(SimpleParticleType|ParticleType<[\w.$]+\.([\w$]+)>) (\w+);$", line)
+        if not m:
+            continue
+        if m.group(2) not in PARTICLE_OPTIONS:
+            die(f"gen_effects: ParticleTypes.{m.group(3)} carries a {m.group(2)} - read its codec, then give PARTICLE_OPTIONS a word for it")
+        out[m.group(3)] = PARTICLE_OPTIONS[m.group(2)]
+    # A field's particle: "NAME = register("name", ...)", off the static initializer (two of them go by other names).
+    named, name = {}, None
+    for line in _methods(version, ["net.minecraft.core.particles.ParticleTypes"], {"<clinit>"})[("ParticleTypes", "<clinit>")][0]:
+        if m := re.search(r"ldc(?:_w)?\s+#\d+\s+// String (\S+)", line):
+            name = "minecraft:" + m.group(1)
+        elif (m := re.search(r"putstatic\s+#\d+\s+// Field (\w+):", line)) and name:
+            named[name], name = m.group(1), None
+    if set(named) != set(particles) or set(named.values()) != set(out):
+        die(f"gen_effects: ParticleTypes registers {sorted(set(named) ^ set(particles))} otherwise than its static initializer is read")
+    return [out[named[name]] for name in sorted(particles, key=particles.get)]
 
 
 def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, flatten_tags) -> str:
@@ -214,6 +256,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
         return 1 << ids[by_field[field]]
 
     immune = [0] * len(type_ids)
+    refused: dict[int, int] = {}    # what canBeAffected says of the NEVER_AFFECTED, whose addEffect says no to the rest
     inverted = [0] * ((len(type_ids) + 63) // 64)
     for name, tid in type_ids.items():
         chain = types[name]["class"]
@@ -227,6 +270,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
             for x in CLASS_IMMUNITY.get(c, ()):
                 immune[tid] |= bit(x)
             if c in NEVER_AFFECTED:
+                refused[tid] = immune[tid]
                 immune[tid] = (1 << len(ids)) - 1
         if tid in etags.get("minecraft:inverted_healing_and_harm", ()):
             inverted[tid >> 6] |= 1 << (tid & 63)
@@ -236,6 +280,10 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
                      key=lambda e: e["id"])
     if {e["name"]: e["id"] for e in potions} != {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()}:
         die("minecraft:potion: gamedata and Mojang's registries.json do not name the same ids")
+    potion_tags = flatten_tags(data.tags("potion"), {e["name"]: e["id"] for e in potions}, "minecraft:potion")
+    for tag in POTION_TAGS:
+        if not potion_tags.get("minecraft:" + tag):
+            die(f"gen_effects: the potion tag #{tag} is gone, or empty")
     instances, potion_rows = [], []
     for p in potions:
         first = len(instances)
@@ -245,7 +293,8 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
             visible = x.get("show_particles", True)
             flags = (1 if x.get("ambient", False) else 0) | (2 if visible else 0) | (4 if x.get("show_icon", visible) else 0)
             instances.append((ids[x["id"]], x.get("amplifier", 0), x.get("duration", 0), flags, p["name"]))
-        potion_rows.append((first, len(instances) - first, p["name"]))
+        potion_rows.append((first, len(instances) - first, sum(1 << i for i, tag in enumerate(POTION_TAGS)
+                                                               if p["id"] in potion_tags["minecraft:" + tag]), p["name"]))
 
     statics = game["statics"]
     intervals = {}
@@ -317,7 +366,11 @@ inline constexpr unsigned long long kImmune[{len(immune)}] = {{
 """)
     for i in range(0, len(immune), 6):
         o.append("    " + ", ".join(f"0x{w:X}ull" for w in immune[i:i + 6]) + ",\n")
-    o.append(f"}};\n// #inverted_healing_and_harm, a bit an entity type: healing harms it and harming heals.\n"
+    o.append("};\n// ...and of those two what canBeAffected itself says no to: they are asked it by what gives an instant effect\n"
+             "// without addEffect (AreaEffectCloud.serverTick).\n"
+             "struct Refused {\n    unsigned short type;\n    unsigned long long effects;\n};\n"
+             f"inline constexpr Refused kRefused[{len(refused)}] = {{{', '.join(f'{{{t}, 0x{m:X}ull}}' for t, m in sorted(refused.items()))}}};\n")
+    o.append(f"// #inverted_healing_and_harm, a bit an entity type: healing harms it and harming heals.\n"
              f"inline constexpr unsigned long long kInverted[{len(inverted)}] = {{{', '.join(f'0x{w:X}ull' for w in inverted)}}};\n")
     o.append("""
 // A MobEffectInstance as data has it. flags: 1 ambient, 2 visible (show_particles), 4 show_icon.
@@ -330,9 +383,19 @@ struct Instance {
     for effect, amplifier, duration, flags, name in instances:
         o.append(f"    {{{effect}, {amplifier}, {flags}, {duration}}},  // {name.split(':', 1)[1]}\n")
     o.append(f"}};\n// minecraft:potion, by id: its effects are rows [first, first + count) of kPotionEffects.\n"
-             f"struct Potion {{\n    unsigned short first, count;\n}};\n"
+             "// `tags`: which of the potion tags that are asked for it is in.\n" +
+             "".join(f"inline constexpr unsigned char {_ident('minecraft:potion_' + tag)} = {1 << i};  // #{tag}\n"
+                     for i, tag in enumerate(POTION_TAGS)) +
+             f"struct Potion {{\n    unsigned short first, count;\n    unsigned char tags;\n}};\n"
              f"inline constexpr unsigned kPotionCount = {len(potion_rows)};\ninline constexpr Potion kPotions[kPotionCount] = {{\n")
-    for first, count, name in potion_rows:
-        o.append(f"    {{{first}, {count}}},  // {name.split(':', 1)[1]}\n")
+    for first, count, tags, name in potion_rows:
+        o.append(f"    {{{first}, {count}, {tags}}},  // {name.split(':', 1)[1]}\n")
+    options = particle_options(version, particles)
+    o.append("};\n\n// What a particle type carries besides its type (ParticleOptions), by particle type.\n"
+             f"enum : unsigned char {{ {', '.join(PARTICLE_OPTION_ORDER)} }};\n"
+             f"inline constexpr unsigned kParticleTypeCount = {len(options)};\n"
+             f"inline constexpr unsigned char kParticleOptions[kParticleTypeCount] = {{\n")
+    for i in range(0, len(options), 8):
+        o.append("    " + ", ".join(str(PARTICLE_OPTION_ORDER.index(x)) for x in options[i:i + 8]) + ",\n")
     o.append("};\n\n}  // namespace proto::gen::effect\n")
     return "".join(o)

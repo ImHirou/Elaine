@@ -74,6 +74,10 @@ struct Uuid {
 constexpr i32 java_add(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) + static_cast<u32>(b)); }
 constexpr i32 java_sub(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) - static_cast<u32>(b)); }
 static_assert(java_add(INT32_MAX, 1) == INT32_MIN && java_sub(INT32_MIN, 1) == INT32_MAX && java_sub(0, INT32_MIN) == INT32_MIN);
+// For a table of the standard library's by UUID, where nothing is hot. (Drawn or an MD5's: the halves are as good as random.)
+struct UuidHash {
+    usize operator()(const Uuid& id) const { return static_cast<usize>(id.hi ^ (id.lo * 0x9E3779B97F4A7C15ull)); }
+};
 // UUID.hashCode
 constexpr i32 java_hash(const Uuid& id) {
     const u64 hilo = id.hi ^ id.lo;

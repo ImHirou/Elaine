@@ -29,6 +29,7 @@ src/text/     component.* (text components: ComponentSerialization.CODEC both wa
               `/data get` shows it)
 src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store - one a thread, installed by ThreadPatches - and the decoder of
               every component a client may send), recipes.* (crafting, smelting, fuel: the jar's recipes as tables),
+              bundle.* (what a bundle holds: BundleContents and its Mutable, the weight of a thing as an exact fraction),
               stations.hpp (what a stonecutter, a loom, a grindstone and a smithing table make of their stacks; the code is recipes.cpp's),
               food.* (what eating asks of a stack: its consumable, food, use_remainder and use_cooldown, the effects it gives - by
               its own rows and by what the stack holds: a potion's contents, a stew's effects - and death_protection: tables of gen_food.py),
@@ -113,16 +114,19 @@ src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.
               LivingEntity keeps about being hit; a damage source)
 src/server/   one namespace (`server`) in nine directories and what is left beside them - a file is named below without
               its directory: login/ (prelogin.*, session_*: a connection before it plays), commands/ (command*, errand*,
-              locate.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
-              world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp), blocks/ (a block
+              locate.cpp, bossbar.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
+              world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
-              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
               end/ (the end's own: end.hpp, dragon.cpp, crystals.cpp, fight.cpp; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
               reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp, structure_mobs.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.cpp, boss_bars.*, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
+              chat.cpp, boss_bars.*, custom_bars.*, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt. No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), game.* (tick thread),
@@ -195,8 +199,14 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               writers vanilla has by itself; a tag's `attributes`; what a stack's enchantments give its holder),
               effects.cpp (mob effects, the game's side: given, taken, ticked; their modifiers, who is told, what the data shows;
               what is eaten gives of them, a potion, a totem; what the infested, the weaving and the wind charged leave),
+              clouds.cpp (AreaEffectCloud: its tick, its tag, whom it reaches; DragonFireball's hit; the cloud a creeper leaves),
+              potions.cpp (a bottle that was thrown and breaks: water on fire and on what it hurts, a splash, a lingering one's
+              cloud, a bottle o' enchanting's points), bottles.cpp (a glass bottle filled with breath or water, water that makes mud
+              of dirt - by hand and by a dispenser), particle_tags.* (a particle with its options, as a tag and as a packet has it),
               food.hpp (hunger: FoodData as pure functions), eating.cpp (an item that is used over time: begun, shown, eaten;
-              the random teleport of a chorus fruit),
+              the random teleport of a chorus fruit), bundles.cpp (a bundle: a click with one or on one in any menu, the wheel,
+              what falls out of it in a hand and where it burns), books.cpp (written, signed, opened),
+              held_up.cpp (a horn that is blown, a spyglass that is raised), compasses.cpp (bound to a lodestone, and lost with it), debug_stick.cpp (a block's properties, by hand),
               ranged_weapons.cpp (what shoots, a bow and a crossbow: what is drawn out of the quiver, a crossbow loaded and
               shot, how far apart what it shoots goes - by a player or by any row),
               experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),

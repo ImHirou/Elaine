@@ -1569,8 +1569,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
         if (shot.left_owner) w.put_byte("LeftOwner", 1);
         w.put_byte("HasBeenShot", shot.has_been_shot);
-        if (shot.kind == kShotSmallFireball)
-            w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (fireball_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
@@ -1579,7 +1578,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             stack("FireworksItem", ents_.item[row]);
             w.put_byte("ShotAtAngle", (ents_.shot_flags[row] & entity::shot::kAtAngle) != 0);
         } else if (!arrow_kind(shot.kind)) {
-            stack("Item", ents_.item[row]);
+            if (has_item(shot.kind)) stack("Item", ents_.item[row]);
         } else {
             w.put_short("life", static_cast<i16>(shot.arrow.life));
             if (shot.arrow.has_last_state) put_block_state(w, "inBlockState", shot.arrow.last_state);
@@ -1596,6 +1595,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
         }
+    } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
+        write_cloud_tag(slot, w);
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);

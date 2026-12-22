@@ -3557,6 +3557,672 @@ def clicks_that_come_at_once(srv: Server):
     assert server_menu(c)[12] == plain("kStone", 64)
 
 
+def bundle(*stacks, kind: str = "kBundle") -> tuple:
+    """A bundle with these in it, the one on top first, as the test client reads it: (item, count) or (item, count, components)."""
+    return (I[kind], 1, {"kBundleContents": [(I[s[0]], s[1], s[2] if len(s) > 2 else {}) for s in stacks]} if stacks else {})
+
+
+def bundle_wire(*stacks) -> dict:
+    """...and its component as a creative client sends it: templates without components of their own, the item's name and its count."""
+    return {"kBundleContents": varint(len(stacks)) + b"".join(varint(I[item]) + varint(n) + varint(0) + varint(0) for item, n in stacks)}
+
+
+def bundle_said(*stacks, kind: str = "kBundle") -> tuple:
+    """...and as a client that has foreseen it says it, by the hash of what BundleContents.CODEC makes of it."""
+    named = {"kStone": "stone", "kDirt": "dirt", "kStick": "stick", "kEnderPearl": "ender_pearl"}
+    return (I[kind], 1, {"kBundleContents": [{"id": "minecraft:" + named[i], **({"count": n} if n != 1 else {})} for i, n in stacks]}
+            if stacks else {})
+
+
+@test()
+def a_bundle_takes_and_gives_in_a_menu(srv: Server):
+    """BundleItem.overrideStackedOnOther and overrideOtherStackedOnMe: the left button puts what lies in a slot into the bundle on
+    the cursor, and what is on the cursor into the bundle in a slot - as much as it has room for, a sixty-fourth for a stone, a
+    sixteenth for a pearl, nothing of a shulker box -, the right button takes the topmost out: into an empty slot, onto an empty
+    cursor. Each such click has the player's own grid say its result again. Whoever is near hears it, but for who did it; a client
+    that has foreseen it is told no more. What the wheel has picked (bundle_item_selected) comes out before the topmost does; one
+    there is not, a slot there is not and any number at all are passed over."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+    c.expect("player_info_update")
+    give_stack(c, 9, "kBundle", {})
+    give(c, 10, I["kStone"], 40)
+    give(c, 11, I["kStone"], 40)
+    give(c, 12, I["kShulkerBox"])
+    settle(c, b)
+    IN, FAILS, OUT = mc.SOUND["kItemBundleInsert"], mc.SOUND["kItemBundleInsertFail"], mc.SOUND["kItemBundleRemoveOne"]
+    GRID = ("container_set_slot", 0, None)
+
+    def does(slot: int, button: int, *told, heard: int | None = None, **kw) -> None:
+        """A click, what its client is told of it, and what the other hears."""
+        mark, at, own = len(c.menu_log), len(b.sounds), len(c.sounds)
+        menu_click(c, slot, button, PICKUP, **kw)
+        settle(c, b, ticks=2)
+        assert c.menu_log[mark:] == list(told), (c.menu_log[mark:], told)
+        assert [s[0] for s in b.sounds[at:]] == ([] if heard is None else [heard]) and len(c.sounds) == own, (b.sounds[at:], c.sounds[own:])
+        for _, source, _, volume, pitch in b.sounds[at:]:
+            assert source == PLAYERS and ((volume, pitch) == (1.0, 1.0) if heard == FAILS else abs(volume - 0.8) < 1e-6 and 0.79 < pitch < 1.21)
+
+    does(9, 0, ("container_set_slot", 9, None), ("set_cursor_item", bundle()))
+    # Forty stone go in: foreseen, and said so. Then twenty-four of forty; then none; and no box at all.
+    does(10, 0, GRID, heard=IN, changed={10: None}, carried=bundle_said(("kStone", 40)))
+    c.slots[10] = None
+    does(11, 0, GRID, ("container_set_slot", 11, plain("kStone", 16)), ("set_cursor_item", bundle(("kStone", 64))), heard=IN)
+    does(11, 0, GRID, heard=FAILS, changed={11: (I["kStone"], 16)}, carried=bundle_said(("kStone", 64)))
+    does(12, 0, GRID, heard=FAILS, changed={}, carried=bundle_said(("kStone", 64)))
+    # The right button: all of the topmost into the slot, and out of an empty one nothing.
+    does(20, 1, GRID, ("container_set_slot", 20, plain("kStone", 64)), ("set_cursor_item", bundle()), heard=OUT)
+    does(21, 1, GRID, changed={}, carried=bundle_said())
+    # Put down, it takes what the cursor has.
+    does(9, 0, changed={9: bundle_said()}, carried=None)
+    c.slots[9], c.cursor = bundle(), None
+    does(11, 0, ("container_set_slot", 11, None), ("set_cursor_item", plain("kStone", 16)))
+    does(9, 0, GRID, ("container_set_slot", 9, bundle(("kStone", 16))), heard=IN)      # (its cursor it has said to be empty)
+    c.cursor = None
+    # ...and gives it back.
+    does(9, 1, GRID, ("container_set_slot", 9, bundle()), ("set_cursor_item", plain("kStone", 16)), heard=OUT)
+    does(9, 0, GRID, ("container_set_slot", 9, bundle(("kStone", 16))), heard=IN)
+    c.cursor = None
+    held = {i: st for i, st in enumerate(server_menu(c)) if st}
+    assert held == {9: bundle(("kStone", 16)), 12: plain("kShulkerBox"), 20: plain("kStone", 64)} and c.cursor is None, held
+
+    # ---- the wheel
+    def picks(slot: int, *which) -> None:
+        for index in which:
+            c.send("bundle_item_selected", varint(slot & 0xFFFFFFFF) + varint(index & 0xFFFFFFFF))
+
+    def takes(want: tuple) -> None:
+        """The right button on a new bundle with three things in it, behind what was picked: what it brings."""
+        does(9, 1, GRID, ("container_set_slot", 9, bundle(*[s for s in three if s != want])), ("set_cursor_item", plain(*want)), heard=OUT)
+        does(30, 0, changed={30: (I[want[0]], want[1])}, carried=None)
+        c.cursor = None
+        c.send("set_creative_mode_slot", struct.pack(">h", 30) + varint(0))
+        give_stack(c, 9, "kBundle", bundle_wire(*three))
+
+    three = (("kStone", 3), ("kDirt", 2), ("kEnderPearl", 1))
+    give_stack(c, 9, "kBundle", bundle_wire(*three))
+    settle(c, b)
+    takes(("kStone", 3))
+    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0),
+                        ((1, -2 ** 31), 0)):
+        picks(9, *which)
+        takes(three[want])
+    # No slot of the menu's, and one with no bundle in it: nothing, and the connection stands.
+    for slot in (46, -1, 2 ** 31 - 1, -2 ** 31, 12, 30):
+        picks(slot, 0)
+    # It is told nobody, and what is picked goes where the stack goes: with the number key into the hotbar.
+    picks(9, 1)
+    mark = len(c.menu_log)
+    menu_click(c, 9, 3, SWAP)
+    settle(c, b)
+    assert c.menu_log[mark:] == [("container_set_slot", 9, None), ("container_set_slot", 39, bundle(*three))], c.menu_log[mark:]
+    does(39, 1, GRID, ("container_set_slot", 39, bundle(three[0], three[2])), ("set_cursor_item", plain("kDirt", 2)), heard=OUT)
+
+
+@test()
+def a_bundle_in_a_chest(srv: Server):
+    """In a chest a bundle is filled as in any menu, both who look into it see it, and it is in the chest when that is opened
+    again; and a chest that goes while somebody turns the wheel over a bundle in it, and clicks on it, takes nothing down with it."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    a.expect("player_info_update")
+    x, y, z = int(SPAWN[0]), int(SPAWN[1]), int(SPAWN[2]) + 2
+    give(a, 36, I["kChest"], 2)
+    give_stack(a, 37, "kBundle", {})
+    give(a, 38, I["kStone"], 40)
+    click(a, (x, y - 1, z), 1, seq=1)
+    settle(a, b)
+    for cl in (a, b):
+        click(cl, (x, y, z), 1, seq=2)
+    settle(a, b)
+    menu_click(a, 27 + 27 + 1, 0, QUICK_MOVE)
+    menu_click(a, 27 + 27 + 2, 0, PICKUP)
+    settle(a, b)
+    assert a.window["slots"][0] == b.window["slots"][0] == bundle() and a.cursor == plain("kStone", 40), (a.window, a.cursor)
+    menu_click(a, 0, 0, PICKUP)     # (that its cursor is empty then it says itself)
+    a.cursor = None
+    settle(a, b)
+    assert a.window["slots"][0] == b.window["slots"][0] == bundle(("kStone", 40)) and a.cursor is None, (a.window, b.window)
+    menu_click(b, 0, 1, PICKUP)
+    settle(a, b)
+    assert a.window["slots"][0] == bundle() and b.cursor == plain("kStone", 40), (a.window, b.cursor)
+    menu_click(b, 0, 0, PICKUP)
+    b.cursor = None
+    settle(a, b)
+    for cl in (a, b):
+        close_window(cl)
+    settle(a, b)
+    click(a, (x, y, z), 1, seq=3)
+    settle(a, b)
+    assert a.window["slots"][0] == bundle(("kStone", 40)), a.window
+    # The chest goes, and in the same write as that is still to be told the wheel turns, and buttons are pressed.
+    for _ in range(3):
+        srv.console(f"setblock {x} {y} {z} air")
+        for _ in range(8):
+            a.send_together(("bundle_item_selected", varint(0) + varint(0)), ("bundle_item_selected", varint(1) + varint(0)),
+                            ("container_click", clicked(a, 0, 1, PICKUP)))
+            settle(a, b, ticks=1)
+        a.window = None
+        settle(a, b, ticks=2)
+        hold(a, 0)
+        click(a, (x, y - 1, z), 1, seq=4)
+        click(a, (x, y, z), 1, seq=5)
+        settle(a, b)
+        assert a.window, "a new chest opens"
+
+
+@test()
+def a_bundle_is_emptied_in_the_hand(srv: Server):
+    """BundleItem.use and onUseTick: held up, it throws out what is on top at once, and from the eleventh tick on a stack every other
+    tick, for as long as the button is down and it holds anything - ten seconds at the most, of which its client is told the end
+    (entity event 9). The others see the arm swing and the bundle grow empty, and hear it; who does it hears what falls out alone."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    OUT, DROPS = mc.SOUND["kItemBundleRemoveOne"], mc.SOUND["kItemBundleDropContents"]
+    four = (("kStone", 3), ("kDirt", 2), ("kEnderPearl", 1), ("kStick", 4))
+    give_stack(b, 36, "kBundle", bundle_wire(*four))
+    look(b, 0.0, 0.0)
+    settle(a, b)
+    assert said_one(a, "tick rate 20") == tr("commands.tick.rate.success", "20.0")     # (its ticks are counted)
+
+    def lying() -> list:
+        return sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values() if D_ITEM in e.data)
+
+    heard, own, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
+    use(b, 1, 0.0, 0.0)
+    settle(a, b, ticks=3)
+    assert lying() == [(I["kStone"], 3)], lying()
+    assert a.entities[idb].data[D_USING][1] & 1, "using an item"
+    assert [s[0] for s in a.sounds[heard:]] == [OUT, DROPS] and [s[0] for s in b.sounds[own:]] == [DROPS], (a.sounds[heard:], b.sounds[own:])
+    said = log_of(a, idb, shown)
+    assert ("set_equipment", {0: bundle(*four[1:])}) in said and "swing_animation" in [n for n, _ in said], said
+    assert b.slots[36] == bundle(*four[1:]), b.slots[36]
+    settle(a, b, ticks=5)
+    assert lying() == [(I["kStone"], 3)], "nothing for ten ticks"
+    for _ in range(100):
+        if len(lying()) == 4:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b, ticks=3)
+    assert lying() == sorted((I[i], n) for i, n in four) and b.slots[36] == bundle(), (lying(), b.slots[36])
+    assert [s[0] for s in a.sounds[heard:]] == [OUT, DROPS] * 4 and [s[0] for s in b.sounds[own:]] == [DROPS] * 4, a.sounds[heard:]
+    # Let go of; an empty one is held up as well, and nothing comes of it - for two hundred ticks.
+    release = ("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    b.send(*release)
+    settle(a, b)
+    assert not a.entities[idb].data[D_USING][1] & 1
+    assert said_one(a, "tick rate 100") == tr("commands.tick.rate.success", "100.0")
+    heard, over = len(a.sounds), lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))
+    before = over()
+    use(b, 2, 0.0, 0.0)
+    settle(a, b, ticks=3)
+    assert a.entities[idb].data[D_USING][1] & 1 and over() == before
+    for _ in range(260):
+        if over() != before:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b, ticks=3)
+    assert over() == before + 1 and not a.entities[idb].data[D_USING][1] & 1
+    assert not [s for s in a.sounds[heard:] if s[0] in (OUT, DROPS)], a.sounds[heard:]
+
+
+@test()
+def what_was_in_what_is_destroyed_lies_there(srv: Server):
+    """Item.onDestroyed, of an item that is hurt until nothing is left of it: what a bundle held lies where that was, and what a
+    shulker box held - of a hurt that leaves it be, and of an item that holds nothing, nothing. One that was taken away by a
+    command was not destroyed."""
+    a, b, _, _ = hurt_start(srv)
+    b.close()
+    a.expect("player_info_remove")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 5, int(SPAWN[1]), int(SPAWN[2]) + 5
+    held = "[{id:stone,count:3},{id:dirt,count:2}]"
+
+    def lying() -> list:
+        return sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values() if D_ITEM in e.data)
+
+    def lies(item: str) -> None:
+        srv.console(f"summon item {x} {y} {z} {{PickupDelay:32767s,Item:{{{item}}}}}")
+        settle(a, ticks=6)
+        assert len(lying()) == 1, lying()
+
+    def gone(line: str, *left) -> None:
+        srv.console(line)
+        settle(a, ticks=6)
+        assert lying() == sorted((I[i], n) for i, n in left), (line, lying())
+
+    for item, left in ((f"id:bundle,components:{{bundle_contents:{held}}}", (("kStone", 3), ("kDirt", 2))),
+                       ("id:shulker_box,components:{container:[{slot:0,item:{id:stone,count:3}},{slot:9,item:{id:dirt,count:2}}]}",
+                        (("kStone", 3), ("kDirt", 2))),
+                       ("id:bundle", ()), ("id:stone,count:9", ())):
+        lies(item)
+        kind = {"bundle": "kBundle", "shulker_box": "kShulkerBox", "stone": "kStone"}[item[3:].split(",")[0]]
+        gone("damage @e[type=item,limit=1] 2 minecraft:cactus", (kind, 9 if kind == "kStone" else 1))
+        gone("damage @e[type=item,limit=1] 5 minecraft:cactus", *left)
+        gone("kill @e[type=item]")
+    lies(f"id:bundle,components:{{bundle_contents:{held}}}")
+    gone("kill @e[type=item]")
+    # Burnt in lava, which takes what falls out of it as well: the dirt and the stone are there first.
+    seen = len(a.entity_log)
+    srv.console(f"setblock {x} {y} {z} lava")
+    settle(a)
+    srv.console(f"summon item {x} {y + 1} {z} {{Item:{{id:bundle,components:{{bundle_contents:{held}}}}}}}")
+    kinds = lambda: {d[D_ITEM][1][0] for n, _, d in a.entity_log[seen:] if n == "set_entity_data" and D_ITEM in d}    # noqa: E731
+    for _ in range(300):
+        if {I["kStone"], I["kDirt"]} <= kinds() and not of_type(a, "kItem"):
+            break
+        settle(a, ticks=1)
+    assert kinds() == {I["kBundle"], I["kStone"], I["kDirt"]} and not of_type(a, "kItem"), (kinds(), lying())
+
+
+@test(tick_rate=20)
+def a_heavy_bundle_is_clicked_so_often(srv: Server):
+    """A bundle of half a megabyte is read and written anew by every click on it: a client may have so much of that done and no more
+    (Game::may_work), and beyond it is shown its menu, on which nothing has changed: of a hundred and twenty clicks at once some
+    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+    c.expect("player_info_update")
+    settle(c, b)
+    one = lambda k: varint(I["kStick"]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kCustomName"]) + mc.nbt(chr(97 + k) * 30000)  # noqa: E731
+    give_stack(c, 9, "kBundle", {"kBundleContents": varint(17) + b"".join(one(k) for k in range(17))})
+    settle(c, b)
+    # The right button takes one out, the left one puts it back, and so on, all at once.
+    heard = len(b.sounds)
+    c.send_together(*[("container_click", varint(0) + varint(c.state_id) + struct.pack(">hb", 9, 1 - k % 2) + varint(PICKUP) + varint(0) +
+                       mc.hashed_stack(None)) for k in range(120)])
+    settle(c, b)
+    done = [s[0] for s in b.sounds[heard:]]
+    assert set(done) == {mc.SOUND["kItemBundleInsert"], mc.SOUND["kItemBundleRemoveOne"]} and 25 <= len(done) <= 60, done
+    held = server_menu(c)[9]
+    inside = len(held[2].get("kBundleContents", ())) if held else 0
+    assert inside + (1 if c.cursor else 0) == 17, (inside, c.cursor and c.cursor[:2])
+
+
+def edits(slot: int, pages: list, title: str | None = None) -> tuple:
+    """edit_book: what the screen of a book and quill says when it is closed - its pages, and a title if it was signed."""
+    return ("edit_book", varint(slot & 0xFFFFFFFF) + varint(len(pages)) + b"".join(mc.mc_str(p) for p in pages) +
+            (b"\x00" if title is None else b"\x01" + mc.mc_str(title)))
+
+
+@test()
+def a_book_is_written_signed_and_read(srv: Server):
+    """ServerGamePacketListenerImpl.handleEditBook: the pages of a book and quill in the hotbar or the off hand are what its screen
+    says; with a title it is a written book of its player's, resolved, a page a plain text, with whatever else the stack had. Of any
+    other slot, of a stone and of a book that is signed nothing comes; pages and titles that are too long, and too many of them, do
+    not decode. A written book opens in the hand (ServerPlayer.openItemGui) - told to its reader alone, whose arm the others see -
+    and one that nobody has resolved is resolved first, and told before it opens."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack"}
+    c.expect("player_info_update")
+    for slot in (36, 45, 9):
+        give(c, slot, I["kWritableBook"])
+    give_stack(c, 38, "kWritableBook", {"kCustomName": mc.nbt("Diary")})
+    give(c, 37, I["kStone"], 2)
+    settle(c, b)
+    pages = ["First.", "\u00e9\u4e16\U0001f600 \u00a74 \"quoted\"\nand a line", ""]
+    content = lambda *texts: [(t, None) for t in texts]     # noqa: E731
+
+    def writes(*packets) -> dict:
+        """What the slots are that change with these."""
+        mark = len(c.menu_log)
+        c.send_together(*packets)
+        settle(c, b)
+        assert all(m[0] == "container_set_slot" for m in c.menu_log[mark:]), c.menu_log[mark:]
+        return {m[1]: m[2] for m in c.menu_log[mark:]}
+
+    assert writes(edits(0, pages)) == {36: (I["kWritableBook"], 1, {"kWritableBookContent": content(*pages)})}
+    assert writes(edits(40, ["off"])) == {45: (I["kWritableBook"], 1, {"kWritableBookContent": content("off")})}
+    assert writes(edits(0, [])) == {36: plain("kWritableBook")}, "no pages are what every new one has"
+    assert writes(edits(9, ["x"]), edits(-1, ["x"]), edits(39, ["x"]), edits(41, ["x"]), edits(2 ** 31 - 1, ["x"]), edits(1, ["x"]),
+                  edits(3, ["x"], "T")) == {}
+    # Signed: another item, which keeps its name.
+    signed = {"title": ("My days", None), "author": "Alice", "generation": 0, "pages": content(*pages), "resolved": True}
+    assert writes(edits(2, pages, "My days")) == {38: (I["kWrittenBook"], 1, {"kCustomName": "Diary", "kWrittenBookContent": signed})}
+    assert writes(edits(2, ["again"]), edits(2, ["again"], "Again")) == {}, "a signed book is written in no more"
+    assert writes(edits(0, [], "")) == {36: (I["kWrittenBook"], 1, {"kWrittenBookContent": {
+        "title": ("", None), "author": "Alice", "generation": 0, "pages": [], "resolved": True}})}
+
+    # Read: by who holds it.
+    def opens(hand: int, slot: int | None = None) -> tuple:
+        if slot is not None:
+            hold(c, slot)
+        settle(c, b)
+        mark, order = len(b.entity_log), len(c.menu_log)
+        c.order = []
+        use(c, 1, 0.0, 0.0, hand)
+        settle(c, b)
+        order, c.order = [n for n in c.order if n in ("open_book", "container_set_slot")], None
+        swung = [e for e in b.entity_log[mark:] if e[0] == "swing_animation"]
+        return order, swung != []
+
+    assert opens(0, 2) == (["open_book"], True) and c.books_opened == [0]
+    assert opens(1) == ([], True) and c.books_opened == [0], "a book and quill its client opens by itself"
+    assert opens(0, 1) == ([], False)
+    book = lambda resolved: {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(2) + varint(2) + mc.nbt("p") + b"\x00" +   # noqa: E731
+                             mc.nbt({"text": "red", "color": "red"}) + b"\x00" + bytes([resolved])}
+    give_stack(c, 45, "kWrittenBook", book(False))
+    assert opens(1) == (["container_set_slot", "open_book"], True) and c.books_opened == [0, 1]
+    assert c.slots[45][2]["kWrittenBookContent"]["resolved"] is True and c.slots[45][2]["kWrittenBookContent"]["generation"] == 2, c.slots[45]
+    assert opens(1) == (["open_book"], True) and c.books_opened == [0, 1, 1]
+    # A heavy one: a hundred pages, each full of three-byte letters.
+    full = ["\u4e16" * 1024] * 100
+    give(c, 36, I["kWritableBook"])
+    settle(c, b)
+    assert writes(edits(0, full))[36][2]["kWritableBookContent"] == content(*full)
+    # What no codec reads.
+    for i, wrong in enumerate((edits(0, ["a" * 1025]), edits(0, [], "a" * 33), edits(0, [""] * 101))):
+        d = srv.client()
+        join(d, f"Dora{i}")
+        d.send("player_loaded")
+        d.send(*wrong)
+        while (got := d.recv()[0]) != "disconnect":
+            pass
+        d.close()
+
+
+@test()
+def a_goats_horn_is_blown(srv: Server):
+    """InstrumentItem.use: a horn is held up for as long as its instrument sounds - seven seconds -, heard by the others from where
+    its player is, at a volume of sixteen (256 blocks), and by who blows it from its own client alone; no arm swings. It is on its
+    cooldown for as long, let go of or not, and does nothing while it is; one that has no instrument never does."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    using = lambda: a.entities[idb].data.get(D_USING, (BYTE, 0))[1]     # noqa: E731
+    first = mc.SOUND["kItemGoatHornSound0"]
+    INSTRUMENTS = sorted(mc.load_registry("instrument"))
+    assert len(INSTRUMENTS) == 8
+    give(b, 36, I["kGoatHorn"])
+    give_stack(b, 45, "kGoatHorn", {"kInstrument": varint(INSTRUMENTS.index("minecraft:call_goat_horn") + 1)})
+    b.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kGoatHorn"], 1, {}, ("kInstrument",)))
+    settle(a, b)
+
+    def blows(hand: int = 0) -> tuple:
+        heard, own, mark = len(a.entity_sounds), len(b.entity_sounds), len(a.entity_log)
+        use(b, 1, 0.0, 0.0, hand)
+        settle(a, b, ticks=3)
+        assert len(b.entity_sounds) == own and not [e for e in a.entity_log[mark:] if e[0] == "swing_animation"]
+        return [s for s in a.entity_sounds[heard:]], using()
+
+    (sound,), hand = blows()
+    assert sound[1:] == (2, idb, 16.0, 1.0) and first <= sound[0] < first + 8 and hand == 1, (sound, hand)     # RECORDS
+    assert b.cooldowns == [("minecraft:goat_horn", 140)], b.cooldowns
+    b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    settle(a, b)
+    assert not using() & 1
+    assert blows() == ([], 0) and blows(1) == ([], 0), "either of them: they are one group"
+    for _ in range(300):
+        if b.cooldowns[-1] == ("minecraft:goat_horn", 0):
+            break
+        settle(a, b, ticks=1)
+    over = lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))     # noqa: E731
+    before = over()
+    (other,), hand = blows(1)
+    assert other[0] != sound[0] and hand == 3, (other, sound, hand)     # LivingEntity's flags: using, and with the other hand
+    for _ in range(300):
+        if over() != before:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    assert over() == before + 1 and not using() & 1 and b.cooldowns[-1] == ("minecraft:goat_horn", 0), b.cooldowns
+    hold(b, 1)
+    assert blows() == ([], using()) and not using() & 1 and len(b.cooldowns) == 4, b.cooldowns
+
+
+@test()
+def a_spyglass_is_raised(srv: Server):
+    """SpyglassItem: raised it is heard by the others, who see that it is in use, and heard again when it is lowered - by letting go,
+    or when its minute is over, of which its client is told; not when another slot is taken. No arm swings."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    using = lambda: a.entities[idb].data.get(D_USING, (BYTE, 0))[1] & 1     # noqa: E731
+    UP, DOWN_ = mc.SOUND["kItemSpyglassUse"], mc.SOUND["kItemSpyglassStopUsing"]
+    give(b, 36, I["kSpyglass"])
+    settle(a, b)
+    mark, own, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
+    heard = lambda: [(s[0], s[1], s[3], s[4]) for s in a.sounds[mark:]]      # noqa: E731
+    up, down = (UP, PLAYERS, 1.0, 1.0), (DOWN_, PLAYERS, 1.0, 1.0)
+    use(b, 1, 0.0, 0.0)
+    settle(a, b)
+    assert heard() == [up] and using()
+    b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    settle(a, b)
+    assert heard() == [up, down] and not using()
+    use(b, 2, 0.0, 0.0)
+    settle(a, b)
+    hold(b, 1)
+    settle(a, b)
+    assert heard() == [up, down, up] and not using()
+    hold(b, 0)
+    use(b, 3, 0.0, 0.0)
+    over = lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))     # noqa: E731
+    settle(a, b)
+    assert using() and over() == 0
+    for _ in range(1300):
+        if over():
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    assert over() == 1 and not using() and heard() == [up, down, up, up, down] and len(b.sounds) == own, a.sounds[mark:]
+    assert not [e for e in a.entity_log[shown:] if e[0] == "swing_animation"]
+
+
+@test()
+def a_compass_is_bound_to_a_lodestone(srv: Server):
+    """CompassItem.useOn: a click on a lodestone binds the compass in the hand - one alone in a survivor's; of several, and of a
+    creative player's, another, that goes to what it carries - which everybody near hears. CompassItem.inventoryTick: when the lodestone
+    is gone each of them points nowhere - in its own dimension alone, by whoever carries it, and only if it is tracked; one whose
+    lodestone lies where no chunk is loaded is looked for. On any other block nothing is bound."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_abilities", "game_event",
+                           "player_info_update"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    LOCK = mc.SOUND["kItemLodestoneCompassLock"]
+
+    def tracker(pos: tuple | None, tracked: bool = True, dimension: str = "minecraft:overworld") -> tuple:
+        return ((dimension, struct.unpack(">q", mc.pack_block_pos(*pos))[0]) if pos else None, tracked)
+
+    def compass(*args, count: int = 1, **kw) -> tuple:
+        return (I["kCompass"], count, {"kLodestoneTracker": tracker(*args, **kw)})
+
+    def wire(*args, **kw) -> dict:
+        target, tracked = tracker(*args, **kw)
+        return {"kLodestoneTracker": (b"\x01" + mc.mc_str(target[0]) + struct.pack(">q", target[1]) if target else b"\x00") + bytes([tracked])}
+
+    here = (x, y, z)
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    give(b, 36, I["kCompass"], 3)
+    give(b, 37, I["kCompass"])
+    settle(a, b)
+
+    def binds(slot: int, pos: tuple = here) -> dict:
+        """A click with what is in that slot of the hotbar: the slots that change; that it was heard by both, and the arm seen."""
+        hold(b, slot)
+        settle(a, b)
+        mark, heard, own, shown = len(b.menu_log), len(a.sounds), len(b.sounds), len(a.entity_log)
+        click(b, pos, 1, seq=1)
+        settle(a, b)
+        bound = {m[1]: m[2] for m in b.menu_log[mark:]}
+        assert [s[0] for s in a.sounds[heard:]] == [s[0] for s in b.sounds[own:]] == ([LOCK] if bound else []), (a.sounds[heard:], bound)
+        assert ("swing_animation" in [e[0] for e in a.entity_log[shown:]]) == bool(bound)
+        return bound
+
+    assert binds(0) == {38: compass(here)}, "a creative player's three stay three, and another is bound"
+    assert binds(0, (x, y - 1, z + 1)) == {}
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert binds(0) == {36: plain("kCompass", 2), 38: compass(here, count=2)}, "the one that is bound now is like the one that was"
+    assert binds(1) == {37: compass(here)}
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    # What points elsewhere, or is not tracked, or points at what is none.
+    give_stack(b, 20, "kCompass", wire((x, y - 1, z)))
+    give_stack(b, 21, "kCompass", wire((x, y - 1, z), False))
+    give_stack(b, 22, "kCompass", wire((x, y - 1, z), dimension="minecraft:the_nether"))
+    give_stack(b, 23, "kCompass", wire((x, 5000, z)))
+    give_stack(b, 24, "kCompass", wire((2 ** 25 - 1, y, z)))
+    give_stack(b, 25, "kStick", wire((x, y - 1, z)))
+    settle(a, b)
+    nowhere = compass(None)
+    assert [b.slots[i] for i in (20, 23, 24)] == [nowhere] * 3, b.slots[20:26]
+    held = server_menu(b)
+    assert held[21] == compass((x, y - 1, z), False) and held[22] == compass((x, y - 1, z), dimension="minecraft:the_nether"), held[20:26]
+    assert held[25] == (I["kStick"], 1, {"kLodestoneTracker": tracker((x, y - 1, z))}) and held[37] == compass(here) and held[38] == compass(here, count=2), held[36:40]
+    # The lodestone is broken: whoever carries one of its compasses is told.
+    mark = len(b.menu_log)
+    srv.console(f"setblock {x} {y} {z} air")
+    settle(a, b, ticks=6)
+    assert b.menu_log[mark:] == [("container_set_slot", 37, nowhere), ("container_set_slot", 38, compass(None, count=2))], b.menu_log[mark:]
+    # Four thousand blocks off, where nobody is: no lodestone is there, and that is found out.
+    far = (x + 4000, y, z)
+    give_stack(b, 26, "kCompass", wire(far))
+    for _ in range(600):
+        settle(a, b, ticks=1)
+        if b.slots[26] == nowhere:
+            break
+    assert b.slots[26] == nowhere, b.slots[26]
+
+
+@test()
+def a_compass_across_dimensions(srv: Server):
+    """LodestoneTracker.tick asks in the lodestone's own dimension: a compass that is taken to the nether points at it still when it is
+    broken meanwhile, and nowhere once it is back."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    a.expect("player_info_update")
+    make_op(srv, a, "Alice")
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    give(a, 36, I["kCompass"])
+    settle(a, b)
+    click(a, (x, y, z), 1, seq=1)
+    settle(a, b)
+    bound = a.slots[37]
+    assert bound and bound[2]["kLodestoneTracker"][0][0] == "minecraft:overworld", a.slots[36:39]
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    srv.console(f"setblock {x} {y} {z} air")
+    settle(b)
+    settle(a, ticks=20)
+    assert server_menu(a)[37] == bound, a.slots[37]
+    cross_over(a, "execute in minecraft:overworld run tp @s {} {} {}".format(*SPAWN))
+    a.send("player_loaded")
+    for _ in range(100):
+        settle(a, ticks=1)
+        if a.slots[37] != bound:
+            break
+    assert a.slots[37] == (I["kCompass"], 1, {"kLodestoneTracker": (None, True)}), a.slots[37]
+
+
+@test()
+def the_debug_stick(srv: Server):
+    """DebugStickItem.handleInteraction: an operator in creative mode chooses a block's properties one after another with the left
+    button - which breaks nothing - and gives the chosen one its next value with the right one, the sneak key either way round; told
+    over the hotbar, and remembered in the stick, a block each. Its neighbours are not told: a fence it joins to nothing stays so. A
+    block without properties has none, one that no hand places stays as it is, and of anybody else - an operator in survival, a
+    creative player that is none - nothing comes."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "light_update", "player_abilities", "game_event", "player_info_update", "entity_event"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    stairs, fence = mc.BLOCK["kOakStairs"] - 11, mc.BLOCK["kOakFence"] - 31      # (the first states: a boolean is true, then false)
+    stair, post = (x, y, z), (x + 1, y, z)
+
+    def lays(block: str, pos: tuple) -> int:
+        """The console sets it, and says which state it is."""
+        srv.console("setblock {} {} {} {}".format(*pos, block))
+        got = collect(a, 3)
+        collect(b, 3)
+        return got[pos]
+
+    at = {"stair": lays("oak_stairs", stair), "post": lays("oak_fence", post)}
+    give(b, 36, I["kDebugStick"])
+    settle(a, b)
+    key = "item.minecraft.debug_stick."
+
+    def sneak(on: bool) -> None:
+        b.send("player_input", bytes([INPUT_SHIFT if on else 0]))
+
+    def does(left: bool, pos: tuple = stair, back: bool = False) -> tuple:
+        """A button on a block: what is said over the hotbar, the state it is then (None: as it was), whether an arm swung."""
+        mark, shown = len(b.chat), len(a.entity_log)
+        sneak(back)
+        dig(b, pos, 1) if left else click(b, pos, 1, seq=1)
+        sneak(False)
+        changed = collect(a, 4)
+        collect(b, 4)
+        said = b.chat[mark:]
+        assert all(m[0] == "system" and m[2] is True for m in said) and len(said) <= 1, said
+        return said[0][1] if said else None, changed.get(pos), "swing_animation" in [e[0] for e in a.entity_log[shown:]]
+
+    # Bob is creative and no operator; then an operator, and a survivor.
+    assert does(True) == (None, None, False) and does(False) == (None, None, False)
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert does(True) == (None, None, False) and does(False) == (None, None, False)
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    del b.chat[:]
+
+    # facing (4 values: a stride of 20), half (2: 10), shape (5: 2), waterlogged (2: 1): in the order of their names.
+    state = at["stair"]
+    facing = ["north", "south", "west", "east"]
+    now = facing[(state - stairs) // 20]
+    after = facing[(facing.index(now) + 1) % 4]
+    said, changed, swung = does(False)
+    assert said == tr(key + "update", "facing", after) and changed == stairs + facing.index(after) * 20 + (state - stairs) % 20 and swung
+    said, changed, swung = does(False, back=True)
+    assert said == tr(key + "update", "facing", now) and changed == state and swung
+    assert does(True) == (tr(key + "select", "facing", now), None, False)
+    assert does(True) == (tr(key + "select", "half", "bottom"), None, False)
+    assert server_menu(b)[36] == (I["kDebugStick"], 1, {"kDebugStickState": {"minecraft:oak_stairs": "half"}}), b.slots[36]
+    assert does(False)[0] == tr(key + "update", "half", "top") and does(False) == (tr(key + "update", "half", "bottom"), state, True)
+    assert does(True, back=True) == (tr(key + "select", "facing", now), None, False)
+    assert does(True, back=True) == (tr(key + "select", "waterlogged", "false"), None, False)
+    # Another block has its own; with the sneak key the last comes first. The fence stands alone, and stays joined to what is not there.
+    assert does(True, post, back=True)[0] == tr(key + "select", "west", "false")
+    assert does(False, post)[0] == tr(key + "update", "west", "true")
+    assert server_menu(b)[36][2] == {"kDebugStickState": {"minecraft:oak_stairs": "waterlogged", "minecraft:oak_fence": "west"}}, b.slots[36]
+    assert does(False)[0] == tr(key + "update", "waterlogged", "true")
+    ground = (x, y - 1, z + 1)
+    srv.console("setblock {} {} {} stone".format(*ground))
+    collect(a, 3), collect(b, 3)
+    assert does(True, ground) == (tr(key + "empty", "minecraft:stone"), None, False)
+    assert does(False, ground) == (tr(key + "empty", "minecraft:stone"), None, False)
+    # Nothing was broken all the while.
+    assert fence <= collect_state(srv, a, post) < fence + 32 and stairs <= collect_state(srv, a, stair) < stairs + 80
+
+
+def collect_state(srv: Server, c: Client, pos: tuple) -> int:
+    """The state of a block as the server has it: a click that does nothing tells of the block it was on."""
+    give(c, 44, I["kStick"])
+    hold(c, 8)
+    click(c, pos, 1, seq=1)
+    return collect(c, 3)[pos]
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0
@@ -9351,7 +10017,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
@@ -18858,6 +19524,13 @@ def the_world_is_kept():
                     "LeftOwner:1b,Fire:300s}")
         srv.console("summon snowball 34.5 -58 34.5 {NoGravity:1b,Owner:[I;5,6,7,8]}")
         srv.console("summon spectral_arrow 36.5 -58 36.5 {NoGravity:1b,Duration:77}")
+        # ...a cloud of its own particle, somebody's, that waits; a bottle and a dragon's fireball that hang where they are.
+        srv.console("summon area_effect_cloud 64.5 -60 48.5 {Radius:2.5f,WaitTime:900000,Duration:77,DurationOnUse:-3,RadiusOnUse:-0.5f,"
+                    'RadiusPerTick:0.25f,ReapplicationDelay:9,Owner:[I;4,3,2,1],potion_duration_scale:0.5f,custom_particle:{type:"flame"},'
+                    'potion_contents:{potion:"minecraft:poison"}}')
+        srv.console('summon splash_potion 66.5 -58 48.5 {NoGravity:1b,Item:{id:"minecraft:splash_potion",'
+                    'components:{"minecraft:potion_contents":{potion:"minecraft:harming"}}}}')
+        srv.console("summon dragon_fireball 68.5 -58 48.5 {acceleration_power:0d,Owner:[I;5,6,7,9]}")
         # ...and an item that is for somebody.
         srv.console('summon item 62.5 -60 44.5 {Item:{id:"minecraft:dirt",count:2},Tags:["theirs"],Owner:[I;7,7,7,7]}')
         settle(a, ticks=3)
@@ -18994,6 +19667,19 @@ def the_world_is_kept():
         ball = re.search(r"Snowball has the following entity data: (.*)", srv.wait_log("Snowball has the following entity data")).group(1)
         assert all(part in ball for part in ("NoGravity: 1b", "Owner: [I; 5, 6, 7, 8]", 'Item: {count: 1, id: "minecraft:snowball"}',
                                              "Pos: [34.5d, -58.0d, 34.5d]")), ball
+        srv.console("data get entity @e[type=area_effect_cloud,limit=1]")
+        cloud = re.search(r"Area Effect Cloud has the following entity data: (.*)", srv.wait_log("Area Effect Cloud has the following entity data")).group(1)
+        assert all(part in cloud for part in (
+            "Radius: 2.5f", "WaitTime: 900000", "Duration: 77", "DurationOnUse: -3", "RadiusOnUse: -0.5f", "RadiusPerTick: 0.25f",
+            "ReapplicationDelay: 9", "Owner: [I; 4, 3, 2, 1]", "potion_duration_scale: 0.5f", 'custom_particle: {type: "minecraft:flame"}',
+            'potion_contents: {potion: "minecraft:poison"}', "Pos: [64.5d, -60.0d, 48.5d]")) and "NoGravity" not in cloud, cloud
+        assert 5 < int(re.search(r"Age: (\d+)[,}]", cloud).group(1)) < 1000, cloud
+        srv.console("data get entity @e[type=splash_potion,limit=1] Item")
+        srv.wait_log('has the following entity data: {components: {"minecraft:potion_contents": {potion: "minecraft:harming"}}, count: 1, '
+                     'id: "minecraft:splash_potion"}')
+        srv.console("data get entity @e[type=dragon_fireball,limit=1]")
+        ball = re.search(r"Dragon Fireball has the following entity data: (.*)", srv.wait_log("Dragon Fireball has the following entity data")).group(1)
+        assert "acceleration_power: 0.0d" in ball and "Owner: [I; 5, 6, 7, 9]" in ball and "Pos: [68.5d, -58.0d, 48.5d]" in ball, ball
         srv.console("data get entity @e[type=spectral_arrow,limit=1] Duration")
         srv.wait_log("has the following entity data: 77")
         srv.console("data get entity @e[tag=theirs,limit=1] Owner")
@@ -19186,6 +19872,13 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {
             "minecraft:overworld": {"total_ticks": mc.Long(30000), "rate": mc.Float(2.0), "paused": mc.Byte(1)},
             "minecraft:the_end": {"total_ticks": mc.Long(77)}}})))
+    # CustomBossEvents' saved data: a CustomBossEvent.Packed by id - one of Alice's, and one that is none (there is no such colour).
+    alice = mc.IntArray(struct.unpack(">4i", bytes.fromhex(mc.offline_uuid("Alice"))))
+    with open(os.path.join(path, "data", "minecraft", "custom_boss_events.dat"), "wb") as f:
+        f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {
+            "a:kept": {"Name": {"text": "Kept", "color": "gold"}, "Visible": mc.Byte(1), "Value": 30, "Max": 40, "Color": "blue",
+                       "DarkenScreen": mc.Byte(1), "CreateWorldFog": mc.Byte(1), "Players": [alice]},
+            "a:none": {"Name": "None", "Visible": mc.Byte(1), "Color": "black", "Players": [alice]}}})))
     with open(os.path.join(path, "data", "minecraft", "world_gen_settings.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"seed": mc.Long(42), "dimensions": {
             "minecraft:overworld": {"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
@@ -19354,6 +20047,8 @@ def a_vanilla_world_is_imported():
         now, clocks = c.time_log[0]
         assert 123456 <= now <= 123456 + 400, now
         assert clocks == {OVERWORLD: (30000, 0.0, 0.0), THE_END: (77 + now - 123456, 0.0, 1.0)}, (now, clocks)
+        # ...and the bars of /bossbar, for whom they were shown to.
+        assert bars_of(c) == [bar({"text": "Kept", "color": "gold"}, 0.75, "blue") | {"flags": 5}], c.bars
         desert, jungle = (mc.load_registry("worldgen_biome").index(f"minecraft:{b}") for b in ("desert", "jungle"))
         sand = mc.BLOCK["kSandstone"]
         beyond = c.chunks[(-3, 1)]                       # never in the vanilla world: the generator's
@@ -19654,6 +20349,342 @@ def a_command_reaches_into_another_dimension(srv: Server):
     went = crossed(a)
     assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["teleport"]["pos"] == (8.5, 70.0, 8.5), went
     assert went["said"] == [tr("commands.teleport.success.entity.single", alice, bob)], went["said"]
+
+
+def bar_name(bar: str, name, color: str = "white") -> dict:
+    """CustomBossEvent.getDisplayName: the name in brackets, in the bar's colour (BossBarColor.getFormatting), its id beside it."""
+    return {"translate": "chat.square_brackets", "with": [name], "color": color, "insertion": bar,
+            "hover_event": {"action": "show_text", "value": bar}}
+
+
+def bar(name, progress: float, color: str = "white", overlay: str = "progress") -> dict:
+    """A bar as it is on a client's screen (Client.bars)."""
+    return {"name": name, "progress": f32(progress), "color": color, "overlay": overlay, "flags": 0}
+
+
+def bars_of(c: Client) -> list:
+    return list(c.bars.values())
+
+
+def bars_told(c: Client, mark: int) -> list:
+    return [(op, said) for op, _, said in c.bar_log[mark:]]
+
+
+@test()
+def a_boss_bar_is_shown_to_its_players(srv: Server):
+    """/bossbar (BossBarCommands, CustomBossEvent): whoever is a player of a bar is told what of it changed and nothing else,
+    nobody is told while it is hidden, and who leaves and comes back is shown it again (CustomBossEvents.onPlayerConnect)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+
+    def said(line: str) -> list:
+        got = run_command(a, "bossbar " + line)["said"]
+        settle(b, ticks=2)
+        return got
+    # ---- what is refused, and that it does nothing
+    assert said("list") == [tr("commands.bossbar.list.bars.none")]
+    assert said("set lights value 3") == [failure(tr("commands.bossbar.unknown", "minecraft:lights"))]
+    lights = bar_name("minecraft:lights", "Lights")
+    assert said('add lights "Lights"') == [tr("commands.bossbar.create.success", lights)]
+    assert said('add minecraft:lights "Others"') == [failure(tr("commands.bossbar.create.failed", "minecraft:lights"))]
+    assert said("set lights players") == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert said("set lights value 0") == [failure(tr("commands.bossbar.set.value.unchanged"))]
+    assert said("set lights max 100") == [failure(tr("commands.bossbar.set.max.unchanged"))]
+    assert said("set lights color white") == [failure(tr("commands.bossbar.set.color.unchanged"))]
+    assert said("set lights style progress") == [failure(tr("commands.bossbar.set.style.unchanged"))]
+    assert said("set lights visible true") == [failure(tr("commands.bossbar.set.visibility.unchanged.visible"))]
+    assert said('set lights name {text:"Lights"}') == [failure(tr("commands.bossbar.set.name.unchanged"))]
+    assert said(f'add wide ["{"é" * 200}",{",".join([chr(34) + "é" * 200 + chr(34)] * 100)}]') == \
+        [failure("That name is too large for this server")]
+    assert said("list") == [tr("commands.bossbar.list.bars.some", 1, lights)] and not a.bar_log and not b.bar_log
+    # ---- Bob's: a bar whole, then what changes of it
+    assert said("set lights players Bob") == [tr("commands.bossbar.set.players.success.some", lights, 1, player_name("Bob"))]
+    assert bars_of(b) == [bar("Lights", 0.0)] and not a.bar_log
+    (uuid,), mark = b.bars, len(b.bar_log)
+    assert said("set lights value 25") == [tr("commands.bossbar.set.value.success", lights, 25)]
+    assert said("set lights max 50") == [tr("commands.bossbar.set.max.success", lights, 50)]
+    assert said("set lights value 2000000000") == [tr("commands.bossbar.set.value.success", lights, 2000000000)]
+    said("set lights value 50")                       # as full as it was: nobody is told
+    lights = bar_name("minecraft:lights", "Lights", "dark_red")
+    assert said("set lights color red") == [tr("commands.bossbar.set.color.success", lights)]
+    said("set lights style notched_12")
+    said('set lights name {text:"Out",bold:true}')
+    out = {"text": "Out", "bold": mc.Byte(1)}
+    assert bars_told(b, mark) == [("progress", {"progress": 0.25}), ("progress", {"progress": 0.5}), ("progress", {"progress": 1.0}),
+                                  ("style", {"color": "red", "overlay": "progress"}),
+                                  ("style", {"color": "red", "overlay": "notched_12"}), ("name", {"name": out})], b.bar_log
+    # ---- hidden: off the screen, and what changes meanwhile is seen when it is shown again
+    mark = len(b.bar_log)
+    said("set lights visible false")
+    assert not b.bars
+    said("set lights value 10")
+    said("set lights players @a")
+    assert bars_told(b, mark) == [("remove", {})] and not a.bar_log, b.bar_log
+    said("set lights visible true")
+    assert bars_of(b) == bars_of(a) == [bar(out, 0.2, "red", "notched_12")] and list(b.bars) == [uuid], (a.bars, b.bars)
+    # ---- who leaves is a player of it still; who comes back is shown its bars in the order of a map by their ids:
+    # "minecraft:lights" in the bucket behind that of "a:b"
+    said('add a:b "Second"')
+    said("set a:b players @a")
+    assert [x["name"] for x in bars_of(b)] == [out, "Second"], b.bars
+    b.close()
+    pass_ticks((a,), lambda got: any(name == "player_info_remove" for _, name, _ in got))
+    a.mark_chat_read()
+    lights = bar_name("minecraft:lights", out, "dark_red")
+    assert said_one(a, "bossbar get lights players") == tr("commands.bossbar.get.players.some", lights, 1, player_name("Alice"))
+    run_command(a, "bossbar set lights value 20")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    assert bars_told(b, 0) == [("add", bar("Second", 0.0)), ("add", bar(out, 0.4, "red", "notched_12"))], b.bar_log
+    # ---- gone: off everybody's screen, and its id is another's to take
+    a.mark_chat_read()
+    assert said("remove lights") == [tr("commands.bossbar.remove.success", lights)]
+    assert [x["name"] for x in bars_of(a)] == [x["name"] for x in bars_of(b)] == ["Second"], (a.bars, b.bars)
+    said('add lights "Anew"')
+    said("set lights players @a")
+    assert bars_of(b)[1] == bar("Anew", 0.0) and uuid not in b.bars
+
+
+@test()
+def a_boss_bar_is_set_from_another_dimension(srv: Server):
+    """The bars of /bossbar are the server's: a line typed in one dimension is seen by the players of the others, its selectors
+    find them there, and every dimension reads what any of them wrote (server/custom_bars.hpp)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    far = bar_name("minecraft:far", "Far")
+    assert reaches(a, 'bossbar add far "Far"', (b,)) == [tr("commands.bossbar.create.success", far)]
+    # ---- whom a selector names, wherever they are: one sentence, their names in the order they joined in
+    both = {"text": "", "extra": [player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]}
+    assert reaches(a, "bossbar set far players @a", (b,)) == [tr("commands.bossbar.set.players.success.some", far, 2, both)]
+    pass_ticks((a, b), lambda got: bool(b.bars))
+    assert bars_of(a) == bars_of(b) == [bar("Far", 0.0)] and list(a.bars) == list(b.bars), (a.bars, b.bars)
+    assert reaches(a, "bossbar set far players @a", (b,)) == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert reaches(a, "bossbar get far players", (b,)) == [tr("commands.bossbar.get.players.some", far, 2, both)]
+    # ---- each thing it shows, over there
+    mark = len(b.bar_log)
+    for line in ("value 40", "max 80", "color blue", "style notched_20", 'name "Near"', "visible false", "visible true"):
+        reaches(a, "bossbar set far " + line, (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 7)
+    assert bars_told(b, mark) == [
+        ("progress", {"progress": f32(0.4)}), ("progress", {"progress": 0.5}), ("style", {"color": "blue", "overlay": "progress"}),
+        ("style", {"color": "blue", "overlay": "notched_20"}), ("name", {"name": "Near"}), ("remove", {}),
+        ("add", bar("Near", 0.5, "blue", "notched_20"))], b.bar_log
+    # ---- and the other way: read there, and written there
+    near = bar_name("minecraft:far", "Near", "blue")
+    there = "execute in minecraft:the_nether run bossbar "
+    assert reaches(a, there + 'add far "Another"', (b,)) == [failure(tr("commands.bossbar.create.failed", "minecraft:far"))]
+    assert reaches(a, there + "get far value", (b,)) == [tr("commands.bossbar.get.value", near, 40)]
+    assert reaches(a, there + "set far value 60", (b,)) == [tr("commands.bossbar.set.value.success", near, 60)]
+    pass_ticks((a, b), lambda got: bars_of(a)[0]["progress"] == bars_of(b)[0]["progress"] == 0.75)
+    assert reaches(a, "bossbar get far value", (b,)) == [tr("commands.bossbar.get.value", near, 60)]
+    assert reaches(a, there + "set far players @s", (b,)) == [tr("commands.bossbar.set.players.success.some", near, 1, player_name("Alice"))]
+    pass_ticks((a, b), lambda got: not b.bars)
+    assert reaches(a, there + "remove far", (b,)) == [tr("commands.bossbar.remove.success", near)]
+    pass_ticks((a, b), lambda got: not a.bars)
+    assert reaches(a, "bossbar list", (b,)) == [tr("commands.bossbar.list.bars.none")]
+
+
+@test()
+def a_boss_bar_goes_along_to_the_nether_and_back(srv: Server):
+    """A client keeps its bars when its level is made anew, and a server says nothing of them (ServerPlayer.teleport and
+    PlayerList.respawn do not): not to who changes its dimension, not to who comes back from death - who goes on hearing what
+    changes. What changes while a player is on its way it hears once, where it arrives."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for one in ("one", "two", "three"):
+        run_command(a, f'bossbar add {one} "{one}"')
+    run_command(a, "bossbar set one players @a")
+    run_command(a, "bossbar set two players @a")
+    settle(b)
+    assert [x["name"] for x in bars_of(b)] == ["one", "two"], b.bars
+    (one, two), mark = b.bars, len(b.bar_log)
+
+    def sent(place: str, *lines: str) -> None:
+        """Bob goes there, and the lines behind it are read by the game he leaves in the same loop."""
+        chat = len(a.chat)
+        b.order = []
+        a.send_together(*(("chat_command", mc.mc_str(line)) for line in (f"execute in minecraft:{place} run tp Bob 8.5 70 8.5", *lines)))
+        crossed(b, said=False)
+        b.send("player_loaded")
+        pass_ticks((a, b), lambda got: len(a.said(chat)) >= 1 + len(lines))
+        settle(b)
+    sent("the_nether")
+    assert len(b.bar_log) == mark, b.bar_log[mark:]
+    reaches(a, "bossbar set one value 50", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 1)
+    assert b.bar_log[mark:] == [("progress", one, {"progress": 0.5})], b.bar_log[mark:]
+    sent("overworld")
+    assert len(b.bar_log) == mark + 1, b.bar_log[mark:]
+    # ---- there again, and everything about them changes behind the line that sends it: once each, and not what it was between
+    mark = len(b.bar_log)
+    sent("the_nether", "bossbar set one value 60", "bossbar set one value 70", "bossbar set one color red", 'bossbar set one name "One"',
+         "bossbar remove two", "bossbar set three players Bob")
+    pass_ticks((a, b), lambda got: len(b.bar_log) == mark + 5)
+    settle(b)
+    assert len(b.bar_log) == mark + 5 and b.bar_log[mark] == ("remove", two, {}), b.bar_log[mark:]
+    assert [x for x in b.bar_log[mark + 1:] if x[1] == one] == [
+        ("progress", one, {"progress": f32(0.7)}), ("name", one, {"name": "One"}), ("style", one, {"color": "red", "overlay": "progress"})], \
+        b.bar_log[mark:]
+    assert bars_of(b) == [bar("One", 0.7, "red"), bar("three", 0.0)], b.bars
+    # ---- dead there, and back at the world's spawn: nothing of it, and it is the same player to its bars
+    mark = len(b.bar_log)
+    reaches(a, "kill Bob", (b,))
+    pass_ticks((a, b), lambda got: b.death_message is not None)
+    reaches(a, "bossbar set one value 80", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) > mark)
+    back = len(b.respawns)
+    b.send("client_command", mc.varint(0))
+    pass_ticks((a, b), lambda got: len(b.respawns) > back)
+    assert b.dimension == "minecraft:overworld"
+    reaches(a, "bossbar set one value 90", (b,))
+    pass_ticks((a, b), lambda got: len(b.bar_log) > mark + 1)
+    assert b.bar_log[mark:] == [("progress", one, {"progress": f32(0.8)}), ("progress", one, {"progress": f32(0.9)})], b.bar_log[mark:]
+
+
+@test()
+def a_bar_is_there_before_it_is_changed():
+    """Two are sent to the nether at once, are made players of a bar while they are on their way, and what one of them typed
+    behind the line that sent her changes the bar - or takes it away - where they arrive, before the other has been told all
+    of his arrival: each is shown the bar and then what becomes of it. (A client throws over a change of a bar it does not
+    have, and keeps for good one that is taken away before it comes: BossHealthOverlay.)"""
+    for line, left in (("value 50", [bar("X", 0.5)]), ("remove", [])):
+        # (Five ticks a second: what is sent together behind a ping's answer is read in one loop.)
+        srv = Server(EXE, tick_rate=5)
+        try:
+            a, b, c = srv.client(), srv.client(), srv.client()
+            join(a, "Alice"), join(b, "Bob"), join(c, "Carol")
+            for cl in (a, b, c):
+                cl.send("player_loaded")
+            pass_ticks((a, b, c), lambda got: True)
+            srv.console("op Alice")
+            srv.console("op Carol")
+            srv.console('bossbar add x "X"')
+            srv.wait_log("Created custom bossbar", clients=(a, b, c))
+            pass_ticks((a, b, c), lambda got: c.permission_level == 4)
+            typed = "bossbar remove x" if line == "remove" else "bossbar set x " + line
+            a.send_together(*(("chat_command", mc.mc_str(x)) for x in ("execute in minecraft:the_nether run tp @a[name=!Carol] 8.5 70 8.5", typed)))
+            c.send("chat_command", mc.mc_str("bossbar set x players @a"))
+            pass_ticks((a, b, c), lambda got: all(len(cl.respawns) == 1 and cl.bar_log for cl in (a, b)) and bars_of(b) == left)
+            pass_ticks((a, b, c), lambda got: bars_of(c) == left)
+            for cl in (a, b):
+                assert cl.bar_log[0][0] == "add" and bars_of(cl) == left, cl.bar_log
+        finally:
+            assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+
+@test(heavy=True, generate_nether_and_end="true", generate_structures="false")
+def who_waits_for_a_portals_other_side_is_online(srv: Server):
+    """A player that a portal takes is in PlayerList all the while; here it is nobody's until the other side is found, which waits for
+    the nether's terrain to be made (Game::admit_arrivals). `/bossbar set ... players @a` names it all the same - by the roster,
+    where the selector asks for nothing but what that knows - and it is shown the bar when it is there."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    assert run_command(a, 'bossbar add x "X"')["said"]
+    x, alice, bob = bar_name("minecraft:x", "X"), player_name("Alice"), player_name("Bob")
+    both = {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, bob]}
+    a.send("chat_command", mc.mc_str("tp Bob 20.5 -60 8.5"))
+    pass_ticks((a, b), lambda got: any(cl is b and name == "player_position" for cl, name, _ in got))
+    a.mark_chat_read()
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("setblock 20 -60 8 nether_portal"))
+    # (Bob is not asked for a ping's answer: nobody has him who would give it.)
+    pass_ticks((a,), lambda got: not of_type(a, "kPlayer") and a.said(mark))
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert reaches(a, "bossbar set x players @a[gamemode=survival]") == [tr("commands.bossbar.set.players.success.none", x)]
+    assert reaches(a, "bossbar set x players @a[gamemode=creative,name=Bob]") == [tr("commands.bossbar.set.players.success.some", x, 1, bob)]
+    assert reaches(a, "bossbar set x players Bob") == [failure(tr("commands.bossbar.set.players.unchanged"))]
+    assert reaches(a, "bossbar set x players @a[limit=1]") == [tr("commands.bossbar.set.players.success.some", x, 1, alice)]
+    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    assert "Bob arrives" not in srv.read_log(), "the other side was there at once: this says nothing"
+    pass_ticks((a, b), lambda got: bool(b.bars), ticks=6000)
+    assert len(b.respawns) == 1 and bars_of(b) == bars_of(a) == [bar("X", 0.0)], (b.respawns, b.bar_log)
+
+
+@test()
+def boss_bars_are_kept():
+    """The bars of /bossbar are the world's (CustomBossEvents: SavedData; here in world.json): a server that is started again
+    has each with all it was - and with the players it was shown to, who are shown it as they join."""
+    world = tempfile.mkdtemp(prefix="world-bars-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        # (A name with half a letter of two halves in it, which no UTF-8 has: the world is written all the same.)
+        lines = ['add first {text:"\\ud83d\\ude00 \\ud800 é",color:"gold",extra:["\\n",{translate:"block.minecraft.stone"}]}', "set first max 7", "set first value 3",
+                 "set first color purple", "set first style notched_6", "set first players @a", 'add probe:hidden "Hidden"',
+                 "set probe:hidden players @a", "set probe:hidden visible false", 'add gone "Gone"', "set gone players @a", "remove gone",
+                 'add nobody "Nobody\'s"']
+        for line in lines:
+            got = run_command(a, "bossbar " + line)["said"]
+            assert len(got) == 1 and got[0].get("translate", "").startswith("commands.bossbar."), (line, got)
+        first = bars_of(a)
+        assert len(first) == 1 and first[0]["progress"] == f32(3 / 7) and first[0]["overlay"] == "notched_6", first
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            kept = json.load(f)
+        assert sorted(kept["boss_bars"]) == ["minecraft:first", "minecraft:nobody", "probe:hidden"]
+        # By hand: one whose name is no text (a colour alone) is shown by its id, and one that is no bar is gone.
+        players = "Players:[[I;" + ",".join(map(str, struct.unpack(">4i", bytes.fromhex(mc.offline_uuid("Alice"))))) + "]]"
+        kept["boss_bars"] |= {"a:odd": '{Name:{color:"red"},Visible:1b,' + players + "}", "a:none": "{Value:1," + players + "}"}
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(kept, f)
+
+        srv = Server(EXE, world=world)
+        a, b = srv.client(), srv.client()
+        join(a, "Alice"), join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        assert [x["name"] for x in bars_of(a)] == [first[0]["name"], "a:odd"] and bars_of(a)[0] == first[0] and not b.bar_log, (a.bars, b.bars)
+        log = srv.read_log()
+        assert "the boss bar a:odd has a name that is no text" in log and "the boss bar a:none cannot be read" in log, log
+        make_op(srv, a, "Alice")
+        assert run_command(a, "bossbar list")["said"][0]["with"][0] == 4
+        assert run_command(a, "bossbar get first max")["said"][0]["with"][1] == 7
+        run_command(a, "bossbar set probe:hidden visible true")
+        assert bars_of(a)[2] == bar("Hidden", 0.0)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -19981,6 +21012,204 @@ def everybody_who_carries_a_map_is_on_it(srv: Server):
     told({a: [alice, bob], b: [alice, bob]})
     b.close()
     told({a: [alice]}, here=(a, c))
+
+
+BANNERS = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+
+
+def banner_mark(pos: tuple, color: str, name=None, middle: float = 0.5) -> tuple:
+    """The mark of a banner on a map whose middle is (0, 0), a block a point: MapDecorationTypes.WHITE_BANNER (the tenth) and on, turned
+    half round (180 degrees are eight sixteenths). `middle`: where in its block it is put."""
+    at = [int(v * 2 + 0.5) for v in (pos[0] + middle, pos[2] + middle)]
+    return 10 + BANNERS.index(color), at[0], at[1], 8, name
+
+
+@test()
+def a_map_shows_a_hole_in_the_world(srv: Server):
+    """MapItem.update: a column with nothing in it is drawn as bedrock ("Blocks.BEDROCK.defaultBlockState()"), whose colour is a stone's."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    srv.console("fill 0 -64 0 5 -61 5 air")
+    settle(a)
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a,), lambda got: 0 in a.maps)
+    a.send(*naming_a_map(36, 0))
+    point = lambda x, z: a.maps[0]["colors"][x + 64 + (z + 64) * 128] >> 2     # noqa: E731
+    pass_ticks((a,), lambda got: point(2, 3) and point(8, 8), ticks=60)
+    assert (point(2, 3), point(8, 8)) == (11, 1), (point(2, 3), point(8, 8))    # MapColor.STONE, GRASS
+
+
+@test()
+def a_banner_is_marked_on_a_map(srv: Server):
+    """MapItem.useOn: a map that is used on a banner shows it - its colour, its name, to everybody who carries the map - and shows it no
+    more when it is used on it again. One that has changed meanwhile is another, which takes its place. Who holds the map where the banner
+    stood sees the mark go when that is gone, or is another by now; who only carries it does not. A banner that the map does not reach,
+    or one beside what is no banner, is not marked; a stack that names no map does nothing."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+    x, y, z = int(SPAWN[0]) + 1, int(SPAWN[1]), int(SPAWN[2]) + 2
+    here, beside = (x, y, z), (x + 1, y, z)
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    b.send(*naming_a_map(36, 0))
+    a.send(*naming_a_map(38, 0))                            # (Alice carries it, and holds nothing)
+    hold(b, 0)
+    alice, bob = on_the_map(*SPAWN[::2]), on_the_map(SPAWN[0] + 2, SPAWN[2])
+
+    def shows(*marks) -> None:
+        map_shows({a: [alice, bob, *marks], b: [alice, bob, *marks]}, (a, b))
+
+    def lays(block: str, pos: tuple = here) -> None:
+        srv.console("setblock {} {} {} {}".format(*pos, block))
+        settle(a, b)
+
+    def used(pos: tuple = here, face: int = 1) -> bool:
+        """The map is used on it: does the arm swing?"""
+        mark = len(a.entity_log)
+        click(b, pos, face, seq=1)
+        settle(a, b)
+        return "swing_animation" in [e[0] for e in a.entity_log[mark:]]
+
+    shows()
+    lays('red_banner[rotation=3]{CustomName:{text:"Home",color:"gold"}}')
+    assert used()
+    home = banner_mark(here, "red", {"text": "Home", "color": "gold"})
+    shows(home)
+    lays("stone", beside)
+    assert not used(beside)
+    lays('blue_wall_banner[facing=south]', beside)
+    assert used(beside)
+    side = banner_mark(beside, "blue")
+    shows(home, side)
+    assert used(beside)
+    shows(home)
+    assert used(beside)
+    shows(home, side)
+    # Another name, then another colour, at the same place - put there and marked before the map is drawn over it, or the mark went with
+    # the first one: one mark, which is the new one's.
+    lays('red_banner[rotation=3]{CustomName:"Away"}')
+    shows(side)
+    assert used()
+    shows(side, banner_mark(here, "red", "Away"))
+    # Nobody has it in a hand: the banner goes, and the mark stays until somebody looks.
+    hold(b, 5)
+    settle(a, b)
+    lays("air"), lays("green_banner")
+    settle(a, b, ticks=40)
+    shows(side, banner_mark(here, "red", "Away"))
+    hold(b, 0)
+    shows(side)
+    lays("air", beside)
+    shows()
+    # Off the map: the middle of its 128 blocks is (0, 0), and 63 from there is its edge.
+    far = (63, y, 8)
+    for at in range(16, 61, 4):
+        stand(a, at - 1.5, 8.5), stand(b, at + 0.5, 8.5)
+        settle(a, b, ticks=1)
+    lays("white_banner", far), lays("white_banner", (62, y, 8))
+    assert not used(far)
+    assert used((62, y, 8))
+    edge = banner_mark((62, y, 8), "white")
+    pass_ticks((a, b), lambda got: edge in a.maps[0]["marks"] and len(a.maps[0]["marks"]) == 3)
+    # A stack that names no map, or one there is not.
+    for stack in (mc.item_stack(I["kFilledMap"], 1), mc.item_stack(I["kFilledMap"], 1, {"kMapId": varint(77)})):
+        b.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
+        settle(a, b)
+        assert used((62, y, 8))
+    pass_ticks((a, b), lambda got: edge in a.maps[0]["marks"])
+
+
+@test()
+def the_banners_on_a_map_are_kept():
+    """MapItemSavedData.CODEC: the banners of a map are saved with it, and are on it when it is loaded - at the corner of their blocks, where
+    they were put in the middle: "banner.pos().getX(), banner.pos().getZ()". One that was broken meanwhile goes when the map is held."""
+    world = tempfile.mkdtemp(prefix="world-map-banners-")
+    srv = None
+    x, y, z = int(SPAWN[0]) + 1, int(SPAWN[1]), int(SPAWN[2]) + 2
+    here, there = (x, y, z), (x + 1, y, z)
+    me = on_the_map(*SPAWN[::2])
+
+    def joined() -> Client:
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        c.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+        return c
+
+    try:
+        srv = Server(EXE, world=world)
+        a = joined()
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        a.send(*naming_a_map(36, 0))
+        srv.console("setblock {} {} {} lime_banner{{CustomName:\"Kept\"}}".format(*here))
+        srv.console("setblock {} {} {} black_banner".format(*there))
+        settle(a)
+        click(a, here, 1, seq=1), click(a, there, 1, seq=2)
+        map_shows({a: [me, banner_mark(here, "lime", "Kept"), banner_mark(there, "black")]}, (a,))
+        hold(a, 5)
+        settle(a)
+        srv.console("setblock {} {} {} air".format(*there))
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        a = joined()
+        kept = banner_mark(here, "lime", "Kept", 0.0)
+        map_shows({a: [me, kept, banner_mark(there, "black", None, 0.0)]}, (a,))
+        hold(a, 0)
+        map_shows({a: [me, kept]}, (a,))
+        click(a, here, 1, seq=1)
+        map_shows({a: [me]}, (a,))
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_map_is_marked_from_another_dimension(srv: Server):
+    """MapItem.useOn asks nothing of where the banner stands: a map of the overworld that is used on one in the nether shows it at that place,
+    to who carries it in either - until somebody holds the map at that place in the overworld, where no such banner is."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+    pass_ticks((a, b), lambda got: True)
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    b.send(*naming_a_map(37, 0))
+    hold(b, 3)                                              # (Bob carries it and holds nothing)
+    a.send(*naming_a_map(36, 0))
+    alice, bob = on_the_map(8.5, 8.5), on_the_map(*SPAWN[::2])
+    map_shows({b: [alice, bob]}, (a, b))
+    goes_over(srv, a, "Alice", "the_nether")
+    a.send("player_loaded")
+    pos = (9, 70, 10)
+    srv.console("execute in minecraft:the_nether run fill 7 69 7 11 69 11 stone")
+    srv.console("execute in minecraft:the_nether run fill 7 70 7 11 72 11 air")
+    srv.console("execute in minecraft:the_nether run setblock {} {} {} cyan_banner{{CustomName:\"Below\"}}".format(*pos))
+    map_shows({a: [alice, bob]}, (a, b))
+    settle(a, b)
+    click(a, pos, 1, seq=1)
+    below = banner_mark(pos, "cyan", "Below")
+    map_shows({a: [alice, bob, below], b: [alice, bob, below]}, (a, b))
+    click(a, pos, 1, seq=2)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
+    click(a, pos, 1, seq=3)
+    map_shows({a: [alice, bob, below], b: [alice, bob, below]}, (a, b))
+    hold(b, 1)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
 
 
 @test()
@@ -20426,7 +21655,10 @@ def a_table_makes_no_more_maps_than_its_player_may(srv: Server):
     assert w["slots"][:3] == [None, plain("kPaper", 2), None], w["slots"][:3]
 
 
-@test(sync_chunk_writes="false")                         # (a file for each of two thousand maps, when the server stops)
+# (A file for each of two thousand maps, when the server stops. And twenty-five ticks a second: of a thing that lies there its speed is told twice
+# every twenty ticks, as vanilla has it - what it falls by, and that it does not -, which of eighteen hundred at a hundred ticks a second is more
+# than a client in Python reads on a busy machine: it fell behind for good, and was thrown out.)
+@test(sync_chunk_writes="false", tick_rate=25)
 def crafters_make_so_many_maps_at_a_time(srv: Server):
     """CrafterBlock.dispenseFrom, of 1936 crafters that are to make a map larger in one tick: 1850 do (MapThrottle: the
     crafters of a dimension, and five more a second) - the others click as one that has nothing to make, and what lies in
@@ -33195,6 +34427,524 @@ def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
         if ground.id not in of_type(a, "kSmallFireball"):
             break
     assert ground.id not in of_type(a, "kSmallFireball") and is_fire(changed.get((fx + 2, -60, fz + 4))), changed
+
+
+# ----------------------------------------------------------------------------- bottles that break, and clouds
+
+def _potion(name: str) -> str:
+    """The components of a stack that holds a potion."""
+    return f'components:{{"minecraft:potion_contents":{{potion:"minecraft:{name}"}}}}'
+
+
+def _flown_out(a: Client, eid: int, ticks: int = 12) -> dict:
+    """Ticks until what flies is gone, one at a time: the blocks that changed on the way."""
+    changed: dict = {}
+    for _ in range(ticks):
+        changed.update(step_game(a, 1))
+        if eid not in a.entities:
+            return changed
+    raise AssertionError(f"{eid} flies still after {ticks} ticks: {a.entities[eid].pos}")
+
+
+def _about(value: str, low: float, high: float) -> bool:
+    return low <= float(value.rstrip("dfsbL")) <= high
+
+
+@test()
+def a_cloud_gives_its_potion_to_who_stands_in_it(srv: Server):
+    """AreaEffectCloud.tick: a cloud waits - and is shown to -, shrinks with every tick, and with its fifth one poisons a pig that
+    stands in it for the potion's whole time, half a block smaller for it; a zombie, whom poison does nothing, and a pig in the corner of its
+    box, farther than its radius, cost it nothing. The pig is let be until its reapplication delay is over, and the cloud is gone
+    when its duration is, counted from the end of its wait."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for tag, dx, dz in (("in", 5, 0), ("corner", 7.2, 2.2)):
+        run_command(a, f'summon pig {x + dx} {y} {z + dz} {{NoAI:1b,Tags:["{tag}"]}}')
+    run_command(a, f'summon zombie {x + 5} {y} {z + 1} {{NoAI:1b,Tags:["dead"]}}')
+    cloud = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5} {y} {z} {{Tags:["c"],WaitTime:3,Duration:40,'
+                 'RadiusPerTick:-0.01f,RadiusOnUse:-0.5f,potion_contents:{potion:"minecraft:poison"}}')
+    RADIUS, WAITS, PARTICLE = (mc.CLOUD_DATA[k] for k in ("kRadius", "kWaiting", "kParticle"))
+    FLOAT, BOOL = mc.SERIALIZER["kFloat"], mc.SERIALIZER["kBoolean"]
+    assert cloud.data == {PARTICLE: (mc.SERIALIZER["kParticle"], [(mc.EFFECT["kColouredParticle"], 0xFF87A363)])}, cloud.data
+    step_game(a, 2)
+    settle(a)
+    assert cloud.data[WAITS] == (BOOL, True) and RADIUS not in cloud.data, cloud.data
+    step_game(a, 1)
+    settle(a)
+    assert cloud.data[WAITS] == (BOOL, False) and cloud.data[RADIUS][0] == FLOAT and abs(cloud.data[RADIUS][1] - 2.99) < 1e-5, cloud.data
+    step_game(a, 1)
+    assert "active_effects" not in _entity_tag(a, "@e[tag=in,limit=1]", "{}"), "its fourth tick: nobody yet"
+    step_game(a, 1)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 2.47) < 1e-5, cloud.data
+    assert _entity_tag(a, "@e[tag=in,limit=1]", "active_effects[0].id") == '"minecraft:poison"'
+    assert _entity_tag(a, "@e[tag=in,limit=1]", "active_effects[0].duration") in ("900", "899")
+    for tag in ("corner", "dead"):
+        assert "active_effects" not in _entity_tag(a, f"@e[tag={tag},limit=1]", "{}"), tag
+    step_game(a, 19)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 2.28) < 1e-5, cloud.data
+    step_game(a, 1)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 1.77) < 1e-5, cloud.data
+    assert _entity_tag(a, "@e[tag=c,limit=1]", "Age") == "25" and _entity_tag(a, "@e[tag=c,limit=1]", "WaitTime") == "3"
+    step_game(a, 17)
+    settle(a)
+    assert cloud.id in a.entities
+    step_game(a, 1)
+    settle(a)
+    assert cloud.id not in a.entities, "forty ticks after its wait"
+
+
+@test()
+def a_clouds_instant_effect_is_its_owners_doing_and_uses_it_up(srv: Server):
+    """An instant effect of a cloud does half of what it would (applyInstantaneousEffect ... 0.5), as magic of the cloud's by who owns
+    it; each it reaches takes `DurationOnUse` off its time, and one with none left is gone before it reaches the next. Of two clouds over
+    one pig each does its own. One with nothing in it reaches nobody, and one whose radius falls under half a block is gone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    owner = _mob(a, "kCow", f"summon cow {x - 5} {y} {z} {{NoAI:1b,UUID:[I;11,22,33,44]}}")
+    pig = _mob(a, "kPig", f'summon pig {x + 5} {y} {z} {{NoAI:1b,Tags:["p"]}}')
+    cloud = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5} {y} {z} {{WaitTime:0,Duration:100,DurationOnUse:-100,'
+                 'Owner:[I;11,22,33,44],potion_contents:{potion:"minecraft:harming"}}')
+    other = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5.5} {y} {z} {{WaitTime:0,RadiusPerTick:-0.4f,Radius:3f,'
+                 'potion_contents:{potion:"minecraft:swiftness"}}')
+    empty = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x + 5} {y} {z} {{WaitTime:0,RadiusOnUse:-1f}}")
+    step_game(a, 4)
+    settle(a)
+    assert not a.damage_events
+    step_game(a, 1)
+    settle(a)
+    assert a.damage_events == [(pig.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], owner.id, cloud.id, None)], a.damage_events
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Health") == "7.0f"                  # "(int) (0.5 * (double) (6 << 0) + 0.5)"
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].id") == '"minecraft:speed"'
+    assert cloud.id not in a.entities and other.id in a.entities
+    assert mc.CLOUD_DATA["kRadius"] not in empty.data, empty.data
+    step_game(a, 1)
+    settle(a)
+    assert other.id in a.entities, "3 - 6 * 0.4: six tenths"
+    step_game(a, 1)
+    settle(a)
+    assert other.id not in a.entities and empty.id in a.entities
+
+
+@test()
+def a_clouds_numbers_may_be_anything(srv: Server):
+    """What a tag says of a cloud and of a bottle is any number there is: an age, a wait and a duration at the ends of an int, a radius and
+    what it changes by that are no numbers or have no end, a duration scale likewise. Each ticks, over somebody it reaches, or is gone; a
+    radius is held to thirty-two blocks; and the server goes on."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f'summon pig {x + 6} {y} {z} {{NoAI:1b,Invulnerable:1b,Tags:["p"]}}')
+    least, most, effect = -2147483648, 2147483647, 'potion_contents:{potion:"minecraft:swiftness"}'
+    for more in (f"Age:{most},WaitTime:{least},Duration:{most}", f"Age:{least},WaitTime:{most},Duration:{least}",
+                 f"WaitTime:0,ReapplicationDelay:{most},DurationOnUse:{least},Duration:{most}", f"WaitTime:0,ReapplicationDelay:{least},RadiusOnUse:1e38f",
+                 f"WaitTime:0,DurationOnUse:{most},Duration:{most}", "WaitTime:0,Radius:-5f", "WaitTime:0,potion_duration_scale:1e38f",
+                 "WaitTime:0,potion_duration_scale:-1e38f", "WaitTime:0,RadiusPerTick:-1e38f"):
+        run_command(a, f"summon area_effect_cloud {x + 6} {y} {z} {{{more},{effect}}}")
+    wide = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x + 6} {y} {z} {{WaitTime:0,Radius:1e38f,RadiusPerTick:1e38f,{effect}}}")
+    assert wide.data[mc.CLOUD_DATA["kRadius"]][1] == 32.0, wide.data
+    for scale in ("1e38f", "-1e38f"):
+        run_command(a, f'summon splash_potion {x + 6} {y + 2} {z + 1.5} {{Motion:[0.0d,-0.5d,0.0d],Item:{{id:"minecraft:splash_potion",components:'
+                       f'{{"minecraft:potion_contents":{{potion:"minecraft:swiftness"}},"minecraft:potion_duration_scale":{scale}}}}}}}')
+    step_game(a, 26)
+    settle(a)
+    assert wide.id in a.entities and wide.data[mc.CLOUD_DATA["kRadius"]][1] == 32.0, wide.data
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].id") == '"minecraft:speed"'
+    assert not of_type(a, "kSplashPotion")
+
+
+@test()
+def a_splash_is_shared_out_by_how_near_it_broke(srv: Server):
+    """ThrownSplashPotion.onHitAsPotion: a bottle that breaks heals a pig near it by more than one farther off, not one beyond four
+    blocks, and hurts a zombie, as magic of the bottle's; an effect that lasts is given for so much of its time, and one that would last a second is not
+    given. It is seen to break in its colour and heard - level events 2007 and 1054 of a potion that works at once, 2002 and 1053 of another."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for tag, dx in (("near", 2), ("far", 3.5), ("out", 5)):
+        run_command(a, f'summon pig {x + 8} {y} {z + dx} {{NoAI:1b,Health:1f,Tags:["{tag}"]}}')
+    zombie = _mob(a, "kZombie", f'summon zombie {x + 8} {y} {z - 2} {{NoAI:1b,Tags:["dead"]}}')
+
+    def broken(contents: str) -> list:
+        """One comes down between them: the level events of it."""
+        mark = len(a.level_events)
+        bottle = _mob(a, "kSplashPotion", f'summon splash_potion {x + 8} {y + 1.5} {z} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:splash_potion",components:{{"minecraft:potion_contents":{contents}}}}}}}')
+        assert bottle.data[mc.THROWN_DATA["kItemStack"]][1][0] == I["kSplashPotion"], bottle.data
+        _flown_out(a, bottle.id)
+        settle(a)
+        return [bottle.id] + [(e[0], e[2]) for e in a.level_events[mark:] if e[0] in (1053, 1054, 2002, 2007)]
+
+    bottle, *events = broken('{potion:"minecraft:strong_healing"}')
+    assert events == [(2007, 0xFFF82423 - (1 << 32)), (1054, 0)], events             # its colour, opaque
+    healths = [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("near", "far", "out", "dead")]
+    assert healths == ["6.0f", "3.0f", "1.0f", "13.0f"], healths
+    assert a.damage_events == [(zombie.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], None, bottle, None)], a.damage_events
+
+    _, *events = broken('{potion:"minecraft:swiftness",custom_effects:[{id:"minecraft:haste",duration:30}]}')
+    assert [e[0] for e in events] == [2002, 1053], events
+    near, far = (int(_entity_tag(a, f"@e[tag={tag},limit=1]", "active_effects[0].duration")) for tag in ("near", "far"))
+    assert 2250 < near < 2420 and 880 < far < 1060, (near, far)                      # of 3600
+    for tag in ("near", "far"):
+        assert "haste" not in _entity_tag(a, f"@e[tag={tag},limit=1]", "active_effects"), tag
+    assert "active_effects" not in _entity_tag(a, "@e[tag=out,limit=1]", "{}")
+
+
+@test()
+def water_out_of_a_bottle_puts_out_fire_and_hurts_what_water_hurts(srv: Server):
+    """AbstractThrownPotion: a bottle of water that breaks on a block puts out the fire, the candle and the campfire about it (douseFire);
+    a blaze, an enderman - who is elsewhere at once - are a point the worse, a pig stops burning and is none the worse, an axolotl has
+    air for a minute and a half more (affectEntitiesAround). A bottle of anything else does none of it."""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    ex, ez = x + 6, z
+    fire, candle, camp = (ex, y, ez), (ex + 1, y, ez), (ex, y, ez + 1)
+    setblock(a, (ex, y - 1, ez), "netherrack")
+    lit = {candle: "candle[lit=true]", camp: "campfire[lit=true]"}
+    out = {candle: setblock(a, candle, "candle[lit=false]")[candle], camp: setblock(a, camp, "campfire[lit=false]")[camp]}
+    for pos, what in lit.items():
+        setblock(a, pos, what)
+    assert is_fire(setblock(a, fire, "fire")[fire])
+
+    def broken(potion: str) -> dict:
+        bottle = _mob(a, "kSplashPotion", f'summon splash_potion {ex + 0.5} {y + 1.5} {ez + 0.5} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:splash_potion",{_potion(potion)}}}}}')
+        return _flown_out(a, bottle.id)
+
+    changed = broken("awkward")
+    assert not {fire, candle, camp} & set(changed), changed
+    mark = len(a.level_events)
+    changed = broken("water")
+    assert shows(changed, {fire: 0, **out}), (changed, out)
+    settle(a)
+    kinds = [(e[0], e[1]) for e in a.level_events[mark:]]
+    assert (1009, camp) in kinds and (2002, fire) in kinds, kinds                    # SOUND_EXTINGUISH_FIRE
+
+    for pos in (candle, camp):
+        setblock(a, pos, "air")
+    summon = {"b": f"blaze {ex + 2.5} {y} {ez + 0.5}", "e": f"enderman {ex + 0.5} {y} {ez + 3}", "p": f"pig {ex - 1.5} {y} {ez + 0.5}",
+              "x": f"axolotl {ex + 0.5} {y} {ez - 1.5}"}
+    extra = {"p": ",Fire:195s", "x": ",Air:100s"}       # (a fire hurts with every twentieth of its ticks)
+    for tag, what in summon.items():
+        run_command(a, f'summon {what} {{NoAI:1b,Tags:["{tag}"]{extra.get(tag, "")}}}')
+    settle(a)
+    # (Asked of the server: thirty blocks off is out of its client's sight, for whom it stands where it stood.)
+    stands = lambda: _entity_tag(a, "@e[tag=e,limit=1]", "Pos")
+    stood = stands()
+    broken("water")
+    settle(a)
+    healths = {tag: _entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in "bep"}
+    assert healths == {"b": "19.0f", "e": "39.0f", "p": "10.0f"}, healths
+    assert stands() != stood, stood
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Fire") in ("0s", "-1s")
+    air = _entity_tag(a, "@e[tag=x,limit=1]", "Air")
+    assert _about(air, 1880, 1930), air
+
+
+@test()
+def a_lingering_potion_leaves_a_cloud(srv: Server):
+    """ThrownLingeringPotion.onHitAsPotion: where it breaks there is a cloud of what it held, in its colour, that waits half a second,
+    is gone in half a minute, and gives an effect for a quarter of its time (the item's potion_duration_scale); on whom it hits,
+    it is about that one. A lingering bottle of water leaves none."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+
+    def thrown(potion: str, dx: float, dz: float, up: float = 1.5) -> dict:
+        bottle = _mob(a, "kLingeringPotion", f'summon lingering_potion {x + dx} {y + up} {z + dz} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:lingering_potion",{_potion(potion)}}}}}')
+        _flown_out(a, bottle.id)
+        settle(a)
+        return of_type(a, "kAreaEffectCloud")
+
+    assert not thrown("water", 6, 0)
+    ((_, cloud),) = thrown("swiftness", 6, 0).items()
+    assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.EFFECT["kColouredParticle"], 0xFF33EBFF)], cloud.data
+    one = "@e[type=area_effect_cloud,limit=1]"
+    shown_ = {key: _entity_tag(a, one, key) for key in ("Duration", "WaitTime", "RadiusOnUse", "RadiusPerTick", "potion_duration_scale")}
+    assert shown_ == {"Duration": "600", "WaitTime": "10", "RadiusOnUse": "-0.5f", "RadiusPerTick": "-0.005f", "potion_duration_scale": "0.25f"}, shown_
+    assert "minecraft:swiftness" in _entity_tag(a, one, "potion_contents")
+    run_command(a, f'summon pig {x + 6} {y} {z + 1} {{NoAI:1b,Tags:["p"]}}')
+    step_game(a, 11)
+    assert _about(_entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].duration"), 890, 900)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, f"summon pig {x + 6} {y} {z + 4} {{NoAI:1b}}")
+    ((_, cloud),) = thrown("poison", 6.2, 4.2, up=1.9).items()
+    assert cloud.pos == (x + 6, y, z + 4), "about the pig it hit"
+
+
+@test()
+def a_dragons_fireball_leaves_its_breath(srv: Server):
+    """DragonFireball: it speeds up as every fireball does, sets fire to nothing, and where it hits there is a cloud of breath - about the
+    first who lives within four blocks - that grows, waits a second and then hurts whoever is in it; level event 2006 says so. It goes through
+    whoever shot it."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    flying = _mob(a, "kDragonFireball", f'summon dragon_fireball {x + 2} {y + 9} {z} {{Motion:[0.0d,0.0d,0.05d],Tags:["l"]}}')
+    assert _entity_tag(a, "@e[tag=l,limit=1]", "acceleration_power") == "0.1d"
+    assert "Item" not in _entity_tag(a, "@e[tag=l,limit=1]", "{}")
+    step_game(a, 10)
+    settle(a)
+    assert flying.pos[2] > z + 3 and flying.power == 0.1, (flying.pos, flying.power)
+    run_command(a, "kill @e[type=dragon_fireball]")
+
+    pig = _mob(a, "kPig", f'summon pig {x + 6} {y} {z + 2.5} {{NoAI:1b,Tags:["p"],UUID:[I;5,5,5,5]}}')
+    # Its own: through it, and onto the ground behind it.
+    own = _mob(a, "kDragonFireball", f"summon dragon_fireball {x + 6} {y + 3} {z + 2.5} {{Motion:[0.0d,-0.4d,0.0d],Owner:[I;5,5,5,5],LeftOwner:1b}}")
+    mark = len(a.level_events)
+    changed = _flown_out(a, own.id)
+    settle(a)
+    assert not changed, "it lights nothing"
+    (event,) = [e for e in a.level_events[mark:] if e[0] == 2006]
+    assert event[1] == (math.floor(x + 6), int(y), math.floor(z + 2.5)) and event[2] == 1, event
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    assert cloud.pos == (x + 6, y, z + 2.5), cloud.pos
+    assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], cloud.data
+    hits = len(a.damage_events)
+    step_game(a, 17)
+    settle(a)
+    assert not a.damage_events[hits:]
+    step_game(a, 4)
+    settle(a)
+    assert a.damage_events[hits:] == [(pig.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], pig.id, cloud.id, None)], a.damage_events[hits:]
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Health") == "4.0f"                   # "(int) (0.5 * (double) (6 << 1) + 0.5)"
+    assert cloud.data[mc.CLOUD_DATA["kRadius"]][1] > 3.0, cloud.data
+
+
+@test()
+def a_creeper_with_effects_leaves_them_in_a_cloud(srv: Server):
+    """Creeper.spawnLingeringCloud: what effects a creeper has as it goes off are in a cloud where it stood, for a quarter of their
+    time, that waits half a second and is gone in fifteen; one without any leaves none."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    creeper = "{NoAI:1b,ExplosionRadius:0b,Fuse:2s,ignited:1b"
+    run_command(a, f"summon creeper {x + 7} {y} {z} {creeper}}}")
+    step_game(a, 6)
+    settle(a)
+    assert not of_type(a, "kCreeper") and not of_type(a, "kAreaEffectCloud")
+    run_command(a, f"summon creeper {x + 7} {y} {z} {creeper},active_effects:[{{id:\"minecraft:speed\",duration:400,amplifier:1b}}]}}")
+    step_game(a, 6)
+    settle(a)
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    assert not of_type(a, "kCreeper") and cloud.pos == (x + 7, y, z), cloud.pos
+    one = "@e[type=area_effect_cloud,limit=1]"
+    shown_ = {key: _entity_tag(a, one, key) for key in ("Duration", "WaitTime", "RadiusOnUse", "potion_duration_scale")}
+    assert shown_ == {"Duration": "300", "WaitTime": "10", "RadiusOnUse": "-0.5f", "potion_duration_scale": "0.25f"}, shown_
+    effect = _entity_tag(a, one, "potion_contents.custom_effects[0]")
+    assert 'id: "minecraft:speed"' in effect and "amplifier: 1b" in effect, effect
+    run_command(a, f'summon pig {x + 7} {y} {z} {{NoAI:1b,Tags:["p"]}}')
+    step_game(a, 12)
+    assert _about(_entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].duration"), 85, 100)
+
+
+@test(gamemode="survival")
+def bottles_are_thrown(srv: Server):
+    """SplashPotionItem, LingeringPotionItem, ExperienceBottleItem.use: thrown twenty degrees over the way its holder looks, at half a
+    block a tick - a bottle o' enchanting at seven tenths -, heard by everybody, one less in the hand. The bottle o' enchanting breaks
+    with the splash of a bottle that holds nothing, and leaves three points to eleven. A spectator throws none."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    for line in ('give Bob splash_potion[potion_contents={potion:"minecraft:water"}]', 'give Bob lingering_potion[potion_contents={potion:"minecraft:water"}]',
+                 "give Bob experience_bottle 3"):
+        said_one(a, line)
+    said_one(a, "gamerule minecraft:spawn_mobs false")
+    settle(a, b)
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    b.send("client_tick_end")
+    settle(a, b)
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    for slot, (kind, sound, source, power, left) in enumerate((
+            ("kSplashPotion", "kEntitySplashPotionThrow", 7, 0.5, 0), ("kLingeringPotion", "kEntityLingeringPotionThrow", 6, 0.5, 0),
+            ("kExperienceBottle", "kEntityExperienceBottleThrow", 6, 0.7, 2))):
+        b.send("set_carried_item", struct.pack(">h", slot))
+        settle(a, b)
+        heard = len(a.sounds)
+        use(b, 600 + slot, -90.0, 0.0)
+        settle(a, b, ticks=3)
+        ((_, e),) = of_type(a, kind).items()
+        assert e.object_data == idb and e.spawned[0] == (bx, eyes, bz), (kind, e.object_data, e.spawned)
+        # (shootFromRotation: the y of the way is that of the pitch and the offset, the x that of the pitch - and then it is
+        # a length of one.)
+        up, along = math.sin(math.radians(20)), 1.0
+        want = [power * v / math.hypot(up, along) for v in (along, up, 0.0)]
+        assert all(abs(got - w) < power * 0.0172275 + 1e-3 for got, w in zip(e.spawned[1], want)), (kind, e.spawned[1], want)
+        assert e.data[mc.THROWN_DATA["kItemStack"]][1][:2] == (I[kind], 1), e.data
+        (thrown,) = [s_ for s_ in a.sounds[heard:] if s_[0] == mc.SOUND[sound]]
+        assert thrown[1] == source and thrown[3] == 0.5 and 0.4 / 1.2 - 1e-6 <= thrown[4] <= 0.5 + 1e-6, (kind, thrown)
+        stack = server_menu(b)[36 + slot]
+        assert (stack[1] if stack else 0) == left, (kind, stack)
+    run_command(a, "kill @e[type=!player]")
+    b.send("set_carried_item", struct.pack(">h", 2))
+    settle(a, b)
+    use(b, 610, -90.0, 0.0)
+    settle(a, b, ticks=3)
+    mark = len(a.level_events)
+    ((bottle, _),) = of_type(a, "kExperienceBottle").items()
+    _flown_out(a, bottle, 40)
+    settle(a, b)
+    assert [(e[0], e[2]) for e in a.level_events[mark:]] == [(2002, -13083194), (1053, 0)], a.level_events[mark:]
+    orbs = of_type(a, "kExperienceOrb")
+    points = sum(o.data.get(mc.ORB_DATA["kValue"], (0, 0))[1] for o in orbs.values())
+    assert orbs and 1 <= points <= 11, points
+    b.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    a.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    said_one(a, "gamemode spectator Bob")
+    settle(a, b)
+    use(b, 620, -90.0, 0.0)
+    settle(a, b, ticks=3)
+    assert not of_type(a, "kExperienceBottle") and server_menu(b)[38][1] == 1
+
+
+@test(gamemode="survival")
+def a_glass_bottle_is_filled_with_breath_or_water(srv: Server):
+    """BottleItem.use: beside a cloud that is a living dragon's a glass bottle is filled with its breath, and the cloud is half a block
+    less; a cloud that is nobody's, or a cow's, gives none. Looking at a source of water it is a bottle of water - an adventurer's
+    too -, and at water that runs it stays empty."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore |= {"player_abilities", "game_event", "player_info_update", "block_changed_ack", "block_update", "section_blocks_update"}
+    a.ignore |= {"player_abilities", "game_event", "player_info_update", "block_changed_ack", "block_update", "section_blocks_update"}
+    x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    said_one(a, "give Bob glass_bottle 5")
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    settle(a, b)
+    seq = [700]
+
+    def held() -> dict:
+        """What Bob has, by item: how many."""
+        got: dict = {}
+        for stack in server_menu(b):
+            if stack:
+                got[stack[0]] = got.get(stack[0], 0) + stack[1]
+        return got
+
+    def fill(pitch: float = 0.0) -> dict:
+        seq[0] += 1
+        use(b, seq[0], 0.0, pitch)
+        settle(a, b, ticks=3)
+        return held()
+
+    BOTTLE, BREATH, POTION = I["kGlassBottle"], I["kDragonBreath"], I["kPotion"]
+    run_command(a, f"summon ender_dragon {x} {y + 40} {z} {{NoAI:1b,UUID:[I;1,1,1,1]}}")
+    run_command(a, f"summon cow {x - 8} {y} {z} {{NoAI:1b,UUID:[I;2,2,2,2]}}")
+    for owner in ("", ",Owner:[I;2,2,2,2]"):
+        run_command(a, f"summon area_effect_cloud {x} {y} {z + 4} {{Radius:2.5f{owner}}}")
+        assert fill() == {BOTTLE: 5}, owner
+    run_command(a, "kill @e[type=area_effect_cloud]")
+    cloud = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x} {y} {z + 4} {{Radius:2.5f,Owner:[I;1,1,1,1]}}")
+    heard = len(a.sounds)
+    assert fill() == {BOTTLE: 4, BREATH: 1}
+    step_game(a, 1)
+    settle(a, b)
+    assert cloud.data[mc.CLOUD_DATA["kRadius"]][1] == 2.0, cloud.data
+    assert [s_[1] for s_ in a.sounds[heard:] if s_[0] == mc.SOUND["kItemBottleFillDragonbreath"]] == [6], a.sounds[heard:]
+    run_command(a, "kill @e[type=area_effect_cloud]")
+
+    # ---- water, two blocks before his feet
+    pool = (math.floor(x), int(y) - 1, math.floor(z) + 2)
+    run_command(a, f"setblock {pool[0]} {pool[1]} {pool[2]} water[level=3]")
+    assert fill(41.0) == {BOTTLE: 4, BREATH: 1}
+    run_command(a, f"setblock {pool[0]} {pool[1]} {pool[2]} water")
+    heard = len(a.sounds), len(b.sounds)
+    assert fill(41.0) == {BOTTLE: 3, BREATH: 1, POTION: 1}
+    water = next(s_ for s_ in server_menu(b) if s_ and s_[0] == POTION)
+    assert water[1:] == (1, {"kPotionContents": {"potion": 0, "color": None, "effects": [], "name": None}}), water
+    fills = [[s_ for s_ in c.sounds[since:] if s_[0] == mc.SOUND["kItemBottleFill"]] for c, since in zip((a, b), heard)]
+    assert len(fills[0]) == 1 and not fills[1], "who fills it hears it by itself"
+    said_one(a, "gamemode adventure Bob")
+    settle(a, b)
+    assert fill(41.0) == {BOTTLE: 2, BREATH: 1, POTION: 2}
+
+
+@test(gamemode="survival")
+def water_makes_mud_of_dirt(srv: Server):
+    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and is an empty bottle; one that is thrown
+    does as well where it is held to a block. Not from below, not on grass or stone, and not with a potion that is something else."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
+    x, y, z = math.floor(SPAWN[0]) + 3, int(SPAWN[1]), math.floor(SPAWN[2])
+    at = (x, y, z)
+    for item, potion in (("potion", "awkward"), ("potion", "water"), ("splash_potion", "water"), ("lingering_potion", "water")):
+        said_one(a, f'give Bob {item}[potion_contents={{potion:"minecraft:{potion}"}}]')
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    settle(a, b)
+    MUD = mc.BLOCK["kMud"]
+    seq = [800]
+
+    def held_to(slot: int, block: str, face: int = 1) -> dict:
+        """That stack used on that block: what changed."""
+        setblock(a, at, "air")
+        setblock(a, at, block)
+        b.send("set_carried_item", struct.pack(">h", slot))
+        settle(a, b)
+        seq[0] += 1
+        click(b, at, face, seq=seq[0])
+        settle(b, ticks=3)
+        return step_game(a, 1)
+
+    assert held_to(0, "dirt").get(at) != MUD, "awkward"
+    for block in ("grass_block", "stone"):
+        assert held_to(1, block).get(at) != MUD, block
+    assert held_to(1, "dirt", face=0).get(at) != MUD, "from below"
+    assert server_menu(b)[37][0] == I["kPotion"]
+    heard, shown_ = len(a.sounds), len(a.particles)
+    for slot, block in ((1, "dirt"), (2, "coarse_dirt"), (3, "rooted_dirt")):
+        assert held_to(slot, block).get(at) == MUD, block
+    # (The first empty bottle is in the hand; the others go onto it.)
+    assert sum(s_[1] for s_ in server_menu(b) if s_ and s_[0] == I["kGlassBottle"]) == 3, server_menu(b)
+    sounds = [s_[0] for s_ in a.sounds[heard:]]
+    assert sounds.count(mc.SOUND["kEntityGenericSplash"]) == 3 and sounds.count(mc.SOUND["kItemBottleEmpty"]) == 3, sounds
+    assert len([p for p in a.particles[shown_:] if p[0] == mc.PARTICLE["kSplash"]]) == 15, a.particles[shown_:]
+
+
+@test()
+def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
+    """DispenseItemBehavior.bootStrap: a dispenser throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
+    water it makes mud of the dirt before it and keeps the empty bottle; a glass bottle it fills with the water before it, or with the honey of
+    a hive that is full. Before anything else it drops them, and of a glass bottle it says that it failed."""
+    a = wet_start(srv)
+    y = -60
+    gun, trigger, front = (16, y, 12), (16, y, 13), (17, y, 12)
+
+    def fire(item: str, before: str = "air", components: str = "", count: int = 1) -> tuple:
+        """A dispenser with so many of it and that block before it, set off: the level events at it, what it holds, what changed."""
+        run_command(a, "kill @e[type=!player]")
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        setblock(a, front, "air")
+        if before != "air":
+            setblock(a, front, before)
+        held = f",{components}" if components else ""
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:{count}{held}}}]}}')
+        events = len(a.level_events)
+        setblock(a, trigger, "redstone_block")
+        changed = step_game(a, 4)
+        settle(a)
+        return [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun], tag_of(a, gun, "Items"), changed
+
+    for item, kind in (("splash_potion", "kSplashPotion"), ("lingering_potion", "kLingeringPotion"), ("experience_bottle", "kExperienceBottle")):
+        events, holds, _ = fire(item)
+        ((_, e),) = of_type(a, kind).items()
+        assert events == [(1002, 0), (2000, 5)] and "minecraft:" not in holds, (item, events, holds)
+        assert 1.375 - 0.12 < e.spawned[1][0] < 1.375 + 0.12 and abs(e.spawned[1][2]) < 0.09, (item, e.spawned)
+
+    water = _potion("water")
+    for ground in ("dirt", "coarse_dirt", "rooted_dirt"):
+        events, holds, changed = fire("potion", ground, water)
+        assert shows(changed, {front: mc.BLOCK["kMud"]}) and "minecraft:glass_bottle" in holds, (ground, changed, holds)
+        assert events == [(1000, 0), (2000, 5)], (ground, events)
+    for ground, components in (("stone", water), ("dirt", _potion("awkward"))):
+        events, holds, changed = fire("potion", ground, components)
+        assert front not in changed and len(items_of(a, "kPotion")) == 1 and "minecraft:" not in holds, (ground, holds)
+        assert events == [(1000, 0), (2000, 5)] * 2, (ground, events)               # (one behaviour within another: each says so)
+
+    events, holds, _ = fire("glass_bottle", "oak_slab[waterlogged=true]")
+    assert events == [(1000, 0), (2000, 5)] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
+    events, holds, changed = fire("glass_bottle", "beehive[honey_level=5]", count=2)
+    assert "minecraft:glass_bottle" in holds and "minecraft:honey_bottle" in holds and front in changed, (holds, changed)
+    for before in ("air", "beehive[honey_level=4]"):
+        events, holds, _ = fire("glass_bottle", before)
+        assert events == [(1001, 0), (2000, 5)] and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")

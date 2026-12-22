@@ -76,6 +76,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
 | The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind the one mutex there is ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
 | The command tree | each game has the same one, made the same way | - |
 | Generated tables, item defaults, the seed, the directories | nobody's: made before the threads start, never changed | read |
@@ -586,6 +587,24 @@ back in the next; here it is always the next.
   back - so two games that change one setting in one loop end with what the hub heard last, and a game with
   nobody to contradict it never sees its setting flicker. The copies are the plain fields of today: nothing on a
   hot path asks anybody. A setting a command can write is entered in `Setting`, and written through `tell_hub`.
+- **A bar of `/bossbar` is a setting for each thing a command writes of it** (built: `Setting::kBossBar` to
+  `kBossBarPlayers`; `server/custom_bars.hpp` is the copy and what a word does to it, `server/commands/bossbar.cpp` what a
+  game shows of it). One word for a whole bar would lose what another dimension wrote of the same bar in the same loop - a
+  command block here writes its value, one there its name, every tick. So there is one that says whether there is a bar of
+  an id, and which (its key is made of the id), and one for each of its name, colour, style, value, max, whether it is
+  visible and who its players are, whose key is the bar's UUID: a word about a bar that is gone, or was made anew
+  meanwhile, is about nothing. Every copy - the hub's, which `world.json` is written from, too - applies them in the hub's
+  order and ends the same (`tests/unit/bars_test.cpp`). Whom a bar is shown to is a list of UUIDs; each game shows
+  it to those of them it has. **A player takes its bars along**: vanilla tells it nothing of them when it changes its
+  dimension, so what its client had is in the traveller (`Traveller::bars`), and the game it arrives in says what is
+  otherwise by then, as it says what is otherwise in the tab list (`Game::follow_bars`): once, not every step of it, and before
+  anything else that is done in the loop it arrives in may change a bar - a change of a bar its client does not have yet
+  makes that throw. The words have a mail kind of their own (`MailKind::kBar`) and are not among what is counted and kept for
+  whoever is on the way (`Hub::Said`, `Game::said_log_`): command blocks may write a bar every tick, and would push what was
+  said out of it. **Whom `players <selector>` names is read, not acted on**, so who is between two games just then - for the
+  whole of a wait for a portal's other side - is named by the roster (`Game::name_listed`), as `PlayerList` has it in
+  vanilla: where the selector asks for a name, a game mode, a type or a team. What asks for more (a tag, a level, who is
+  nearest) finds only who is some game's.
 - **What is one game's and is asked for from another** - `/weather` in the nether, `/time set` of a clock the
   dimension does not own - is a setting like the others (built: `Setting::kClock`, a `ClockWord` by the clock's
   index; `Setting::kWeather`, a `WeatherWord`), and `set_weather` / `clock_changed` stay the one way each is written
@@ -710,6 +729,9 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
   meanwhile.
 - Who hides and had the last turn in the map's own dimension is on it, for itself: what is mailed at the loop's end
   leaves that mark out (`MapData::left_out`).
+- **A map is marked with a banner of any dimension** (`toggleBanner` asks nothing of the level but what stands at the place): the game
+  the banner is in reads it and says it to the map's own (`Note::kMapBanner`), which puts the mark on or takes it off - and to all the
+  others while it does not know whose the map is. That the map has no room for another is known there alone: the arm swings.
 - Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later. And of
   two players who lay the same map down in two dimensions, within as many loops of each other, the second may not have
   seen that the first did.
@@ -739,6 +761,8 @@ is a game's, and a command a plugin adds is added in each.
   it keeps there (its game time; the clocks it owns; the overworld the weather) with its autosave, and the hub
   writes the latest of each - with the spawn and its dimension (`spawn_dimension`), which are its own, and what
   `server::Shared` has at that moment.
+- The bars of `/bossbar` are in `world.json` (`boss_bars`: by their ids, each the tag vanilla keeps of one -
+  `CustomBossEvent.Packed` - as SNBT), written from the hub's copy.
 - A map's file names its dimension (built: since version 2 of `maps/<id>.bin`; a file of before is the overworld's).
   The numbers are the server's (`Shared`), the files each game's own: a game reads the maps of its dimension and, of
   the others, the twelve bytes that say whose they are. A map that nothing was drawn on is those twelve bytes and no
