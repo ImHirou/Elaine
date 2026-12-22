@@ -32057,9 +32057,10 @@ def a_brush(srv: Server):
 
     # What is beside the way her brush goes is not in it, however near - a wind charge, which a left click finds within a block of
     # it (getPickRadius) -, nor is what her eyes are in (AABB.clip); what is in it is.
-    for what, brushed in (("wind_charge 8.9 -59 10 {acceleration_power:0d", True), ("pig 8.5 -59 8.5 {NoAI:1b,NoGravity:1b", True),
+    for what, brushed in (("wind_charge 8.9 -59.0 10.0 {acceleration_power:0d", True), ("pig 8.5 -59 8.5 {NoAI:1b,NoGravity:1b", True),
                           ("wind_charge 8.5 -58.8 9.5 {acceleration_power:0d", False)):
         run_command(a, f'summon {what},Tags:["near"]}}')
+        put(spot, "air")            # (sand that was brushed goes on from there, whatever state of it a command sets)
         put(spot, "suspicious_sand")
         seen = {}
         brush()
@@ -39151,6 +39152,7 @@ def what_ends_a_forgiven_fall(srv: Server):
     setblock(a, (10, -58, 12), "stone")
     setblock(a, LADDER, "ladder[facing=north]")
     run_command(a, "summon pig {} {} {} {{Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}},{}]}}".format(*PIG_AT, NO_SPEED_ATTRIBUTE))
+    settle(a, b)
     (pig,) = of_type(b, "kPig")
     for stack in ("mace", "elytra"):
         run_command(a, f"give Bob {stack}")
@@ -39357,11 +39359,15 @@ def whom_a_wind_charge_hits(srv: Server):
     assert abs(burst["center"][0] - (x + 4.55)) < 1e-3 and abs(burst["center"][1] - (y + 0.5)) < 1e-6, burst
     assert thrown(a, pig.id, mark)[0] > 0.3 and charge.id not in a.entities, a.entity_log[mark:]
     # ---- nobody's.
+    # (Another pig: that one is four blocks up, and is hurt by the ground when it is down again.)
+    run_command(a, f"kill {PIG}")
     step_game(a, 22)
-    run_command(a, f"tp {PIG} {x + 5} {y} {z + 3}")
+    pig = _mob(a, "kPig", f'summon pig {x + 5} {y} {z + 3} {{Tags:["p"],{NO_SPEED}}}')
+    step_game(a, 3)
     charge = _charge(a, (x + 3, y + 0.5, z + 3), "1.5d,0.0d,0.0d")
     hits = len(a.damage_events)
     step_game(a, 2)
+    settle(a)
     assert a.damage_events[hits:] == [(pig.id, WIND, None, charge.id, None)], a.damage_events[hits:]
     run_command(a, f"kill {PIG}")
 
@@ -39541,13 +39547,14 @@ def a_ghasts_fireball_blows_up(srv: Server):
         assert a.explosions[booms]["radius"] == 3.0 and any(state == 0 for state in changed.values()), (a.explosions[booms:], changed)
         burning |= any(is_fire(state) for state in changed.values())
     assert burning
-    # ---- a crystal of the end, in the air: hit as anything is (a wind charge goes through it), its blast, then the fireball's.
+    # ---- a crystal of the end, in the air: hit as anything is (a wind charge goes through it), but no fire hurts it (isInvulnerableToBase:
+    # IS_FIRE, and it is fireImmune). It is the blast that takes it, and what a blast takes does not blow up itself.
     crystal = _mob(a, "kEndCrystal", f"summon end_crystal {x} {y + 8} {z + 10}")
     ball = _charge(a, (x, y + 9, z + 8), "0.0d,0.0d,1.0d", kind="fireball")
     booms = len(a.explosions)
     _flown_out(a, ball.id)
     settle(a)
-    assert [boom["radius"] for boom in a.explosions[booms:]] == [6.0, 1.0] and crystal.id not in a.entities, a.explosions[booms:]
+    assert [boom["radius"] for boom in a.explosions[booms:]] == [1.0] and crystal.id not in a.entities, a.explosions[booms:]
 
 
 @test(chunk_unload_seconds=1)
