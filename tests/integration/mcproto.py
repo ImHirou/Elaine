@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import hashlib
+import itertools
 import math
 import os
 import re
@@ -464,13 +465,20 @@ def offline_uuid(name: str) -> str:
 PLACES = {"move_player_pos", "move_player_pos_rot"}
 # ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags).
 MOVES = PLACES | {"move_player_rot", "move_player_status_only"}
-# As far as one packet takes a player that nothing has thrown, from where the server's tick began that reads it
+# As far as the first of them in a tick of the server's takes a player that nothing has thrown, from where that tick began
 # (handlePlayerPositionChange, "moved too quickly!": a hundred, squared). Who says that it is further off is put back.
 FARTHEST = 10.0
 BLOCK_PACKETS = {"block_update", "section_blocks_update"}
 
 
 class Client:
+    # What the clients of this process say, counted over all of them; and of each server, how far in that its ticks are over: an
+    # answer to a ping goes out as the tick ends that read it, and what anybody had said before that ping was read by then. (Of
+    # another connection nearly always, which another thread of the server's may read: this finds what a scenario gets wrong,
+    # and proves nothing.)
+    _count = itertools.count(1)
+    _over: dict[tuple, int] = {}
+
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
     # still for more than five seconds (the first stack with components made the table of every item's
@@ -492,6 +500,13 @@ class Client:
         # scenario means it when it has this one say a place that is further off than a server believes.
         self.feet = None
         self.leaps = False
+        # Where the tick of the server's may begin that reads what it says next: the last place that is known to be read
+        # (_over), or anywhere it has said that it is since: (when, of _count; the MOVES it had sent by then; the place). The
+        # first of them and the last five: of more than five packets in a tick only one counts.
+        self._begins: list[tuple] = []
+        self._moves = 0
+        self._server = (host, port)
+        self._asked: list[int] = []            # when it sent the pings that are not answered yet
         # Whoever says that it is on the ground, where the server's player came down on nothing, is told once more what
         # is under the four corners of its box (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks, every two
         # hundred ticks at most) - which is nearly anybody whom a scenario puts down somewhere, and nothing the scenario
@@ -656,24 +671,45 @@ class Client:
         takes is a mistake in the scenario: said here, and not a page later by whatever comes of a player that was put back."""
         if name == "ping_request":
             self._pings += 1
+            self._asked.append(next(Client._count))
         elif name in MOVES:
             if payload[-1] & 1 and self.feet:
                 x, y, z = self.feet            # (as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
-            if name in PLACES:
-                to = struct.unpack(">ddd", payload[:24])
-                if self.feet and self.ends_ticks and not self.leaps and not self.tick_frozen:   # (which asks nobody)
-                    far = math.dist(self.feet, to)
-                    assert not far > FARTHEST, \
-                        f"{far:.1f} blocks in one packet, from {self.feet} to {to}: a server takes that back - Client.go(), or a /tp"
-                self._stands_at(to)
+            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
+            too_far = self._too_far(place) if name in PLACES else ""
+            assert not too_far, too_far
+            self._moves += 1
+            self._stands_at(place)
         elif name == "accept_teleportation":   # its number, the place, two angles
+            self._begins.clear()               # (whoever put it there says that its tick began there: resetPosition)
+            self._moves += 1
             self._stands_at(struct.unpack(">ddd", payload[-32:-8]))
 
-    def _stands_at(self, place: tuple) -> None:
-        self.feet = place if all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
+    def _stands_at(self, place: tuple | None) -> None:
+        self.feet = place if place and all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
+        if self.feet:
+            self._begins.append((next(Client._count), self._moves, self.feet))
+            if len(self._begins) > 6:
+                del self._begins[1]
+
+    def _too_far(self, to: tuple) -> str:
+        """Would a server put it back if it said now that it is there - in whichever of its ticks it reads that and what went
+        before (phys::too_quick)? What there is to say of it; "": it would not. A game that stands still asks nobody."""
+        if self.leaps or self.tick_frozen or not self.ends_ticks:
+            return ""
+        while len(self._begins) > 1 and self._begins[1][0] < Client._over.get(self._server, 0):
+            del self._begins[0]
+        for _, moves, begun in self._begins:
+            packets = self._moves + 1 - moves
+            most = FARTHEST * math.sqrt(packets if packets <= 5 else 1)
+            far = math.dist(begun, to)
+            if far > most:
+                return (f"{to} is {far:.1f} blocks from {begun}, where the server's tick may have begun: with {packets} packet(s) "
+                        f"since then it believes {most:.1f}, and puts this one back - Client.go(), or a /tp")
+        return ""
 
     def _told_again(self, name: str, r: Reader) -> bool:
         """What a block update says is noted (block_at). True: of a block under the feet of who has just said that it stands
@@ -764,6 +800,8 @@ class Client:
                 if name == "pong_response":
                     self._pongs += 1
                     self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
+                    if self._asked:
+                        Client._over[self._server] = max(Client._over.get(self._server, 0), self._asked.pop(0))
                 return name, r
 
     def apply_map_packet(self, r: Reader) -> None:
@@ -853,6 +891,7 @@ class Client:
             self._block_news.clear()
             self._under.clear()
             self.feet = None
+            self._begins.clear()
             self.chunk_center = None
             self._batch = None
             self.chunk_log.append(("respawn",))
@@ -1022,13 +1061,12 @@ class Client:
         here, to = self.feet, (x, y, z)
         far = math.dist(here, to)
         steps = 1 if far <= FARTHEST or self.leaps or self.tick_frozen else math.ceil(far / (FARTHEST - 0.1))
-        for i in range(1, steps):
-            self.tick_over()        # (what it said of its place before was another tick's)
-            self.send("move_player_pos", struct.pack(">dddB", *(p + (q - p) * i / steps for p, q in zip(here, to)),
-                                                     1 if ground and here[1] == y else 0))
-        if steps > 1:
-            self.tick_over()
-        self.send("move_player_pos", struct.pack(">dddB", x, y, z, 1 if ground else 0))
+        for i in range(1, steps + 1):
+            place = to if i == steps else tuple(p + (q - p) * i / steps for p, q in zip(here, to))
+            if steps > 1 or self._too_far(place):
+                self.tick_over()    # (what it said of its place before was another tick's)
+            stands = ground and (i == steps or here[1] == y)
+            self.send("move_player_pos", struct.pack(">dddB", *place, 1 if stands else 0))
 
     def ticks(self, n: int) -> None:
         """Let at least n - 1 whole server ticks pass, and receive everything they sent.

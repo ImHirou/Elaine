@@ -24010,7 +24010,8 @@ def who_moves_too_quickly_is_put_back(srv: Server):
     run_command(a, "tick unfreeze")
 
     # Thirty such places in one write, each behind the answer to the one before: he is put back thirty times. The log has one line
-    # of it, and the next one, a second later, says how many there were.
+    # of it, and the next one, a second later, says how many there were. (The first may have one to count too, the last time he was
+    # put back before these: that went unsaid if it came within a second of a line.)
     far = (0.5, y + 30.0, 0.5)
     settle(a, b, ticks=24)
     mark = len(srv.read_log())
@@ -24019,7 +24020,9 @@ def who_moves_too_quickly_is_put_back(srv: Server):
     settle(a, b, ticks=24)
     b.send(*place(far))
     assert told() == [(number + 31, spot, (90.0, 0.0))]
-    assert warned(mark) == ["0.0,30.0,0.0", "0.0,30.0,0.0 (and 29 times since that was last said)"], warned(mark)
+    said = warned(mark)
+    assert len(said) == 2 and said[0] in ("0.0,30.0,0.0", "0.0,30.0,0.0 (and 1 times since that was last said)"), said
+    assert said[1] == "0.0,30.0,0.0 (and 29 times since that was last said)", said
 
 
 @test()
@@ -26448,8 +26451,10 @@ def an_enderman_is_stared_at(srv: Server):
     there = [float(v[:-1]) for v in _entity_tag(a, "@e[type=enderman,limit=1]", "Pos")[1:-1].split(", ")]
     want = tuple(max(-127, min(127, math.floor(v) - math.floor(p))) + 127 for v, p in zip(there, (x + 6, y, z)))
     assert (trails[0][2] >> 16 & 255, trails[0][2] >> 8 & 255, trails[0][2] & 255) == want, (trails, there)
-    # From twenty million blocks up it is on the ground the next moment: down from there that is the first to stand on.
-    run_command(a, f"tp @e[type=enderman] {x + 6} 20000000 {z}")
+    # From twenty million blocks up it is on the ground the next moment: down from there that is the first to stand on. (Less one:
+    # nothing is sent to twenty million, Level.isOutsideSpawnableHeight.)
+    (said,) = run_command(a, f"tp @e[type=enderman] {x + 6} 19999999 {z}")["said"]
+    assert said.get("translate") == "commands.teleport.success.location.single", said
     run_command(a, "damage @e[type=enderman,limit=1] 1 minecraft:arrow")
     there = _entity_tag(a, "@e[type=enderman,limit=1]", "Pos")
     assert there.split(", ")[1] == "-60.0d", there

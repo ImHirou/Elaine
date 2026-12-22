@@ -1033,6 +1033,7 @@ TEST(Persistence, WhatNobodyWantsAnyMoreIsNotMade) {
         pump_out();
         EXPECT_EQ(came, (std::vector<Place>{{76, 14}, {78, 0}, {78, 78}, {0, 0}})) << threads << " threads";
         EXPECT_EQ(dim.chunk_count(), 4u);
+        workers.drain();  // (what was given up may be with the other worker yet when the last that is wanted has come)
         EXPECT_EQ(gen.made.load(), kAtOnce + 4) << threads << " threads";
         // And all of them come, however many are asked for at once.
         came.clear();
