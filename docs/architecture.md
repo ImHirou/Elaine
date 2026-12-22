@@ -3642,8 +3642,8 @@ The light engine is vanilla's, block by block (`LightEngine`: a queue of blocks 
 those whose light went down), and for a block that is placed or broken there is nothing better. A chunk that is
 lit for the first time is another matter: nobody sees the steps of it, only what it comes to - every block as
 bright as its neighbours make it, which is one state whatever the order it is reached in. Following it from
-block to block took the tick thread half a millisecond a chunk, six parts in seven of all a new chunk costs a
-tick - and a tick takes in what has arrived for a fifth of its time and no longer (`kAdoptBudgetNs`): three or four
+block to block took the tick thread two thirds of a millisecond a chunk, most of what a new chunk costs a
+tick - and a tick takes in what has arrived for a fifth of its time and no longer (`kAdoptBudgetNs`): two or three
 hundred chunks a second for all who are in a dimension.
 
 Nearly all of that light never leaves the chunk. What it is lit by its own sky and its own lamps is a function
@@ -4057,20 +4057,24 @@ density should be of another make falls back on the first (`CellPlans::whole`). 
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
-**What a chunk costs** - of the overworld, in thousands of cycles of user space, which a busy machine does not blur
-(`bench "gen stages"`, i5-9300H, 2026-12-22): as vanilla goes about it, which is how it was done here until then, and now.
+**What a chunk costs** - of the overworld, in thousands of cycles of user space (`bench "gen stages"`, i5-9300H, 2026-12-22, both
+builds in turn, the least of four runs): as vanilla goes about it, which is how it was done here until then, and now.
 
 | Step | block by block | now |
 |---|---|---|
-| its share of what starts around | 750 | 100 |
-| the climates and the biomes | 21 700 | 320 |
-| densities and aquifers | 28 500 | 3 160 |
-| the surface, the depths, the ore veins | 23 400 | 1 370 |
-| tunnels: where they are, what they open | 3 200 | 940 |
-| decoration, four passes | 9 300 | 4 760 |
-| finished: packed, lit by itself | 380 | 440 |
-| light where it meets its neighbours, on the tick thread | 1 400 | 130 |
-| the packet, deflated | 1 370 | 1 400 |
+| its share of what starts around | 740 | 100 |
+| the climates and the biomes | 21 100 | 310 |
+| densities and aquifers | 28 400 | 2 980 |
+| the surface, the depths, the ore veins | 22 900 | 1 310 |
+| tunnels: where they are, what they open | 3 100 | 900 |
+| decoration, four passes | 9 200 | 4 590 |
+| finished: packed, lit by itself | 380 | 450 |
+| light where it meets its neighbours, on the tick thread | 2 000 | 180 |
+| the packet, deflated | 1 320 | 1 330 |
+
+All eight threads of the machine were wanted by something else meanwhile, and no counter leaves that out, for two of them share a
+core: with the machine nearly idle the same code takes some two thirds as many, before and now. Its instructions are the same to a
+thousandth. Of those the terrain of a chunk was 155 million, and is eight and a half.
 
 A view is more than its chunks, though: for the 473 a player at a view of ten is sent, the terrain of 1216 is made and a
 thousand are decorated - what decorating in one order takes (below) -, and the ring waits for the player to move on. With that
