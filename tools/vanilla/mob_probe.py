@@ -74,6 +74,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             shows in, the ticks of the others, what is told as the door gives way and what is left of it; no crack on
             normal, and the ticks in which it begins and ends when the game gets harder and easier again; none on a
             door of iron, nor of a zombie that does not break doors.
+  vindicator  a vindicator: what one that is summoned without a tag holds and is saved with, its goals; a hit on B, in
+            which tick and by how much; whom it goes for of who hit it, and once it is called Johnny; what an egg makes.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -153,7 +155,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors", "vindicator"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -4220,6 +4222,122 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def vindicator_part() -> list:
+        """A vindicator, step by step: (name, {fact: value}). Whether it leads (six in a hundred) is drawn, and is told as
+        that what it wears on its head and what its tag says of it agree."""
+        out = []
+        ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1"
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0.0d}]'
+        x, sy, sz = w((9, 0, 8))
+        seq = [7000]
+
+        def begin(mode: str = "creative", bx: int = 3) -> None:
+            lock.console("kill @e[type=vindicator]")    # (what goes out of the world lives a while: no other is about)
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console("difficulty normal")
+            lock.console(f"gamemode {mode} {name_b}")
+            px, py, pz = w((bx, 0, 8))
+            lock.console(f"tp {name_b} {px + 0.5!r} {py} {pz + 0.5!r}")
+            if mode == "survival":      # (whole and fed again)
+                lock.console(f"effect give {name_b} minecraft:instant_health 1 20 true")
+                lock.console(f"effect give {name_b} minecraft:saturation 1 20 true")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def step(ticks: int) -> None:
+            for _ in range(ticks):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+
+        def goals(eid: int) -> list:
+            return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
+
+        def goes_for(eid: int) -> tuple | None:
+            """The block it is on its way to, of the plot."""
+            path = a.values.get((eid, PATHS))
+            return path and tuple(v - o for v, o in zip(path["target"], w((0, 0, 0))))
+
+        KEYS = ("CanJoinRaid", "Patrolling", "Wave", "Johnny", "patrol_target")
+        # ---- as it is made: by a command without a tag, and by eggs
+        begin()
+        known = len(a.added)
+        lock.console(f"summon minecraft:vindicator {x + 0.5!r} {sy} {sz + 0.5!r}")
+        lock.sync()
+        step(4)
+        made = new_of("kVindicator", known)
+        eid = made[0] if made else -1
+        one = "@e[type=vindicator,limit=1]"
+        leads = query(one, "PatrolLeader")
+        worn = {slot: ITEM_NAME.get(stack[0]) for slot, stack in sorted(a.worn.get(eid, {}).items())}
+        out.append(("a vindicator is made", {
+            "made": len(made), "holds": worn.get(0), "its head says whether it leads": (5 in worn) == (leads == "1b"),
+            "tag": {key: query(one, key) for key in KEYS}, "goals": goals(eid)}))
+        for name, comps in (("an egg", None), ("an egg called Johnny", {"kCustomName": mc.nbt("Johnny")}),
+                            ("an egg whose tag says otherwise",
+                             {"kEntityData": mc.varint(TYPE["kVindicator"]) + mc.nbt({"CanJoinRaid": False})})):
+            begin(bx=7)
+            known = len(a.added)
+            b.give(36, "kVindicatorSpawnEgg", 1, comps)
+            lock.sync()
+            seq[0] += 1
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*w((9, -1, 8))) + mc.varint(1) +
+                     struct.pack(">fff", 0.5, 1.0, 0.5) + bytes(2) + mc.varint(seq[0]))
+            lock.sync()
+            b.give(36, None)
+            step(2)
+            made = new_of("kVindicator", known)
+            out.append((f"a vindicator of {name}", {"made": len(made), "holds": query(one, "equipment.mainhand.id"),
+                                                    "tag": {key: query(one, key) for key in KEYS}}))
+        # ---- B has hurt it: it comes, and hits with its axe
+        begin("survival")
+        eid, tag = summon_even("vindicator", x + 0.5, float(sy), sz + 0.5,
+                               HURT % ints + ',equipment:{mainhand:{id:"minecraft:iron_axe"}}')
+        had, hit = b.health, None
+        for tick in range(1, 80):
+            step(1)
+            if b.health is not None and had is not None and b.health < had:
+                hit = (tick, had - b.health)
+                break
+            had = b.health
+        out.append(("a vindicator hits", {"hit": hit, "it stands at": (asked(tag) or {}).get("pos"), "running": running(eid)}))
+        begin("survival")       # (B is whole again for whoever comes next)
+        # ---- who hit it, and whether it goes for it
+        for kind in ("pillager", "witch", "cow"):
+            begin()
+            _, by = summon_even(kind, x + 0.5, float(sy), sz + 3.5, ",NoAI:1b")
+            who = [int(v) for v in re.findall(r"-?\d+", (of_tag(by, "UUID") or "").replace("I;", ""))]
+            eid, tag = summon_even("vindicator", x + 0.5, float(sy), sz + 0.5, STILL + HURT % tuple(who))
+            step(6)
+            out.append((f"a vindicator that a {kind} hit", {"runs": "MeleeAttackGoal" in running(eid), "goes for": goes_for(eid)}))
+        # ---- Johnny: by a name tag, and not by the name in a tag; an armor stand and an illager nearer than the cow
+        begin(bx=7)
+        summon_even("armor_stand", x + 0.5, float(sy), sz - 1.5)
+        summon_even("pillager", x + 0.5, float(sy), sz + 2.5, ",NoAI:1b")
+        summon_even("cow", x + 0.5, float(sy), sz + 5.5, ",NoAI:1b")
+        eid, tag = summon_even("vindicator", x + 0.5, float(sy), sz + 0.5, STILL + ',CustomName:"Johnny"')
+        step(20)
+        facts = {"named by its tag": (of_tag(tag, "Johnny"), "MeleeAttackGoal" in running(eid))}
+        for name in ("johnny", "Johnny", "Bob"):
+            b.give(36, "kNameTag", 1, {"kCustomName": mc.nbt(name)})
+            lock.sync()
+            b.c.send("interact", mc.interact(eid))
+            lock.sync()
+            step(24)        # (its attack asks once in twenty ticks whether it has a target)
+            facts[f"then called {name}"] = (of_tag(tag, "Johnny"), "MeleeAttackGoal" in running(eid), goes_for(eid))
+        out.append(("a vindicator called Johnny", facts))
+        begin()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     told_goals, idle = [], {}
     bred, farm = [], []
@@ -4258,6 +4376,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     if not only & PARTS or "doors" in only:
         doors = doors_part()
         for name, facts in doors:
+            print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
+    vindicators = []
+    if not only & PARTS or "vindicator" in only:
+        vindicators = vindicator_part()
+        for name, facts in vindicators:
             print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
     ended = []
     if not only & PARTS or "end" in only:
@@ -4311,7 +4434,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
-               "doors": doors},
+               "doors": doors, "vindicator": vindicators},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -4344,7 +4467,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors", "vindicator"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

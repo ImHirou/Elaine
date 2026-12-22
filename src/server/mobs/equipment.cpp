@@ -154,6 +154,10 @@ bool Game::populate_equipment(u32 slot, const ai::Mind& m, float special) {
         set_mob_item(row, eq::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
         return ents_.by_slot(slot) != kNone;
     }
+    if (is_a(m, mobs::kClassVindicator)) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)"
+        set_mob_item(row, eq::kMainhand, ItemStack(it::kIronAxe, 1));
+        return ents_.by_slot(slot) != kNone;
+    }
     const bool zombie = is_a(m, mobs::kClassZombie), skeleton = is_a(m, mobs::kClassAbstractSkeleton);
     if (!zombie && !skeleton) return true;
     // Mob.populateDefaultEquipmentSlots - "this.level().getDifficulty() == Difficulty.HARD": the game's, not the instance's.

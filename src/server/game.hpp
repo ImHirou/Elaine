@@ -1175,6 +1175,22 @@ class Game {
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
+    // ---- a vindicator: an illager, a raider, one that patrols (server/mobs/mob_vindicator.cpp)
+    // PatrollingMonster's `patrol_target`, `PatrolLeader`, `Patrolling`; Raider's `Wave`, `CanJoinRaid`; Vindicator's `Johnny`.
+    struct RaiderTag {
+        proto::BlockPos patrol_target{};
+        bool has_patrol_target = false, leader = false, patrolling = false;
+        i32 wave = 0;
+        bool can_join_raid = false, johnny = false;
+    };
+    static RaiderTag read_raider_tag(nbt::Tag tag);
+    void raider_loaded(u32 row, const RaiderTag& tag);
+    void raider_keys_over(u32 slot, nbt::Tag over);
+    void write_raider_tag(u32 row, nbt::Writer& w, bool all) const;
+    void finalize_raider(u32 row);
+    void vindicator_step(MobTick& t);
+    static bool is_johnny(std::span<const u8> name);
+    void mob_named(u32 row);
     // ---- what is neutral, and an enderman (server/mobs/mob_enderman.cpp)
     struct NeutralOwn* neutral_of(ai::Mind& mind);
     const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
@@ -1349,6 +1365,9 @@ class Game {
     template <class Selector>
     u32 nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
                    double x, double y, double z, Selector&& selector);
+    template <class Of, class Selector>
+    u32 nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, const Targeting& how, double x, double y, double z,
+                      Selector&& selector);
     // What an operator who asked is told of minds (debug_subscription_request: goal_selectors, entity_paths).
     void on_debug_subscription_request(u32 pi, const proto::sb::DebugSubscriptionRequest& r);
     void tell_minds();
@@ -1753,6 +1772,7 @@ class Game {
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
         i32 lifetime = 0;  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
+        RaiderTag raider;  // a vindicator's
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`

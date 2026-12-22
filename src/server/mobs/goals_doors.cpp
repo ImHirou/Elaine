@@ -26,8 +26,6 @@ namespace block_kind = proto::gen::block_kind;
 
 namespace {
 
-constexpr u32 kNone = entity::kNone;
-
 // What BreakDoorGoal.tick has heard and seen (LevelEvent): a blow on the door, the door giving way.
 constexpr u32 kLevelEventZombieAttacksDoor = 1019, kLevelEventZombieBreaksDoor = 1021;
 

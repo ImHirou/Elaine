@@ -351,12 +351,23 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     LookAtState& s = *static_cast<LookAtState*>(state);
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
-    // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest player takes its place.)
+    // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest one takes its place.)
     // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
     // and nobody that rides the mob (nothing rides).
     Game::Targeting how;
     how.range = static_cast<double>(row.f[0]);
-    const u32 found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+    u32 found;
+    if (UNLIKELY(row.opts & mobs::kOptMobs)) {
+        // A lookAtType that is not Player.class - Mob.class: "getNearestEntity(getEntitiesOfClass(lookAtType,
+        // getBoundingBox().inflate(lookDistance, 3.0, lookDistance), e -> true), lookAtContext, mob, getX(), getEyeY(), getZ())".
+        world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+        for (u32 a = 0; a < 3; ++a) area.min[a] -= a == 1 ? 3.0 : how.range, area.max[a] += a == 1 ? 3.0 : how.range;
+        found = t.g.nearest_where(
+            t, [](u32 type) { return entity_type::kInfo[type].mob; }, area, how, t.self.x, t.self.eye_y(), t.self.z,
+            [](u32) { return true; });
+    } else {
+        found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+    }
     s.look_at = found == kNone ? 0 : t.g.ents_.handle(found);
     return found != kNone;
 }
@@ -387,7 +398,7 @@ void Goals::look_at_player_tick(T& t, const Row& row, void* state) {
     const double eye = row.f[2] != 0.0f ? t.self.eye_y()
                        : at < t.g.players_.size()
                            ? t.g.eye_y(at)
-                           : t.g.ents_.y[at] + static_cast<double>(entity_type::kInfo[t.g.ents_.type[at]].eye_height);
+                           : t.g.ents_.y[at] + static_cast<double>(t.g.size_of(at).eyes);  // (a young one's are lower)
     ai::set_look_at(t.mind, t.self, t.g.ents_.x[at], eye, t.g.ents_.z[at]);
     --s.look_time;
 }
@@ -570,6 +581,20 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalBreakDoor */
     {Goals::break_door_can_use, Goals::break_door_can_continue, Goals::break_door_start, Goals::break_door_stop,
      Goals::break_door_tick, Goals::kBreakDoorState, nullptr},
+    // (mob_vindicator.cpp)
+    /* kGoalVindicatorJohnnyAttack */
+    {Goals::johnny_can_use, Goals::target_can_continue, Goals::johnny_start, Goals::target_stop, nullptr, Goals::kTargetState,
+     nullptr},
+    /* kGoalLongDistancePatrol, kGoalObtainRaidLeaderBanner, kGoalPathfindToRaid, kGoalRaiderMoveThroughVillage */
+    {},
+    {},
+    {},
+    {},
+    /* kGoalRaiderCelebration, kGoalVindicatorBreakDoor, kGoalRaiderOpenDoor, kGoalHoldGroundAttack */
+    {},
+    {},
+    {},
+    {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -591,6 +616,7 @@ static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack =
 static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage == 45 &&
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
               mobs::kGoalDefendVillageTarget == 48);
-static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalKinds == 50);
+static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
+              mobs::kGoalKinds == 59);
 
 }  // namespace server

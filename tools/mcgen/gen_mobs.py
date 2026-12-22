@@ -262,6 +262,22 @@ GOALS = {
     "BreakDoorGoal": {"flags": "", "every_tick": True,
                       "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                       "digest": {"BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
+    # ---- a vindicator's (server/mobs/mob_vindicator.cpp): a NearestAttackableTargetGoal of whatever lives, of one that is
+    # called Johnny. The rows a Raider and a PatrollingMonster have beside: with no raid, no patrol and no village every
+    # one of their canUse answers no, and none draws before it does. (VindicatorBreakDoorGoal is a BreakDoorGoal - in 240
+    # ticks, "Math.max(240, 6)", on normal and hard - that asks hasActiveRaid first: goals_doors.cpp has what it would do.)
+    "Vindicator$VindicatorJohnnyAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                              "digest": {ENTITY_ + "monster.illager.Vindicator$VindicatorJohnnyAttackGoal": "c94994274e8f",
+                                                         "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                         "target.TargetGoal": "49958e882dbb"}},
+    "PatrollingMonster$LongDistancePatrolGoal": {"left_out": "patrols: nothing patrols (isPatrolling, but by a tag)"},
+    "Raider$ObtainRaidLeaderBannerGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
+    "PathfindToRaidGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
+    "Raider$RaiderMoveThroughVillageGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
+    "Raider$RaiderCelebration": {"left_out": "raids: there are none to win (getCurrentRaid)"},
+    "Vindicator$VindicatorBreakDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
+    "AbstractIllager$RaiderOpenDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
+    "Raider$HoldGroundAttackGoal": {"left_out": "patrols: nothing patrols (isPatrolling, but by a tag)"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -340,6 +356,8 @@ TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, fo
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
 PICKS = "left out: a mob picks nothing up"
+RAIDS = "left out: raids"
+PATROLS = "left out: patrols"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -353,6 +371,14 @@ SKELETON_GOALS = [
     ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
     ("target", 3, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
      {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
+]
+# PatrollingMonster.registerGoals, and Raider's behind it: each class below begins with "super.registerGoals()".
+PATROL_GOALS = [("goal", 4, "PatrollingMonster$LongDistancePatrolGoal", "0.7d, 0.595d", {})]
+RAIDER_GOALS = PATROL_GOALS + [
+    ("goal", 1, "Raider$ObtainRaidLeaderBannerGoal", "this", {}),
+    ("goal", 3, "PathfindToRaidGoal", "", {}),
+    ("goal", 4, "Raider$RaiderMoveThroughVillageGoal", "1.0499999523162842d, 1", {}),
+    ("goal", 5, "Raider$RaiderCelebration", "this", {}),
 ]
 PORTED_MOBS = {
     "PathfinderMob": {
@@ -1071,6 +1097,65 @@ PORTED_MOBS = {
             "finalizeSpawn": "ported",
         },
     },
+    # server/mobs/mob_vindicator.cpp: what patrols, what raids, what is an illager, and the one of them that thinks. There
+    # are no patrols and no raids: what a tag says of either is kept, and six in a hundred lead - with the banner on their heads.
+    "PatrollingMonster": {
+        "class": ENTITY + "monster.PatrollingMonster",
+        "goals": PATROL_GOALS,
+        "declares": {
+            "registerGoals": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "canBeLeader": "ported", "finalizeSpawn": "ported", "checkPatrollingMonsterSpawnRules": "elsewhere",
+            "removeWhenFarAway": "ported", "setPatrolTarget": PATROLS, "getPatrolTarget": PATROLS, "hasPatrolTarget": PATROLS,
+            "setPatrolLeader": PATROLS, "isPatrolLeader": "ported", "canJoinPatrol": PATROLS, "findPatrolTarget": PATROLS,
+            "isPatrolling": "ported", "setPatrolling": PATROLS,
+        },
+    },
+    "Raider": {
+        "class": ENTITY + "raid.Raider",
+        "goals": RAIDER_GOALS,
+        "declares": {
+            "registerGoals": "ported", "defineSynchedData": RAIDS, "applyRaidBuffs": RAIDS, "canJoinRaid": "ported",
+            "setCanJoinRaid": "ported", "aiStep": RAIDS, "updateNoActionTime": "ported", "die": RAIDS, "canJoinPatrol": PATROLS,
+            "setCurrentRaid": RAIDS, "getCurrentRaid": RAIDS, "isCaptain": RAIDS, "hasRaid": RAIDS, "hasActiveRaid": RAIDS,
+            "setWave": RAIDS, "getWave": "ported", "isCelebrating": RAIDS, "setCelebrating": RAIDS,
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": RAIDS,
+            "removeWhenFarAway": "ported", "requiresCustomPersistence": RAIDS, "getTicksOutsideRaid": RAIDS,
+            "setTicksOutsideRaid": RAIDS, "hurtServer": RAIDS, "finalizeSpawn": "ported", "getCelebrateSound": RAIDS,
+        },
+    },
+    "AbstractIllager": {
+        "class": ENTITY + "monster.illager.AbstractIllager",
+        "goals": RAIDER_GOALS,
+        "declares": {"registerGoals": "ported", "getArmPose": "client", "canAttack": "ported", "considersEntityAsAlly": "ported"},
+    },
+    "Vindicator": {
+        "class": ENTITY + "monster.illager.Vindicator",
+        "ambient": "entity.vindicator.ambient",
+        "goals": RAIDER_GOALS + [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "AvoidEntityGoal", "Creaking.class, 8.0f, 1, 1.2d", {"avoid": "Creaking", "distance": 8.0, "walk": 1.0, "sprint": 1.2}),
+            ("goal", 2, "Vindicator$VindicatorBreakDoorGoal", "", {}),
+            ("goal", 3, "AbstractIllager$RaiderOpenDoorGoal", "this", {}),
+            ("goal", 4, "Raider$HoldGroundAttackGoal", "10.0f", {}),
+            ("goal", 5, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("target", 1, "HurtByTargetGoal", "Raider.class .setAlertOthers()", {"alert": True, "ignores": "Raider"}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "AbstractVillager.class, 1", {"target": "AbstractVillager", "must_see": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
+            # ("super(mob, LivingEntity.class, 0, true, true, (target, level) -> target.attackable())")
+            ("target", 4, "Vindicator$VindicatorJohnnyAttackGoal", "",
+             {"target": "LivingEntity", "interval": 0, "must_see": True, "must_reach": True}),
+            ("goal", 8, "RandomStrollGoal", "0.6d", {"speed": 0.6}),
+            ("goal", 9, "LookAtPlayerGoal", "Player.class, 3.0f, 1", {"distance": 3.0, "probability": 1.0}),
+            ("goal", 10, "LookAtPlayerGoal", "Mob.class, 8.0f", {"distance": 8.0, "of": "Mob"}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "customServerAiStep": "ported", "createAttributes": "engine", "addAdditionalSaveData": "ported",
+            "getArmPose": "client", "readAdditionalSaveData": "ported", "getCelebrateSound": RAIDS, "finalizeSpawn": "ported",
+            "populateDefaultEquipmentSlots": "ported", "setCustomName": "ported", "getAmbientSound": "engine",
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": RAIDS,
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -1301,6 +1386,8 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
                     die(f"{entry['class']}.registerGoals: an array of its own class, and a goal that is not given it: {line}")
                 args = "this.getClass()"
                 del own_class[:]
+            elif args == "new Class[1]" and classes:     # ("new HurtByTargetGoal(this, Raider.class)": its array is made first)
+                args = f"{classes.pop(0)}.class"
             if m.group(5):
                 args += f" .setAlertOthers({', '.join(classes)})"
                 del classes[:]
@@ -1668,6 +1755,11 @@ inline constexpr unsigned char kFloor[] = {
             die(f"{who}: no entity type is a {cls}")
         return members
 
+    raiders = sorted(entity_ids[n] for n in of_class("Raider", "a HurtByTargetGoal of Raider.class"))
+    illagers = sorted(entity_ids[n] for n in of_class("AbstractIllager", "AbstractIllager.considersEntityAsAlly"))
+    if illagers != sorted(entity_ids[n] for n in tagged_types("illager_friends", "AbstractIllager.considersEntityAsAlly")):
+        die("the entity type tag #illager_friends is not the types of class AbstractIllager any more: Game::can_target asks "
+            "only of an illager whether the other is its friend, where friends that are none would ask it of them too")
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
     if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
         die(f"the entity type tag #burn_in_daylight is {burns}: gone, or with a tag in it (Mob.aiStep asks it: burnUndead)")
@@ -1736,6 +1828,10 @@ inline constexpr unsigned char kFloor[] = {
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
             f[0], f[1], f[2] = params["distance"], params.get("probability", 0.02), float(bool(params.get("horizontal")))
+            if "of" in params:      # (lookAtType: Player.class, but where it is Mob.class)
+                if params["of"] != "Mob":
+                    die(f"{t['name']}: a LookAtPlayerGoal of {params['of']} - goals_idle.cpp knows Player.class and Mob.class")
+                opts.append("kOptMobs")
         if cls == "WaterAvoidingRandomStrollGoal":
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
@@ -1751,6 +1847,8 @@ inline constexpr unsigned char kFloor[] = {
             # NearestAttackableTargetGoal(mob, targetType, randomInterval = 10, mustSee, mustReach = false, selector = null)
             if params["target"] == "Player":
                 opts.append("kOptPlayers")
+            elif params["target"] == "LivingEntity":
+                opts.append("kOptLiving")
             else:
                 members = of_class(params["target"], t["name"])
                 # A selector that asks no more than what the class of the other implements ("target instanceof Enemy"):
@@ -1769,6 +1867,10 @@ inline constexpr unsigned char kFloor[] = {
             opts.append("kOptMustSee")      # "super(mob, true)"
             # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
             f[0] = float(bool(params.get("ignores_own")))
+            if "ignores" in params:
+                if params["ignores"] != "Raider":
+                    die(f"{t['name']}: a HurtByTargetGoal that lets {params['ignores']} be - goals_target.cpp knows Raider.class")
+                opts.append("kOptIgnoreRaiders")
             # setAlertOthers: whoever is of the mob's own class - or of one below it - but of exactly these.
             if params["alert"]:
                 opts.append("kOptAlert")
@@ -1925,7 +2027,10 @@ inline constexpr unsigned short kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_S
 inline constexpr unsigned short kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
 inline constexpr unsigned short kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
 inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a fox: "!this.isBaby()" - of the mob itself
-// (Nine of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
+inline constexpr unsigned short kOptMobs = 512;            // LookAtPlayerGoal of Mob.class, in the place of Player.class
+inline constexpr unsigned short kOptLiving = 1024;         // NearestAttackableTargetGoal of LivingEntity.class: no `types`
+inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(this, Raider.class): a hit of kRaiders it lets be
+// (Twelve of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
@@ -1987,6 +2092,10 @@ inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(
 // The entity types whose class implements Enemy and is no Creeper, by id, sorted: what an iron golem that pushes one
 // may take for its target (IronGolem.doPush).
 inline constexpr unsigned short kGolemPushes[] = {""" + ", ".join(str(t) for t in golem_pushes) + """};
+// The entity types of class Raider: whose hits a raider's HurtByTargetGoal lets be. And EntityTypeTags.ILLAGER_FRIENDS, which
+// are those of class AbstractIllager: whom an illager takes for its ally (AbstractIllager.considersEntityAsAlly).
+inline constexpr unsigned short kRaiders[] = {""" + ", ".join(str(t) for t in raiders) + """};
+inline constexpr unsigned short kIllagers[] = {""" + ", ".join(str(t) for t in illagers) + """};
 // EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
 // kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
 inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;

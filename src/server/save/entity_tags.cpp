@@ -318,6 +318,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.lifetime = number(tag, "Lifetime", 0);
         }
     }
+    // PatrollingMonster, Raider and Vindicator.readAdditionalSaveData (server/mobs/mob_vindicator.cpp).
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassRaider))
+        out.raider = read_raider_tag(tag);
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
         out.invisible = flag(tag, "Invisible");
@@ -515,6 +518,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
         if (classes & mobs::kClassPolarBear) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
+        if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
@@ -637,6 +641,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_snow_golem_tag(row, w, false);
     write_polar_bear_tag(row, w, false);
     write_iron_golem_tag(row, w, false);
+    write_raider_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

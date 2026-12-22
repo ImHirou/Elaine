@@ -8,6 +8,7 @@
 //   HurtByTargetGoal                  what hurt it is its target - and that of its kind about it, where its
 //                                     class says so (setAlertOthers)
 //   Spider.SpiderTargetGoal           a NearestAttackableTargetGoal that looks only in the dark
+//   Vindicator.VindicatorJohnnyAttackGoal   one of whatever lives, with every look (mob_vindicator.cpp)
 //   PolarBear.PolarBearHurtByTargetGoal, PolarBearAttackPlayersGoal   a polar bear's (mob_polar_bear.cpp); the second
 //                                     looks half as far as its mob's follow range, and keeps a target as far
 // docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often.
@@ -102,14 +103,21 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
             s.target = 0;
             return false;
         }
-        found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
-                             [&](u32 other) {
-                                 if (!baby_on_land) return true;
-                                 // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
-                                 const entity::Cold* c = g.ents_.cold(other);
-                                 const u32 slot = g.ents_.slot[other];
-                                 return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
-                             });
+        if (UNLIKELY(row.opts & mobs::kOptLiving)) {
+            // LivingEntity.class, and "target.attackable()": all of them but an armor stand (ArmorStand.attackable).
+            found = g.nearest_where(
+                t, [](u32 type) { return entity_type::kInfo[type].living && type != entity_type::kArmorStand; }, area, how,
+                t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+        } else {
+            found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
+                                 [&](u32 other) {
+                                     if (!baby_on_land) return true;
+                                     // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
+                                     const entity::Cold* c = g.ents_.cold(other);
+                                     const u32 slot = g.ents_.slot[other];
+                                     return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
+                                 });
+        }
     }
     s.target = found == kNone ? 0 : g.ents_.handle(found);
     return found != kNone;
@@ -139,6 +147,8 @@ bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     // (A player's hit while the rule universal_anger is on: not here.) toIgnoreDamage: "if (ignore.isAssignableFrom(
     // lastHurtByMob.getClass())) return false" - a shulker's is its own class (the row's first float).
     if (UNLIKELY(row.f[0] != 0.0f) && g.ents_.type[by] == g.ents_.type[t.row]) return false;
+    // ...and a vindicator's is Raider's: whoever is of that class (kOptIgnoreRaiders).
+    if (UNLIKELY(row.opts & mobs::kOptIgnoreRaiders) && listed(mobs::kRaiders, g.ents_.type[by])) return false;
     // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
     Game::Targeting how;
     how.combat = true, how.line_of_sight = false, how.test_invisible = false;

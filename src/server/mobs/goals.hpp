@@ -77,14 +77,26 @@ template <class Selector>
 u32 Game::nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
                      double x, double y, double z, Selector&& selector) {
     if (LIKELY(count_of_types(types) == 0)) return kNone;
+    return nearest_where(
+        t,
+        [types](u32 type) {
+            bool of = false;
+            for (const unsigned short one : types) of |= one == type;
+            return of;
+        },
+        area, how, x, y, z, selector);
+}
+// ...and of a class that is most of what there is (Mob, LivingEntity): of whatever `of` takes, by its entity type - the
+// players too, who are in the grid with the rest.
+template <class Of, class Selector>
+u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, const Targeting& how, double x, double y, double z,
+                        Selector&& selector) {
     u32 found = kNone;
     double best = -1.0;
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
-        bool of = false;
-        for (const unsigned short type : types) of |= type == ents_.type[row];
-        if (!of || !world::intersects(area, box_of(row))) return;
+        if (!of(ents_.type[row]) || !world::intersects(area, box_of(row))) return;
         if (!selector(row) || !can_target(t, row, how)) return;
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         const double d = dx * dx + dy * dy + dz * dz;
@@ -182,6 +194,16 @@ struct PolarBearOwn {  // PolarBear
 struct IronGolemOwn {  // IronGolem (its attackAnimationTick and offerFlowerTick are counted for nobody on a server)
     NeutralOwn anger;
 };
+struct RaiderOwn {                  // Raider, and PatrollingMonster - of which nothing but a raider is
+    proto::BlockPos patrol_target;  // patrolTarget, where it has one
+    bool has_patrol_target;
+    bool leader, patrolling;  // patrolLeader, patrolling
+    bool can_join_raid;       // canJoinRaid
+    i32 wave;                 // wave
+};
+struct VindicatorOwn {  // Vindicator
+    bool johnny;        // isJohnny
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -194,7 +216,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
     {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
     {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)}};
+    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
+    {mobs::kClassRaider, sizeof(RaiderOwn)},       {mobs::kClassVindicator, sizeof(VindicatorOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -216,6 +239,13 @@ ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::ClassMask cls) {
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
+}
+
+// Whether an entity type is in one of the tables' short lists (gen::mobs::kRaiders, kIllagers).
+constexpr bool listed(std::span<const unsigned short> types, u32 type) {
+    bool in = false;
+    for (const unsigned short t : types) in |= t == type;
+    return in;
 }
 
 struct GoalOps {
@@ -394,6 +424,9 @@ struct Goals {
     static void break_door_stop(T& t, const Row& row, void* state);
     static void break_door_tick(T& t, const Row& row, void* state);
     static const u16 kBreakDoorState;
+    // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
+    static bool johnny_can_use(T& t, const Row& row, void* state);
+    static void johnny_start(T& t, const Row& row, void* state);
 };
 
 }  // namespace server

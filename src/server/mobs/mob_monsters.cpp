@@ -228,7 +228,8 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
         update_persistent_anger(row, m, true);
     }
     if ((row = ents_.by_slot(slot)) == kNone) return false;
-    if (brightness_of(row) > 0.5f) m.no_action_time += 2;
+    // (Raider.updateNoActionTime, in the place of Monster's: "noActionTime += 2", dark or not.)
+    if (UNLIKELY(is_a(m, mobs::kClassRaider)) || brightness_of(row) > 0.5f) m.no_action_time += 2;
     if (is_a(m, mobs::kClassEndermite | mobs::kClassSilverfish)) mite_tick(row, m);  // its body, before the rest of it
     return true;
 }
@@ -426,6 +427,11 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         }
         if (group.kind == SpawnGroup::kSpider && group.effect >= 0)
             add_effect(row, entity::Effect{entity::Effect::kInfinite, static_cast<u8>(group.effect), 0});
+    } else if (is_a(*m, mobs::kClassVindicator)) {
+        // Vindicator.finalizeSpawn, behind Raider's (Game::finalize_raider) and Mob's: "getNavigation().setCanOpenDoors(true);
+        // populateDefaultEquipmentSlots(random, difficulty); populateDefaultEquipmentEnchantments(level, random, difficulty)".
+        m->nav.can_open_doors = true;
+        if (populate_equipment(slot, *m, special)) enchant_spawn_equipment(slot, *m, special);
     }
 }
 

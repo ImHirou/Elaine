@@ -512,3 +512,38 @@ TEST(Mind, AZombieHasAGoalToBreakDoorsThatComesAndGoes) {
         EXPECT_EQ(row.f[0], 240.0f);
     }
 }
+
+// A vindicator's rows that are like no other's (Vindicator.registerGoals): a hit of its own - Raider.class - it lets be; one
+// that is called Johnny looks for whatever lives, with every look and with no draw (NearestAttackableTargetGoal's interval of
+// nought); it looks at a player with every look, and at any mob (Mob.class) now and then. And the goals of raids and patrols
+// are there, to be told of, and do nothing: they have no flag to hold.
+TEST(Mind, AVindicatorLooksForWhateverLivesAndLetsRaidersBe) {
+    namespace mobs = proto::gen::mobs;
+    namespace type = proto::gen::entity_type;
+    ASSERT_NE(mobs::kMobOf[type::kVindicator], mobs::kNoMob);
+    const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type::kVindicator]];
+    ASSERT_EQ(mob.goal_count, 14);
+    ASSERT_EQ(mob.target_count, 5);
+    const std::span<const mobs::GoalRow> goals{mobs::kRows + mob.goals, mob.goal_count};
+    const std::span<const mobs::GoalRow> targets{mobs::kRows + mob.targets, mob.target_count};
+    EXPECT_EQ(targets[0].kind, mobs::kGoalHurtByTarget);
+    EXPECT_EQ(targets[0].opts & (mobs::kOptIgnoreRaiders | mobs::kOptAlert), mobs::kOptIgnoreRaiders | mobs::kOptAlert);
+    EXPECT_EQ(targets[4].kind, mobs::kGoalVindicatorJohnnyAttack);
+    EXPECT_EQ(targets[4].priority, 4);
+    EXPECT_EQ(targets[4].n, 0);
+    EXPECT_EQ(targets[4].opts & (mobs::kOptLiving | mobs::kOptPlayers), mobs::kOptLiving);
+    EXPECT_EQ(goals[12].kind, mobs::kGoalLookAtPlayer);
+    EXPECT_EQ(goals[12].f[0], 3.0f);
+    EXPECT_EQ(goals[12].f[1], 1.0f);
+    EXPECT_EQ(goals[12].opts & mobs::kOptMobs, 0);
+    EXPECT_EQ(goals[13].f[0], 8.0f);
+    EXPECT_EQ(goals[13].f[1], 0.02f);
+    EXPECT_EQ(goals[13].opts & mobs::kOptMobs, mobs::kOptMobs);
+    u32 left_out = 0;
+    for (const mobs::GoalRow& row : goals)
+        if (row.kind >= mobs::kGoalLongDistancePatrol && row.kind <= mobs::kGoalHoldGroundAttack) {
+            EXPECT_EQ(row.flags, 0) << row.name;
+            ++left_out;
+        }
+    EXPECT_EQ(left_out, 8u);
+}
