@@ -161,6 +161,7 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kDecoratedPot: return pot_for_placement(pi, at);                 // server/blocks/decorated_pots.cpp
         case block_kind::kSpeleothem: return speleothem_for_placement(pi, block, at);     // server/blocks/speleothems.cpp
         case block_kind::kBell: return bell_for_placement(pi, u, block, at);              // server/blocks/bells.cpp
+        case block_kind::kCreakingHeart: return heart_for_placement(u, block, at);        // server/blocks/creaking_hearts.cpp
         case block_kind::kVault:  // VaultBlock.getStateForPlacement: its front to its placer (inactive, not ominous)
             return static_cast<BlockState>(block.first_state +
                                            (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *

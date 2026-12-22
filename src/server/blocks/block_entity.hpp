@@ -205,6 +205,22 @@ struct SpawnerState {
     const Data* next_data() const { return const_cast<SpawnerState*>(this)->next_data(); }
 };
 
+// A creaking heart (CreakingHeartBlockEntity), beside its Gadget - whose `value` is its entry of Game::hearts_ and one, and
+// whose kept tag holds its components (server/blocks/creaking_hearts.cpp).
+struct CreakingHeart {
+    // creakingInfo, an Either<Creaking, UUID>: none; the creaking itself (`who`, and its UUID); or its UUID alone.
+    enum : u8 { kNobody, kItself, kItsUuid };
+    u32 gadget = ~0u;  // its Gadget; ~0: a free entry
+    u8 info = kNobody;
+    u64 who = 0;                   // an entity::Handle, of kItself
+    Uuid uuid{};                   // saved, as "creaking"
+    i64 ticks_existed = 0;         // ticksExisted: since its creaking was last known by its UUID alone
+    i32 ticker = 0;                // ticker: the ticks until it looks about again
+    i32 emitter = 0;               // emitter: what is left of the hundred ticks a blow is on its way for
+    double target[3] = {0, 0, 0};  // emitterTarget: the middle of its creaking, while `emitter` is
+    i32 output = 0;                // outputSignal: what a comparator reads
+};
+
 // SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.
 struct SculkCursor {
     i32 x = 0, y = 0, z = 0;

@@ -564,7 +564,8 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
-    if (kind == gen::block_kind::kEndGateway) {  // (TheEndGatewayBlockEntity.loadAdditional: what does not read is its default)
+    // (TheEndGatewayBlockEntity.loadAdditional, CreakingHeartBlockEntity's: what does not read is its default, or nobody)
+    if (kind == gen::block_kind::kEndGateway || kind == gen::block_kind::kCreakingHeart) {
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
@@ -748,6 +749,24 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kCreakingHeart) {  // CreakingHeartBlockEntity.loadAdditional (server/blocks/creaking_hearts.cpp)
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf rest, before, after;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        if (CreakingHeart* h = heart_of(ref->data)) read_heart_tag(tag, *h);
+        if (with_components) {
+            drop_kept(g.keep);
+            if (rest.len) g.keep = keep_tag({rest.data, rest.len});
+        }
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        heart_changed(pos);  // (setCreakingInfo and clearCreakingInfo each say so, whatever was there)
         return Loaded::kOk;
     }
     if (kind == gen::block_kind::kBeehive) {  // BeehiveBlockEntity.loadAdditional (server/blocks/hives.cpp)
@@ -1010,6 +1029,17 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
+    if (info.kind == gen::block_kind::kCreakingHeart) {  // a heart of a pale oak, of a vanilla world: whose creaking it is
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        if (CreakingHeart* h = heart_of(data)) read_heart_tag(doc.root(), *h);
+        if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_heart(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (info.kind == gen::block_kind::kBeehive) {  // a nest of a tree, of a vanilla world: its bees in it
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
@@ -1217,6 +1247,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             if (const SpawnerState* s = spawner_of(ref->data)) write_spawner(*s, w, false);
         if (kind == gen::block_kind::kEndGateway)  // TheEndGatewayBlockEntity.saveAdditional (server/blocks/portal_blocks.cpp)
             if (const Gateway* gw = gateway_of(ref->data)) write_gateway(*gw, w);
+        if (kind == gen::block_kind::kCreakingHeart)  // CreakingHeartBlockEntity.saveAdditional
+            if (const CreakingHeart* h = heart_of(ref->data)) write_heart(*h, w);
         if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's
             nbt::Doc kept;
             if (const nbt::Tag name = kept_entry(g.keep, "CustomName", kept)) w.put_raw("CustomName", name.type, name.bytes());
@@ -1537,6 +1569,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
+    write_creaking_tag(row, w);          // ---- Creaking: its heart
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
     write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level

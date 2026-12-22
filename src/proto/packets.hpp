@@ -1284,7 +1284,7 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item (`item`) and of a block (`block`)
+    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block and of a trail
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1297,11 +1297,22 @@ struct LevelParticles {
     // BlockParticleOption (BLOCK: its chips), in the same place: the state's id - of which 0, air, is one like any other.
     static constexpr u32 kNoBlock = ~0u;
     u32 block = kNoBlock;
-    usize bound() const { return 5 + 8 + 5 + 2 + 24 + 24 + 5 + 5; }
+    // TrailParticleOption (TRAIL), in the same place: where it flies to (Vec3.STREAM_CODEC: three doubles), its colour (an
+    // int, 0xRRGGBB) and in how many ticks (a VarInt).
+    struct Trail {
+        double x, y, z;
+        i32 color;
+        u32 duration;
+    };
+    const Trail* trail = nullptr;
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
         if (block != kNoBlock) p = put_varint(p, block);
+        if (trail)
+            p = put_varint(put_be32(put_f64(put_f64(put_f64(p, trail->x), trail->y), trail->z), static_cast<u32>(trail->color)),
+                           trail->duration);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);

@@ -194,6 +194,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kCommandBlock) command_block_freed(data);
         if (kind == block_kind::kSpawner) spawner_freed(data);
         if (kind == block_kind::kEndGateway) gateway_freed(data);
+        if (kind == block_kind::kCreakingHeart) heart_freed(data);
         if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
             for (u32& entry : geysers_)
                 if (entry == data) entry = kNone;
@@ -271,7 +272,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             kept(gadgets_[be.data].keep);
             write_sculk_cursors(gadgets_[be.data], out);
         } else if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                   kind == block_kind::kEndGateway) {
+                   kind == block_kind::kEndGateway || kind == block_kind::kCreakingHeart) {
             // (as they are now: a hive's bees count their ticks in it, a command block runs every tick, a spawner waits,
             // a gateway grows older)
             out.commit(put_be32(out.reserve(4), 0));
@@ -281,6 +282,8 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                 spawner_record(be.data, record_scratch_);
             else if (kind == block_kind::kEndGateway)
                 gateway_record(be.data, record_scratch_);
+            else if (kind == block_kind::kCreakingHeart)
+                heart_record(be.data, record_scratch_);
             else
                 command_block_record(be.data, record_scratch_);
             put_counted(out, {record_scratch_.data, record_scratch_.len});
@@ -405,6 +408,14 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                           y >= world_.min_y() && y <= world_.max_y() && type < gen::block_entity_type::kCount;
         if (record == kKept) {
             const std::span<const u8> tag = r.bytes(r.varint());
+            // One that was kept with no tag at all, of a block that is the game's now - a creaking heart a tree was grown with
+            // while nobody here knew what that was: it is made as a new one is (read_made_block_entities).
+            if (r.ok && fits && tag.empty() && gadget_kind(kind)) {
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
+                if (shown_gadget(kind)) show_decor(pos);
+                c.dirty = true;
+                continue;
+            }
             // What an import could not make ours on a worker (a chest with a name, a stack with
             // components) is made ours here, where the item codecs may be used - if it can be.
             if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
@@ -510,7 +521,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (!r.ok || !fits || !gadget_kind(kind)) continue;
             const u32 data = new_gadget(pos);
             if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                kind == block_kind::kEndGateway) {
+                kind == block_kind::kEndGateway || kind == block_kind::kCreakingHeart) {
                 // its state into its entry (nothing scheduled: it is no part of the world yet), its components kept
                 nbt::Doc doc;
                 if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
@@ -522,6 +533,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                         read_spawner_tag(doc.root(), *s, pos, false);
                     if (Gateway* g = kind == block_kind::kEndGateway ? gateway_of(data) : nullptr)
                         read_gateway_tag(doc.root(), *g);
+                    if (CreakingHeart* h = kind == block_kind::kCreakingHeart ? heart_of(data) : nullptr)
+                        read_heart_tag(doc.root(), *h);
                     if (const nbt::Tag components = doc.root().get("components"); components.type == nbt::kCompound) {
                         base::ByteBuf kept_components;
                         nbt::Writer w(kept_components);
@@ -534,6 +547,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
                 if (kind == block_kind::kSpawner) show_spawner(pos);  // what a client is shown of it, for the chunk's packet
                 if (kind == block_kind::kEndGateway) show_gateway(pos);
+                if (kind == block_kind::kCreakingHeart) show_heart(pos);
                 continue;
             }
             gadgets_[data].value = value;

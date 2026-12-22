@@ -297,6 +297,8 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
             spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());
         }
     }
+    if (world::block_info_of(state).kind == block_kind::kCreakingHeart)
+        heart_will_be_destroyed(pi, pos, state);  // server/blocks/creaking_hearts.cpp
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);

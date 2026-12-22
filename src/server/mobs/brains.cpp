@@ -101,6 +101,7 @@ struct BrainHost {
         switch (row(r).pre) {
             case mobs::kPreOnGround: return t.self.on_ground;
             case mobs::kPreInWater: return t.self.in_water;
+            case mobs::kPreCanMove: return Behaviors::can_move(t);
             default: break;
         }
         const bool baby = Behaviors::is_baby(t.g, t.row);
@@ -181,6 +182,8 @@ void Game::brain_tick(MobTick& t) {
         goat_step(t);
     else if (t.type.classes & mobs::kClassFrog)
         frog_step(t);
+    else if (t.type.classes & mobs::kClassCreaking)
+        creaking_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -199,7 +202,7 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
 // that hides is not heard; a hoglin's is that of what it is at (HoglinAi.getSoundForCurrentActivity); a sniffer that digs or
 // searches is not heard either ("Set.of(State.DIGGING, State.SEARCHING).contains(getState()) ? null : SNIFFER_IDLE"); and a
-// goat that screams, which it does or does not from birth.
+// goat that screams, which it does or does not from birth. A creaking that is after somebody is not heard ("isActive() ? null").
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
@@ -210,6 +213,7 @@ u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
         return state == entity::sniffer::kDigging || state == entity::sniffer::kSearching ? u32{mobs::kNoSound} : sound;
     }
     if (classes & mobs::kClassGoat) return screams(row) ? u32{gen::sound::kEntityGoatScreamingAmbient} : sound;
+    if (classes & mobs::kClassCreaking) return ents_.creaking(row, entity::creaking::kActive) ? u32{mobs::kNoSound} : sound;
     return sound;
 }
 
@@ -218,6 +222,7 @@ u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
 bool Game::turn_body(u32 row, ai::Mind& mind, ai::Self& self) {
     if (mobs::kMobs[mobs::kMobOf[mind.type]].classes & mobs::kClassArmadillo) return armadillo_tail(row, mind, self);
     if (mobs::kMobs[mobs::kMobOf[mind.type]].classes & mobs::kClassCamel) return camel_tail(row, mind, self);
+    if (creaking_frozen(row)) return true;  // Creaking.CreakingBodyRotationControl.clientTick: nothing while it may not move
     return false;
 }
 

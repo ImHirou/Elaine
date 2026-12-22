@@ -73,6 +73,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     tick_order_.push_back(slot);
     // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
     const u32 row = ents_.by_slot(slot);
+    // (A creaking that is bound to a heart is, from when it is: Game::set_transient, apply_entity_tag.)
     mv.body.fire_immune = gp::kEntity[ents_.type[row]].fire_immune ||
                           (mover == gp::kMoverItem && ents_.item[row].resists(world::item_flag::kFireProof));
     // Mob's constructor, of a type that thinks: its mind.
@@ -366,6 +367,7 @@ bool Game::stays_put(u32 row) const {
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
+    if (UNLIKELY(creaking_frozen(row))) return;  // Creaking.push: "if (!canMove()) return"
     // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
         ents_.flags[row] |= flag::kNeedsSync;
@@ -512,7 +514,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
-                         !ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth);
+                         (!ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth) && !creaking_frozen(row));
             }
         }
     } else if (put) {
@@ -767,6 +769,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
         if (UNLIKELY(dead_or_dying(other)) && !anyhow(other)) continue;  // isPushable: "isAlive() && ..."
+        if (UNLIKELY(creaking_frozen(other))) continue;                  // Creaking.isPushable: "super.isPushable() && canMove()"
         if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         push_scratch_[touching++] = slot;
     }

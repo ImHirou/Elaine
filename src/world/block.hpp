@@ -175,6 +175,9 @@ const double* moved_collision_box(BlockState s);
 // and the shape that says which face was clicked where the outline is hollow
 // (getInteractionShape: a cauldron, a hopper; nothing for nearly every state).
 std::span<const Box> outline_boxes(BlockState s);
+// BlockState.getVisualShape: what of a block is in the way of seeing somebody through it (ClipContext.Block.VISUAL) - what
+// stops a body, but nothing of glass and bars, and of a fence or snow the outline. `dynamic` as collision_boxes has it.
+std::span<const Box> visual_boxes(BlockState s, bool& dynamic);
 std::span<const Box> interaction_boxes(BlockState s);
 // BlockState.getOffset: by how much the outline of a flower, of bamboo, of a dripstone is moved
 // from the middle of its cell - by where the block stands (x, z), the same every time. False,

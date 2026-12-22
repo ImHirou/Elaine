@@ -896,6 +896,15 @@ PORTED_BLOCKS = {
     "EndGatewayBlock": ("kEndGateway", None, {
         "canBeReplaced(BlockState,Fluid)", "entityInside", "getCloneItemStack", "getMenuProvider", "getRenderShape",
         "triggerEvent", "animateTick"}),
+    # ---- the creaking heart (server/blocks/creaking_hearts.cpp): between two pale oak logs that lie as it does it is awake while
+    # gameplay/creaking_active says so (updateShape and tick, getStateForPlacement), and its block entity makes a creaking for a
+    # player near it, minds how far that is (a comparator reads it) and is hit in its stead. It is gone with the block, however
+    # that goes (onExplosionHit, playerWillDestroy: gen_mining.MINING_HOOKS). getMenuProvider and triggerEvent are BaseEntityBlock's
+    # (it has neither); rotate is a template's.
+    "CreakingHeartBlock": ("kCreakingHeart", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "onExplosionHit",
+        "rotate", "tick", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition", "getStateForPlacement",
+        "playerWillDestroy"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (its dimension's value: dimension::Type::bed_rules) - and
@@ -989,7 +998,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
-               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway"]
+               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kCreakingHeart"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1125,6 +1134,8 @@ STATE_LAYOUTS = {
                                           "up_west", "west_up", "east_up", "north_up", "south_up"])],
     "minecraft:bell": [("attachment", ["floor", "ceiling", "single_wall", "double_wall"]),
                        ("facing", ["north", "south", "west", "east"]), ("powered", ["true", "false"])],
+    "minecraft:creaking_heart": [("axis", ["x", "y", "z"]), ("creaking_heart_state", ["uprooted", "dormant", "awake"]),
+                                 ("natural", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
 # and every block whose own class is one of the classes has exactly this layout.
@@ -1411,10 +1422,16 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.frog.ambient", "entity.frog.eat", "entity.frog.lay_spawn", "entity.frog.long_jump", "entity.frog.step",
           "entity.frog.tongue",
           # (a player that goes into water, to the others; its steps and strokes are gen_steps')
-          "entity.player.splash", "entity.player.splash.high_speed"]
+          "entity.player.splash", "entity.player.splash.high_speed",
+          # (a creaking - server/mobs/mob_creaking.cpp - and its heart, server/blocks/creaking_hearts.cpp)
+          "entity.creaking.ambient", "entity.creaking.activate", "entity.creaking.deactivate", "entity.creaking.attack",
+          "entity.creaking.death", "entity.creaking.freeze", "entity.creaking.unfreeze", "entity.creaking.spawn",
+          "entity.creaking.sway", "entity.creaking.twitch", "block.creaking_heart.hurt", "block.creaking_heart.spawn",
+          "block.resin.place"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block"]
+             "item", "block",
+             "trail", "block_crumble"]
 
 
 def load_gamedata(d) -> dict:

@@ -79,6 +79,7 @@ void Game::show_decor(BlockPos pos) {
     if (kind == block_kind::kVault) return show_vault(pos);          // server/blocks/vaults.cpp
     if (kind == block_kind::kSpawner) return show_spawner(pos);      // server/blocks/spawners.cpp
     if (kind == block_kind::kEndGateway) return show_gateway(pos);   // server/blocks/portal_blocks.cpp
+    if (kind == block_kind::kCreakingHeart) return show_heart(pos);  // server/blocks/creaking_hearts.cpp
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);

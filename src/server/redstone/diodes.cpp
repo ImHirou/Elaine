@@ -278,6 +278,7 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kLectern: return lectern_output_signal(state, pos);               // server/blocks/lecterns.cpp
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/blocks/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/blocks/cauldrons.cpp
+        case block_kind::kCreakingHeart: return heart_analog_signal(state, pos);           // server/blocks/creaking_hearts.cpp
         case block_kind::kBeehive: return off % 6;  // BeehiveBlock: its honey_level (server/blocks/hives.cpp)
         case block_kind::kCommandBlock: {           // CommandBlock: its SuccessCount (server/blocks/command_blocks.cpp)
             const CommandBlockState* c = command_block_at(pos);
@@ -374,11 +375,12 @@ u32 Game::new_gadget(BlockPos pos) {
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (kind == gen::block_kind::kSculkCatalyst) catalysts_.push_back(data);
     // Potent sulfur's ticks (server/blocks/geysers.cpp), and its countdown: none drawn yet ("waitingCountdown = -1").
-    if (kind == gen::block_kind::kBeacon) new_beacon(data);       // (server/blocks/beacons.cpp)
-    if (kind == gen::block_kind::kVault) new_vault(data);         // (server/blocks/vaults.cpp)
-    if (kind == gen::block_kind::kBeehive) new_hive(data);        // (server/blocks/hives.cpp)
-    if (kind == gen::block_kind::kSpawner) new_spawner(data);     // (server/blocks/spawners.cpp)
-    if (kind == gen::block_kind::kEndGateway) new_gateway(data);  // (server/blocks/portal_blocks.cpp)
+    if (kind == gen::block_kind::kBeacon) new_beacon(data);        // (server/blocks/beacons.cpp)
+    if (kind == gen::block_kind::kVault) new_vault(data);          // (server/blocks/vaults.cpp)
+    if (kind == gen::block_kind::kBeehive) new_hive(data);         // (server/blocks/hives.cpp)
+    if (kind == gen::block_kind::kSpawner) new_spawner(data);      // (server/blocks/spawners.cpp)
+    if (kind == gen::block_kind::kEndGateway) new_gateway(data);   // (server/blocks/portal_blocks.cpp)
+    if (kind == gen::block_kind::kCreakingHeart) new_heart(data);  // (server/blocks/creaking_hearts.cpp)
     if (kind == gen::block_kind::kCommandBlock) new_command_block(data, world_.block(pos.x, pos.y, pos.z));
     if (kind == gen::block_kind::kPotentSulfur) {
         gadgets_[data].value = -1;

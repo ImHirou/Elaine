@@ -559,7 +559,8 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 // player that is out of the level - dead, or on its way to another dimension - is in no block.)
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
-    return alive(row) && !sleeping(row);
+    // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
+    return alive(row) && !sleeping(row) && !heart_bound(row);
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode

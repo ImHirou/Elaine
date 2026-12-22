@@ -200,6 +200,11 @@ constexpr bool is_camel(u32 type) {
 namespace goat {
 inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
 }  // namespace goat
+// ...and of a creaking, whose class shows three values of a bit each - CAN_MOVE (made with it: kFrozen is the want of it),
+// IS_ACTIVE, IS_TEARING_DOWN - and where its heart is: HOME_POS, which is Cold::home_pos while kHasHome says there is one.
+namespace creaking {
+inline constexpr u8 kFrozen = 1, kActive = 2, kTearingDown = 4, kHasHome = 8;
+}  // namespace creaking
 // VillagerData.DEFAULT_TYPE by its id (gen::villager_type::kPlains: server/save/entity_tags.cpp holds the two together).
 inline constexpr u8 kPlainsVillager = 2;
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply). No int: a tag's `Air`
@@ -242,7 +247,8 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
-    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...; a
+    // creaking's: creaking::kFrozen ... (set_creaking)
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
@@ -258,7 +264,8 @@ struct Cold {
     i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
-    i64 air = kFullAir;  // Entity.DATA_AIR_SUPPLY_ID, an int
+    i32 home_pos[3] = {0, 0, 0};  // Creaking.HOME_POS: the block of the creaking heart that made it (set_creaking_home)
+    i64 air = kFullAir;           // Entity.DATA_AIR_SUPPLY_ID, an int
     i32 portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
@@ -572,6 +579,27 @@ class Store {
         if (tongue_target(ei) == id) return;
         make_cold(ei).tongue_target = id;
         dirty[ei] |= 1u << proto::gen::entity_data::frog::kTongueTarget;
+    }
+    // A creaking's: whether it stands still, is after somebody, falls to pieces (creaking::k*) - and the block its heart is,
+    // which nothing takes from it again (Creaking.setHomePos).
+    bool creaking(u32 ei, u8 of) const {
+        const Cold* c = cold(ei);
+        return c && (c->state & of) != 0;
+    }
+    void set_creaking(u32 ei, u8 of, bool on) {
+        if (creaking(ei, of) == on) return;
+        make_cold(ei).state ^= of;
+        namespace ed = proto::gen::entity_data::creaking;
+        dirty[ei] |= 1u << (of == creaking::kFrozen   ? ed::kCanMove
+                            : of == creaking::kActive ? ed::kIsActive
+                                                      : ed::kIsTearingDown);
+    }
+    void set_creaking_home(u32 ei, const i32 (&at)[3]) {
+        Cold& c = make_cold(ei);
+        if ((c.state & creaking::kHasHome) && c.home_pos[0] == at[0] && c.home_pos[1] == at[1] && c.home_pos[2] == at[2]) return;
+        c.state |= creaking::kHasHome;
+        for (u32 i = 0; i < 3; ++i) c.home_pos[i] = at[i];
+        dirty[ei] |= 1u << proto::gen::entity_data::creaking::kHomePos;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {

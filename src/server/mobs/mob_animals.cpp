@@ -332,6 +332,7 @@ void Game::mob_ate(u32 row) {
 // Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
 // and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
 void Game::mob_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassCreaking)) return creaking_made(m);    // (a Monster too, of which nothing is made: mob_creaking.cpp)
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)

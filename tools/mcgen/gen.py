@@ -1595,6 +1595,19 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     f"{shape_offset(off['type'], off['max_horizontal'], off['max_vertical'], x, z)}")
         if moves:
             offset_rows.append((b["id"], off["type"] == "XYZ", off["max_horizontal"], off["max_vertical"], b["name"]))
+    # ...and for a look that wants to know whether one is seen (ClipContext.Block.VISUAL: BlockState.getVisualShape): a block's
+    # collision shape, but for the classes that have one of their own - glass and its like, bars and powder snow have none,
+    # and of a fence, mud, soul sand and snow it is the outline. Of every state of a block the one or the other.
+    visual_rows = []
+    for b in ext_blocks:
+        states = range(first[b["name"]], first[b["name"]] + len(blocks[b["name"]]["states"]))
+        if all(cols["visual_shape"][i] == cols["collision_shape"][i] for i in states):
+            continue
+        rule = next((k for k, shape in (("kNothing", None), ("kOutline", "outline_shape"))
+                     if all(cols["visual_shape"][i] == (cols[shape][i] if shape else 0) for i in states)), None)
+        if rule is None:
+            die(f"{b['name']}: its visual shape is neither its collision shape nor its outline nor nothing - read its getVisualShape")
+        visual_rows.append((b["id"], rule, b["name"]))
     outline_shapes = [game_shapes[sid] for sid in sorted(outline_ids, key=outline_ids.get)]
     interaction_shapes = [game_shapes[sid] for sid in sorted(interaction_ids, key=interaction_ids.get)]
     if struct.unpack_from("<H", outline_col, 2 * stone)[0] != outline_ids[cols["outline_shape"][stone]] or \
@@ -2208,6 +2221,9 @@ namespace proto::gen {
             # bees about it angered: bees with a mind, of which there are none.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
                                                                                 ("onExplosionHit", "BeehiveBlock"))]
+            # (CreakingHeartBlock.onExplosionHit is Block's too, behind its own: the creaking it made is gone, and a player who
+            # had it blown up is given its experience - Game::heart_blown_up.)
+            overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("onExplosionHit", "CreakingHeartBlock")]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)
@@ -2579,6 +2595,29 @@ namespace proto::gen {
                       "};\n" + f"inline constexpr unsigned short kBase[{len(base)}] = {{" +
                       ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in base) +
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in base) + "\n}  // namespace beacon\n\n")
+    # CreakingHeartBlock.hasRequiredLogs, CreakingHeartBlockEntity.spreadResin: the logs (#pale_oak_logs), each of which is a
+    # RotatedPillarBlock - its state is its axis: x, y, z. And when gameplay/creaking_active says a heart is awake: from one
+    # tick of the overworld's day to another.
+    logs = sorted(by_id[i]["name"] for i in tagged("pale_oak_logs"))
+    for m in logs:
+        if [s["properties"] for s in blocks[m]["states"]] != [{"axis": a} for a in ("x", "y", "z")]:
+            die(f"{m} of #pale_oak_logs is no block of an axis and no more: read CreakingHeartBlock.hasRequiredLogs again")
+    if tagged("leaves") != {b["id"] for b in ext_blocks if (ported_of[b["name"]] or (None,))[0] == "kLeaves"}:
+        die("#leaves is not every block of block_kind::kLeaves: SpawnUtil.Strategy.ON_TOP_OF_COLLIDER_NO_LEAVES is asked of the kind")
+    day = json.loads(vanilla.zip.read("data/minecraft/timeline/day.json"))
+    track = day["tracks"].get("minecraft:gameplay/creaking_active", {})
+    frames = track.get("keyframes", [])
+    if day.get("period_ticks") != 24000 or track.get("modifier") != "or" or [f["value"] for f in frames] != [True, False]:
+        die(f"timeline/day.json: gameplay/creaking_active is {track} - Game::creaking_active knows a day of 24000 ticks that it "
+            "holds from one tick to another of")
+    meal_table.append("// The logs a creaking heart stands between and its resin grows on: #pale_oak_logs (block ids; the state of each is its\n"
+                      "// axis: x, y, z) - and the ticks of a day of 24000 in which it is awake (gameplay/creaking_active).\n"
+                      "namespace creaking {\n"
+                      f"inline constexpr unsigned short kPaleOakLogs[{len(logs)}] = {{" +
+                      ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in logs) +
+                      "};  // " + ", ".join(m.split(":", 1)[1] for m in logs) + "\n"
+                      f"inline constexpr int kActiveFrom = {frames[0]['ticks']}, kActiveUntil = {frames[1]['ticks']};\n"
+                      "}  // namespace creaking\n\n")
     # The test_instance registry (GameTestInstance): what a test instance block says of the test it names
     # (describe(): FunctionGameTestInstance's rows) and the size of its structure (StructureTemplate.getSize) - the
     # answer to its screen's query. Only tests of functions: a test of another type describes itself otherwise.
@@ -2820,6 +2859,13 @@ namespace proto::gen {
     for block, xyz, max_h, max_v, name in sorted(offset_rows):
         t.append(f"    {{{block}, {'true' if xyz else 'false'}, {cfloat32(max_h)}, {cfloat32(max_v)}}},  // {name.split(':', 1)[1]}\n")
     t.append("};\n\n")
+    t.append("// BlockState.getVisualShape (ClipContext.Block.VISUAL), of the blocks where it is not the collision shape: nothing, or the\n"
+             "// outline. By block id.\n"
+             "enum class Visual : unsigned char { kNothing, kOutline };\n"
+             "struct VisualShape {\n    unsigned short block;\n    Visual shape;\n};\n"
+             f"inline constexpr VisualShape kVisualShapes[{len(visual_rows)}] = {{\n")
+    t.extend(f"    {{{block}, Visual::{rule}}},  // {name.split(':', 1)[1]}\n" for block, rule, name in sorted(visual_rows))
+    t.append("};\n\n")
     for what, some in (("Outline", outline_shapes), ("Interaction", interaction_shapes)):
         firsts = [0]
         for sh in some:
@@ -2936,11 +2982,11 @@ def bed_rule_bits(where: str, rule: dict) -> int:
 
 # The attributes the server reads off a timeline, by that timeline. Nothing else sets one of them - but a dimension type says
 # its own gameplay/sky_light_level -, so that in a dimension the timeline does not run in (dimension::Type::has_day, has_moon)
-# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0; 0, the full moon.)
+# each of them is its default. (EnvironmentAttributes: 15, false, 0.002, neither open nor shut, 0, false; 0, the full moon.)
 SKY_LIGHT_LEVEL = "minecraft:gameplay/sky_light_level"
 TIMELINE_ATTRIBUTES = {
     "minecraft:day": (SKY_LIGHT_LEVEL, "minecraft:gameplay/monsters_burn", "minecraft:gameplay/turtle_egg_hatch_chance",
-                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle"),
+                      "minecraft:gameplay/eyeblossom_open", "minecraft:visual/sun_angle", "minecraft:gameplay/creaking_active"),
     "minecraft:moon": ("minecraft:gameplay/surface_slime_spawn_chance", "minecraft:visual/moon_phase"),
 }
 
@@ -3358,6 +3404,8 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A creaking: whether it may move, whether it is after somebody, whether it falls to pieces, and where its heart is.
+    ("creaking", "net.minecraft.world.entity.monster.creaking.Creaking", "mob"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
@@ -3390,9 +3438,9 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
+# A Creaking's: "!isHeartBound() && super.canUsePortal(ignorePassenger)" - can_use_portal asks for its heart.
 # FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: an EnderDragon, a WitherBoss and a
-# FishingHook no portal ever takes ("return false"), and a Creaking none while it is heart-bound ("!isHeartBound() &&
-# super.canUsePortal(ignorePassenger)"). can_use_portal has to say so before one of them moves.
+# FishingHook no portal ever takes ("return false"). can_use_portal has to say so before one of them moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
