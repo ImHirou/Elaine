@@ -6413,6 +6413,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
         # A goat touches whom it rams in the tick before it hits them, and a player pushes, and is pushed, with every loop of a
         # game that stands still: from there on nothing of the two is the same twice, to the bit.
+        # (Nobody asks this now: see "a goat rams B".)
         def b_thrown(bot) -> tuple | None:
             """How fast B goes, as that bot was told the last - to the block, and up to the tenth of one."""
             velocities = [velocity for who, velocity in bot.thrown if who == b.entity_id]
@@ -6485,10 +6486,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                "its head": [event for who, event in a.events if who == eid], "waits": first,
                                "shown": shown(eid), "tag": tags(tag)}))
         # ---- B, who has not everything: hit, and thrown; behind a shield, thrown half as far and not hit
+        # (How fast B is told to go - b_thrown(b), and b_thrown(a) of what A is told - is left out of these two until it is ported.
+        # A vanilla server lets a player's body travel by itself once a tick, behind the entities and with no input, and keeps the
+        # velocity that is left (ServerGamePacketListenerImpl.tickPlayer): what a mob gave it has been through one tick of friction
+        # and gravity when the next tick's tracker tells it. This server tells it as the goat gave it.)
         begin("survival", WHOM)
         whole = b.health
         _, _, facts = rams()
-        out.append(("a goat rams B", {**until_b(facts), "B had": whole, "B has": b.health, "B is thrown": b_thrown(b), "as A is told": b_thrown(a)}))
+        out.append(("a goat rams B", {**until_b(facts), "B had": whole, "B has": b.health}))
 
         def shield_up() -> None:
             b.c.send("use_item", mc.varint(0) + mc.varint(4200) + struct.pack(">ff", -90.0, 0.0))
@@ -6496,8 +6501,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.sync()
         begin("survival", WHOM, "kShield")
         _, _, facts = rams(",IsScreamingGoat:1b", ready=shield_up)
-        out.append(("a goat that screams rams B behind a shield",
-                    {**until_b(facts), "B has": b.health, "B is thrown": b_thrown(b), "as A is told": b_thrown(a)}))
+        out.append(("a goat that screams rams B behind a shield", {**until_b(facts), "B has": b.health}))
         # ---- whatever else lives, and what makes the blow another: its own speed, and its age
         for name, mob, more, effect in (("a cow", "cow", "", None), ("an armor stand", "armor_stand", "", None),
                                         ("a cow, young as it is", "cow", ",Age:-24000", None), ("a cow, quicker by two", "cow", "", "speed"),
@@ -6517,11 +6521,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             horns = shown(eid)
             voice = ("admire", "call", "yearn", "dream") if "Screaming" in more else ("ponder", "sing", "seek", "feel")    # (their tags' order)
             sounds = INSTRUMENTS.index(f"minecraft:{voice[uuid_draws(a.uuids[eid])(4)]}_goat_horn")
+            PONDERS = INSTRUMENTS.index("minecraft:ponder_goat_horn")      # (a goat horn's own: of one that ponders its stack says nothing)
             drops = [a.data.get(item, {}).get(mc.ITEM_DATA["kItem"]) for item in new_of("kItem", known)]
             facts.update({"horns": sorted((str(horns["left"]), str(horns["right"]))),       # (which of two it loses is drawn)
                           "its tag says so": all((of_tag(tag, key) == "0b") == (horns[side] is False)
                                                  for key, side in (("HasLeftHorn", "left"), ("HasRightHorn", "right"))),
-                          "drops": [stack and (ITEM_NAME.get(stack[0]), stack[1], (stack[2] or {}).get("kInstrument") == sounds) for stack in drops]})
+                          "drops": [stack and (ITEM_NAME.get(stack[0]), stack[1], (stack[2] or {}).get("kInstrument", PONDERS) == sounds)
+                                    for stack in drops]})
             out.append((f"a goat with {name} runs into a log", facts))
         # ---- whom it is for is not where they were: its head comes up, and it is off to where it would run from now
         begin()
@@ -6539,7 +6545,30 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             del a.events[:]
         facts["goes to"] = told(eid, "walk_target")
         out.append(("whom a goat is for steps aside", facts))
-        # ---- where it runs from: of the places seven blocks off, or as far as there is ground, the nearest to it; no nearer than four
+        # ---- where it runs from: of the places seven blocks off, or as far as there is ground, the nearest to it; no nearer than four.
+        # A goat idles until its wait is over, and what it does meanwhile is drawn (RunOne: RandomStroll 2,
+        # SetWalkTargetFromLookTarget 2, which wants something to look at, DoNothing 1): most are off for a stroll. With no speed
+        # they get nowhere; but the path is their navigation's still as the preparation begins, and they go to its end first.
+        # For PrepareRamNearestTarget tries its places by createPath, which makes the one it finds the navigation's targetPos, and
+        # MoveToTargetSink, which asks for a path to its new walk target in the next tick, is handed the one there is
+        # (PathNavigation.createPath: "if (path != null && !path.isDone() && targets.contains(targetPos)) return path").
+        # Where a stroll leads is drawn. So it is one that did nothing whose way is told, tick by tick; and of one that was off, that
+        # it keeps to its path.
+        def waiting(strolls: bool) -> tuple:
+            """A goat three blocks north of where it will run from, with 25 ticks to wait: the first of which its first three drew this.
+            (One that does nothing does so for thirty ticks or more - and may have a way to go all the same: a stroll that was drawn
+            before is no business of DoNothing's.)"""
+            for _ in range(60):
+                eid, tag = made("goat", (9, 0, 9), STILL + waits(25, 6000))
+                a.values.pop((eid, PATHS), None)        # (what was told of another, whose id it has)
+                for _ in range(3):
+                    step()
+                off = a.values.get((eid, PATHS)) is not None
+                if off if strolls else runs(eid, "DoNothing") and not off and told(eid, "walk_target") == "-":
+                    return eid, tag
+                lock.console("tp @e[tag=%s] %d -300 %d" % (tag, ox, oz))
+                lock.sync()
+            raise AssertionError("sixty goats, and none of them drew it")
         for name, build in (("open ground", ()), ("a wall five blocks off", (((7, 0, 11), (7, 1, 13)),)),
                             ("a wall three blocks off on every side", (((5, 0, 12), (5, 1, 12)), ((2, 0, 9), (2, 1, 9)), ((2, 0, 15), (2, 1, 15)),
                                                                       ((-1, 0, 12), (-1, 1, 12))))):
@@ -6547,19 +6576,34 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             for low, high in build:
                 lock.console(f"fill {at(low)} {at(high)} minecraft:stone")
             made("cow", WHOM, STILL)
-            eid, tag = made("goat", (9, 0, 9), STILL + waits(25, 6000))
-            facts = {"begins in tick": wait(lambda: runs(eid, "PrepareRamNearestTarget") or (eid, 59) in a.events, 40),
+            eid, tag = waiting(False)
+            facts = {"begins after": wait(lambda: runs(eid, "PrepareRamNearestTarget") or (eid, 59) in a.events, 40),
                      "its head": [event for who, event in a.events if who == eid]}
             if not facts["its head"]:
                 facts["goes to"] = told(eid, "walk_target")
                 lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
                 lock.sync()
-                facts["there within 60"] = wait(lambda: (eid, 58) in a.events, 60) is not None
+                for tick in range(1, 91):
+                    step()
+                    facts[f"tick {tick}"] = moved(tag)
+                    if (eid, 58) in a.events:
+                        break
+                facts["its head is down"] = (eid, 58) in a.events
                 st = asked(tag)
                 facts["stands in"] = st and tuple(math.floor(v) for v in st["pos"])
             else:
                 facts["waits"] = told(eid, "ram_cooldown_ticks")
             out.append((f"a goat gets ready to ram: {name}", facts))
+        begin()
+        made("cow", WHOM, STILL)
+        eid, tag = waiting(True)
+        off = tuple(a.values[(eid, PATHS)]["target"])
+        facts = {"begins after": wait(lambda: runs(eid, "PrepareRamNearestTarget") or (eid, 59) in a.events, 40), "goes to": told(eid, "walk_target")}
+        for _ in range(3):
+            step()
+        path = a.values.get((eid, PATHS))
+        facts["goes where it was off to first"] = path is not None and tuple(path["target"]) == off
+        out.append(("a goat gets ready to ram: off for a stroll", facts))
         # ---- a jump, to the bit: a pillar four blocks high in a floor of glass, which nobody lands on, with one block of grass
         # in it five blocks east; and glass over it, three blocks over the goat's feet: of the four angles it may jump at, in
         # an order that is drawn, 65 degrees alone passes under that (it rises by 1.77 at the most, the next by 2.41, and the

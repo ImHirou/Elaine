@@ -174,7 +174,9 @@ that cannot move a step gets the node it stands in.
 - **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
   is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the
-  new path starts every mob over at each recalculation.
+  new path starts every mob over at each recalculation. "Leads to" is `targetPos`, and that is the place the last path was
+  found to, whether anybody took it: a goat that is off for a stroll and tries where it could ram from
+  (`PrepareRamNearestTarget`) is handed its stroll when it is then sent there, and takes that to its end first.
 - **A path a goal keeps from its `canUse` to its `start`** (`MeleeAttackGoal.path`, `AvoidEntityGoal.path`) may be
   the navigation's own - `createPath` hands back the one it has - and between the two the selector stops the
   goals this one takes a flag from, which stop the navigation. In vanilla the object outlives that; here
