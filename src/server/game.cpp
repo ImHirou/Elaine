@@ -288,6 +288,7 @@ void Game::run() {
     // The world is open. Every game begins its first loop when all of them have come this far: the
     // games count their ticks - and run every clock - from the same moment.
     await_start();
+    find_strongholds();  // (ServerLevel: "getGeneratorState().ensureStructuresGenerated()")
     u64 next = base::now_ns();
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
@@ -318,6 +319,7 @@ void Game::run() {
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
         if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
+        if (UNLIKELY(!strongholds_.waiting.empty()) && strongholds_known()) throw_waiting_eyes();
         if (UNLIKELY(views_behind_)) update_views();  // ...and the views follow whom they took into another chunk
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
@@ -498,7 +500,10 @@ void Game::run() {
     while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
+    // (Both are told before either is waited for: a wait is for whatever is out, and what comes back must send nothing more.)
+    locating_.stopped = strongholds_.stopped = true;
     stop_locating();
+    stop_strongholds();
     save_world();
     // The hub has it all - who left with what, what world.json keeps - and is told that nothing
     // more comes: it writes the files, and the server ends when they are written.

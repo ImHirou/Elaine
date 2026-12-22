@@ -17,7 +17,7 @@
 //     who has not seen them: server/portals.cpp;
 //   * a gateway's getPortalDestination, findExitPosition, findOrCreateValidTeleportPos: server/portals.cpp, which
 //     asks the gateway what it keeps (gateway_exit_portal, gateway_exact_teleport) and starts its cooldown;
-//   * EnderEyeItem.use - an eye thrown to a stronghold (EyeOfEnder): nothing;
+//   * EnderEyeItem.use - an eye thrown to a stronghold (EyeOfEnder): server/entities/ender_eyes.cpp;
 //   * ServerLevel.globalLevelEvent to the players of the other dimensions (each is told the event at where it
 //     stands): only this game's players are told - that would be mail, server/portals.cpp's to send.
 #include <algorithm>

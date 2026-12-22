@@ -14968,6 +14968,284 @@ def a_firework_rocket_is_kept(srv: Server):
     assert rocket.data[mc.ROCKET_DATA["kShotAtAngle"]] == (mc.SERIALIZER["kBoolean"], True), rocket.data
 
 
+def _eye_flight(at: tuple, to: tuple, ticks: int) -> tuple:
+    """Where an eye of ender thrown at `at` is after so many ticks, and what it moves by, sent to what lies at `to`:
+    EyeOfEnder.signalTo and updateDeltaMovement of the jar, in doubles as Java has them."""
+    dx, dz = to[0] - at[0], to[2] - at[2]
+    far = math.sqrt(dx * dx + dz * dz)
+    if far > 12.0:
+        to = (at[0] + dx / far * 12.0, at[1] + 8.0, at[2] + dz / far * 12.0)
+    x, y, z = at
+    vx = vy = vz = 0.0
+    for _ in range(ticks):
+        x, y, z = x + vx, y + vy, z + vz
+        dx, dz = to[0] - x, to[2] - z
+        far, was = math.sqrt(dx * dx + dz * dz), math.sqrt(vx * vx + vz * vz)
+        speed, up = was + 0.0025 * (far - was), 1.0 if y - vy < to[1] else -1.0
+        if far < 1.0:
+            speed, vy = speed * 0.8, vy * 0.8
+        vx, vy, vz = dx * (speed / far), vy + (up - vy) * 0.015, dz * (speed / far)
+    return (x, y, z), (vx, vy, vz)
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, gamemode="survival")
+def an_eye_of_ender_shows_the_way(srv: Server):
+    """EnderEyeItem.use in a world with strongholds: an eye leaves its thrower's middle, still, and with every tick is where
+    EyeOfEnder's arithmetic has it, on its way to where `/locate` says the nearest stronghold is - twelve blocks along and eight
+    up. The thrower is shown its own arm, has one less, and holds its hand up until the button is let go of, with nothing in it
+    too. After eighty-one ticks it is heard and gone: an item again, or - one of five - broken (level event 2003). Who looks at an
+    end portal's frame throws none, and a creative player keeps what was thrown."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    collect(a, ticks=4)
+    make_op(srv, a, "Alice")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "game_event", "player_abilities",
+                "player_info_update"}
+    run_command(a, "tick freeze")
+    S, USING, BYTE = mc.SOUND, mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+    NEUTRAL, UP, ONE = 6, -90.0, "@e[type=eye_of_ender,distance=..64,limit=1]"
+    seq = [100]
+
+    def click_up() -> None:
+        seq[0] += 1
+        use(a, seq[0], 0.0, UP)
+
+    def let_go() -> None:
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+        collect(a, ticks=4)
+        assert a.own_data[USING] == (BYTE, 0), a.own_data[USING]
+
+    def number(who: str, path: str) -> float:
+        return float(_entity_tag(a, who, path).rstrip("d"))
+
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("locate structure #minecraft:eye_of_ender_located"))
+    until(a, lambda _: len(a.chat) > mark, ticks=6000)
+    (found,) = a.said(mark)
+    a.mark_chat_read()
+    assert found["translate"] == "commands.locate.structure.success", found
+    to_x, _, to_z = found["with"][1]["with"][0]["with"]
+    to = (float(to_x), 0.0, float(to_z))
+    where = tuple(number("Alice", f"Pos[{i}]") for i in range(3))
+    middle = (where[0], where[1] + struct.unpack(">f", struct.pack(">f", 1.8))[0] * 0.5, where[2])
+    assert math.hypot(to[0] - where[0], to[2] - where[2]) > 100, (to, where)
+
+    # ---- at a frame, whether it has its eye or not: nothing, and no hand is up.
+    run_command(a, "give Alice ender_eye 2")
+    over = (math.floor(where[0]), math.floor(where[1]) + 2, math.floor(where[2]))
+    for eye in ("false", "true"):
+        run_command(a, "setblock %d %d %d end_portal_frame[eye=%s]" % (*over, eye))
+        click_up()
+        collect(a, ticks=5)
+        assert not of_type(a, "kEyeOfEnder") and a.own_data.get(USING, (BYTE, 0)) == (BYTE, 0), a.own_data
+    run_command(a, "setblock %d %d %d air" % over)
+
+    # ---- thrown.
+    a.sounds.clear()
+    mark = len(a.entity_log)
+    click_up()
+    until(a, lambda _: of_type(a, "kEyeOfEnder"), ticks=6000)
+    collect(a, ticks=3)
+    (eye,) = of_type(a, "kEyeOfEnder").values()
+    assert near(eye.spawned[0], middle) and eye.spawned[1] == (0.0, 0.0, 0.0) and eye.object_data == 0, (eye.spawned, middle)
+    assert eye.data[mc.EYE_DATA["kItemStack"]] == (mc.SERIALIZER["kItemStack"], plain("kEnderEye")), eye.data
+    ((sound, source, _, volume, pitch),) = a.sounds
+    assert (sound, source, volume) == (S["kEntityEnderEyeLaunch"], NEUTRAL, 1.0) and 0.33 <= pitch <= 0.5, a.sounds
+    assert [what for name, eid, what in a.entity_log[mark:] if name == "swing_animation" and eid == a.entity_id] == [(0, 1, 6)]
+    assert a.own_data[USING] == (BYTE, 1), a.own_data
+    assert server_menu(a)[36] == plain("kEnderEye", 1)
+    let_go()
+    for done, more in ((1, 1), (2, 1), (3, 1), (40, 37), (80, 40)):
+        step_game(a, more)
+        pos, moves = _eye_flight(middle, to, done)
+        assert tuple(number(ONE, f"Pos[{i}]") for i in range(3)) == pos, (done, pos)
+        assert tuple(number(ONE, f"Motion[{i}]") for i in range(3)) == moves, (done, moves)
+    # ...which is on the way there, and up.
+    assert math.hypot(pos[0] - to[0], pos[2] - to[2]) < math.hypot(where[0] - to[0], where[2] - to[2]) - 11.9
+    assert pos[1] > middle[1] + 7
+    a.sounds.clear()
+    a.level_events.clear()
+    step_game(a, 1)
+    pos, _ = _eye_flight(middle, to, 81)
+    assert not of_type(a, "kEyeOfEnder")
+    ((sound, source, heard_at, volume, pitch),) = a.sounds
+    assert (sound, source, volume, pitch) == (S["kEntityEnderEyeDeath"], NEUTRAL, 1.0, 1.0), a.sounds
+    assert all(abs(u - v) <= 0.125 for u, v in zip(heard_at, pos)), (heard_at, pos)
+    broken = [(e[0], e[1], e[2]) for e in a.level_events if e[0] == 2003]
+    assert len(broken) + len(items_of(a, "kEnderEye")) == 1 and broken in ([], [(2003, tuple(math.floor(v) for v in pos), 0)]), broken
+    run_command(a, "kill @e[type=item]")
+
+    # ---- the last one: a hand that is held up with nothing in it.
+    click_up()
+    until(a, lambda _: of_type(a, "kEyeOfEnder"))
+    collect(a, ticks=5)
+    assert server_menu(a)[36] is None and a.own_data[USING] == (BYTE, 1), a.own_data
+    let_go()
+    run_command(a, "kill @e[type=eye_of_ender]")
+
+    # ---- of sixty, some break and more do not (all of them whole: once in 650 000 times), and none was used up.
+    run_command(a, "gamemode creative Alice")
+    run_command(a, "give Alice ender_eye 3")
+    a.level_events.clear()
+    for _ in range(60):
+        click_up()
+    until(a, lambda _: len(of_type(a, "kEyeOfEnder")) == 60)
+    assert server_menu(a)[36] == plain("kEnderEye", 3)
+    let_go()
+    step_game(a, 80)
+    assert len(of_type(a, "kEyeOfEnder")) == 60 and not items_of(a, "kEnderEye")
+    step_game(a, 1)
+    settle(a)
+    broken, whole = [e for e in a.level_events if e[0] == 2003], items_of(a, "kEnderEye")
+    assert not of_type(a, "kEyeOfEnder") and len(broken) + len(whole) == 60 and 0 < len(broken) < len(whole), (len(broken), len(whole))
+    assert all(e.data[D_ITEM][1] == plain("kEnderEye") for e in whole)
+
+
+@test(heavy=True)
+def an_eye_of_ender_waits_for_the_strongholds():
+    """A click that comes before the server knows where the strongholds are (Game::find_strongholds, a worker's from the first loop
+    on) puts the hand up, and the eye flies as soon as they are known: one for every click. Not of who has put it away by then,
+    nor of who is dead. The world is one that is there already, so the server listens before its games begin and who logs in at
+    once is in their first loops; and its one worker has the chunks of three views to make beside. That the places were not known
+    when they clicked is what the server's log says: it has no word of them until all of that is seen."""
+    world = tempfile.mkdtemp(prefix="world-eyes-")
+    FOUND = "places of the strongholds took"
+    USING, UP = mc.DATA["kLivingEntityFlags"], (mc.SERIALIZER["kByte"], 1)
+    srv = None
+
+    def click_up(seq: int) -> tuple:
+        return "use_item", varint(0) + varint(seq) + struct.pack(">ff", 0.0, -90.0)
+
+    def early(name: str, *then: tuple) -> Client:
+        """Logs in, and clicks with an eye in the same write as it says that it is loaded."""
+        c = srv.client()
+        c.login(name, False)
+        c.configure(view_distance=8)
+        c.send_together(("player_loaded",), ("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kEnderEye"], 5)),
+                        click_up(1), *then)
+        login = mc.parse_login(c.expect("login"))
+        c.entity_id, c.dimension = login["entity_id"], login["dimension"]
+        return c
+
+    try:
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123)
+        assert srv.stop() == 0, srv.read_log()
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123, worker_threads=1)
+        srv.console("tick freeze")          # (so that an eye that was thrown is there to be counted)
+        let_go = ("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+        carol = early("Carol")
+        bob = early("Bob", ("set_carried_item", struct.pack(">h", 1)))
+        alice = early("Alice", let_go, click_up(2))
+        everyone = (carol, bob, alice)
+        let(carol, lambda: carol.own_data.get(USING) == UP)
+        srv.console("kill Carol")
+        let(carol, lambda: carol.health == 0)
+        let(alice, lambda: alice.own_data.get(USING) == UP)
+        let(bob, lambda: True, ticks=1)
+        assert not [e for c in everyone for e in of_type(c, "kEyeOfEnder")]
+        assert FOUND not in srv.read_log(), "the strongholds were known before the clicks: nothing has waited"
+        for i in range(6000):
+            if i % 20 == 0:                 # (who says where it is is shown what stands in the chunks that have come: join)
+                alice.send("move_player_status_only", b"\x00")
+            for c in everyone:
+                let(c, lambda: True, ticks=1)
+            if len(of_type(alice, "kEyeOfEnder")) >= 2:
+                break
+        assert FOUND in srv.read_log()
+        for _ in range(10):
+            for c in everyone:
+                let(c, lambda: True, ticks=1)
+        eyes = of_type(alice, "kEyeOfEnder")
+        assert len(eyes) == 2, ("two of Alice's, and nobody else's", eyes)
+        assert ("swing_animation", alice.entity_id, (0, 1, 6)) in alice.entity_log
+        for c in (carol, bob):
+            assert not [e for e in c.entity_log if e[0] == "swing_animation" and e[1] == c.entity_id], c.entity_log
+        assert srv.stop() == 0, srv.read_log()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(gamemode="survival")
+def an_eye_of_ender_that_has_nowhere_to_go(srv: Server):
+    """EnderEyeItem.use where there is no stronghold (a flat world here): CONSUME - the hand goes up, to whoever sees it, and
+    that is all: no eye, no arm, no sound, none used up; at an end portal's frame not even that. One that is summoned was sent
+    nowhere: it goes on as its Motion has it, through whatever is there, shows one of its Item, and breaks after eighty-one
+    ticks, heard but where it is Silent. It is no Projectile: it has no owner, and no tag says that it was shot."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    USING, BYTE, STACK_OF = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"], mc.EYE_DATA["kItemStack"]
+    HOTBAR, ONE = 36, "@e[type=eye_of_ender,distance=..64,limit=1]"
+    over = (math.floor(bx), math.floor(by) + 2, math.floor(bz))
+    said_one(a, "give Bob ender_eye 2")
+    settle(a, b)
+
+    def using() -> int:
+        return a.entities[idb].data.get(USING, (BYTE, 0))[1]
+
+    run_command(a, "setblock %d %d %d end_portal_frame" % over)
+    press(pitch=-90.0)
+    settle(a, b)
+    assert using() == 0, a.entities[idb].data
+    run_command(a, "setblock %d %d %d air" % over)
+    a.sounds.clear()
+    mark = len(a.entity_log)
+    press(pitch=-90.0)
+    settle(a, b, ticks=6)
+    assert using() == 1, a.entities[idb].data
+    assert not of_type(a, "kEyeOfEnder") and not a.sounds and server_menu(b)[HOTBAR] == plain("kEnderEye", 2), a.sounds
+    let_go()
+    settle(a, b)
+    assert using() == 0, a.entities[idb].data
+    assert not [x for x in a.entity_log[mark:] if x[0] == "swing_animation"], a.entity_log[mark:]
+
+    # ---- summoned: through the wall of stone six blocks east of Bob.
+    def flies(tag: str, stack: tuple, heard: bool) -> None:
+        x, y, z, by_x, by_y = bx + 2, by + 1, bz + 1, 0.1, 0.015625
+        eye = _mob(a, "kEyeOfEnder", f"summon eye_of_ender {x} {y} {z} {{Owner:[I;1,2,3,4],Motion:[{by_x}d,{by_y}d,0.0d]{tag}}}")
+        assert eye.data[STACK_OF] == (mc.SERIALIZER["kItemStack"], stack) and eye.object_data == 0, (eye.data, eye.object_data)
+        for path in ("HasBeenShot", "Owner"):
+            assert run_command(a, f"data get entity {ONE} {path}")["said"] == [failure(tr("arguments.nbtpath.nothing_found", path))]
+        step_game(a, 80)
+        for _ in range(80):
+            x, y = x + by_x, y + by_y
+        assert [float(_entity_tag(a, ONE, f"Pos[{i}]").rstrip("d")) for i in range(3)] == [x, y, z]
+        a.sounds.clear()
+        a.level_events.clear()
+        step_game(a, 1)
+        assert not of_type(a, "kEyeOfEnder") and not of_type(a, "kItem")
+        assert [(s[0], s[3], s[4]) for s in a.sounds] == ([(mc.SOUND["kEntityEnderEyeDeath"], 1.0, 1.0)] if heard else []), a.sounds
+        assert [e[:3] for e in a.level_events] == [(2003, (math.floor(x + by_x), math.floor(y + by_y), math.floor(z)), 0)], a.level_events
+
+    flies("", plain("kEnderEye"), True)
+    flies(',Silent:1b,Item:{id:"minecraft:diamond",count:5}', plain("kDiamond"), False)
+
+
+@test(gamemode="survival", chunk_unload_seconds=1)
+def an_eye_of_ender_is_kept(srv: Server):
+    """EyeOfEnder.addAdditionalSaveData: what it shows is kept with its chunk, and not how long it has flown - one that comes back
+    has its eighty ticks again."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1] + 2, SPAWN[2] + 3
+    ONE = "@e[type=eye_of_ender,limit=1]"
+    run_command(a, f'summon eye_of_ender {x} {y} {z} {{Item:{{id:"minecraft:ender_eye",count:1,components:{{"minecraft:damage":3}}}}}}')
+    before = _entity_tag(a, ONE, "Item")
+    assert "minecraft:damage" in before, before
+    step_game(a, 50)
+    run_command(a, f"tp @s 1000.5 {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    until(a, lambda _: run_command(a, f"data get entity {ONE} Item")["said"][0].get("translate") != "commands.data.entity.query", ticks=1000)
+    run_command(a, f"tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: of_type(a, "kEyeOfEnder"), ticks=1000)
+    assert _entity_tag(a, ONE, "Item") == before
+    step_game(a, 80)
+    assert of_type(a, "kEyeOfEnder")
+    step_game(a, 1)
+    assert not of_type(a, "kEyeOfEnder") and not of_type(a, "kItem")
+
+
 @test()
 def whose_a_shot_is(srv: Server):
     """Projectile.getOwner is an EntityReference: whoever has the UUID that its tag says, a mob as well as a player - and one

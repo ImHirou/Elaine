@@ -269,7 +269,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                           ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
         if (!h.in_reach) continue;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-        if (kind.damages) ents_.flags[row] |= entity::flag::kSyncVelocity;
+        if (kind.damages && shots_[slot].kind != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
+            ents_.flags[row] |= entity::flag::kSyncVelocity;
     }
     // Clouds: thrown as anything is, which takes them nowhere (AreaEffectCloud.hurtServer: nothing is taken of one).
     for (const Cloud& c : clouds_) {

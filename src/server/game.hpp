@@ -384,7 +384,7 @@ class Game {
         // ---- what it is using (server/items/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
         // the item it began with, and the ticks left - none: it uses nothing.
         struct Use {
-            u16 item = 0;
+            u16 item = 0;  // (0 of one that goes on: an eye of ender was the last of its stack, and nothing is held up)
             u8 hand = 0;
             i32 remaining = 0;
         } use;
@@ -1039,6 +1039,9 @@ class Game {
         // (attachedToEntity - the entity table has the id its viewers are told, which stays when that one is gone).
         i32 life = 0, lifetime = 0;
         entity::Handle attached = 0;
+        // EyeOfEnder: whether it was sent anywhere (target != null; where to is `steer`), whether it is an item again when its
+        // `life` is over (surviveAfterDeath).
+        bool has_target = false, survives = false;
         // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
@@ -1135,7 +1138,32 @@ class Game {
     void tick_wind_charge(u32 slot, u32 row);
     void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
     // ---- the eye of ender that is thrown (server/entities/ender_eyes.cpp).
+    // Where the strongholds are: a worker finds them as this game begins (`rings` is its while it is `out`), and nothing
+    // changes them afterwards.
+    struct Strongholds {
+        worldgen::RingStarts rings;
+        u64 began_ns = 0;
+        bool sought = false;   // this world has any
+        bool out = false;      // a worker has it
+        bool stopped = false;  // the server is closing
+        struct Waits {
+            entity::Handle who;
+            u8 hand;
+            u8 times;  // how often it was clicked (kMostWaiting: no more than that is counted)
+        };
+        static constexpr u8 kMostWaiting = 64;
+        std::vector<Waits> waiting;  // who has thrown one before they were known
+    } strongholds_;
+    bool strongholds_known() const { return !strongholds_.out && strongholds_.rings.done; }
+    void find_strongholds();
+    void send_strongholds();
+    static void strongholds_work(base::Task& t);
+    static void strongholds_done(base::Task& t);
+    void stop_strongholds();
     Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
+    void throw_waiting_eyes();
+    void throw_waiting_eye(entity::Handle who, u32 hand);
+    Used launch_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void tick_ender_eye(u32 slot, u32 row);
     // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line.
     Used use_fishing_rod(u32 pi, const ItemStack& held, u32 hand);

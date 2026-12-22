@@ -3411,6 +3411,8 @@ ENTITY_DATA_CLASSES = [
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
+    # (An eye that shows the way is no Projectile: the stack it is shown as is its own.)
+    ("eye_of_ender", "net.minecraft.world.entity.projectile.EyeOfEnder", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)

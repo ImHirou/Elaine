@@ -625,8 +625,8 @@ struct Flight {
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f);
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
-// Entity.baseTick of what does nothing else that is physics' (kCloud): the fluids it is in, its fire, and whether it is under the
-// world.
+// Entity.baseTick of what does nothing else that is physics' (kCloud, an eye of ender): the fluids it is in, its fire, and
+// whether it is under the world.
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);

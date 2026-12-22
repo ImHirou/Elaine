@@ -56,13 +56,15 @@ ALWAYS_INLINE i32 cell_z(u64 section) {
 }
 
 // AbstractArrow (an arrow, a spectral arrow, a trident) and ThrowableItemProjectile, by type: what of
-// Projectile has synchronized data here, and is sent its own way.
+// Projectile has synchronized data here, and is sent its own way. (An EyeOfEnder is no Projectile, and nobody's; what it has is
+// the same value of the same number.)
 ALWAYS_INLINE bool is_arrow(u32 type) {
     return type == entity_type::kArrow || type == entity_type::kSpectralArrow || type == entity_type::kTrident;
 }
 ALWAYS_INLINE bool is_thrown_item(u32 type) {
     return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl ||
-           type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion || type == entity_type::kExperienceBottle;
+           type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion ||
+           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder;
 }
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
 ALWAYS_INLINE bool is_hurting(u32 type) { return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball; }
@@ -851,7 +853,7 @@ namespace {
 // is picked up as: nobody is told of that, and the value of this number is its flags.)
 constexpr u32 kStackData = bit_of(ed::item_entity::kItem);
 static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
-              ed::item_entity::kItem == ed::fireball::kItemStack &&
+              ed::item_entity::kItem == ed::eye_of_ender::kItemStack && ed::item_entity::kItem == ed::fireball::kItemStack &&
               ed::item_entity::kItem == ed::firework_rocket_entity::kIdFireworksItem &&
               ed::item_entity::kItem == ed::ominous_item_spawner::kItem);
 bool shows_stack(u32 type) {

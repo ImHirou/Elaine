@@ -158,6 +158,9 @@ Compared with a vanilla server by `structure_probe.py locate <exe>` (`-k village
 far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as. Who lives in the
 structures is compared by `structure_probe.py people <exe>` (`--places=X:Y:Z`), the game frozen on both: who a bot is shown, where, which
 way each looks, and what a client is told of what was drawn for it.
+**Who asks for the nearest stronghold again and again** - whoever throws an eye of ender - asks no search: `NoiseGenerator::find_ring`
+finds the 128 places of the rings once, a place a step, and whether each has its start; `RingStarts::nearest` is then vanilla's walk
+over them, and says what `locate` would (`EnderEye.FindsTheStrongholdThatLocateFinds`).
 **A server's order** is not all one order: a chunk a server read
 back from its file walks its references to one structure's starts in the order of a set made of the saved list
 (`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording

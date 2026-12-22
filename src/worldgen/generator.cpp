@@ -315,6 +315,26 @@ void NoiseGenerator::locate(Search& search) {
     if (any || ++search.radius > search.max_radius) finish();
 }
 
+void NoiseGenerator::find_ring(RingStarts& rings) {
+    const u32 index = static_cast<u32>(rings.places.size());
+    if (index < placements_.ring_count()) {
+        Work& w = work_for(world_);
+        const st::Set& set = st::kSets[placements_.ring_set()];
+        const ChunkAt chunk = placements_.ring(index, w.rings);
+        // (What the chunk will have, by the code that will make it: as locate() asks.)
+        StartsBuilder made;
+        chunk_starts(w, world_, placements_, chunk.x, chunk.z, made);
+        bool starts = false;
+        for (const Start& s : made.starts())
+            for (u32 e = set.first; e < static_cast<u32>(set.first + set.entries); ++e)
+                starts |= st::kEntries[e].structure == s.structure &&
+                          std::find(rings.wanted.begin(), rings.wanted.end(), s.structure) != rings.wanted.end();
+        rings.places.push_back({chunk.x, chunk.z, starts});
+        for (u32 a = 0; a < 3; ++a) rings.offset[a] = set.locate[a];
+    }
+    rings.done = rings.places.size() >= placements_.ring_count();
+}
+
 namespace {
 
 // A chunk of the area that was begun.

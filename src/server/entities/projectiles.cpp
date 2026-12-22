@@ -549,7 +549,8 @@ void Game::shot_landed_in(u32 slot, BlockPos pos, const EventSource* itself) {
 void Game::shot_took_fire(u32 slot, const double began[3]) {
     const u32 row = ents_.by_slot(slot);
     phys::Body& body = movers_[slot].body;
-    const bool fireball = fireball_kind(shots_[slot].kind);
+    // (...nor are an eye of ender's: EyeOfEnder.hurtServer, "return false".)
+    const bool fireball = fireball_kind(shots_[slot].kind) || shots_[slot].kind == kShotEye;
     if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) body.extinguished = false;
     if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !fireball)
         ents_.flags[row] |= flag::kSyncVelocity;
