@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which chicken a young zombie gets on, of several (server/mobs/jockeys.hpp).
+// Which chicken a young zombie gets on, of several (server/mobs/jockeys.hpp); and where what is shorn off a mob falls.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <vector>
 
+#include "phys/riding.hpp"
 #include "server/mobs/jockeys.hpp"
+
+#include PROTO_GEN_STATIC_IDS_HPP
 
 using server::jockeys::before;
 using server::jockeys::Section;
@@ -40,4 +43,21 @@ TEST(Jockeys, SectionsAreLookedThroughByTheirPackedPosition) {
     EXPECT_TRUE(before({0, 0, 1}, {0, 0, -1}));
     EXPECT_TRUE(before({-1, 0, 0}, {0, 0, 0}));
     EXPECT_FALSE(before({1, 2, 3}, {1, 2, 3}));
+}
+
+// EntityAttachments.getAverage(PASSENGER), from which Mob.shearItem drops what it took off: on a pig its one seat, on a happy
+// ghast the middle of its four, which lie on its four sides.
+TEST(Jockeys, WhatIsShornOffFallsFromTheMiddleOfTheSeats) {
+    namespace et = proto::gen::entity_type;
+    namespace gr = proto::gen::riding;
+    double at[3];
+    phys::mean_point(gr::kRows[et::kPig].grown, at);
+    EXPECT_EQ(at[0], 0.0);
+    EXPECT_EQ(at[1], static_cast<double>(0.86875f));  // (EntityTypes.PIG: "passengerAttachments(0.86875f)")
+    EXPECT_EQ(at[2], 0.0);
+    ASSERT_EQ(gr::kRows[et::kHappyGhast].grown.count, 4);
+    phys::mean_point(gr::kRows[et::kHappyGhast].grown, at);
+    EXPECT_NEAR(at[0], 0.0, 1e-12);
+    EXPECT_EQ(at[1], 4.0);
+    EXPECT_NEAR(at[2], 0.0, 1e-12);
 }

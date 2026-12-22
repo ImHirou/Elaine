@@ -35,6 +35,9 @@ struct Bases {
 bool can_replace(const item::ItemStack& found, const item::ItemStack& current, u32 slot, const Bases& bases,
                  std::span<const unsigned short> preferred);
 
+// DropChances.PRESERVE_ITEM_DROP_CHANCE: what a slot's becomes with Mob.setGuaranteedDrop - it falls, and as whole as it is.
+inline constexpr float kGuaranteedDrop = 2.0f;
+
 // EquipmentSlot.isArmor: "type == Type.HUMANOID_ARMOR || type == Type.ANIMAL_ARMOR" - not a saddle's.
 inline bool armor_slot(u32 slot) { return slot >= item::equip::kFeet && slot <= item::equip::kBody; }
 // EquipmentSlot.limit: "countLimit > 0 ? stack.split(countLimit) : stack" - a hand holds the whole stack, what is worn is one.

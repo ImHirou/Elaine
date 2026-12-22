@@ -154,7 +154,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             spider that is after B with somebody on it; how far a zombie reaches on its feet, on a spider, on a chicken; whom
             water puts off; an enderman on a pig that is hit by an arrow. Spiders and zombies until one comes with another: who that
             is, what it holds. A chicken that somebody came on: that it lays nothing, is gone where nobody is near, what it is worth.
-            A villager on a pig, with somebody on it, that a zombie kills.
+            A villager on a pig, with somebody on it, that a zombie kills. A saddle, a harness that a click puts on, and what shears
+            take off: whom it fits, what is heard, where it falls, how the shears wear.
 
   placing   who is in whose way: a stone that B puts where each kind of body is - or its edge, or where it is dying -, what B is
             told of the two blocks it clicked and what stands there then; a slab that would become a block under a pig, a door
@@ -6862,6 +6863,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
         HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
         STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        YOUNG = ",Age:-24000"
         BOW = ',equipment:{mainhand:{id:"minecraft:bow"}}'
         origin = w((0, 0, 0))
 
@@ -7068,6 +7070,56 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a villager that is bitten on a pig", {"on the pig": last.get(eid), "all": sorted(
             (str(name_of(vehicle)), riders) for vehicle, riders in last.items())}))
         lock.console("difficulty normal")
+        # ---- what a click puts on a mob, and shears take off again: B, two blocks from it
+        beside = (w(GOAL)[0] - 1.5, float(FLOOR), w(GOAL)[2] + 0.5)
+
+        def put_on_and_shear(mob: str, item: str, its: str = "") -> dict:
+            begin()
+            eid, tag = summon_even(mob, *beside, ",NoAI:1b" + its)
+            lock.run(2)
+            a.absorb()
+            facts = {}
+            for step, hand in (("put on", item), ("shorn", "kShears")):
+                known, heard = len(a.added), len(a.heard)
+                use_on(eid, hand)
+                lock.run(1)
+                a.absorb()
+                fell = new_of("kItem", known)
+                facts[step] = {"equipment": of_tag(tag, "equipment"), "drop_chances": of_tag(tag, "drop_chances"), "fell": items_of(known),
+                               "where": [[round(p - q, 9) for p, q in zip(a.mobs[of][1], beside)] for of in fell],
+                               "heard": sorted((sound, source, tuple(p - q for p, q in zip(at, beside)), volume, pitch)
+                                               for sound, source, at, volume, pitch in a.heard[heard:])}
+            return facts
+
+        for mob, item, its in (("pig", "kSaddle", ""), ("pig", "kSaddle", YOUNG), ("strider", "kSaddle", ""), ("camel", "kSaddle", ""),
+                               ("camel", "kSaddle", ",LastPoseTick:-1L"), ("camel_husk", "kSaddle", ""), ("cow", "kSaddle", ""),
+                               ("happy_ghast", "kRedHarness", ""), ("happy_ghast", "kRedHarness", YOUNG),
+                               ("nautilus", "kIronNautilusArmor", ""), ("pig", "kIronHorseArmor", "")):
+            out.append((f"{item[1:]} on a {mob}{its}", put_on_and_shear(mob, item, its)))
+        # ...of two pieces one a click, in the order of the slots; none while somebody sits on it, by who crouches, or that is cursed to
+        # stay - a creative player's shears take that, too
+        WEARS, CURSED = ',equipment:{saddle:{id:"minecraft:saddle"%s}%s}', ',components:{"minecraft:enchantments":{"minecraft:binding_curse":1}}'
+        for name, more, mode, crouching in (
+                ("two pieces", WEARS % ("", ',body:{id:"minecraft:iron_horse_armor"},mainhand:{id:"minecraft:white_carpet"}'), "survival", False),
+                ("a saddle with somebody on it", WEARS % ("", "") + ',Passengers:[{id:"minecraft:silverfish",NoAI:1b,Tags:["mp"]}]', "survival", False),
+                ("a saddle, by who crouches", WEARS % ("", ""), "survival", True),
+                ("a cursed saddle", WEARS % (CURSED, ""), "survival", False), ("a cursed saddle, creative", WEARS % (CURSED, ""), "creative", False)):
+            begin(mode)
+            eid, tag = summon_even("cow", *beside, ",NoAI:1b" + more)
+            lock.console(f"give {name_b} minecraft:shears")
+            lock.sync()
+            lock.run(1)
+            facts = {}
+            for click in range(1, 5):
+                known = len(a.added)
+                b.c.send("interact", mc.interact(eid, 0, secondary=crouching))
+                lock.sync()
+                lock.run(1)
+                a.absorb()
+                facts[f"click {click}"] = (of_tag(tag, "equipment"), items_of(known), query(name_b, "SelectedItem"))
+            lock.console(f"clear {name_b}")
+            lock.sync()
+            out.append((f"shears on a cow: {name}", facts))
         begin()
         lock.console("gamerule minecraft:natural_health_regeneration true")
         lock.console("time set 1000")

@@ -606,7 +606,7 @@ test of one has to know are `mob-brains.md`.
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
-| `jockeys` | a mob on a mob: how the one steers the other tick by tick, what the other does of its own, how far a rider reaches, whom water puts off; who comes on whom, a chicken that somebody came on, a villager that is bitten on a pig |
+| `jockeys` | a mob on a mob: how the one steers the other tick by tick, what the other does of its own, how far a rider reaches, whom water puts off; who comes on whom, a chicken that somebody came on, a villager that is bitten on a pig; what a click puts on a mob and shears take off |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
@@ -670,8 +670,7 @@ test of one has to know are `mob-brains.md`.
 Each step ends compared with vanilla and through `tools/check.py full`.
 
 1. **Eyes** (what an operator is told, and a probe that records it), 2. **the pathfinder**, 3. **steering**, 4. **the
-   mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), a pig's saddle in a
-   hand, lightning, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
+   mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), lightning, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
    path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:

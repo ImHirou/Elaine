@@ -150,9 +150,13 @@ whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by w
 
 **A boat, a cart, made by an item**: `summon(type, x, y, z, yaw)` is `EntityType.create` and `addFreshEntity`; `take_stack_components` puts the
 stack's name on it. **Hit**: `hurt` comes to `hurt_vehicle`, which is written; a class's own say is `cart_breaks_of` and `cart_destroyed`.
-**What it wears**: a saddle, an armor, a carpet by hand is `equip_on_target`, off again by shears `shear_equipment`, from a dispenser
-`dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact` lets such a click pass. Who may wear what is
-`can_use_slot` (`server/mobs/pickup.cpp`), `saddled(row)` asks. **What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
+**What it wears**: a saddle, a harness, a nautilus' armor by hand is `equip_on_target`, off again by shears `shear_equipment`
+(`server/mobs/put_on_others.cpp`), from a dispenser `dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact`
+lets such a click pass. Which items is the table's (`gen_combat.py`: `kPutOnOthers`, `kShornOff` and the sound of it - a horse's armor and a
+llama's carpet are put on in a screen, and shorn off as the rest); who may wear what is `can_use_slot` (`server/mobs/pickup.cpp`),
+`saddled(row)` asks. Shears take one piece a click, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
+cursed to stay but for a creative player; what is taken falls from the middle of the seats (`phys::mean_point`).
+**What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
 the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 
 ## Death, chunks, dimensions
@@ -164,4 +168,5 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 
 ## Not here
 
-Leashes; the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
+Leashes, and what shears cut of them; who rides a happy ghast by its harness; a wolf's armor under its owner's shears,
+a nautilus that is tame; `NewMinecartBehavior` (an experiment that is off).

@@ -5,11 +5,11 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
+//   * Entity.interact: a leash put on, taken off or cut (what shears take of what a mob wears: server/mobs/put_on_others.cpp);
 //   * what is no mob, but a boat and a cart - an armor stand's slots, a frame's item, a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
-//     item does to something that lives (a saddle, a lead);
+//     item does to something that lives (a lead);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY), game events.
 #include "server/mobs/goals.hpp"
 

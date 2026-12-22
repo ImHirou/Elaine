@@ -34730,6 +34730,110 @@ def who_is_turned_on_a_mount_stays_on_it(srv: Server):
 
 
 @test()
+def what_is_put_on_a_mob_by_hand_is_shorn_off(srv: Server):
+    """A saddle in the hand goes on a grown pig that has none (Equippable.equipOnTarget): one less in the hand, heard as a pig's, sure to
+    fall when it dies - and no more: it is no mob that stays for it. Shears take it off again (Entity.interact, Mob.
+    attemptToShearEquipment): they wear by one, it lies on the pig's back and is heard coming off. One piece a click, in the order of the
+    slots; none while somebody sits on it, by who crouches, or that is cursed to stay - but for a creative player, who loses no saddle
+    either. A piglet and a cow are given none."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = math.floor(SPAWN[0]) + 0.5, SPAWN[1], math.floor(SPAWN[2]) + 0.5
+    SADDLE = mc.EQUIPMENT_SLOT["kSaddle"]
+    heard = lambda sound: [s for s in a.sounds if s[0] == mc.SOUND_IDS[sound]]        # noqa: E731
+    in_hand = lambda: server_menu(a)[36]        # noqa: E731
+
+    def holds(item: str, count: int = 1) -> None:
+        """Of a survivor. (What a client puts into its own slots is taken of a creative player alone, which she comes as.)"""
+        if a.slots[36]:
+            change_mode(a, "gamemode creative")
+        give(a, 36, I[item], count)
+        hold(a, 0)
+        change_mode(a, "gamemode survival")
+
+    def stand(kind: str, name: str, more: str = "", dx: int = 2):
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=!player]")
+        e = _mob(a, kind, f'summon {name} {x + dx} {y} {z} {{NoAI:1b,Tags:["t"]{more}}}')
+        step_game(a, 2)
+        del a.sounds[:]
+        return e
+
+    def used(e, crouching: bool = False) -> None:
+        a.send("interact", mc.interact(e.id, 0, secondary=crouching))
+        settle(a)
+
+    pig = stand("kPig", "pig")
+    holds("kSaddle", 2)
+    used(pig)
+    assert [s[1:] for s in heard("entity.pig.saddle")] == [(6, (x + 2, y, z), 1.0, 1.0)], a.sounds
+    step_game(a, 1)
+    assert pig.equipment == {SADDLE: plain("kSaddle")} and in_hand() == plain("kSaddle"), (pig.equipment, in_hand())
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "drop_chances.saddle") == "2.0f"
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "PersistenceRequired") == "0b"
+
+    holds("kShears")
+    used(pig, crouching=True)
+    step_game(a, 1)
+    assert pig.equipment and in_hand() == plain("kShears"), "shorn off by who crouches"
+    used(pig)
+    (saddle,) = items_of(a, "kSaddle")
+    # (EntityTypes.PIG: "passengerAttachments(0.86875f)")
+    assert saddle.spawned[0] == (x + 2, y + struct.unpack("<f", struct.pack("<f", 0.86875))[0], z), saddle.spawned
+    assert [s[1:] for s in heard("item.saddle.unequip")] == [(6, (x + 2, y, z), 1.0, 1.0)], a.sounds
+    step_game(a, 1)
+    assert pig.equipment == {} and in_hand() == (I["kShears"], 1, {"kDamage": 1}), (pig.equipment, in_hand())
+
+    # Two pieces, body before saddle, one a click; and nothing is left to take. (A cow wears what a tag says.)
+    cow = stand("kCow", "cow", ',equipment:{saddle:{id:"minecraft:saddle"},body:{id:"minecraft:iron_horse_armor"}}')
+    used(cow)
+    step_game(a, 1)
+    assert set(cow.equipment) == {SADDLE} and len(items_of(a, "kIronHorseArmor")) == 1 and heard("item.horse_armor.unequip"), cow.equipment
+    used(cow)
+    used(cow)
+    step_game(a, 1)
+    assert not cow.equipment and len(items_of(a, "kSaddle")) == 1 and in_hand() == (I["kShears"], 1, {"kDamage": 3}), in_hand()
+
+    # Somebody on it; a curse; and the creative player whom that does not hold.
+    cow = stand("kCow", "cow", ',equipment:{saddle:{id:"minecraft:saddle"}},Passengers:[{id:"minecraft:silverfish",NoAI:1b}]')
+    assert cow.passengers
+    used(cow)
+    assert not items_of(a, "kSaddle"), "shorn off with somebody on it"
+    cow = stand("kCow", "cow", ',equipment:{saddle:{id:"minecraft:saddle",components:{"minecraft:enchantments":{"minecraft:binding_curse":1}}}}')
+    used(cow)
+    assert not items_of(a, "kSaddle") and in_hand() == (I["kShears"], 1, {"kDamage": 3}), in_hand()
+    change_mode(a, "gamemode creative")
+    used(cow)
+    assert len(items_of(a, "kSaddle")) == 1 and in_hand() == (I["kShears"], 1, {"kDamage": 3}), in_hand()
+
+    # A creative player's saddle stays in the hand; who may not wear one is given none, and who has one no second.
+    pig = stand("kPig", "pig", ",Age:-24000")
+    give(a, 36, I["kSaddle"], 1)
+    used(pig)
+    step_game(a, 1)
+    assert not pig.equipment, pig.equipment
+    cow = stand("kCow", "cow")
+    used(cow)
+    step_game(a, 1)
+    assert not cow.equipment, cow.equipment
+    camel = stand("kCamel", "camel")
+    used(camel)
+    step_game(a, 1)
+    assert camel.equipment == {SADDLE: plain("kSaddle")} and in_hand() == plain("kSaddle") and heard("entity.camel.saddle"), a.sounds
+    # A happy ghast, its harness, and the middle of its four seats.
+    ghast = stand("kHappyGhast", "happy_ghast", dx=5)
+    give(a, 36, I["kRedHarness"], 1)
+    used(ghast)
+    step_game(a, 1)
+    assert ghast.equipment == {mc.EQUIPMENT_SLOT["kBody"]: plain("kRedHarness")}, ghast.equipment
+    give(a, 36, I["kShears"], 1)
+    used(ghast)
+    (harness,) = items_of(a, "kRedHarness")
+    assert all(abs(p - q) < 1e-9 for p, q in zip(harness.spawned[0], (x + 5, y + 4, z))) and heard("entity.happy_ghast.unequip"), harness.spawned
+
+
+@test()
 def a_husk_comes_on_a_camel_husk():
     """Of the husks that come up in a desert by themselves one in ten has a spear in its hand and sits on a camel husk, a parched with
     its bow behind it (Husk.finalizeSpawn). A vanilla world is imported, a flat desert by night: seventy monsters at a time, a

@@ -1907,8 +1907,8 @@ class Game {
     std::vector<u32> ride_roots_;                                        // tick_steered_frozen's, by slot
     // Mob.isSaddled: hasValidEquippableItemForSlot(SADDLE).
     bool saddled(u32 row) const;
-    // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a horse's armor, a llama's
-    // carpet, a harness), and Mob.attemptToShearEquipment: what shears take off again (server/mobs/pickup.cpp). Both are asked by
+    // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a harness, a nautilus' armor), and
+    // Mob.attemptToShearEquipment: what shears take off again (server/mobs/put_on_others.cpp). Both are asked by
     // interact_on, for every mob: a class that lets the click pass has nothing to do for either.
     Used equip_on_target(u32 pi, u32 row, u32 hand);
     Used shear_equipment(u32 pi, u32 row, u32 hand);

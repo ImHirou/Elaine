@@ -18,8 +18,8 @@
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
-//     by: what its classes say of its slots is a camel's.
+//     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider, a happy ghast...). A camel husk is
+//     not passed by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
 
 #include <algorithm>
@@ -144,7 +144,6 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
 namespace {
 
 constexpr u32 kNone = entity::kNone;
-constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: withGuaranteedDrop
 
 // Whose classes have a word of their own on a saddle: a pig and, by AbstractHorse, a camel and a camel husk. Each has it
 // on while it lives and is no baby (canUseSlot: Pig's "isAlive() && !isBaby()"; AbstractHorse's "&& isTamed()" beside that,
@@ -167,10 +166,14 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 }  // namespace
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
-// DisabledSlots shut, a hand while it shows no arms), and the saddle of who has a word on it (wears_saddle).
+// DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
+// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
+// ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     const entity::Cold* c = ents_.cold(row);
+    if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
         static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
@@ -213,10 +216,6 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     reassess_weapon(row);  // AbstractSkeleton.onEquipItem
     wake(its);             // (boots of leather stand on powder snow: Body::leather_boots is read by a tick in full)
 }
-
-Game::Used Game::equip_on_target(u32, u32, u32) { return Used::kPass; }
-
-Game::Used Game::shear_equipment(u32, u32, u32) { return Used::kPass; }
 
 // ---------------------------------------------------------------------------- what lies by a mob
 
@@ -310,7 +309,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
 // Mob.setGuaranteedDrop(slot) and setPersistenceRequired()
 void Game::keep_equipped(u32 row, u32 slot) {
     entity::Cold& c = ents_.make_cold(row);
-    c.drop_chance[slot] = kGuaranteedDrop;
+    c.drop_chance[slot] = pickup::kGuaranteedDrop;
     c.bits |= entity::cold::kPersistent;
 }
 

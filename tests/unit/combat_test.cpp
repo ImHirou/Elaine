@@ -180,6 +180,40 @@ TEST(Combat, WhatArmorKeepsOff) {
     EXPECT_FALSE(item::swappable(ItemStack(it::kCarvedPumpkin, 1)));
 }
 
+// Equippable.equipOnInteract, canBeSheared and shearingSound, of the items that have them: what a click puts on somebody else,
+// and what shears take off again. A horse's armor and a carpet only the second: they are put on in the screen of who wears them.
+TEST(Combat, WhatIsPutOnOthersAndShornOff) {
+    struct Case {
+        u32 item;
+        bool put_on, shorn;
+        std::string_view sound;
+    };
+    for (const Case& c :
+         {Case{it::kSaddle, true, true, "minecraft:item.saddle.unequip"},
+          Case{it::kRedHarness, true, true, "minecraft:entity.happy_ghast.unequip"},
+          Case{it::kIronNautilusArmor, true, true, "minecraft:item.armor.unequip_nautilus"},
+          Case{it::kRedCarpet, false, true, "minecraft:item.llama_carpet.unequip"},
+          Case{it::kLeatherHorseArmor, false, true, "minecraft:item.horse_armor.unequip"},
+          Case{it::kWolfArmor, false, true, "minecraft:item.armor.unequip_wolf"}, Case{it::kIronChestplate, false, false, {}},
+          Case{it::kElytra, false, false, {}}, Case{it::kCarvedPumpkin, false, false, {}}, Case{it::kShears, false, false, {}}}) {
+        const ItemStack stack(c.item, 1);
+        EXPECT_EQ(item::put_on_others(stack), c.put_on) << c.item;
+        EXPECT_EQ(item::shorn_off(stack), c.shorn) << c.item;
+        if (c.shorn)
+            EXPECT_EQ(proto::gen::static_registry::kSoundEventNames[item::shearing_sound(stack)], c.sound) << c.item;
+        else
+            EXPECT_EQ(item::shearing_sound(stack), proto::gen::combat::kNoSound) << c.item;
+        if (!c.shorn) continue;
+        // One whose patch takes EQUIPPABLE away is worn by nobody.
+        item::PatchBuilder b;
+        b.remove(comp::kEquippable);
+        item::PatchId id = 0;
+        ASSERT_EQ(b.build(id), item::Verdict::kOk);
+        EXPECT_FALSE(item::put_on_others(ItemStack(c.item, 1, id)) || item::shorn_off(ItemStack(c.item, 1, id))) << c.item;
+    }
+    EXPECT_FALSE(item::put_on_others(ItemStack()) || item::shorn_off(ItemStack()));
+}
+
 // LivingEntity.canGlideUsing: what has GLIDER, is worn where its EQUIPPABLE has it, and would not break with its next use
 // (ItemStack.nextDamageWillBreak: an elytra has 432, and one with 431 of them gone is folded).
 TEST(Combat, WhatOneGlidesWith) {
