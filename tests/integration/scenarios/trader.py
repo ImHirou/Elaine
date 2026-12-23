@@ -387,12 +387,15 @@ def trader_menu_is_owed_to_who_chooses_too_fast(srv: Server):
     a.send_together(*[("select_trade", varint(0))] * 60)
     settle(a, ticks=10)
     assert not wholes(), "within what it may"
+    # (What was used is given back by the tick: a server that is slow over them, with sanitizers in it, would be paid as fast as it works.)
+    run_command(a, "tick rate 5")
     a.send_together(*[("select_trade", varint(0))] * 1400)
-    for _ in range(100):
+    for _ in range(20):
         settle(a, ticks=1)
         if wholes():
             break
     assert wholes(), "nobody told its client what was refused"
+    run_command(a, "tick rate 100")
     settle(a, ticks=10)
     a.send("select_trade", varint(1))
     settle(a)

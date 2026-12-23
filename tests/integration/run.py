@@ -28689,8 +28689,11 @@ def what_comes_after_the_dragon(srv: Server):
     types(a, "tp @s 30.5 90 30.5", b)
     types(a, f"tick step {200 - dying}", b, ticks=210 - dying)
     hears_until(lambda: dragon.id not in a.entities, a, b, ticks=20, what="it is gone")
-    hears(2, a, b)      # (the last of what it leaves is told of behind that)
-    worth = sum(int(reads(a, _dashed(orb), "Value").rstrip("s")) * int(reads(a, _dashed(orb), "Count")) for orb in of_type(a, "kExperienceOrb").values())
+    for _ in range(20):         # (the last of what it leaves is told of behind that)
+        hears(2, a, b)
+        worth = sum(int(reads(a, _dashed(orb), "Value").rstrip("s")) * int(reads(a, _dashed(orb), "Count")) for orb in of_type(a, "kExperienceOrb").values())
+        if worth >= 500:
+            break
     assert worth == 500, worth
     types(a, "tick unfreeze", b, ticks=30)
     assert not a.bars and not podium_is(a, foot, lit=True) and a.block_at((0, foot + 4, 0)) == AIR, a.bars

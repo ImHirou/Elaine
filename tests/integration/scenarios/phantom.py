@@ -295,6 +295,9 @@ def phantom_comes_for_who_does_not_sleep():
             run_command(c, "tick rate 1000")
             if said_one(c, "gamerule spawn_phantoms") != tr("commands.gamerule.query", "spawn_phantoms", rule):
                 run_command(c, f"gamerule spawn_phantoms {rule}")
+            # (It was night as the last server stopped: some may have come before this one was told to stand still, and by the old rule.)
+            run_command(c, "kill @e[type=phantom]")
+            step_game(c, 21)
             for _ in range(most):
                 run_command(c, "time set 15000")
                 step_game(c, 1200)
