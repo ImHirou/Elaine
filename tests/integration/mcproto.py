@@ -76,6 +76,14 @@ def load_registry(ns: str) -> list[str]:
     return re.findall(r'^\s+"([^"]+)",$', body, re.M)
 
 
+def load_names(header: str, array: str, within: str = "") -> list[str]:
+    """The names of a registry in the order of their numbers, as an array of a generated header has them - the first of that name
+    behind `namespace <within>`."""
+    text = (_gen_dir() / header).read_text()
+    text = text[text.index(f"namespace {within} {{"):] if within else text
+    return re.findall(r'"([^"]+)"', re.search(r" %s\[\w+\] = \{(.*?)\};" % array, text, re.S).group(1))
+
+
 def load_structures() -> dict[str, int]:
     """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
     text = (_gen_dir() / "worldgen_structures.hpp").read_text()
@@ -710,6 +718,34 @@ class Client:
         # Every play packet's name in the order it came, model's or not, while a scenario keeps a list here:
         # what the order of a burst is asserted by (a change of dimension).
         self.order: list[str] | None = None
+        # What is kept of what it did, as it was told (the section "what is kept of what players did" below: what each looks like).
+        self.stats: dict[str, int] = {}        # award_stats: "custom/minecraft:jump" -> the last that was said of it
+        self.stat_packets: list[dict] = []     # ...and each packet by itself
+        # Its advancements: id -> {"parent", "display" (title, description, icon, frame, background, toast, hidden) or None,
+        # "requirements", "telemetry", "criteria": {name: whether it is met}}; and each update_advancements: "reset", "added",
+        # "removed" (ids), "progress" {id: {criterion: when, in ms, or None}}, "show", "at" {id: (x, y)}.
+        self.advancements: dict[str, dict] = {}
+        self.advancement_packets: list[dict] = []
+        self._advancement_nodes: dict[str, _AdvancementNode] = {}
+        self._advancement_progress: dict[str, dict] = {}    # (outlives the advancement: ClientAdvancements.progress)
+        self.selected_tab = None               # select_advancements_tab: the last, and each
+        self.tab_packets: list = []
+        self.toasts: list[tuple] = []          # what slid in at the corner: ("advancement", id), ("recipe", display id)
+        # The recipe book: display id -> {"recipe": a display (read_recipe_display), "group", "category", "ingredients", "notify",
+        # "highlight"}; each packet about it: {"replace", "added" (display id -> as above), "removed" (display ids)}; per kind (open, filtering).
+        self.book: dict[int, dict] = {}
+        self.book_packets: list[dict] = []
+        self.book_settings: dict[str, tuple] = {}
+        self.ghosts: list[tuple] = []          # place_ghost_recipe: (container id, display)
+        # The scoreboard: name -> {"title", "render", "format"}; slot -> name; (owner, objective) -> {"value", "display",
+        # "format"}; name -> {"title", "prefix", "suffix", "color", "friendly_fire", "see_invisibles", "name_tags",
+        # "death_messages" (None: no client is told), "collision", "members"}; each packet of it: (its name, its fields).
+        self.objectives: dict[str, dict] = {}
+        self.shown_objectives: dict[str, str] = {}
+        self.scores: dict[tuple, dict] = {}
+        self.teams: dict[str, dict] = {}
+        self.score_packets: list[tuple] = []
+        self._awaited = None                   # wait(): the packet that recv() hands out though the model has taken it
         self._chat_read = 0                    # recv_pending_chat(): how far self.chat has been handed out
 
     def close(self) -> None:
@@ -849,47 +885,59 @@ class Client:
             name, r = self.recv_any()
             if self.state != "play":
                 return name, r
-            if name in ENTITY_PACKETS:
-                self.apply_entity_packet(name, r)
-            elif name in MENU_PACKETS:
-                self.apply_menu_packet(name, r)
-            elif name in CHUNK_PACKETS:
-                self.apply_chunk_packet(name, r)
-            elif name in CHAT_PACKETS:
-                self.apply_chat_packet(name, r)
-            elif name == "set_time":
-                self.apply_time_packet(r)
-            elif name == "game_event" and r.d[r.i] in WEATHER_EVENTS:
-                self.apply_weather_packet(r)
-            elif name == "player_info_update" and r.d[r.i] == UPDATE_LATENCY:
-                r.u8()
-                self.latency_log.append({r.uuid(): r.varint() for _ in range(r.varint())})
-                r.done()
-            elif name == "map_item_data":
-                self.apply_map_packet(r)
-            elif name in TICK_PACKETS:
-                self.apply_tick_packet(name, r)
-            elif name in HEALTH_PACKETS:
-                self.apply_health_packet(name, r)
-            elif name == "boss_event":
-                self.apply_boss_packet(r)
-            elif name == "move_vehicle":
-                self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
-                r.done()
-            elif name == "debug/entity_value":
-                eid, sub, value = read_debug_entity_value(r)
-                r.done()
-                self.debug_values[(eid, sub)] = value
-                self.debug_log.append((eid, sub, value))
-            elif name in BLOCK_PACKETS and self._told_again(name, r):
-                pass
-            elif name not in self.ignore:
-                if name == "pong_response":
-                    self._pongs += 1
-                    self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
-                    if self._asked:
-                        Client._over[self._server] = max(Client._over.get(self._server, 0), self._asked.pop(0))
+            at = r.i
+            if not self.take(name, r):
                 return name, r
+            if name == self._awaited:
+                r.i = at
+                return name, r
+
+    def take(self, name: str, r: Reader) -> bool:
+        """The model takes a play packet that is about something it keeps; False: it is the scenario's."""
+        if name in ENTITY_PACKETS:
+            self.apply_entity_packet(name, r)
+        elif name in MENU_PACKETS:
+            self.apply_menu_packet(name, r)
+        elif name in CHUNK_PACKETS:
+            self.apply_chunk_packet(name, r)
+        elif name in CHAT_PACKETS:
+            self.apply_chat_packet(name, r)
+        elif name == "set_time":
+            self.apply_time_packet(r)
+        elif name == "game_event" and r.d[r.i] in WEATHER_EVENTS:
+            self.apply_weather_packet(r)
+        elif name == "player_info_update" and r.d[r.i] == UPDATE_LATENCY:
+            r.u8()
+            self.latency_log.append({r.uuid(): r.varint() for _ in range(r.varint())})
+            r.done()
+        elif name == "map_item_data":
+            self.apply_map_packet(r)
+        elif name in TICK_PACKETS:
+            self.apply_tick_packet(name, r)
+        elif name in HEALTH_PACKETS:
+            self.apply_health_packet(name, r)
+        elif name == "boss_event":
+            self.apply_boss_packet(r)
+        elif name in RECORD_PACKETS:
+            self.apply_record_packet(name, r)
+        elif name == "move_vehicle":
+            self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
+            r.done()
+        elif name == "debug/entity_value":
+            eid, sub, value = read_debug_entity_value(r)
+            r.done()
+            self.debug_values[(eid, sub)] = value
+            self.debug_log.append((eid, sub, value))
+        elif name in BLOCK_PACKETS and self._told_again(name, r):
+            pass
+        elif name not in self.ignore:
+            if name == "pong_response":
+                self._pongs += 1
+                self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
+                if self._asked:
+                    Client._over[self._server] = max(Client._over.get(self._server, 0), self._asked.pop(0))
+            return False
+        return True
 
     def apply_map_packet(self, r: Reader) -> None:
         """handleMapItemData (ClientboundMapItemDataPacket): MapId, the scale, locked, the marks if any - each
@@ -1168,6 +1216,75 @@ class Client:
         finally:
             self._backlog = backlog + seen
 
+    def wait(self, name: str) -> Reader:
+        """The next packet of that name, one that the model takes too - it has by then. Whatever else comes before it that is the
+        scenario's is kept for recv(), in order."""
+        backlog, self._backlog = self._backlog, []
+        for i, (got, r) in enumerate(backlog):
+            if got == name:
+                self._backlog = backlog[:i] + backlog[i + 1:]
+                return r
+        seen = []
+        self._awaited = name
+        try:
+            while True:
+                got, r = self.recv()
+                if got == name:
+                    return r
+                if got == "keep_alive":
+                    self.send("keep_alive", r.take(8))
+                else:
+                    seen.append((got, r))
+        finally:
+            self._awaited = None
+            self._backlog = backlog + seen
+
+    # -- what players did: what a client asks and says of it
+    def ask_stats(self) -> dict:
+        """The statistics screen: client_command REQUEST_STATS, and what the packet holds that answers it - what has changed since
+        the last (ServerStatsCounter.sendStats). All of it is in self.stats."""
+        self.send("client_command", varint(1))
+        self.wait("award_stats")
+        return self.stat_packets[-1]
+
+    def advancement_done(self, name: str) -> bool:
+        """AdvancementRequirements.test: there are any, and of each list one is met."""
+        it = self.advancements[name]
+        return bool(it["requirements"]) and all(any(it["criteria"].get(c) for c in one) for one in it["requirements"])
+
+    def _note_progress(self, name: str) -> None:
+        """AdvancementProgress.update: what it was told, and every criterion a requirement names, not met if nothing was said of it."""
+        it = self.advancements[name]
+        told = self._advancement_progress.get(name, {})
+        it["criteria"] = {**{c: False for one in it["requirements"] for c in one}, **{c: when is not None for c, when in told.items()}}
+
+    def open_tab(self, name: str) -> None:
+        """seen_advancements, OPENED_TAB: the advancements screen shows the tree of this root."""
+        self.send("seen_advancements", varint(0) + mc_str(name))
+
+    def close_advancements(self) -> None:
+        """seen_advancements, CLOSED_SCREEN."""
+        self.send("seen_advancements", varint(1))
+
+    def place_recipe(self, display: int, all: bool = False, container: int | None = None) -> None:
+        """place_recipe: a recipe of the book clicked, with shift for `all`, for the menu that is open - its own, if none is."""
+        if container is None:
+            container = self.window["id"] if self.window else 0
+        self.send("place_recipe", varint(container) + varint(display) + struct.pack(">?", all))
+
+    def saw_recipe(self, display: int) -> None:
+        """recipe_book_seen_recipe: a highlighted recipe was hovered over, and is highlighted no more (LocalPlayer.removeRecipeHighlight
+        - which says so only of one that was; this one says it of any)."""
+        if display in self.book:
+            self.book = self.book | {display: self.book[display] | {"highlight": False}}
+        self.send("recipe_book_seen_recipe", varint(display))
+
+    def set_book(self, kind: str, open: bool, filtering: bool) -> None:
+        """recipe_book_change_settings: the book of that kind of menu opened or shut, showing all or only what can be made. (A server
+        does not answer: the client knows what it did.)"""
+        self.book_settings = self.book_settings | {kind: (open, filtering)}
+        self.send("recipe_book_change_settings", varint(RECIPE_BOOKS.index(kind)) + struct.pack(">??", open, filtering))
+
     def go(self, x: float, y: float, z: float, ground: bool = True) -> None:
         """Go there as fast as a server lets a player (FARTHEST): in one packet - or, if it is further, by steps of nearly as much,
         each in a tick of the server's of its own, and in the air if the way leads up or down. The last is sent like any other
@@ -1243,6 +1360,8 @@ class Client:
                     self.apply_time_packet(r)
                 elif name in TICK_PACKETS:
                     self.apply_tick_packet(name, r)
+                elif name in RECORD_PACKETS:
+                    self.apply_record_packet(name, r)
                 elif name == "keep_alive":
                     self.send("keep_alive", r.take(8))
         finally:
@@ -1426,6 +1545,341 @@ class Client:
         self.send("finish_configuration")
         self.state = "play"
         return cfg
+
+
+# ----------------------------------------------------------------------------- what is kept of what players did
+#
+# Statistics, advancements, the recipe book, the scoreboard with its teams: the packets, from their STREAM_CODECs in the jar,
+# and what a client makes of them, from its handlers (ClientPacketListener.handleAwardStats, handleUpdateAdvancementsPacket,
+# handleSelectAdvancementsTab, handleRecipeBookAdd / Remove / Settings, handlePlaceRecipe, handleAddObjective,
+# handleSetDisplayObjective, handleSetScore, handleResetScore, handleSetPlayerTeamPacket; ClientAdvancements, AdvancementTree,
+# ClientRecipeBook, Scoreboard). What makes a client throw is an assertion - an objective added twice, somebody taken out of a
+# team that is not theirs -, and so is what it only complains of in its log or passes over, where a vanilla server never sends
+# it: a score of an objective it was not told of, a team it does not know, progress of an advancement it does not have.
+#
+# An entry of a registry is spelled out with its namespace ("minecraft:crafting_shaped"); an item is its number, a stack
+# (item, count, components) and a component of it a name of COMPONENT, as in read_item().
+#
+# Each packet makes the model anew instead of changing it: `before = c.scores` stays what it was then, whatever comes after.
+
+RECORD_PACKETS = {"award_stats", "update_advancements", "select_advancements_tab", "recipe_book_add", "recipe_book_remove",
+                  "recipe_book_settings", "place_ghost_recipe", "set_objective", "set_display_objective", "set_score",
+                  "reset_score", "set_player_team"}
+# minecraft:stat_type, by protocol id: a kind, and the names of what it counts.
+_ENTITY_TYPE_NAMES = load_names("entities.hpp", "kNames", "proto::gen::entity_type")
+_BLOCK_NAMES = load_names("block_tables.hpp", "kBlockNames")
+_ITEM_NAMES = ["minecraft:" + name for name in ITEM_INFO]
+STAT_TYPES = [(kind, {"mined": _BLOCK_NAMES, "killed": _ENTITY_TYPE_NAMES, "killed_by": _ENTITY_TYPE_NAMES,
+                      "custom": ["minecraft:" + name for name in load_names("stats.hpp", "kCustomNames")]}.get(kind, _ITEM_NAMES))
+              for kind in load_names("stats.hpp", "kTypeNames")]
+# minecraft:slot_display, minecraft:recipe_display and minecraft:recipe_book_category by protocol id (SlotDisplays.bootstrap,
+# RecipeDisplays.bootstrap; registries.json of the 26.3 jar).
+SLOT_DISPLAYS = ("empty", "any_fuel", "with_any_potion", "only_with_component", "item", "item_stack", "tag", "dyed", "smithing_trim",
+                 "with_remainder", "composite")
+RECIPE_DISPLAYS = ("crafting_shapeless", "crafting_shaped", "furnace", "stonecutter", "smithing")
+RECIPE_BOOK_CATEGORIES = ("crafting_building_blocks", "crafting_redstone", "crafting_equipment", "crafting_misc", "furnace_food",
+                          "furnace_blocks", "furnace_misc", "blast_furnace_blocks", "blast_furnace_misc", "smoker_food", "stonecutter",
+                          "smithing", "campfire")
+NUMBER_FORMATS = ("blank", "styled", "fixed")                       # minecraft:number_format_type
+RECIPE_BOOKS = ("crafting", "furnace", "blast_furnace", "smoker")   # RecipeBookType, and the order of RecipeBookSettings
+FRAMES = ("task", "challenge", "goal")                              # AdvancementType
+RENDER_TYPES = ("integer", "hearts")                                # ObjectiveCriteria.RenderType
+TEAM_COLORS = ("black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray", "dark_gray", "blue",
+               "green", "aqua", "red", "light_purple", "yellow", "white")
+DISPLAY_SLOTS = ("list", "sidebar", "below_name", *("sidebar.team." + color for color in TEAM_COLORS))
+NAME_TAGS = ("always", "never", "hideForOtherTeams", "hideForOwnTeam")      # Team.Visibility
+COLLISIONS = ("always", "never", "pushOtherTeams", "pushOwnTeam")           # Team.CollisionRule
+
+
+def _one_of(r: Reader, names, what: str) -> str:
+    """An enum or a registry of few entries, by its id. (An enum's codec takes 0 for what it does not know: nothing that a
+    server means.)"""
+    v = r.varint()
+    assert v < len(names), f"{what} {v} of {len(names)}"
+    return names[v]
+
+
+def read_stats(r: Reader) -> dict:
+    """ClientboundAwardStatsPacket: a count of (Stat.STREAM_CODEC: the kind, the number of its value; a VarInt)."""
+    out: dict = {}
+    for _ in range(r.varint()):
+        kind, values = _one_of(r, STAT_TYPES, "statistics of kind")
+        name = f"{kind}/{_one_of(r, values, f'a statistic of {kind}')}"
+        assert name not in out, f"{name} twice in one packet"
+        out[name] = r.svarint()
+    return out
+
+
+def read_slot_display(r: Reader) -> dict:
+    """SlotDisplay.STREAM_CODEC: its type, then the type's own - the fields by the names their codecs have."""
+    kind = _one_of(r, SLOT_DISPLAYS, "a slot display of type")
+    out: dict = {"type": "minecraft:" + kind}
+    if kind == "with_any_potion":
+        out["contents"] = read_slot_display(r)
+    elif kind == "only_with_component":
+        out |= {"contents": read_slot_display(r), "component": _COMPONENT_NAME[r.varint()]}
+    elif kind == "item":
+        out["item"] = r.varint()
+    elif kind == "item_stack":
+        out["item"] = _template(r)
+    elif kind == "tag":
+        out["tag"] = _holder_set(r)
+    elif kind == "dyed":
+        out |= {"dye": read_slot_display(r), "target": read_slot_display(r)}
+    elif kind == "smithing_trim":
+        out |= {"base": read_slot_display(r), "material": read_slot_display(r)}
+        pattern = r.varint()        # (ByteBufCodecs.holder: a pattern spelled out has an asset, a description, whether it is a decal)
+        out["pattern"] = load_registry("trim_pattern")[pattern - 1] if pattern else (r.str(), r.nbt(), r.bool())
+    elif kind == "with_remainder":
+        out |= {"input": read_slot_display(r), "remainder": read_slot_display(r)}
+    elif kind == "composite":
+        out["contents"] = [read_slot_display(r) for _ in range(r.varint())]
+    return out
+
+
+def read_recipe_display(r: Reader) -> dict:
+    """RecipeDisplay.STREAM_CODEC: its type, then the type's own."""
+    kind = _one_of(r, RECIPE_DISPLAYS, "a recipe display of type")
+    out: dict = {"type": "minecraft:" + kind}
+    if kind == "crafting_shapeless":
+        out["ingredients"] = [read_slot_display(r) for _ in range(r.varint())]
+        slots = ("result", "crafting_station")
+    elif kind == "crafting_shaped":
+        out |= {"width": r.varint(), "height": r.varint(), "ingredients": [read_slot_display(r) for _ in range(r.varint())]}
+        assert len(out["ingredients"]) == out["width"] * out["height"], "\"Invalid shaped recipe display contents\""
+        slots = ("result", "crafting_station")
+    else:
+        slots = {"furnace": ("ingredient", "fuel", "result", "crafting_station"), "stonecutter": ("input", "result", "crafting_station"),
+                 "smithing": ("template", "base", "addition", "result", "crafting_station")}[kind]
+    for slot in slots:
+        out[slot] = read_slot_display(r)
+    if kind == "furnace":
+        out |= {"duration": r.svarint(), "experience": r.f32()}
+    return out
+
+
+def read_book_entry(r: Reader) -> tuple[int, dict]:
+    """ClientboundRecipeBookAddPacket.Entry: RecipeDisplayEntry (the display's number, the display, its group and one as an
+    OPTIONAL_VAR_INT, its category, what it takes to make it - Ingredients: "#a tag" or a list of items - if that can be said)
+    and a byte of flags."""
+    number, display, group = r.varint(), read_recipe_display(r), r.varint()
+    out = {"recipe": display, "group": group - 1 if group else None,
+           "category": "minecraft:" + _one_of(r, RECIPE_BOOK_CATEGORIES, "a recipe book category"),
+           "ingredients": [_holder_set(r) for _ in range(r.varint())] if r.bool() else None}
+    flags = r.u8()
+    assert flags < 4, f"flags {flags:#x} of a recipe"
+    return number, out | {"notify": bool(flags & 1), "highlight": bool(flags & 2)}
+
+
+def read_advancement(r: Reader) -> tuple[str, dict, tuple]:
+    """ClientboundUpdateAdvancementsPacket.PositionedAdvancement: AdvancementHolder (its id, then Advancement.STREAM_CODEC: the
+    parent, the display, the requirements, whether a client reports it - no criteria, no rewards) and where it lies, two floats."""
+    name = r.str()
+    parent = r.str() if r.bool() else None
+    display = None
+    if r.bool():        # DisplayInfo.fromNetwork
+        display = {"title": r.nbt(), "description": r.nbt(), "icon": _template(r), "frame": _one_of(r, FRAMES, "a frame")}
+        flags = r.i32()
+        assert 0 <= flags < 8, f"flags {flags:#x} of the display of {name}"
+        display |= {"background": r.str() if flags & 1 else None, "toast": bool(flags & 2), "hidden": bool(flags & 4)}
+    requirements = [[r.str() for _ in range(r.varint())] for _ in range(r.varint())]
+    return name, {"parent": parent, "display": display, "requirements": requirements, "telemetry": r.bool()}, (r.f32(), r.f32())
+
+
+def read_number_format(r: Reader):
+    """NumberFormatTypes.OPTIONAL_STREAM_CODEC: None, or its type and the type's own: nothing, a style, a component."""
+    if not r.bool():
+        return None
+    kind = _one_of(r, NUMBER_FORMATS, "a number format of type")
+    return {"type": "minecraft:" + kind} | ({} if kind == "blank" else {"style" if kind == "styled" else "value": r.nbt()})
+
+
+def read_scoreboard_packet(name: str, r: Reader) -> dict:
+    """The five packets of the scoreboard, field by field. An objective and a team say first what is done with it, and only
+    then - for some of it - what it is."""
+    if name == "set_objective":
+        out = {"name": r.str(), "method": _one_byte_of(r, ("add", "remove", "change"), "what is done with an objective")}
+        if out["method"] != "remove":
+            out |= {"title": r.nbt(), "render": _one_of(r, RENDER_TYPES, "a render type"), "format": read_number_format(r)}
+    elif name == "set_display_objective":       # (no objective is an empty name: getObjectiveName)
+        out = {"slot": _one_of(r, DISPLAY_SLOTS, "a display slot"), "objective": r.str() or None}
+    elif name == "set_score":
+        out = {"owner": r.str(), "objective": r.str(), "value": r.svarint(), "display": r.nbt() if r.bool() else None,
+               "format": read_number_format(r)}
+    elif name == "reset_score":                 # (no objective: every score of theirs)
+        out = {"owner": r.str(), "objective": r.str() if r.bool() else None}
+    else:
+        assert name == "set_player_team", name
+        out = {"name": r.str(), "method": _one_byte_of(r, ("add", "remove", "change", "join", "leave"), "what is done with a team")}
+        if out["method"] in ("add", "change"):  # ClientboundSetPlayerTeamPacket.Parameters
+            out |= {"title": r.nbt(), "prefix": r.nbt(), "suffix": r.nbt(), "name_tags": _one_of(r, NAME_TAGS, "a visibility"),
+                    "collision": _one_of(r, COLLISIONS, "a collision rule"),
+                    "color": _one_of(r, TEAM_COLORS, "a team's colour") if r.bool() else None}
+            options = r.u8()
+            assert options < 4, f"options {options:#x} of a team"
+            out |= {"friendly_fire": bool(options & 1), "see_invisibles": bool(options & 2)}
+        if out["method"] in ("add", "join", "leave"):
+            out["members"] = [r.str() for _ in range(r.varint())]
+    return out
+
+
+def _one_byte_of(r: Reader, names: tuple, what: str) -> str:
+    v = r.u8()
+    assert v < len(names), f"{what}: {v}"
+    return names[v]
+
+
+class _AdvancementNode:
+    """AdvancementNode: who was added below it since it was added itself."""
+
+    def __init__(self, name: str):
+        self.name, self.children = name, []
+
+
+def _apply_advancements(self: "Client", r: Reader) -> None:
+    """ClientAdvancements.update: a reset forgets everything; what is removed goes with all below it; what is added goes in
+    behind its parent, in whatever order they came; progress is of what is there then."""
+    reset = r.bool()
+    added = [read_advancement(r) for _ in range(r.varint())]
+    removed = [r.str() for _ in range(r.varint())]
+    progress = {}
+    for _ in range(r.varint()):
+        name = r.str()                          # AdvancementProgress: criterion -> when it was met, in milliseconds, if it was
+        progress[name] = {r.str(): r.i64() if r.bool() else None for _ in range(r.varint())}
+    show = r.bool()
+    self.advancement_packets.append({"reset": reset, "added": [name for name, _, _ in added], "removed": removed, "progress": progress,
+                                     "show": show, "at": {name: at for name, _, at in added}})
+    nodes = self._advancement_nodes
+    self.advancements = {} if reset else {name: dict(it) for name, it in self.advancements.items()}
+    if reset:
+        nodes.clear()
+        self._advancement_progress.clear()
+
+    def forget(node: _AdvancementNode) -> None:
+        for child in node.children:
+            forget(child)
+        nodes.pop(node.name, None)
+        self.advancements.pop(node.name, None)
+
+    known = set(nodes)
+    assert len(set(removed)) == len(removed), f"removed twice in one packet: {removed}"
+    for name in removed:
+        assert name in known, f"told to remove {name}, which this client does not have"
+        if name in nodes:                       # (else it went with its parent)
+            forget(nodes[name])
+    waiting = added
+    while waiting:
+        left = []
+        for name, what, at in waiting:
+            if what["parent"] is not None and what["parent"] not in nodes:
+                left.append((name, what, at))
+                continue
+            assert name not in nodes, f"{name} added, which this client has already"
+            nodes[name] = _AdvancementNode(name)
+            if what["parent"] is not None:
+                nodes[what["parent"]].children.append(nodes[name])
+            self.advancements[name] = what
+            self._note_progress(name)
+        assert len(left) < len(waiting), f"\"Couldn't load advancements\", whose parents this client does not have: {[name for name, _, _ in left]}"
+        waiting = left
+    for name, criteria in progress.items():
+        assert name in nodes, f"progress for {name}, which this client does not have"
+        self._advancement_progress[name] = criteria
+        self._note_progress(name)
+        display = self.advancements[name]["display"]
+        if show and not reset and display and display["toast"] and self.advancement_done(name):
+            self.toasts.append(("advancement", name))
+
+
+def _apply_scoreboard(self: "Client", name: str, p: dict) -> None:
+    if name == "set_objective":
+        what = {key: p[key] for key in ("title", "render", "format") if key in p}
+        if p["method"] == "add":
+            assert p["name"] not in self.objectives, f"\"An objective with the name '{p['name']}' already exists!\""
+            self.objectives = self.objectives | {p["name"]: what}
+            return
+        assert p["name"] in self.objectives, f"an objective {p['name']} to {p['method']}, which this client does not have"
+        if p["method"] == "change":
+            self.objectives = self.objectives | {p["name"]: what}
+            return
+        # Scoreboard.removeObjective: out of its slots, and every score of it
+        self.objectives = {name: it for name, it in self.objectives.items() if name != p["name"]}
+        self.shown_objectives = {slot: shown for slot, shown in self.shown_objectives.items() if shown != p["name"]}
+        self.scores = {key: score for key, score in self.scores.items() if key[1] != p["name"]}
+    elif name == "set_display_objective":
+        # (Of an objective this client does not have: nothing is shown there. A vanilla server does send that - one that takes
+        # the place of another which is still shown elsewhere is named before it is told of: ServerScoreboard.setDisplayObjective.)
+        self.shown_objectives = {slot: shown for slot, shown in self.shown_objectives.items() if slot != p["slot"]}
+        if p["objective"] in self.objectives:
+            self.shown_objectives[p["slot"]] = p["objective"]
+    elif name == "set_score":
+        assert p["objective"] in self.objectives, f"a score of {p['owner']} in {p['objective']}, an objective this client does not have"
+        self.scores = self.scores | {(p["owner"], p["objective"]): {key: p[key] for key in ("value", "display", "format")}}
+    elif name == "reset_score":
+        assert p["objective"] is None or p["objective"] in self.objectives, f"{p['owner']} reset in {p['objective']}, an objective this client does not have"
+        self.scores = {key: score for key, score in self.scores.items() if key[0] != p["owner"] or p["objective"] not in (None, key[1])}
+    else:
+        method, team = p["method"], p["name"]
+        assert (team in self.teams) == (method != "add"), f"a team {team} to {method}, this client's are {sorted(self.teams)}"
+        what = {key: p[key] for key in ("title", "prefix", "suffix", "color", "friendly_fire", "see_invisibles", "name_tags", "collision") if key in p}
+        self.teams = {name: {**it, "members": set(it["members"])} for name, it in self.teams.items()}
+        if method == "add":
+            # (whom a team's deaths are told is said by no packet)
+            self.teams[team] = {**what, "death_messages": None, "members": set()}
+        elif method == "change":
+            self.teams[team] |= what
+        elif method == "remove":
+            del self.teams[team]
+        for member in p.get("members", []):
+            if method == "leave":
+                assert member in self.teams[team]["members"], f"\"Player is either on another team or not on any team. Cannot remove from team '{team}'.\": {member}"
+                self.teams[team]["members"].remove(member)
+                continue
+            for other in self.teams.values():   # Scoreboard.addPlayerToTeam: out of the one they were in
+                other["members"].discard(member)
+            self.teams[team]["members"].add(member)
+
+
+def _apply_record_packet(self: "Client", name: str, r: Reader) -> None:
+    if name == "award_stats":
+        self.stat_packets.append(read_stats(r))
+        self.stats = self.stats | self.stat_packets[-1]
+    elif name == "update_advancements":
+        _apply_advancements(self, r)
+    elif name == "select_advancements_tab":
+        self.selected_tab = r.str() if r.bool() else None
+        self.tab_packets.append(self.selected_tab)
+    elif name == "recipe_book_add":
+        entries = [read_book_entry(r) for _ in range(r.varint())]
+        replace = r.bool()
+        added = dict(entries)
+        assert len(added) == len(entries), "a recipe twice in one packet"
+        self.book_packets.append({"replace": replace, "added": {number: dict(entry) for number, entry in entries}, "removed": []})
+        self.book = {} if replace else dict(self.book)
+        for number, entry in entries:           # (what was highlighted stays so: ClientRecipeBook.add leaves that set alone)
+            entry["highlight"] |= number in self.book and self.book[number]["highlight"]
+            self.book[number] = entry
+            if entry["notify"]:                 # RecipeToast.addOrUpdate
+                self.toasts.append(("recipe", number))
+    elif name == "recipe_book_remove":
+        removed = [r.varint() for _ in range(r.varint())]
+        self.book_packets.append({"replace": False, "added": {}, "removed": removed})
+        self.book = dict(self.book)
+        for number in removed:
+            assert number in self.book, f"recipe {number} to remove, which this client does not know"
+            del self.book[number]
+    elif name == "recipe_book_settings":        # RecipeBookSettings.STREAM_CODEC: open, filtering of each kind
+        self.book_settings = {kind: (r.bool(), r.bool()) for kind in RECIPE_BOOKS}
+    elif name == "place_ghost_recipe":
+        self.ghosts.append((r.svarint(), read_recipe_display(r)))
+    else:
+        packet = read_scoreboard_packet(name, r)
+        self.score_packets.append((name, packet))
+        _apply_scoreboard(self, name, packet)
+    r.done()
+
+
+Client.apply_record_packet = _apply_record_packet
 
 
 # ----------------------------------------------------------------------------- entities
