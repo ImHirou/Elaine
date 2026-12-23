@@ -12,12 +12,10 @@
 // A player who steps on one, or whom a sensor near it has heard, makes it shriek for ninety ticks. One that generation made can
 // summon (its state says so): it shrieks only when it may warn - once in ten seconds, and no warden about -, which makes every
 // player within sixteen blocks know one more warning than whoever of them knew most; and when it is over, or it is broken
-// meanwhile, it is answered: from the dark, nearer with every warning, and with the fourth by a warden, once there are any.
-// Whoever is within forty blocks is in the dark for thirteen seconds.
+// meanwhile, it is answered: from the dark, nearer with every warning, and with the fourth by a warden (server/mobs/
+// mob_warden.cpp), if there is room for one. Whoever is within forty blocks is in the dark for thirteen seconds.
 //
-// What is NOT here:
-//   * the warden, which has no mind: none is made (summon_warden, the one place);
-//   * `/warden_spawn_tracker`: a developer's command, which no vanilla server registers.
+// What is NOT here: `/warden_spawn_tracker`, a developer's command, which no vanilla server registers.
 #include <cmath>
 
 #include "server/game.hpp"
@@ -150,37 +148,22 @@ void Game::shrieker_respond(BlockPos pos, BlockState state, i32 level) {
     apply_darkness_around(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, kDarknessRadius);
 }
 
-// Warden.applyDarknessAround(level, position, null, radius): MobEffectUtil.addEffectToPlayersAround - who is in survival or on an
-// adventure, nearer than that, and has none of it, or not ten seconds of it.
+// Warden.applyDarknessAround(level, position, source, radius), a shrieker's and a warden's own: "new MobEffectInstance(
+// MobEffects.DARKNESS, 260, 0, false, false)" - for who has none of it, or not ten seconds of it. (A warden is on no side.)
 void Game::apply_darkness_around(double x, double y, double z, double radius) {
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (players_[pi].mode != GameType::kSurvival && players_[pi].mode != GameType::kAdventure) continue;
-        const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
-        if (!(dx * dx + dy * dy + dz * dz < radius * radius)) continue;
-        // ("... || !effect.endsWithin(limit - 1)": its amplifier is no less than nought)
-        if (const entity::Active* has = ents_.effects.get(ents_.slot[pi], gen::effect::kDarkness);
-            has && !has->now.ends_within(kDarknessKept - 1))
-            continue;
-        add_effect(pi, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0});
-    }
+    const double at[3] = {x, y, z};
+    effect_on_players_around(kNone, at, radius, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0}, kDarknessKept);
 }
 
 // trySummonWarden: SpawnUtil.trySpawnMob(WARDEN, TRIGGERED, level, pos, 20, 5, 6, ON_TOP_OF_COLLIDER, false).
 //
-// Twenty tries, each at a floor somewhere about. Vanilla makes a warden at each it finds, and asks only then whether there is
-// room for it: EntityType.create turns it, and Warden.finalizeSpawn plays "WARDEN_AGITATED, 5.0f, 1.0f" as of one that comes up
-// (TRIGGERED) - so each floor without room is a voice, eighty blocks about, and nobody.
+// Twenty tries, each at a floor somewhere about. Vanilla makes a warden at each it finds and finishes it, and asks only then
+// whether there is room for it: and one that is called up is heard as it is finished (Warden.finalizeSpawn: WARDEN_AGITATED, at
+// five - eighty blocks about). So each floor without room is a voice, and nobody. (Game::try_spawn_mob is this for everybody
+// else: it asks first, and nothing is heard of what it finds no room for.)
 //
-// THE ONE PLACE THAT MAKES A WARDEN - and it makes none yet: without a mind (docs/conventions/mob-ai.md) one would stand where it
-// came up for good, never dig itself in again, be saved with its chunk, keep every shrieker about it silent (try_warn) and be
-// killed at no risk. So where vanilla has room for one, that is the end of it here, as if there had been none: without the voice
-// of one that comes up, for nothing does. What the tries before it said is vanilla's, and so is all that is heard where there is
-// room nowhere: they, then the answer to the fourth warning (WARDEN_LISTENING_ANGRY), and darkness. Whoever gives it a mind sets
-// kWardenThinks (game.hpp), and gives it here what else Warden.finalizeSpawn does of TRIGGERED: the pose EMERGING, the memories
-// IS_EMERGING and DIG_COOLDOWN.
-//
-// What follows is trySpawnMob but for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing
-// stands beyond the blocks there are.
+// But for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing stands beyond the blocks there
+// are.
 bool Game::summon_warden(BlockPos start) {
     constexpr i32 kAttempts = 20, kRangeXz = 5, kRangeY = 6;
     for (i32 i = 0; i < kAttempts; ++i) {
@@ -206,11 +189,12 @@ bool Game::summon_warden(BlockPos start) {
         const double x = at.x + 0.5, y = at.y, z = at.z + 0.5;
         const float yaw = ai::wrap_degrees(random_float() * 360.0f);
         // Mob.checkSpawnRules and Warden.checkSpawnObstruction
-        const bool room = mob_may_spawn(entity_type::kWarden, SpawnReason::kOther, x, y, z, true);
-        if (room && (!kWardenThinks || ents_.full())) return false;
-        play_sound(gen::sound::kEntityWardenAgitated, cb::Sound::kSourceHostile, x, y, z, 5.0f, 1.0f);
-        if (!room) continue;
-        finalize_spawn(summon(entity_type::kWarden, x, y, z, yaw), nullptr, SpawnReason::kOther);
+        if (!mob_may_spawn(entity_type::kWarden, SpawnReason::kTriggered, x, y, z, true)) {
+            play_sound(gen::sound::kEntityWardenAgitated, cb::Sound::kSourceHostile, x, y, z, 5.0f, 1.0f);
+            continue;
+        }
+        if (ents_.full()) return false;
+        finalize_spawn(summon(entity_type::kWarden, x, y, z, yaw), nullptr, SpawnReason::kTriggered);
         return true;
     }
     return false;

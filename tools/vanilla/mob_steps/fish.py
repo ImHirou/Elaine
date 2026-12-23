@@ -19,6 +19,7 @@ def record(p) -> dict:
         p.away()
         p.clear_plot()
         lock.console("difficulty normal")
+        lock.console("time set 18000")      # (by day a zombie burns, NoAI or not)
         lock.console(f"gamemode creative {p.name_b}")
         lock.console("tp %s %r %d %r" % (p.name_b, *p.park))
         lock.sync()

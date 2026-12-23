@@ -5,7 +5,7 @@
 //   LivingEntity.updatingUsingItem, updateUsingItem,
 //   ItemStack.onUseTick, Item.getUseDuration                         ->  mob_use_tick(), use_duration()
 //   LivingEntity.completeUsingItem, Consumable.onConsume,
-//   ItemStack.applyAfterUseComponentSideEffects                      ->  mob_finish_using()
+//   ItemStack.applyAfterUseComponentSideEffects                      ->  mob_finish_using() (and mob_consumed(), eating.cpp)
 //   Monster.getProjectile, CrossbowItem.tryLoadProjectiles           ->  mob_load_crossbow()
 //   CrossbowAttackMob.performCrossbowAttack, onCrossbowAttackPerformed  ->  perform_crossbow_attack()
 //   Mob.canUseNonMeleeWeapon, BehaviorUtils.isWithinAttackRange      ->  can_use_non_melee(), within_attack_range()
@@ -18,7 +18,7 @@
 // combat.cpp), use_sound (server/items/eating.cpp).
 //
 // What is NOT here: a shield (LivingEntity.isBlocking: no goal of any mob holds one up), and what a player's use of an item does
-// besides - a brush, a spyglass, a bundle, a horn, a chorus fruit that takes its eater elsewhere: no mob uses one.
+// besides - a brush, a spyglass, a bundle, a horn: no mob uses one.
 #include <algorithm>
 
 #include "item/ammo.hpp"
@@ -150,23 +150,7 @@ void Game::mob_finish_using(u32& row, ai::Mind& m) {
                                                      : ItemStack{});
     const auto there = [&] { return (row = ents_.by_slot(slot)) != kNone; };
     if (!there()) return;
-    // The listeners (ConsumableListener), then the consumable's own effects.
-    if (e.potion) drink_potion(row, used);
-    if (!there()) return;
-    if (e.stew) {
-        std::vector<item::EffectInstance> given;
-        item::stew_effects(used, given);
-        for (const item::EffectInstance& i : given) add_effect(row, entity::Effect::of(i));
-    }
-    if (e.ominous)  // "new MobEffectInstance(BAD_OMEN, 120000, value, false, false, true)"
-        add_effect(row, {120000, static_cast<u8>(gen::effect::kBadOmen), static_cast<u8>(item::ominous_amplifier(used)),
-                         entity::Effect::kShowIcon});
-    if (e.food)  // FoodProperties.onConsume: the bite once more; the food and the burp are a player's
-        play_sound(e.sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
-                   1.0f + 0.4f * (random_float() - random_float()));
-    if (!e.effects.empty()) consume_effects(row, e.effects);
-    if (!there()) return;
-    game_event_of(e.drink ? events::kDrink : events::kEat, row);
+    mob_consumed(slot, used);  // (server/items/eating.cpp)
     if (there()) mob_stop_using(row, m, last);
 }
 
@@ -293,8 +277,8 @@ void Game::forget_stabbed(ai::Mind& m) {
 // LivingEntity.stabAttack(weaponSlot, target, baseDamage, dealsDamage, dealsKnockback, dismounts), of what is no player: whom its
 // spear touched is hurt by what the spear does (its DAMAGE_TYPE), thrown the way the mob faces - a first time by 0.4 and again by
 // its ATTACK_KNOCKBACK -, and thrown off what it sits on. True: something of that was so. (ItemStack.hurtEnemy: nothing, of a
-// spear - and nothing wears in a mob's hand, for postHurtEnemy is a player's. LivingEntity.playAttackSound: nothing, of whoever
-// holds one.)
+// spear - and it does not wear in a mob's hand, for postHurtEnemy is a player's. LivingEntity.playAttackSound: nothing, of
+// whoever holds one.)
 bool Game::mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback,
                     bool dismounts) {
     const u32 self = ents_.slot[row];

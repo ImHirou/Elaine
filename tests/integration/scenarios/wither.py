@@ -20,7 +20,7 @@ def _wither_shows(e, accessor: int) -> int:
 
 def _wither_health(a: Client, e) -> float:
     settle(a)
-    return e.data[D_HEALTH][1]
+    return e.data.get(D_HEALTH, (0, 300.0))[1]      # (all of a wither's is not told: it is made with that)
 
 
 def _wither_shots(a: Client, mark: int) -> list:
@@ -317,6 +317,7 @@ def wither_has_a_bar_for_who_sees_it(srv: Server):
     a = monster_start(srv)
     b = srv.client()
     join(b, "Bob", view=3)
+    a.expect("player_info_update")
     b.send("player_loaded")
     settle(a, b)
     x, y, z = SPAWN
@@ -428,3 +429,82 @@ def wither_goes_by_the_rules(srv: Server):
     run_command(a, f"kill {_dashed(other)}")
     settle(a)
     assert not items_of(a, "kNetherStar"), of_type(a, "kItem")
+
+
+@test()
+def wither_is_after_players_too(srv: Server):
+    """A player in survival is prey to all three heads, and to none once they are in creative mode. (LIVING_ENTITY_SELECTOR, canAttack.)"""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "effect give @s resistance 1000 4 true")
+    change_mode(a, "gamemode survival")
+    w = _mob(a, "kWither", f"summon wither {x + 10} {y} {z} {{{WITHER_STILL}}}")
+    step_game(a, 1)
+    settle(a)
+    assert [_wither_shows(w, head) for head in WITHER_HEADS] == [a.entity_id] * 3, (w.data, a.entity_id)
+    change_mode(a, "gamemode creative")
+    mark = len(a.entity_log)
+    step_game(a, 20)        # (each looks again by then)
+    settle(a)
+    assert [_wither_shows(w, head) for head in WITHER_HEADS] == [0, 0, 0], w.data
+    assert not _wither_shots(a, mark)
+
+
+@test()
+def wither_mends_by_whom_its_skull_kills(srv: Server):
+    """A skull of a wither's hurts by eight points whom it hits (WitherSkull.onHitEntity). Who dies of it mends the wither by five;
+    who lives does not, and what it wears against being hit - thorns, at a level that never fails - hurts the wither."""
+    a = monster_start(srv)
+    y = -60
+    w = _mob(a, "kWither", f"summon wither 30.5 {y} 24.5 {{NoAI:1b,Health:200f}}")
+    ints = struct.unpack(">iiii", bytes.fromhex(w.uuid))
+
+    def shot_at(kind: str, tag: str) -> float:
+        """Its health once a skull of its has hit one of these."""
+        name = "k" + kind.capitalize()
+        victim = _mob(a, name, f"summon {kind} 20.5 {y} 8.5 {{NoAI:1b,{tag}}}")
+        _mob(a, "kWitherSkull", f"summon wither_skull 18.5 {y + 0.7} 8.5 {{Motion:[0.5d,0d,0d],Owner:[I;%d,%d,%d,%d]}}" % ints)
+        step_game(a, 5)
+        assert not of_type(a, "kWitherSkull"), a.entities
+        health = _wither_health(a, w)
+        hit = [e for e in a.damage_events if e[0] == victim.id]
+        assert hit and hit[0][1:4] == (mc.DAMAGE_TYPE["minecraft:wither_skull"], w.id, hit[0][3]), hit
+        run_command(a, f"kill @e[type={kind}]")
+        step_game(a, 22)
+        return health
+
+    assert shot_at("cow", "Health:8f") == 205.0
+    tough = 'attributes:[{id:"minecraft:max_health",base:1000d}],Health:1000f'
+    assert shot_at("cow", tough) == 205.0
+    thorns = 'equipment:{chest:{id:"minecraft:iron_chestplate",components:{"minecraft:enchantments":{"minecraft:thorns":7}}}}'
+    assert 199.0 <= shot_at("vindicator", f"{tough},{thorns}") < 205.0
+
+
+@test()
+def wither_breaks_a_nest_and_its_bees_come_out(srv: Server):
+    """What a wither breaks is broken by somebody (Level.destroyBlock(pos, true, this)): the bees of a nest come out ahead of it
+    (BeehiveBlock.getDrops: "entity instanceof WitherBoss"), and layers of snow leave their snowballs, which they do for nobody else than
+    who broke them. And its own blast is no business of its own: it is not thrown by it, and nobody is told that it was
+    (ServerExplosion.hurtEntities: getEntities(source, ..))."""
+    a = monster_start(srv)
+    y = -60
+    w = _mob(a, "kWither", f"summon wither 16.5 {y} 8.5 {{{WITHER_STILL}}}")
+    bee = '{entity_data:{id:"minecraft:bee",NoAI:1b},ticks_in_hive:0,min_ticks_in_hive:100000}'
+    setblock(a, (17, y, 8), f"bee_nest[facing=east]{{bees:[{bee},{bee}]}}")
+    setblock(a, (15, y, 8), "snow[layers=3]")
+    assert _wither_hurts(a, w, "1")
+    changes = step_game(a, 20)
+    settle(a)
+    assert changes.get((17, y, 8)) == changes.get((15, y, 8)) == AIR, changes        # (and the grass under the snow is no longer `snowy`)
+    assert len(of_type(a, "kBee")) == 2 and not items_of(a, "kBeeNest"), (of_type(a, "kBee"), of_type(a, "kItem"))
+    assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kSnowball")) == 3, of_type(a, "kItem")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    w = _mob(a, "kWither", f"summon wither 24.5 {y} 8.5 {{{WITHER_STILL},Invul:3}}")
+    step_game(a, 2)
+    mark = len(a.entity_log)
+    a.explosions.clear()
+    step_game(a, 1)
+    settle(a)
+    assert len(a.explosions) == 1 and ("set_entity_motion", w.id) not in [e[:2] for e in a.entity_log[mark:]], a.entity_log[mark:]

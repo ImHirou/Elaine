@@ -21,6 +21,9 @@
 //
 // Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
+//
+// Left out: the frost of an item and of what flies, which nobody counts here (Entity.setTicksFrozen), and so its hiss as a fire
+// ends it.
 #include <algorithm>
 #include <cmath>
 
@@ -142,6 +145,8 @@ void Game::play_step(u32 row, phys::Body& b) {
             else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && one_of(steps::kCamelSand, id)) ||
                      (how.when == steps::kInLava && !b.first_tick && b.lava_height > 0))
                 sound = how.other;
+            else if (UNLIKELY(how.when == steps::kGreen))
+                sound = steps::kCopperGolem[ents_.shown(row, gen::entity_data::copper_golem::kWeatherState) & 3];
             play(sound, how.volume, 1.0f);
             break;
         }

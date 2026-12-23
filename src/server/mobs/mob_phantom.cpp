@@ -78,10 +78,14 @@ struct ClassCode<Phantom> {
         });
     }
     static float scale(const Game& g, u32 row) { return phantoms::scale_of(size_of(g, row)); }
-    static PoseSize size(const Game& g, u32 row) {
+    static PoseSize sized(i32 size) {
         const entity_type::Info& info = entity_type::kInfo[entity_type::kPhantom];
-        const float by = scale(g, row);
+        const float by = phantoms::scale_of(size);
         return {info.width * by, info.height * by, info.eye_height * by};
+    }
+    static PoseSize size(const Game& g, u32 row) { return sized(size_of(g, row)); }
+    static PoseSize size_to_be(u32, const nbt::Tag& tag) {
+        return sized(std::clamp(int_or(tag, "size", 0), 0, phantoms::kMaxSize));
     }
 
     // ---- how it is made, and what is kept of it
@@ -292,7 +296,9 @@ struct ClassCode<Phantom> {
             if (t.row == kNone) return;
             o.swoops = false;
             if (!silent(g, t.row)) g.level_event(kLevelEventPhantomBite, at, 0);
-        } else if (g.movers_[t.slot].body.horizontal_collision || g.vitals_of(t.row).hurt_time > 0) {  // wasHurtRecently
+        } else if (g.movers_[t.slot].body.horizontal_collision || g.vitals_of(t.row).hurt_time > 1) {
+            // (wasHurtRecently, "hurtTime > 0": LivingEntity.baseTick has counted this tick off by then, and here that comes
+            // behind.)
             o.swoops = false;
         }
     }
@@ -348,6 +354,7 @@ constinit const ClassHooks kHooksPhantom = {.move_control = ClassCode<Phantom>::
                                             .made = ClassCode<Phantom>::made,
                                             .finalize = ClassCode<Phantom>::finalize,
                                             .size = ClassCode<Phantom>::size,
+                                            .size_to_be = ClassCode<Phantom>::size_to_be,
                                             .scale = ClassCode<Phantom>::scale,
                                             .loaded = ClassCode<Phantom>::loaded,
                                             .write = ClassCode<Phantom>::write};

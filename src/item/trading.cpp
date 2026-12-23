@@ -73,8 +73,9 @@ i32 offer_for(const Offers& offers, const ItemStack& buy_a, const ItemStack& buy
 namespace {
 
 // ItemCost.CODEC: id (Item.CODEC: not air), count (POSITIVE_INT, 1 where it is left out), components (VALUE_MAP_CODEC: types to
-// values, none taken away).
-Cost cost_from(nbt::Tag tag) {
+// values, none taken away). A count that is none is 1 for the first (`buy`: a fieldOf, of which what could be read is kept), and
+// makes the second none (`whole`; `buyB`: a lenientOptionalFieldOf, which is what it says or is not there).
+Cost cost_from(nbt::Tag tag, bool whole) {
     if (tag.type != nbt::kCompound) return {};
     const nbt::Tag id = tag.get("id");
     if (id.type != nbt::kString) return {};
@@ -83,7 +84,9 @@ Cost cost_from(nbt::Tag tag) {
     const u32 item = world::find_item(name);
     if (item == world::kNoId || item == 0) return {};
     const nbt::Tag n = tag.get("count");
-    const i32 count = n.numeric() && n.as_int() > 0 ? n.as_int() : 1;
+    const bool counts = n.numeric() && n.as_int() > 0;
+    if (whole && n && !counts) return {};
+    const i32 count = counts ? n.as_int() : 1;
     PatchId patch = 0;
     if (const nbt::Tag components = tag.get("components"))
         if (patch_from_nbt(components, patch, true) != Verdict::kOk) return {};  // (a component that is not read here)
@@ -126,9 +129,9 @@ Offers offers_from_nbt(nbt::Tag tag) {
     for (const nbt::Tag e : list.elements()) {
         if (e.type != nbt::kCompound) continue;
         Offer o;
-        o.a = cost_from(e.get("buy"));
+        o.a = cost_from(e.get("buy"), false);
         if (o.a.none() || stack_from_nbt(e.get("sell"), o.result, true) != Verdict::kOk || o.result.empty()) continue;
-        o.b = cost_from(e.get("buyB"));
+        o.b = cost_from(e.get("buyB"), true);
         o.uses = lenient_int(e, "uses", 0);
         o.max_uses = lenient_int(e, "maxUses", 4);
         if (const nbt::Tag t = e.get("rewardExp"); t.numeric()) o.reward_exp = t.as_bool();

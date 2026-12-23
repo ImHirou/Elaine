@@ -1,14 +1,15 @@
 # Game events and vibrations
 
 What is done is told to whoever listens about: `Level.gameEvent`, and behind it the sculk sensor, the calibrated one, the
-sculk shrieker (they hear it as a *vibration*, which takes a tick a block) and the sculk catalyst (which hears deaths, at once).
+sculk shrieker, a mob that listens (they hear it as a *vibration*, which takes a tick a block) and the sculk catalyst (which hears
+deaths, at once).
 
 ## Where things are
 
 | Where | What |
 |---|---|
 | `tools/mcgen/gen_events.py` -> `game_events.hpp` | an event's row - how far it is told, its frequency, its tags -, what muffles, stops and answers a vibration; and `POSTS`: every method of the jar that posts one, with where this server does |
-| `src/server/game_events.hpp` | `Listeners` (who listens, by chunk), `EventSource`, `Vibration`, `Vibrations`, `Ear`, a player's `Warnings` |
+| `src/server/game_events.hpp` | `Listeners` (who listens, by chunk), `EventSource`, `Vibration`, `Vibrations`, `Ear`, `MobEar` and what a mob is told (`Told`, `Heard`), a player's `Warnings` |
 | `src/server/game_events.cpp` | `post_game_event` (`GameEventDispatcher.post`), what an operator who asked is told |
 | `src/server/vibrations.cpp` | `VibrationSystem`: who is not heard, wool, which of a tick's events is taken, the way there, what is saved |
 | `src/server/blocks/sculk_sensors.cpp`, `sculk_shriekers.cpp` | what each block makes of what it heard |
@@ -35,9 +36,7 @@ that is not entered, one that is gone, and one that posts another event than it 
 ## Listening
 
 `listeners_` has every sensor, shrieker and catalyst of the dimension's loaded chunks, each kind for itself: `new_gadget` adds one,
-`free_block_entity` takes it out. Distances are from block to block, and the listener's radius is what counts. A listener that moves
-with an entity (an allay, a warden: `DynamicGameEventListener`) is not here; it would be a kind of its own, taken out of one section
-and put into the next as it moves.
+`free_block_entity` takes it out. Distances are from block to block, and the listener's radius is what counts.
 
 **How far one listens now is kept beside its place** (`Listeners::set_reach`), so that whoever is busy is never looked at: nothing
 while a vibration is on its way to it or its block takes none, no further than what it has already chosen in this tick, else its
@@ -59,30 +58,52 @@ own packets post is counted with what they make heard (`may_be_loud`).
 - `stepOn` asks nobody whether they sneak (`force_vibration`), and what it brings is a candidate as any is: what is on its way stays.
 - A resonance of frequency 0 stops a vanilla server; here it is none.
 
+## A mob that listens
+
+An allay and a warden (`DynamicGameEventListener`, whose place is an `EntityPositionSource`): each a kind of `Listeners` of its own,
+listed by the column of chunks its mob is in, for as long as it is in the push grid (`enter_push_grid`, `move_in_push_grid`,
+`leave_push_grid`: nothing else moves it). Where its ears are is asked of the mob when something happens near. A class that listens has
+
+| | |
+|---|---|
+| a kind of `Listeners`, a row of `kMobListeners` | whose, how far about, how high over its feet; its tag of events (`getListenableEvents`) is a flag of `gen_events.FLAGS`, asked in `post_game_event` |
+| a `MobEar` in what it keeps (`server/mobs/own/<family>.hpp`) | what is on its way to it (`VibrationSystem.Data`), made empty with its mind |
+| the hooks `ear`, `can_hear`, `heard` | where that is; `canReceiveVibration`, which is handed a `Told`; `onReceiveVibration`, which is handed a `Heard` |
+| the hook `told` | what it has beside that and is told at once: `Allay.JukeboxListener` |
+| a call of `Game::tick_mob_ear(slot, row, m)` | `VibrationSystem.Ticker.tick`, where its `tick()` has it: ahead of `super.` in a warden's (`before`), behind it in an allay's (`after`) - both are run of a mob at rest, too. False: the mob is gone |
+| `Game::read_listener(tag)`, `Game::write_listener(ear.heard, w)` | `listener` of its tag, in its `loaded` and `write`, with `"saves": ["listener"]` in its entry; the game time in it goes along with who crosses (`rebase_unread`) |
+
+Who did it may be gone by the time it is there: then `Heard::who` is `kNone`, as where nobody did it. One to which nothing is on its way
+costs its tick two tests; what is asked of all of them together is `may_ask`'s, and what is shown of vibrations `ears_may_tell`'s.
+
 ## The shrieker, and the warden
 
 Whoever may be warned is warned with everybody within sixteen blocks, by the count of the one who was warned most
 (`WardenSpawnTracker`: `Player::warnings`, in the player's file since version 15, ticked with the player - in a frozen game
 too).
 
-**No warden comes yet.** Without a mind (`mob-ai.md`) it would stand where it came up for good, be saved with its chunk, keep every
-shrieker within twenty-four blocks silent, and be killed at no risk. `Game::summon_warden`, the one place that makes one, goes through
-vanilla's twenty tries (`SpawnUtil.trySpawnMob`) all the same, for they are heard: vanilla makes a warden at each floor it finds, which
-plays `WARDEN_AGITATED` eighty blocks about (`Warden.finalizeSpawn`), and asks only then whether there is room for it. So
+**The fourth warning calls one up**: `Game::summon_warden`, vanilla's twenty tries (`SpawnUtil.trySpawnMob`), each at a floor
+somewhere about. Vanilla makes a warden at each it finds and finishes it (`Warden.finalizeSpawn`, `TRIGGERED`), which is heard eighty
+blocks about, and asks only then whether there is room for it. So
 
-- a floor without room is that voice, a try at a time, as in vanilla;
-- room for one ends the tries and is **silent** here - the voice there is of one that comes up, and nothing does;
-- then, as where vanilla found room nowhere: `WARDEN_LISTENING_ANGRY`, and darkness.
+- a floor without room is that voice, a try at a time, and nobody is made for it here;
+- what is asked is asked of one that lies in the ground already, a block high (`kObstructWarden`: the liquid and who is in the way; the
+  blocks of one that stands);
+- where there is room it is made with `SpawnReason::kTriggered`: it comes up, and its client has it do so from the first (the data of its
+  `add_entity`);
+- where there is room nowhere: `WARDEN_LISTENING_ANGRY`. The dark comes either way (`Game::apply_darkness_around`, a warden's own too).
 
-When the warden has a mind: set `Game::kWardenThinks`, and add what else `Warden.finalizeSpawn` does of `TRIGGERED` where
-`summon_warden` says so.
+What it is and does: `server/mobs/mob_warden.cpp`, its rows `tools/mcgen/mobs/warden.py`. **Whom it is angry at** is
+`server/mobs/warden_anger.hpp` (`AngerManagement`), pure: suspects that are here, the angriest first and a player before anybody as
+angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. **Whoever has
+a warden notice something** calls `increase_anger` (which asks `can_target`) and `disturb`, as its hooks do.
 
 ## Held to vanilla by
 
 - `compare.py block_probe -k sculk`: `sculk_sensors` (phases tick by tick, wool, range, two in a tick, water, what stands on
   one, amethyst, the calibrated one's inputs), `sculk_events` (what each of some forty things done beside a sensor tells),
   `sculk_shriekers` (four warnings - the fourth where a warden finds no floor, and again where every floor has no room, for vanilla's
-  finds none either), and `sculk` (the catalyst).
+  finds none either), and `sculk` (the catalyst). `compare.py mob_probe -k warden`: one that is called up, and all that it does then.
   Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
   loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
   bots out of it, or let it be over within a step's action. A stack of more than an item allows is refused to a bot, and a step
@@ -96,11 +117,13 @@ When the warden has a mind: set `Game::kWardenThinks`, and add what else `Warden
   is told of every event that somebody was near enough to hear, by either server: put a sensor down, do the thing, and diff
   (a step with `heard=True`). New events are compared that way before they are called done.
 - `tests/integration/run.py -k sculk`, `-k calibrated`, `-k listens`, `-k sneaks`, `-k told_of`, `-k told_to`, `-k warden`; `unit_tests`
-  `Listeners.*`, `GameEvents.*`, `Steps.*`.
+  `Listeners.*`, `GameEvents.*`, `Steps.*`, `Warden*`.
 
 ## Where this differs from vanilla
 
-- No warden comes (above). Beyond what a tick may cost (above) fewer hear, or later.
+- Beyond what a tick may cost (above) fewer hear, or later.
+- A warden's tag may name whom it was angry at for as long as that lasts where vanilla's would not: somebody that is gone without having died
+  is taken for one that may come back. Of a tag it takes 256 suspects.
 - `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
   that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
   not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.
@@ -117,7 +140,7 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp | it has no mind here (Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
@@ -128,9 +151,9 @@ By event; the methods are `gen_events.POSTS`'s.
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
 | `drink` | items/eating.cpp; mobs/mob_witch.cpp | - |
-| `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp | it has no mind here (Panda.handleEating) |
+| `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp; mobs/mob_panda.cpp | - |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_ravager.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (AbstractNautilus.handleStartJump, Wolf.tick) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_nautilus.cpp; mobs/mob_ravager.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mob_wolf.cpp; mobs/mounts.cpp; entities/leashes.cpp | - |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
@@ -139,7 +162,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
-| `flap` | entities/steps.cpp: a chicken's, and by the count of their ticks a bat's and a phantom's; end/dragon.cpp | an allay's, a bee's, a vex's, a parrot's: none has a mind here |
+| `flap` | entities/steps.cpp: a chicken's, an allay's whenever it is off the ground, and by the count of their ticks a bat's, a bee's and a phantom's; end/dragon.cpp | a parrot's: it has no mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |

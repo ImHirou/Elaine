@@ -8,7 +8,11 @@
 #include <tuple>
 #include <vector>
 
+#include "base/types.hpp"
+#include "proto/gen/current.hpp"
+
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 

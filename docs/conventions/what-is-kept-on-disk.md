@@ -38,7 +38,8 @@ become of the dragon (`end.md`; `server/end/fight.cpp`). An end without it - of 
 is looked at and the file made; one that is refused is as good as none. A player's file begins with its version and then the dimension the player
 is in - the hub reads those two bytes to know whose player it is, and no more. `world.json` keeps one thing of each
 kind for the server (the spawn and its dimension, the weather, the sequences, the boss bars of `/bossbar`, the
-game rules somebody has set: `game_rules`, by name, the hub's copy) and one for each dimension where each
+game rules somebody has set: `game_rules`, by name, the hub's copy; when a wandering trader may come: `wandering_trader`,
+the overworld's word) and one for each dimension where each
 has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name): what is
 added there says which of the two it is, and a game hands over only what is its own (`WorldState`).
 Its `generator` says what makes the world where the files have nothing: the overworld's `type` (flat with its `layers`,

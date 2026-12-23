@@ -115,6 +115,7 @@ CREEPER_DATA = _constants("entities.hpp", "creeper")      # ...of a creeper: its
 SPIDER_DATA = _constants("entities.hpp", "spider")        # ...of a spider: SPIDER_DATA["kFlags"] (1 at a wall)
 SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SKELETON_DATA["kStrayConversion"] (it shakes)
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
+COPPER_GOLEM_DATA = _constants("entities.hpp", "copper_golem")  # ...of a copper golem: kWeatherState (0 unaffected .. 3 oxidized), kCopperGolemState
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
 HOGLIN_DATA = _constants("entities.hpp", "hoglin")        # ...of a hoglin: HOGLIN_DATA["kImmuneToZombification"]
@@ -152,6 +153,7 @@ DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAG
 BOAT_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_boat")}   # ...of a boat: its hits, its paddles, how long it rocks over bubbles
 CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
+WARDEN_DATA = _constants("entities.hpp", "warden")        # ...of a warden: how angry it is at whom it is angriest at, or is after
 FISH_DATA = _constants("entities.hpp", "abstract_fish")   # ...of a fish: FISH_DATA["kFromBucket"]
 TROPICAL_FISH_DATA = _constants("entities.hpp", "tropical_fish")    # ...of a tropical fish: its pattern and two colours in one int
 SALMON_DATA = _constants("entities.hpp", "salmon")        # ...of a salmon: SALMON_DATA["kType"] (0 small, 1 medium, 2 large)
@@ -167,6 +169,8 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS |= {SOUND[k] for k in ("kEntityCatPurreow", "kEntityCatRoyalPurreow", "kEntityBabyCatPurreow")}  # (...and one of two of a cat that is tame)
+AMBIENT_SOUNDS |= {SOUND_IDS["entity.allay.ambient_with_item"], SOUND_IDS["entity.allay.ambient_without_item"]}
 AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
@@ -611,7 +615,8 @@ class Client:
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
         self.particle_spells: list[tuple] = []
-        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        # Of each VIBRATION particle: (from where, the block it goes to - or ("entity", its id, how far over its feet) -, in how many ticks)
+        self.vibrations: list[tuple] = []
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
@@ -1516,7 +1521,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open"}
+                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1528,6 +1533,7 @@ WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 
                 "kBrewingStand": 5,     # (BrewingStandMenu: three bottles, the reagent, the fuel)
                 "kLectern": 1,          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
                 "kBeacon": 1,           # (BeaconMenu: the payment)
+                "kMerchant": 3,         # (MerchantMenu: the two payments and the result)
                 "kEnchantment": 2}      # (EnchantmentMenu: the item, the lapis)
 NO_INVENTORY = {"kLectern"}
 
@@ -1693,6 +1699,25 @@ def _read_patch(r: Reader) -> dict:
     return comps
 
 
+def _item_cost(r: Reader) -> tuple:
+    """ItemCost.STREAM_CODEC: the item, how many, and the components it has to have (DataComponentExactPredicate: a list of typed
+    components, each its type and its value)."""
+    item, count = r.varint(), r.varint()
+    wanted: dict = {}
+    for _ in range(r.varint()):
+        name = _COMPONENT_NAME[r.varint()]
+        assert name in COMPONENT_READERS and name not in wanted, name
+        wanted[name] = COMPONENT_READERS[name](r)
+    return (item, count, wanted)
+
+
+def _merchant_offer(r: Reader) -> dict:
+    """MerchantOffer.createFromStream."""
+    offer = {"a": _item_cost(r), "result": read_item(r), "b": _item_cost(r) if r.bool() else None, "out": r.bool()}
+    offer |= {"uses": r.i32(), "max": r.i32(), "xp": r.i32(), "special": r.i32()}
+    return offer | {"multiplier": r.f32(), "demand": r.i32()}
+
+
 def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     """ClientPacketListener.handleContainerContent / handleContainerSetSlot / handleSetCursorItem /
     handleSetPlayerInventory / handleSetHeldSlot / handleOpenScreen / handleContainerSetData /
@@ -1761,6 +1786,15 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
                        "slots": [None] * base + self.slots[9:45] * (types[kind] not in NO_INVENTORY) +
                        [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
+    elif name == "merchant_offers":
+        # ClientboundMerchantOffersPacket; ClientPacketListener.handleMerchantOffers: for the menu that is open, or for nobody.
+        cid = r.varint()
+        offers = [_merchant_offer(r) for _ in range(r.varint())]
+        level, xp, progress, restocks = r.varint(), r.varint(), r.bool(), r.bool()
+        if self.window and cid == self.window["id"]:
+            assert self.window["type"] == "kMerchant", self.window["type"]
+            self.window["trades"] = {"offers": offers, "level": level, "xp": xp, "progress": progress, "restocks": restocks}
+        self.menu_log.append((name, cid, len(offers)))
     elif name == "mount_screen_open":
         # ClientboundMountScreenOpenPacket: the container's id, how many columns of three its chest has, and the mount as an int
         # of four bytes. HorseInventoryMenu: the saddle, the armour, the chest, then the inventory.
@@ -1985,7 +2019,7 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
                      SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"], SERIALIZER["kCopperGolemState"],
                      SERIALIZER["kWeatheringCopperState"]):
-            value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
+            value = r.varint()                          # (an armadillo's state, a sniffer's, a golem's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
@@ -2504,9 +2538,11 @@ def read_debug_event(r: Reader) -> tuple:
 
 def read_vibration(r: Reader) -> tuple:
     """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
-    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
-    assert r.varint() == 0, "a vibration on its way to no block"
-    return unpack_block_pos(r.u64()), r.varint()
+    minecraft:position_source_type, 0 for `block`, and that block, or 1 for `entity`: ("entity", its id, how far over its feet) -
+    and in how many ticks it is there."""
+    kind = r.varint()
+    assert kind in (0, 1), "a vibration on its way to neither a block nor an entity"
+    return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:
