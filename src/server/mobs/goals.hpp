@@ -133,15 +133,6 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
-// PanicGoal's (goals_idle.cpp) and AvoidEntityGoal's (goals_attack.cpp), and of every class of them.
-struct PanicState {
-    double pos[3];  // posX, posY, posZ
-    bool running;   // isRunning
-};
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
-};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -249,6 +240,28 @@ struct RaiderOwn {                  // Raider, and PatrollingMonster - of which 
 };
 struct VindicatorOwn {  // Vindicator
     bool johnny;        // isJohnny
+};
+// The fields of the goals that a class has one of its own of, which is that and a question more - it begins with them:
+// FollowParentGoal (goals_animals.cpp; BreedGoal's are above), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), AvoidEntityGoal and
+// FleeSunGoal (goals_attack.cpp; MeleeAttackGoal's are below).
+struct FollowParentState {
+    u64 parent;          // parent: an entity handle
+    i32 time_to_recalc;  // timeToRecalcPath
+};
+struct PanicState {
+    double pos[3];  // posX, posY, posZ
+    bool running;   // isRunning
+};
+struct AvoidState {
+    ai::Path* path;  // path: from canUse to start
+    u64 to_avoid;    // toAvoid: an entity handle
+};
+struct LookAtState {
+    u64 look_at;    // lookAt: an entity handle
+    i32 look_time;  // lookTime
+};
+struct FleeSunState {
+    double wanted[3];
 };
 // The fields of MoveToBlockGoal (goals_blocks.cpp): a goal that is one begins with them.
 struct MoveToBlockState {
@@ -459,11 +472,12 @@ struct Goals {
     static float walk_value(void* ctx, proto::BlockPos pos);
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
-    // Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from (goals_attack.cpp)
-    static void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch);
     static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
     static bool fly_about(T& t, StrollState& s, bool (*position)(T& t, double out[3]));  // WaterAvoidingRandomFlyingGoal...
     static bool flown_position(T& t, double out[3]);                                     // ...and its getPosition
+    // Mob.lookAt(entity, max, max), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by no more than that
+    // each way (goals_attack.cpp).
+    static void look_at(double xd, double yd, double zd, float max, float& its_yaw, float& its_pitch);
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);
@@ -486,6 +500,7 @@ struct Goals {
     static bool stroll_can_continue(T& t, const Row& row, void* state);
     static void stroll_start(T& t, const Row& row, void* state);
     static void stroll_stop(T& t, const Row& row, void* state);
+    static u32 whom_to_look_at(T& t, const Row& row);  // LookAtPlayerGoal.canUse, behind its draw: the nearest; kNone, nobody
     static bool look_at_player_can_use(T& t, const Row& row, void* state);
     static bool look_at_player_can_continue(T& t, const Row& row, void* state);
     static void look_at_player_start(T& t, const Row& row, void* state);
@@ -533,6 +548,7 @@ struct Goals {
     static bool melee_can_continue(T& t, const Row& row, void* state);
     static void melee_start(T& t, const Row& row, void* state);
     static void melee_stop(T& t, const Row& row, void* state);
+    static bool melee_chase(T& t, const Row& row, void* state, u32& target);  // melee_tick, up to checkAndPerformAttack
     static void melee_tick(T& t, const Row& row, void* state);
     static bool spider_attack_can_continue(T& t, const Row& row, void* state);
     static bool swell_can_use(T& t, const Row& row, void* state);
@@ -555,6 +571,7 @@ struct Goals {
     static bool restrict_sun_can_use(T& t, const Row& row, void* state);
     static void restrict_sun_start(T& t, const Row& row, void* state);
     static void restrict_sun_stop(T& t, const Row& row, void* state);
+    static bool set_wanted_pos(T& t, FleeSunState& s);  // FleeSunGoal.setWantedPos: a place to hide, drawn (getHidePos)
     static bool flee_sun_can_use(T& t, const Row& row, void* state);
     static bool flee_sun_can_continue(T& t, const Row& row, void* state);
     static void flee_sun_start(T& t, const Row& row, void* state);
@@ -703,6 +720,8 @@ struct Goals {
     static void caravan_stop(T& t, const Row& row, void* state);
     static void caravan_tick(T& t, const Row& row, void* state);
     static const u16 kCaravanState;
+    static bool defend_trader_can_use(T& t, const Row& row, void* state);  // (a trader llama's)
+    static void defend_trader_start(T& t, const Row& row, void* state);
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
@@ -738,6 +757,7 @@ struct Goals {
     static void place_of(T& t, u64 who, double at[4]);
     static void wade(T& t, bool freely);
     static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool may_attack(T& t, u32 target);
     static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
     static void owner_hurt_by_start(T& t, const Row& row, void* state);
     static bool owner_hurt_can_use(T& t, const Row& row, void* state);

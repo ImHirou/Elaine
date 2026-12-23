@@ -10,7 +10,6 @@
 //
 // What is NOT here:
 //   * the leashes that shears cut (Entity.shearOffAllLeashConnections), which goes first: server/entities/leashes.cpp;
-//   * a wolf's armor: only its owner's shears take that (Wolf.canShearEquipment), and a wolf has no mind that knows one;
 //   * what a Shearable leaves (a sheep, a mooshroom, a snow golem, a bogged): its class's (Game::mob_interact);
 //   * the advancement of it (PLAYER_SHEARED_EQUIPMENT).
 #include "entity/riding.hpp"
@@ -69,7 +68,8 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (LIKELY(in_hand(p.menu.inv, hand).item() != gen::item::kShears) || in_hand(p.menu.inv, hand).empty()) return Used::kPass;
     const u32 type = ents_.type[row];
-    if (type == entity_type::kWolf || is_vehicle(row) || p.shift) return Used::kPass;  // Mob.canShearEquipment: "!isVehicle()"
+    // Mob.canShearEquipment: "!isVehicle()"; Wolf's: "isOwnedBy(player)"
+    if (p.shift || (type == entity_type::kWolf ? !owned_by(row, pi) : is_vehicle(row))) return Used::kPass;
     u32 where = 0;
     for (; where < eq::kCount; ++where) {
         const ItemStack& worn = equipment(row, where);

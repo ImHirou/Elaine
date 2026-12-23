@@ -26,6 +26,7 @@
 
 #include "phys/leash.hpp"
 #include "phys/physics.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/save/tag_values.hpp"
 
@@ -71,8 +72,13 @@ bool Game::can_be_leashed(u32 row) const {
     };
     switch (r.can) {
         case leashes::kCanAlways: return true;
-        // Wolf.isAngry, AbstractNautilus.isAggravated: none of them has a mind here to be angry with.
-        case leashes::kCanUnlessAngry: return type != entity_type::kZombieNautilus || !mob_sits_on(row);
+        case leashes::kCanUnlessAngry: {
+            // Wolf.isAngry; AbstractNautilus.isAggravated is its class's.
+            if (const ai::Mind* m = mind_of(ents_.slot[row]))
+                if (const NeutralOwn* n = neutral_of(*m); n && angry(*n)) return false;
+            const auto fn = hooks_of(type).can_be_leashed;
+            return !fn || fn(*this, row);
+        }
         case leashes::kCanUnlessMobRides:  // "!isMobControlled()" - and ZombieHorse's: "isTamed() || ..."
             return !mob_sits_on(row) || (type == entity_type::kZombieHorse && ents_.horse_flag(row, entity::horse::kTame));
         case leashes::kCanWithBody: {  // SulfurCube.hasBodyItem
@@ -168,7 +174,7 @@ bool Game::let_go(u32 slot, bool item) {
     const entity::Handle holder = lead->at == entity::Lead::kHeld ? lead->holder : 0;
     ents_.leads.drop(slot);
     led_asked_.drop(slot);
-    ents_.homes.drop(slot);  // Mob.onLeashRemoved: clearHome
+    clear_home(slot);  // Mob.onLeashRemoved
     u32 row = ents_.by_slot(slot);
     // spawnAtLocation(level, Items.LEAD)
     if (item) spawn_item(ItemStack(gen::item::kLead, 1), ents_.x[row], ents_.y[row], ents_.z[row], 10);
@@ -270,12 +276,12 @@ u32 Game::lead_holder(u32 slot) {
     return holder;
 }
 
+void Game::set_home(u32 slot, BlockPos at, i32 radius) { ents_.homes.make(slot) = {{at.x, at.y, at.z}, radius}; }
+void Game::clear_home(u32 slot) { ents_.homes.drop(slot); }
+
 // PathfinderMob.whenLeashedTo: "setHomeTo(leashHolder.blockPosition(), (int) leashElasticDistance() - 1)".
 void Game::home_at_holder(u32 slot, u32 holder, const double elastic) {
-    const BlockPos at = block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]);
-    entity::Home& home = ents_.homes.make(slot);
-    home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
-    home.radius = static_cast<i32>(elastic) - 1;
+    set_home(slot, block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]), static_cast<i32>(elastic) - 1);
 }
 
 // Leashable.tickLeash, of one that moves: `m` is its motion as its base tick left it. Rows and Movers may have moved.

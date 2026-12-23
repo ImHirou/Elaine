@@ -269,7 +269,9 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
         if (h == self || h == target) continue;
         const u32 n = ents_.resolve(h);
         if (n == kNone) continue;
-        // knockbackPredicate: no marker, nobody who flies as a creative player. (Allies and pets: there are none.)
+        // knockbackPredicate: no marker, nobody who flies as a creative player - and no animal that is its holder's ("!attacker.
+        // isAlliedTo(nearby)"), or that of whom it came down on ("animal.isTame() && animal.isOwnedBy(<the victim>)").
+        if (UNLIKELY(is_tame(n)) && (allied(pi, n) || owned_by(n, row))) continue;
         const entity::Cold* cold = ents_.cold(n);
         if (ents_.type[n] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (n < players_.size() && players_[n].mode == GameType::kCreative && players_[n].flying) continue;

@@ -37,7 +37,7 @@ struct Self {
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;  // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     bool has_home = false;                                     // Creaking.getHomePos() is there: the heart it is bound to...
     i32 home[3] = {0, 0, 0};  // ...and which block that is: what its search goes no further from (kNavCreaking)
-    // Mob.homeRadius and homePosition: what it may not stray from - who leads it, for now (server/entities/leashes.cpp). -1:
+    // Mob.homeRadius and homePosition: what it may not stray from: whoever leads it, or a place of its own (Game::set_home). -1:
     // hasHome() is no. (Another thing than a creaking's heart, whatever vanilla calls both.)
     i32 home_radius = -1;
     i32 home_position[3] = {0, 0, 0};

@@ -214,7 +214,7 @@ Left out, and why:
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot, a fox that stalks), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
+  ocelot; a fox's is asked: `Body::crouches`), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.

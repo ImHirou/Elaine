@@ -548,8 +548,9 @@ def go_to_wanted_item(text: str, speed: float, interrupts: bool, distance: int, 
 #               behaviours - `first`: ActivityData.create(activity, first, list) numbers them from there; `pairs`:
 #               each has its priority. `requires`: what the activity asks of the memories to be the active one,
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
-#               `memory`). `set`: the class whose of(...) the bytecode makes them a set with (java.util.Set, if it says none).
-#               `before`: the lines in front of the one that makes it
+#               `memory`; "create(.., pairs, requirements, memories)": `requires` and `erases`). `set`: the class whose of(...)
+#               the bytecode makes them a set with (java.util.Set, if it says none). `before`: the lines in front
+#               of the one that makes it
 #   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"; `update_first`: what it does before,
 #               where that is more than a line (its class's own code has it). None: its class picks its activity otherwise
 #               (a villager: UpdateActivityFromSchedule)
@@ -944,6 +945,8 @@ def _activity_line(act: dict) -> str:
     tail = ""
     if act.get("requires"):
         tail = f", {act.get('set', 'Set')}.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
+    if act.get("erases"):
+        tail += f", {act.get('set', 'Set')}.of(" + ", ".join(f"MemoryModuleType.{m.upper()}" for m in act["erases"]) + ")"
     if act.get("pairs"):
         rows = ", ".join(f"Pair.of(Integer.valueOf({prio}), {row['text']})" for prio, row in act["rows"])
         return f"return ActivityData.create(Activity.{name}, ImmutableList.of({rows}){tail});"
@@ -1228,7 +1231,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
         for act in brain["activities"]:
             need = list(act.get("requires", [])) + ([(act["memory"], P)] if act.get("memory") else [])
             cond_first, cond_count = conditions_of(need)
-            erased_first, erased_count = list_of([act["memory"]] if act.get("memory") else [])
+            erased_first, erased_count = list_of([act["memory"]] if act.get("memory") else act.get("erases", []))
             activities_out.append(f"    {{kActivity{camel(act['activity'])}, {cond_first}, {cond_count}, {erased_first}, {erased_count}}},  // {name}\n")
         slots = [registered.index(m) if m in registered else None for m in memories]
         listed = brain.get("update", [])

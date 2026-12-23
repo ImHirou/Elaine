@@ -23,11 +23,7 @@ namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// The goal objects' fields.
-struct FollowParentState {
-    u64 parent;          // parent: an entity handle
-    i32 time_to_recalc;  // timeToRecalcPath
-};
+// The goal objects' fields (BreedState, FollowParentState: goals.hpp).
 struct EatBlockState {
     i32 eat_tick;  // eatAnimationTick
 };

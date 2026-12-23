@@ -72,8 +72,10 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     };
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
-        // CamelHusk.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
-        if (UNLIKELY(ents_.type[row] == entity_type::kCamelHusk)) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+        // CamelHusk.interact, AbstractNautilus.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
+        if (const u32 type = ents_.type[row];
+            UNLIKELY(type == entity_type::kCamelHusk || type == entity_type::kNautilus || type == entity_type::kZombieNautilus))
+            ents_.make_cold(row).bits |= entity::cold::kPersistent;
         if (dead_or_dying(row)) return Used::kPass;
         const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
         if (!held.empty() && held.item() == gen::item::kNameTag) {
@@ -166,6 +168,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if ((!says && !can_spawn(ageable ? mob.offspring : type)) || ents_.full()) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
+    const u32 its = ents_.slot[row];
     u32 slot;
     if (ageable) {
         const Offspring young = offspring_of(row, row);
@@ -193,6 +196,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         const bool loot = random_float() < 0.55f * special_multiplier(at);
         c.bits = static_cast<u16>(loot ? c.bits | entity::cold::kPickUpLoot : c.bits & ~entity::cold::kPickUpLoot);
     }
+    if (const auto fn = hooks_of(type).egg_used; UNLIKELY(fn != nullptr)) fn(*this, ents_.by_slot(its), pi, ents_.by_slot(slot));
     return Used::kSuccessServer;
 }
 
@@ -206,11 +210,12 @@ i32 Game::stack_id(const ItemStack& stack, u32 component, u32 bound) {
 
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
-// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs. (A class with hooks has its own: ClassHooks::components, which
-// asks Game::stack_id.)
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
+// and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
+// "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
+// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and the
+// seven that go into a bucket theirs. (A class may have its own among its hooks: ClassHooks::components, which asks
+// Game::stack_id.)
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) { return stack_id(stack, component, bound); };
@@ -230,8 +235,16 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             variant = co::kChickenVariant, sound = co::kChickenSoundVariant;
             variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
             break;
+        case entity_type::kWolf:
+            variant = co::kWolfVariant, sound = co::kWolfSoundVariant;
+            variants = reg::wolf_variant::kCount, sounds = reg::wolf_sound_variant::kCount;
+            if (const i32 collar = value(co::kWolfCollar, 16); collar >= 0) ents_.set_shown(row, ed::wolf::kCollarColor, collar);
+            break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kZombieNautilus:
+            variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::kCount;
+            break;
         // Horse.setVariant, Llama.setVariant: its coat - of a horse the low byte alone, its markings stay.
         case entity_type::kHorse:
             if (const i32 coat = value(co::kHorseVariant, 7); coat >= 0) {
@@ -254,6 +267,9 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
                 set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
             return;
         }
+        case entity_type::kFox:  // Fox.setVariant: red, or white
+            if (const i32 kind = value(co::kFoxVariant, 2); kind >= 0) ents_.set_shown(row, ed::fox::kType, kind);
+            return;
         case entity_type::kShulker: {
             const i32 colour = value(co::kShulkerColor, 16);
             if (colour < 0) return;

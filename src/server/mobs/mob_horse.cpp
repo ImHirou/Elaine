@@ -602,7 +602,7 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     }
     // doPlayerRide: it stops what it is at, the player looks where it does, and gets on. (TraderLlama's: not on one that a
     // wandering trader leads - and the click has done something all the same.)
-    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_own(row)) return Used::kSuccess;
+    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_lead(row) != kNone) return Used::kSuccess;
     ents_.set_horse_flag(row, entity::horse::kEating, false);
     clear_standing(row);
     ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];
@@ -678,6 +678,12 @@ void Game::open_horse_inventory(u32 pi, u32 row) {
     if (!entity::is_horse(type)) return;
     if (!entity::is_camel(type) && ((is_vehicle(row) && vehicle_of(pi) != row) || !ents_.horse_flag(row, entity::horse::kTame)))
         return;
+    open_mount_screen(pi, row);
+}
+
+// ServerPlayer.openHorseInventory; and openNautilusInventory, which is the same but for whose menu it makes: a
+// NautilusInventoryMenu has the two slots of a HorseInventoryMenu, in their places, and no chest behind them.
+void Game::open_mount_screen(u32 pi, u32 row) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter
