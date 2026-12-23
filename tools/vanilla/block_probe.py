@@ -2741,9 +2741,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                                    ("a decorated pot", "decorated_pot", 1), ("a comparator", "comparator", 1),
                                    ("a chiseled bookshelf", "chiseled_bookshelf[facing=north]", 1), ("a respawn anchor", "respawn_anchor", 1),
                                    ("a sweet berry bush", "sweet_berry_bush[age=3]", 1), ("a copper golem statue", "copper_golem_statue", 1)):
+            # (Of two uses each is in a loop of its own: what is told of the first hangs on whether the second is in the same.)
             step(f"B uses {name}, with nothing in the hand", ticks=6, heard=True, chance=True,
                  action=lambda: (b.give(44, None), b.select(8), setblock(at(1, 1, 2), f"minecraft:{block}"), lock.sync(),
-                                 *(against(at(1, 1, 2), NORTH) for _ in range(times))))
+                                 *((against(at(1, 1, 2), NORTH), lock.sync()) for _ in range(times))))
         for name, block in (("a chest", "chest"), ("a barrel", "barrel"), ("a shulker box", "shulker_box"), ("an ender chest", "ender_chest"),
                             ("a furnace", "furnace")):
             step(f"B opens and shuts {name}", ticks=12, heard=True, chance=True,
@@ -2763,10 +2764,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              console("tp @e[type=minecraft:tnt] {} {} {}".format(at(4, 0, 0)[0] + 0.5, at(0, 0, 0)[1], at(0, 0, 7)[2] + 0.5))))
         step("the console puts out the fire, and lays grass", ticks=6, heard=True,
              action=lambda: (setblock(at(1, 1, 2), "minecraft:air"), fill(at(-3, 0, -3), at(5, 0, 8), "minecraft:grass_block")))
-        # (Three blocks off: after a tick the ball is a block and a half on, and at two it would be on the stone's very edge.)
+        # (Three blocks off: after a tick the ball is a block and a half on, and at two it would be on the stone's very edge. A little
+        # upwards: how fast it goes is drawn, and of those that are thrown straight on one in twelve is a block further after that tick.)
         step("B throws a snowball at a stone before it", ticks=14, heard=True,
-             action=lambda: (setblock(at(0, 2, 3), "minecraft:stone"), lock.sync(), b.select(4), b.look(0.0, 0.0),
-                             b.c.send("use_item", mc.varint(0) + mc.varint(901) + struct.pack(">ff", 0.0, 0.0))))
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:stone"), lock.sync(), b.select(4), b.look(0.0, -8.0),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(901) + struct.pack(">ff", 0.0, -8.0)), lock.sync(), b.look(0.0, 0.0)))
         step("B shears a sheep, and hits it", ticks=8, heard=True, chance=True,
              action=lambda: (setblock(at(0, 2, 3), "minecraft:air"),
                              summon("sheep", 1, 1, 2, ' {NoAI:1b,Silent:1b,Tags:["heard"]}'), beat(3),
