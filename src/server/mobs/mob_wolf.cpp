@@ -57,14 +57,6 @@ struct BegState {
     i32 look_time;  // lookTime
 };
 
-// ItemStack.isValidRepairItem: the stack's REPAIRABLE - its item's, unless its patch took that away.
-bool mends(const ItemStack& armor, const ItemStack& with) {
-    if (armor.has_patch() &&
-        item::patches().find(armor.patch(), item::component::kRepairable).state == item::Patches::State::kRemoved)
-        return false;
-    return loot::repairs(armor.item(), with.item());
-}
-
 }  // namespace
 
 struct Wolf;
@@ -170,8 +162,7 @@ struct ClassCode<Wolf> {
     }
 
     // wantsToAttack, of whom its owner is after, or who is after its owner.
-    static bool wants_to_attack(const Game& g, u32 row, u32 target, u32 owner) {
-        (void)row;
+    static bool wants_to_attack(const Game& g, u32, u32 target, u32 owner) {
         const u32 type = g.ents_.type[target], np = static_cast<u32>(g.players_.size());
         if (type == entity_type::kCreeper || type == entity_type::kGhast || type == entity_type::kArmorStand) return false;
         if (type == entity_type::kWolf) return !g.is_tame(target) || !g.owned_by(target, owner);
@@ -294,7 +285,7 @@ struct ClassCode<Wolf> {
                 return true;
             }
             if (const ItemStack& armor = g.equipment(row, eq::kBody);
-                g.sits(row) && armored && armor.damageable() && item::damage_value(armor) > 0 && mends(armor, held)) {
+                g.sits(row) && armored && armor.damageable() && item::damage_value(armor) > 0 && loot::mends(armor, held)) {
                 // ("itemStack.shrink(1)": and Player.interactOn gives a creative player its count back)
                 g.consume(pi, hand);
                 g.mob_play_sound(row, snd::kItemWolfArmorRepair, 1.0f, 1.0f);
@@ -317,10 +308,13 @@ struct ClassCode<Wolf> {
     // ---- Wolf$WolfAvoidEntityGoal: an AvoidEntityGoal of a llama that is strong enough, by a draw of five - and no goal of one
     // that is somebody's. It is after nobody while it runs.
     static bool avoid_llama_can_use(T& t, const Row& row, void* state) {
-        if (!Goals::avoid_can_use(t, row, state) || t.g.is_tame(t.row)) return false;
+        // ("if (super.canUse() && toAvoid instanceof Llama llama) return !wolf.isTame() && avoidLlama(llama)": what costs no
+        // search for a way is asked first here.)
+        if (t.g.is_tame(t.row) || !Goals::avoid_can_use(t, row, state)) return false;
         const u32 llama = t.g.ents_.resolve(static_cast<const AvoidState*>(state)->to_avoid);
         const entity::Cold* c = llama == kNone ? nullptr : t.g.ents_.cold(llama);
-        return (c ? static_cast<i32>(c->llama_strength) : 0) >= static_cast<i32>(t.next_int(5));
+        const i32 strength = c ? static_cast<i32>(c->llama_strength) : 0;
+        return strength >= static_cast<i32>(t.next_int(5)) || Goals::avoid_not_used(t, state);
     }
     static void avoid_llama_start(T& t, const Row& row, void* state) {
         t.g.set_target(t.row, t.mind, kNone);

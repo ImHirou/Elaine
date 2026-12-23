@@ -121,7 +121,7 @@ def record(p) -> dict:
             lock.console(f'summon minecraft:{who} {x + 5.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,PersistenceRequired:1b,Silent:1b,Strength:5}}')
             lock.sync()
             ran = set()
-            for _ in range(200):
+            for _ in range(60):     # (a look in five every other tick, then twenty ticks: one in 70 000 takes longer)
                 lock.run(2)
                 a.absorb()
                 ran |= {goal for goal in p.running(eid) if goal in ("MeleeAttackGoal", "WolfAvoidEntityGoal")}

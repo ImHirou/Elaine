@@ -490,7 +490,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
     // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
     if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
-        hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet
+        if (player) hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet: Player's alone
         damage *= 0.75f;
     }
     damage = entity::finite_damage(damage);
@@ -714,7 +714,8 @@ bool Game::immune_to(u32 row, const DamageSource& source) const {
 
 // LivingEntity.doHurtEquipment(source, damage, slots): what a hit wears off what is worn - a
 // quarter of it, a point at least, off every piece in `first .. last` that is worn to be worn
-// down (Equippable.damageOnHurt) and that this kind of damage can touch. (Whose armor wears at all: after_armor.)
+// down (Equippable.damageOnHurt) and that this kind of damage can touch. Whose armor wears at all is the caller's to ask:
+// nobody's but a player's, and what is on the body of a wolf and of a horse.
 void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last) {
     if (!(damage > 0.0f)) return;
     const i32 by = hit::armor_wear(damage);
@@ -805,7 +806,7 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (player)
         record_damage(row, source, damage);
     else if (UNLIKELY(entity::is_tamable(ents_.type[row])))
-        record_fight(row, source, damage);  // (any other mob's CombatTracker is read by nobody)
+        record_fight(row, source, damage);  // (any other mob's CombatTracker is read for the log alone, if it has a name)
     set_health(row, health(row) - damage);
     // LivingEntity's own - not Player's, which is written without it - takes what got through off
     // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none

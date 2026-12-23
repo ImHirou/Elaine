@@ -564,6 +564,7 @@ struct Goals {
     static void swell_stop(T& t, const Row& row, void* state);
     static void swell_tick(T& t, const Row& row, void* state);
     static bool avoid_can_use(T& t, const Row& row, void* state);
+    static bool avoid_not_used(T& t, void* state);
     static bool avoid_can_continue(T& t, const Row& row, void* state);
     static void avoid_start(T& t, const Row& row, void* state);
     static void avoid_stop(T& t, const Row& row, void* state);
