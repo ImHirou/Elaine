@@ -47426,7 +47426,6 @@ OWN_KEYS = {
                  "Inventory": '[{count: 3, id: "minecraft:bread"}]', "FoodLevel": "3b",
                  "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
                  "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    # Allay's
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',

@@ -98,17 +98,11 @@ How many maps are made is held as those of chests are (`MapThrottle`): by who tr
 ## Tests
 
 `Trading.*`, `MerchantMenu.*` (`tests/unit/mobs/trader_test.cpp`): prices, the offer two stacks pay for, the tag and the bytes field by
-field, a set that is drawn, the screen. `Gossips.*`, `Villager.*` (`mobs/villager_test.cpp`), `tests/integration/scenarios/villager.py`
-(`-k villager_`), `compare.py mob_probe -k villager_own` (`mob_steps/villager.py`): the villager. `tests/integration/scenarios/trader.py` (`-k trader_`): a trade as a client is told of it, who may
+field, a set that is drawn, the screen. `tests/integration/scenarios/trader.py` (`-k trader_`): a trade as a client is told of it, who may
 trade and what ends it, the trader's own offers, a map that is waited for, its drinks, its way, its leaving, its llamas, the numbers in
 `world.json` - and, `--slow`, one that comes by itself. On both servers: `compare.py mob_probe -k trader` (`tools/vanilla/mob_steps/trader.py`).
 What a trader sells of its own is drawn by a sequence of the world's seed, and the probe's two worlds have not the same.
 
-## Where this differs from vanilla
-
-- A map among the offers comes some ticks late (above), and a click that waited for it is done only if the same is in the hand still.
-- Offers that are replaced while their screen is open leave no result to take; vanilla goes on selling the one that showed.
-- How often a client may choose among very many offers at once is held (`Game::may_work`): what is refused is made up for with the
-  whole menu.
-- What a villager has heard is told on and saved in the order it was heard in; vanilla's is a hash map's.
-- Statistics and advancements of a trade are nobody's here.
+Of a villager: `Gossips.*`, `Villager.*` (`tests/unit/mobs/villager_test.cpp`); `tests/integration/scenarios/villager.py` (`-k villager_`): what it
+sells and for how much, its levels, restocking, what it hears and forgets, what it takes up, its young, its bed;
+`compare.py mob_probe -k villager_own` (`tools/vanilla/mob_steps/villager.py`).

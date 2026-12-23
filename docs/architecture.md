@@ -382,8 +382,8 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose
-type has no mind here - of the types a structure comes with (a sulfur cube) it is not read and kept as it was said, for the
-day there is a mind to read it (`kUnread` in `server/save/entity_tags.cpp`, `entity::Cold::unread`).
+type has no mind here - of a sulfur cube it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+`server/save/entity_tags.cpp`, `entity::Cold::unread`).
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
