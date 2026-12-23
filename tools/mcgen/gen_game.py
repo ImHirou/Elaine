@@ -320,8 +320,8 @@ PORTED_BLOCKS = {
     # Shears make a carved pumpkin of it, turned to who did it, and the seeds fall out (server/blocks/block_entities.cpp).
     "PumpkinBlock": ("kPumpkin", "kPlaceDefault", {"useItemOn"}),
     # A carved pumpkin and a jack o'lantern: turned to who places it, and - on two blocks of snow, or on
-    # the T of iron - the golem those make (server/blocks/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
-    # copper golem it makes of a block of copper is not made: see the file.
+    # the T of iron - the golem those make (server/blocks/golems.cpp: CarvedPumpkinBlock.trySpawnGolem),
+    # and on a block of copper the copper golem and its chest.
     "CarvedPumpkinBlock": ("kCarvedPumpkin", "kPlaceHorizontal", {
         "mirror", "onPlace", "rotate", "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- what grows by itself (server/blocks/growers.cpp). Sugar cane and the cactus: a column of up to three, the top one

@@ -71,23 +71,36 @@ def record(p) -> dict:
                                        ("normal", STILL, "all of it")):
             begin(True)
             lock.console(f"difficulty {difficulty}")
-            summon("squid", (9, 0, 8), "squid", ",NoAI:1b,Health:10f", 0.5)
+            # (A name of its own: this server ticks no squid yet, so those of the steps before are still there, out of the world -
+            # where vanilla's lose four points at a time - and one of them would be asked.)
+            name = f"squid{len(out)}"
+            summon("squid", (9, 0, 8), name, ",NoAI:1b,Health:10f", 0.5)
             (squid,) = [eid for eid in a.added[-1:]]
             eid, tag = p.summon_even(kind, *there((3, 0, 8), 0.5), more)
             del a.events[:]
             facts = {"its beam is on it": wait(lambda: shown(eid, BEAM, 0) == squid, 400) is not None}
             facts["what is said of it"] = [event for who, event in a.events if who == eid]
-            facts["ticks to the burn"] = wait(lambda: p.of_tag("squid", "Health") != "10.0f", 100)
-            facts["what is left of the squid"] = p.of_tag("squid", "Health")
+            facts["ticks to the burn"] = wait(lambda: p.of_tag(name, "Health") != "10.0f", 100)
+            facts["what is left of the squid"] = p.of_tag(name, "Health")
             facts["it lets go"] = wait(lambda: shown(eid, BEAM, 0) == 0, 60) is not None
             facts["its goals"] = [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
             out.append((f"{kind} burns a squid on {difficulty}: {what}", facts))
-    # ---- whom it lets be: a cow, B in creative mode - and one that is near
+    # ---- whom it lets be: a cow, B in creative mode - and a squid within three blocks. (One that strolls without speed sways about,
+    # and may get further off from the squid than that: then it is after it. So where it is is asked with every tick.)
     begin(True)
     summon("cow", (9, 0, 8), "cow", ",NoAI:1b")
-    summon("squid", (5, 0, 8), "squid", ",NoAI:1b", 0.5)
-    eid, tag = p.summon_even("guardian", *there((3, 0, 8), 0.5), STILL)
-    out.append(("a guardian lets a cow and a near squid be", {"a beam": wait(lambda: shown(eid, BEAM, 0) != 0, 100)}))
+    summon("squid", (5, 0, 8), "near", ",NoAI:1b", 0.5)
+    squid, place = a.added[-1], there((5, 0, 8), 0.5)
+    x, y, z = there((3, 0, 8), 0.5)
+    eid, tag = p.summon_even("guardian", x + 0.5, y, z, STILL)
+    furthest, whom = 0.0, 0
+    for _ in range(100):
+        step(1)
+        if whom := shown(eid, BEAM, 0):
+            break
+        furthest = max(furthest, math.dist(p.asked(tag)["pos"], place))
+    print(f"a near squid: a beam on {'it' if whom == squid else whom or 'nobody'}, {furthest:.3f} blocks off at the most")
+    out.append(("a guardian lets a cow and a near squid be", {"it is after one that was near": bool(whom) and (whom != squid or furthest <= 3.0)}))
 
     # ---- who hits it, by what: what is left of the ten points of a cow
     begin(True)

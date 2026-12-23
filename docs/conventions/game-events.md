@@ -117,7 +117,7 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp | it has no mind here (Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
@@ -128,9 +128,9 @@ By event; the methods are `gen_events.POSTS`'s.
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
 | `drink` | items/eating.cpp; mobs/mob_witch.cpp | - |
-| `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp | it has no mind here (Panda.handleEating) |
+| `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp; mobs/mob_panda.cpp | - |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_ravager.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (AbstractNautilus.handleStartJump, Wolf.tick) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_nautilus.cpp; mobs/mob_ravager.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mob_wolf.cpp; mobs/mounts.cpp; entities/leashes.cpp | - |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |

@@ -426,7 +426,7 @@ struct ClassCode<Feline> {
             set_lying(g, t.row, true);
             set_relaxed(g, t.row, false);
         } else {
-            Goals::look_at(x - t.self.x, g.eye_y(owner) - t.self.eye_y(), z - t.self.z, t.self.yaw, t.self.pitch, 45.0f);
+            Goals::look_at(x - t.self.x, g.eye_y(owner) - t.self.eye_y(), z - t.self.z, 45.0f, t.self.yaw, t.self.pitch);
             set_relaxed(g, t.row, true);
         }
     }

@@ -82,12 +82,13 @@ inline double potential_energy_change(std::span<const SpawnCharge> there, proto:
 }
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
-// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
+// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's, Axolotl's).
 struct SpawnGroup {
-    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish } kind = kNone;
-    u8 size = 0;                // AgeableMobGroupData.groupSize
-    float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
-    bool baby = false;          // ZombieGroupData.isBaby
+    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish, kAxolotl } kind = kNone;
+    u8 size = 0;  // AgeableMobGroupData.groupSize
+    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1; 0: AgeableMobGroupData(false) (mob_animals.cpp)
+    float baby_chance = 0.05f;
+    bool baby = false;  // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
@@ -96,7 +97,8 @@ struct SpawnGroup {
     bool unplaced = false;
     proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
-    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
+    i16 coat = -1;  // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type: every one of a herd has the first one's
+    u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
     // SchoolSpawnGroupData.leader, as an entity handle: whom the others of a school swim behind; TropicalFishGroupData.variant
     // (mob_fish.cpp)
     u64 leader = 0;

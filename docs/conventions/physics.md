@@ -227,7 +227,8 @@ hook `goes` (`class_hooks.hpp`), which sets in the `Kind` it is moved by - asked
 - `steps_lightly` (`isSteppingCarefully` where that is more than the sneak key): magma does not burn it, slime does not slow it.
   Redstone ore, a turtle's eggs and whoever hears vibrations ask `Game::steps_carefully` for the same.
 
-`carefully` is a player's: of one that sneaks much more is so than of one that steps lightly.
+`carefully` is a player's: of one that sneaks much more is so than of one that steps lightly. A fox that stalks says so by a flag of its
+own and steps no more lightly for it: `Body::crouches`, which its steps ask beside `Kind::crouches`.
 
 ## What swims
 

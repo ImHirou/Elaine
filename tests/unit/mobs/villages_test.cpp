@@ -48,22 +48,23 @@ Bytes record(u32 x, u32 y, u32 z, std::string_view type, u32 free) {
 }
 
 // SectionStorage.PackedChunk, PoiSection.Packed, PoiRecord.Packed: {Sections: {"<y>": {Valid, Records: [{pos, type,
-// free_tickets}]}}}
-TEST(Villages, VanillasFileSaysWhoHoldsWhat) {
+// free_tickets}]}}}. What is where is taken from it, and not who holds it: the villagers of an import are not made
+// (save/import.hpp).
+TEST(Villages, VanillasFileSaysWhatThereIs) {
     const Bytes tag = root(
-        10, compound({i("DataVersion", 1),
-                      c("Sections",
-                        {c("-4", {b("Valid", 1), l("Records", 10,
-                                                   {
-                                                       record(17, u32(-60), 5, "minecraft:home", 0),
-                                                       record(18, u32(-60), 5, "minecraft:meeting", 30),
-                                                       record(19, u32(-60), 5, "minecraft:home", 77),  // more than there are
-                                                       record(20, u32(-60), 5, "minecraft:meeting", u32(-5)),  // fewer than none
-                                                       record(21, u32(-60), 5, "mod:shrine", 0),               // no type here
-                                                       record(3, u32(-60), 5, "minecraft:home", 0),            // another chunk's
-                                                   })}),
-                         c("3", {l("Records", 10, {record(31, 48, 15, "minecraft:lodestone", 0)})}), c("4", {b("Valid", 1)}),
-                         i("5", 7)})}));
+        10,
+        compound({i("DataVersion", 1),
+                  c("Sections", {c("-4", {b("Valid", 1), l("Records", 10,
+                                                           {
+                                                               record(17, u32(-60), 5, "minecraft:home", 0),      // held
+                                                               record(18, u32(-60), 5, "minecraft:meeting", 30),  // by two
+                                                               record(19, u32(-60), 5, "minecraft:home", 77),
+                                                               record(20, u32(-60), 5, "minecraft:meeting", u32(-5)),
+                                                               record(21, u32(-60), 5, "mod:shrine", 0),     // no type here
+                                                               record(3, u32(-60), 5, "minecraft:home", 0),  // another chunk's
+                                                           })}),
+                                 c("3", {l("Records", 10, {record(31, 48, 15, "minecraft:lodestone", 0)})}),
+                                 c("4", {b("Valid", 1)}), i("5", 7)})}));
     nbt::Doc doc;
     ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
     std::vector<poi::Record> found;
@@ -73,20 +74,26 @@ TEST(Villages, VanillasFileSaysWhoHoldsWhat) {
     poi::Index index(-4, 24);
     for (const poi::Record& r : found) index.put(r);
     EXPECT_EQ(index.type_at({17, -60, 5}), poi::kHome);
-    EXPECT_EQ(index.free_tickets({17, -60, 5}), 0);
-    EXPECT_EQ(index.free_tickets({18, -60, 5}), 30);
+    EXPECT_EQ(index.free_tickets({17, -60, 5}), 1);
+    EXPECT_EQ(index.free_tickets({18, -60, 5}), 32);
     EXPECT_EQ(index.free_tickets({19, -60, 5}), 1);
-    EXPECT_EQ(index.free_tickets({20, -60, 5}), 0);
+    EXPECT_EQ(index.free_tickets({20, -60, 5}), 32);
     EXPECT_EQ(index.type_at({21, -60, 5}), poi::kNoType);
     EXPECT_EQ(index.type_at({3, -60, 5}), poi::kNoType);
     EXPECT_EQ(index.type_at({31, 48, 15}), poi::kLodestone);
-    // Somebody holds the bed: this is a village. Where only the lodestone is, is none - no lodestone is held.
+    // So it is no village - and one as soon as somebody takes the bed.
+    EXPECT_EQ(index.sections_to_village(poi::section_of({17, -60, 5})), poi::kNoVillage);
+    EXPECT_TRUE(index.take_at({17, -60, 5}, poi::only(poi::kHome)));
     EXPECT_EQ(index.sections_to_village(poi::section_of({17, -60, 5})), 0);
-    EXPECT_EQ(index.sections_to_village({1, 3, 0}), poi::kNoVillage);
+    // put: with as many tickets as are said to be free, and no more than there are.
+    index.put({{22, -60, 5}, static_cast<u8>(poi::kHome), 0});
+    index.put({{23, -60, 5}, static_cast<u8>(poi::kHome), 200});
+    EXPECT_EQ(index.free_tickets({22, -60, 5}), 0);
+    EXPECT_EQ(index.free_tickets({23, -60, 5}), 1);
     // What is above the world or no type at all is passed over.
     index.put({{17, 400, 5}, static_cast<u8>(poi::kHome), 0});
     index.put({{17, 0, 5}, static_cast<u8>(poi::kCount), 0});
-    EXPECT_EQ(index.count_in_range(poi::kAllTypes, {17, 200, 5}, 300, poi::Occupancy::kAny), 5);
+    EXPECT_EQ(index.count_in_range(poi::kAllTypes, {17, 200, 5}, 300, poi::Occupancy::kAny), 7);
     // Neither is a tag that is something else.
     for (const Bytes& odd : {root(10, compound({})), root(10, compound({i("Sections", 3)})),
                              root(10, compound({c("Sections", {c("0", {i("Records", 1)})})})),
