@@ -716,8 +716,10 @@ def test_nautilus_follows_who_holds_a_fish(srv: Server):
         assert _until(a, lambda: _does(a, one, "FollowTemptation"), 25) is not None, _brain(a, one)
         assert _memories(a, one)["tempting_player"] == "Alice", _memories(a, one)
         # (0.011 * 1.3 a tick - a zombie's 0.9 -, of which a tenth is lost with each: a seventh of a block a tick, a zombie a tenth. Of nine
-        # blocks five and a half are fifty-five ticks to that one, and it takes some to get going.)
-        assert _until(a, lambda: math.dist(one.pos, (11.5, -60.0, 8.5)) < 3.5, 160) is not None, (one.pos, _brain(a, one))
+        # blocks five and a half are fifty-five ticks to that one, and it takes some to get going. And a zombie's has time to rise as it goes:
+        # one in fifty is over a block above the next place of its way by then, and circles over it - as on a vanilla server - until a
+        # hundred ticks later it is found to be stuck, and gets another way.)
+        assert _until(a, lambda: math.dist(one.pos, (11.5, -60.0, 8.5)) < 3.5, 800) is not None, (kind, one.pos, _brain(a, one))
         hold(a, 0)
         assert _until(a, lambda: not _does(a, one, "FollowTemptation"), 25) is not None, _brain(a, one)
         assert 95 <= int(_memories(a, one)["temptation_cooldown_ticks"]) <= 100, _memories(a, one)

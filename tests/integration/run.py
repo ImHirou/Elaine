@@ -35232,9 +35232,12 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     LIGHTNING, BOOL, INT = mc.DAMAGE_TYPE["minecraft:lightning_bolt"], mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kInt"]
 
     def calm() -> None:
-        """The bolts there are are over: one that is seen again hits whoever is left where it came down once more, whenever that is."""
+        """The bolts there are are over: one that is seen again hits whoever is left where it came down once more, whenever that is.
+        (What one of those left that it killed so, in its last tick, goes with it.)"""
         for other in list(of_type(a, "kLightningBolt").values()):
             bolt_ends(a, other)
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 1)
 
     def struck(kind: str, dx: int, dz: int, more: str = "", ticks: int = 2) -> tuple:
         """One that stands there, and a bolt on it, the only one there is: it, the bolt, and who was hurt by lightning in so many ticks."""

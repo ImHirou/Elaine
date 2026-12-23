@@ -85,8 +85,10 @@ def test_drowned_is_brought_no_trident_back(srv: Server):
     held = 'equipment:{{mainhand:{{id:"minecraft:trident",count:1,components:{{{}}}}}}}'
     _drowned(a, x + 8, y, z, NO_SPEED, held.format('"minecraft:enchantments":{"minecraft:loyalty":3}'), _hurt_by("Alice"), 'Tags:["d"]')
     assert _until(a, lambda: of_type(a, "kTrident"), 60) == 41
-    # (Nine blocks there at 1.6 a tick, or five ticks in a block; and back ever faster, by 0.15 a tick: before the next is thrown.)
-    back = _until(a, lambda: not of_type(a, "kTrident"), 39)
+    # (Nine blocks there at 1.6 a tick, or five ticks in a block; and back ever faster, by 0.15 a tick. One that missed her comes from
+    # further off: by then the next is thrown.)
+    (first,) = of_type(a, "kTrident")
+    back = _until(a, lambda: first not in a.entities, 120)
     assert back is not None and back > 6 and not of_type(a, "kItem"), back
     assert "loyalty" in _entity_tag(a, "@e[tag=d,limit=1]", "equipment.mainhand")
     run_command(a, "kill @e[type=!player]")

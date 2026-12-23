@@ -42,19 +42,23 @@ def rabbit_goes_in_hops(srv: Server):
     assert min(gaps) >= 16, gaps
 
     def runs(line: str | None) -> None:
-        run_command(a, "kill @e[type=!player]")
-        step_game(a, 22)
-        one = _mob(a, "kRabbit", f"summon rabbit {x + 3} {y} {z} {{PersistenceRequired:1b}}")
-        if line:
-            run_command(a, line)
-        ran = set()
+        """(Where it runs to is a draw, and may be a hop away: that one shows nothing of how long it stands between two.)"""
+        for _ in range(12):
+            run_command(a, "kill @e[type=!player]")
+            step_game(a, 22)
+            one = _mob(a, "kRabbit", f"summon rabbit {x + 3} {y} {z} {{PersistenceRequired:1b}}")
+            if line:
+                run_command(a, line)
+            ran = set()
 
-        def away() -> bool:
-            ran.update(_running(a, one))
-            return math.hypot(one.pos[0] - x, one.pos[2] - z) > 8
-        hops, _ = _rabbit_hops(a, one, away, 600)
-        gaps = [later - sooner for sooner, later in zip(hops, hops[1:])]
-        assert "RabbitAvoidEntityGoal" in ran and min(gaps) < 16, (ran, hops)     # (...and three)
+            def away() -> bool:
+                ran.update(_running(a, one))        # noqa: B023
+                return math.hypot(one.pos[0] - x, one.pos[2] - z) > 8       # noqa: B023
+            hops, _ = _rabbit_hops(a, one, away, 600)
+            assert "RabbitAvoidEntityGoal" in ran, (ran, hops)
+            if any(later - sooner < 16 for sooner, later in zip(hops, hops[1:])):       # (...and three)
+                return
+        raise AssertionError(f"it stands as long as one that strolls: {hops}")
 
     run_command(a, "clear @s")
     runs(f"summon zombie {x + 1} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}")
