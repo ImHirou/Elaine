@@ -1845,6 +1845,7 @@ class Game {
     // what it is one of and sounds like, a sheep's wool, a chicken's eggs
     void mob_made(ai::Mind& mind);
     void own_step(u32 row, ai::Mind& mind);
+    void show_age_lock(u32 row, i32 left);  // AgeableMob.makeAgeLockedParticle
     bool in_love(u32 row);
     i32 love_time(u32 row) const;
     bool love_cause(u32 row, Uuid& cause) const;
@@ -3741,10 +3742,10 @@ class Game {
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
         i32 arrow_duration = kSpectralDuration;
-        i8 arrow_pierce = 0;         // `PierceLevel`
-        u32 arrow_sound = kNone;     // `SoundEvent`; kNone: ARROW_HIT
-        bool trident_dealt = false;  // `DealtDamage`
-        i8 explosion_power = 1;      // a LargeFireball's: `ExplosionPower`
+        i8 arrow_pierce = 0;           // `PierceLevel`
+        u32 arrow_sound = kNone;       // `SoundEvent`; kNone: ARROW_HIT
+        bool trident_dealt = false;    // `DealtDamage`
+        i8 explosion_power = 1;        // a LargeFireball's: `ExplosionPower`
         bool skull_dangerous = false;  // a WitherSkull's: `dangerous`
         // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
         i32 rocket_life = 0, rocket_lifetime = 0;
@@ -5195,9 +5196,7 @@ class Game {
     i32 figure(u32 row) const;
     void set_figure(u32 row, i32 figure);
     void set_from_bucket(u32 row);
-    void finalize_bucketed(u32 row);
     void take_bucketed_components(u32 row, const ItemStack& stack);
-    void play_bucketed_ambient(u32 row);
     static void read_bucketed_tag(u32 type, nbt::Tag tag, entity::Cold& c);
     void bucketed_loaded(u32 row);
     void write_bucketed_tag(u32 row, nbt::Writer& w, bool all) const;

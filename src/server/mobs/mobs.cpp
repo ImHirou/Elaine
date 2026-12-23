@@ -1127,6 +1127,7 @@ bool Game::can_attack(u32 row, u32 target) const {
         listed(mobs::kIllagers, ents_.type[row]) && age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
+    if (const auto fn = hooks_of(ents_.type[target]).seen_as_enemy; UNLIKELY(fn != nullptr) && !fn(*this, target)) return false;
     if (target < players_.size()) {
         if (difficulty_ == Difficulty::kPeaceful) return false;
         const Player& p = players_[target];

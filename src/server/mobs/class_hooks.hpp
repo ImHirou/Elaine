@@ -100,6 +100,8 @@ struct ClassHooks {
     // ---- a fight
     // canAttack. "super." is asked behind kSuper.
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
+    // canBeSeenAsEnemy, beside LivingEntity's, of whom somebody would be after (Game::can_attack): false, nobody may be.
+    bool (*seen_as_enemy)(const Game& g, u32 row) = nullptr;
     // considersEntityAsAlly, beside its team's (Game::allied).
     bool (*ally)(const Game& g, u32 row, u32 other) = nullptr;
     // hasLineOfSight, ahead of LivingEntity's: false, it sees nobody now. (Its Sensing asks, and what a target is held to.)
@@ -216,6 +218,10 @@ struct ClassHooks {
     // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what a key that is
     // missing would not be read as.
     void (*write)(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) = nullptr;
+    // saveToBucketTag and loadFromBucketTag, of what is not the game's already (server/items/mob_buckets.cpp): into the stack's
+    // BUCKET_ENTITY_DATA, and out of it - which is nothing where the stack has none.
+    void (*to_bucket)(const Game& g, u32 row, nbt::Writer& w) = nullptr;
+    void (*from_bucket)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
 
     // ---- what may be tame (TamableAnimal: docs/conventions/taming.md)
     // applyTamingSideEffects, and a setTame of its own ("super.setTame(..); reassessTameGoals()"): behind the flag, which says by
