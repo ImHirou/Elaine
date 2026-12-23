@@ -7929,14 +7929,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             # (Who was hurt by B goes for it, east - half a block south of that on a spider, which is wide -: with a bow at once, else when
             # its MeleeAttackGoal first looks, some twenty ticks on. Until then two things are drawn, and make it another pair: that it
             # strolls, and that the spider sees B for itself in its first tick, which turns it before it goes - WallClimberNavigation.createPath
-            # keeps where B is, 266.6 degrees, and one turns by ninety a tick: from nought to 270.0. Eight that all go otherwise are no
+            # keeps where B is, 266.6 degrees, and one turns by ninety a tick: from nought to 270.0 - or, on the spider, to
+            # 288.4: half a block south in one and a half. One that is turned further had set out for somewhere else. Eight that all go otherwise are no
             # draw, and the last of them is what is compared.)
             for _ in range(8):
                 begin("survival")
                 eid, tag, _, who = pair(mount, its, rider, more)
                 facts = {"sits": seat(tag, who), **way(tag, ticks)}
                 went = [value[0] for key, value in facts.items() if key.startswith("tick ")]
-                if facts.get("it goes in tick", 0) > waits and facts["tick 1"][2] >= 270.0 and all(
+                if facts.get("it goes in tick", 0) > waits and 270.0 <= facts["tick 1"][2] < 300.0 and all(
                         px > START[0] + 0.5 and -0.01 < pz - START[2] - 0.5 < 0.51 for px, _, pz in went):
                     break
             facts["it does of its own"] = ran(eid, 10)
