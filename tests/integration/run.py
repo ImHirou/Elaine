@@ -8130,24 +8130,24 @@ def effects_are_given_and_taken(srv: Server):
 
 @test()
 def what_nothing_moves_has_its_effects_a_tick_at_a_time(srv: Server):
-    """LivingEntity.tickEffects, of a bat, which nothing here moves: of three effects - one of its tag's, two of a command's -
+    """LivingEntity.tickEffects, of a mannequin, which nothing here moves: of three effects - one of its tag's, two of a command's -
     each has lost ten ticks when ten have gone by, and so has one that is given it when it has none any more."""
     a = wet_start(srv)
     x, y, z = SPAWN
     THREE = ("speed", "jump_boost", "slow_falling")
-    run_command(a, f'summon bat {x + 3} {y} {z} {{Tags:["bat"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
+    run_command(a, f'summon mannequin {x + 3} {y} {z} {{Tags:["still"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
     for effect in THREE[1:]:
-        assert said_one(a, f"effect give @e[tag=bat] {effect} 20")["translate"] == "commands.effect.give.success.single"
+        assert said_one(a, f"effect give @e[tag=still] {effect} 20")["translate"] == "commands.effect.give.success.single"
 
     def left(*effects: str) -> list:
-        return [_entity_tag(a, "@e[tag=bat,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
+        return [_entity_tag(a, "@e[tag=still,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
 
     assert left(*THREE) == ["400"] * 3, left(*THREE)
     step_game(a, 10)
     assert left(*THREE) == ["390"] * 3, left(*THREE)
     # (Taken off and given another before the next tick: it is waited for already.)
-    run_command(a, "effect clear @e[tag=bat]")
-    run_command(a, "effect give @e[tag=bat] speed 20")
+    run_command(a, "effect clear @e[tag=still]")
+    run_command(a, "effect give @e[tag=still] speed 20")
     step_game(a, 10)
     assert left("speed") == ["390"], left("speed")
 
@@ -22146,7 +22146,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([16, 1]), kept[:2]
+        assert kept[:2] == bytes([17, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -29157,7 +29157,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 16 and kept[1] == 0, kept[:2]
+        assert kept[0] == 17 and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -29294,7 +29294,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([16, 1])
+            assert f.read(2) == bytes([17, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
@@ -40467,7 +40467,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
-         "turtle": {"home_pos"}}      # (where each was made: Turtle.finalizeSpawn)
+         "turtle": {"home_pos"}, "phantom": {"anchor_pos"}}      # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
@@ -40500,9 +40500,9 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
     /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
-    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Two values are others, as in
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian), and whether a dolphin, which is made to, picks things up."""
+    constructor has stay does (an elder guardian), whether a dolphin, which is made to, picks things up, and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40535,6 +40535,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
         if kind == "dolphin":
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
+        if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
+            assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
@@ -47319,6 +47321,8 @@ OWN_KEYS = {
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
+    "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
+    "bat": {"BatFlags": "1b"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
     "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},

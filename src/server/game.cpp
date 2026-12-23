@@ -1130,6 +1130,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
+        p.since_rest = saved->since_rest;      // (vanilla's is in the player's stats/<uuid>.json)
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1668,6 +1669,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    d.since_rest = p.since_rest;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

@@ -42,7 +42,7 @@ for the fish that go in schools, of which two answers are not there: `AbstractSc
 **What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
+before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the fish) is not tried at all: it would
 try in every chunk on every tick and never fill.
 
 **Which list holds at a place** is asked in one function, `Game::spawns_at` (`NaturalSpawner.mobsAt`), by both looks of a tick -
@@ -220,6 +220,12 @@ wandering trader -, each tick as `tickChunks` ends (behind the random ticks), wh
 is `spawn_enemies_`. Each is a struct of `CustomSpawners` (its numbers, `Game::custom_spawners_`) and one function in a file of its own
 (`spawner_phantoms.cpp`, `spawner_patrols.cpp`, `spawner_cats.cpp`, `village_siege.cpp`, `spawner_trader.cpp`): whoever writes one fills
 these two. What a spawner saves goes where the world's other files are written (`Game::save_time`).
+
+**The phantoms** (`PhantomSpawner`) come for a player, not for a chunk: once in one or two minutes, while the sky is dark enough
+(`sky_darken_` from five on), over whoever stands under the open sky and has not slept for three days - and by the difficulty of the
+place. How long that is, is the one statistic the server keeps, `Player::since_rest` (`Stats.TIME_SINCE_REST`): `tick_player_health`
+counts it, every tick that the player does not sleep, `start_sleeping` and `player_dies` set it to nought, a respawn and a change of
+dimension keep it, and it is in the player's file. Nothing else writes it.
 
 `Game::try_spawn_mob` is `SpawnUtil.trySpawnMob`, for a village's golem: a column drawn about a place, the first ground in it by one of
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,

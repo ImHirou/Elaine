@@ -179,7 +179,11 @@ struct ClassHooks {
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
+    // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
+    // (EntityDimensions.scale: "attachments.scale(..)").
+    float (*scale)(const Game& g, u32 row) = nullptr;
     // ageBoundaryReached: it is grown now, or young again.
     void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
     // canFallInLove; canMate(partner), of two of a type that are both in love
