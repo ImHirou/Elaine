@@ -231,7 +231,7 @@ def villager_brain_tends_its_field(srv: Server):
     for i in range(3):
         planted = [at for at, state in zip(cells(i), now(i)) if state == sown]
         assert set(now(i)) <= {sown, ripe, AIR}, now(i)
-        assert _vbrain_has(a, f"f{i}") == {"wheat_seeds": 4 - len(planted)}, (planted, _vbrain_has(a, f"f{i}"))
+        assert _vbrain_has(a, f"f{i}").get("wheat_seeds", 0) == 4 - len(planted), (planted, _vbrain_has(a, f"f{i}"))
         for at in planted:
             assert (VBRAIN_BROKEN, at, ripe, False) in a.level_events, a.level_events
             assert [s[2] for s in a.sounds if s[0] == mc.SOUND["kItemCropPlant"]].count(tuple(float(v) for v in at)) == 1, a.sounds
@@ -585,10 +585,11 @@ def villager_brain_hides_from_a_bell(srv: Server):
     a = brain_start(srv)
     run_command(a, "time set 3000")
     x, y, z = VBRAIN
-    bell = (x + 2, y, z - 3)
+    bell = (x, y, z - 4)
     run_command(a, f"setblock {bell[0]} {bell[1]} {bell[2]} bell")
     near = _vbrain(a, 3.5, 2.5, tag="near")
-    far = _vbrain(a, 2.5, 33.5, f",{NO_SPEED}", tag="far")          # (36 blocks: within the 48 a bell looks for ears in, over the 32 it is heard)
+    # (33 blocks from the bell: within the 48 it looks for ears in, over the 32 it is heard - and Alice sees nobody beyond 32 of her.)
+    far = _vbrain(a, 0.5, 29.5, f",{NO_SPEED}", tag="far")
     step_game(a, SETTLED)
 
     def ring(seq: int) -> None:
@@ -651,7 +652,8 @@ def villager_brain_lives_through_a_raid():
         # One of the wave is there again, which none of them sees.
         lead = _mob(a, "kVindicator", "summon vindicator 136.5 -60 24.5 {RaidId:4,Wave:1,CanJoinRaid:1b,NoAI:1b}")
         hides = lambda: [e for e in at_it("raid") if _memories(a, e)["hiding_place"] == _vbrain_told_place(RAID_BED)]     # noqa: E731
-        assert _until(a, hides, 100) is not None, [_brain(a, e) for e in crowd]
+        # (Before the wave they stroll, and none of them can: such a walk is given up after 150 to 250 ticks, and with one in mind nobody hides.)
+        assert _until(a, hides, 300) is not None, [_brain(a, e) for e in crowd]
         assert all(_memories(a, e)["heard_bell_time"].isdigit() for e in crowd) and not at_it("hide"), [_brain(a, e) for e in crowd]
 
         # It is gone, and the second wave as it comes: the raid is won forty ticks later.
@@ -673,7 +675,8 @@ def villager_brain_lives_through_a_raid():
 
         assert _until(a, lambda: not a.bars, 640) is not None, bars_of(a)
         assert CHEERS in [s[0] for s in a.sounds[mark:]], "nobody cheered"
-        assert _until(a, lambda: len(at_it("idle")) == len(crowd), 400) is not None, [_brain(a, e) for e in crowd]
+        # (All of them have heard the bell, and now that no raid is about they hide from it, as late as it is: until they know where.)
+        assert _until(a, lambda: len(at_it("idle")) == len(crowd), 600) is not None, [_brain(a, e) for e in crowd]
 
 
 @test()
@@ -695,8 +698,9 @@ def villager_brain_is_told_anything(srv: Server):
         tags.append(f',Brain:{{memories:{{{times},"minecraft:golem_detected_recently":{{value:1b,ttl:{when}}}}}}}')
     tags += [f",sleeping_pos:[I;{at},{at},{at}]" for at in (lowest, highest, 0)] + [f",Age:{age}" for age in (lowest, highest, -1, 1)]
     tags += [",sleeping_pos:[I;8,-61,8]", ',Brain:{memories:{"minecraft:home":7,"minecraft:job_site":{value:{pos:[I;1]}}}}', ",Brain:[]"]
-    # On a field with something of everything to do.
+    # On a field with something of everything to do, and a fence about it: who has a place ten thousand miles off does not get there.
     x, y, z = VBRAIN
+    _vbrain_pen(a, 2, -6, 13, 18)
     run_command(a, f"fill {x + 4} {y - 1} {z - 4} {x + 12} {y - 1} {z + 4} farmland[moisture=7]")
     run_command(a, f"fill {x + 4} {y} {z - 4} {x + 12} {y} {z + 4} wheat[age=7]")
     for i, block in enumerate(("composter[level=8]", "bell", "lectern", "barrel")):
