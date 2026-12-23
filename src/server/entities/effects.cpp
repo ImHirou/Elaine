@@ -539,9 +539,10 @@ void Game::tell_effects(u32 pi, u32 of) {
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
-            // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
-            // made with here, on. Fifteen places drawn in the cube about its feet; of them the first
-            // two or three that can be replaced and have something sturdy under them become cobwebs.
+            // WeavingMobEffect: "if (mob instanceof Player || getGameRules().get(MOB_GRIEFING))".
+            // Fifteen places drawn in the cube about its feet; of them the first two or three that can be replaced and have
+            // something sturdy under them become cobwebs.
+            if (!mob_griefing_ && row >= players_.size()) break;
             const u32 wanted = 2 + random_int(2);  // Mth.randomBetweenInclusive(random, 2, 3)
             const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
             BlockPos webs[3];

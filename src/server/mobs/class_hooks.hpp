@@ -118,9 +118,8 @@ struct ClassHooks {
     void (*die)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // killedEntity, of whom it killed. False: nothing more of that one's death happens (it is somebody else now).
     bool (*killed)(Game& g, u32 row, u32 dead, const entity::DamageSource& source) = nullptr;
-    // dropCustomDeathLoot, dropEquipment, behind what its table gave and what it wore: of a young one too, and whatever the rule
-    // mob_drops says - which is what the first of the two hangs on in vanilla (shouldDropLoot: Game::drops_loot) and the second
-    // does not.
+    // dropCustomDeathLoot - while the rule mob_drops holds and of one that is grown (shouldDropLoot): the hook's to ask,
+    // `g.mob_drops_` -, dropEquipment - whatever it says -, behind what its table gave and what it wore
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;

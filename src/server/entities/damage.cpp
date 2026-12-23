@@ -221,7 +221,7 @@ void Game::knockback(u32 row, double power, double xd, double zd, const Thrown& 
 bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     const u32 slot = ents_.slot[row];
     const ItemStack& stack = ents_.item[row];
-    if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone) return false;
+    if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone || spared_by_rule(source)) return false;
     if (source.is(dmg::kTagIsFire) && stack.resists(world::item_flag::kFireProof)) return false;
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
@@ -242,6 +242,7 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
 
 // ArmorStand.hurtServer: nothing takes health off one - it is broken, set alight, or wobbles.
 bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
+    if (spared_by_rule(source)) return false;
     const u32 slot = ents_.slot[row];
     const entity::Cold* cold = ents_.cold(row);
     const u32 np = static_cast<u32>(players_.size());
@@ -395,6 +396,15 @@ bool Game::scales_with_difficulty(const DamageSource& source) const {
         case dmg::kScalingAlways: return true;
         default: return false;  // dmg::kScalingNever
     }
+}
+
+// An item, an armor stand, what hangs: "if (!getGameRules().get(MOB_GRIEFING) && source.getEntity() instanceof Mob) return
+// false".
+bool Game::spared_by_rule(u32 row) const {
+    return UNLIKELY(!mob_griefing_) && row != kNone && row >= players_.size() && entity_type::kInfo[ents_.type[row]].mob;
+}
+bool Game::spared_by_rule(const DamageSource& source) const {
+    return UNLIKELY(!mob_griefing_) && source.cause != entity::kNoEntity && spared_by_rule(ents_.by_slot(source.cause));
 }
 
 // Entity.hurtServer, of whatever the entity is. True: it was hurt.
@@ -1138,7 +1148,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     body.hurts = 0, body.landed = false;
     body.freezes = 0, body.ignited = body.melted = false;
     // (`body` is not touched again: what melts may drop what lay on it, and a hit may make entities - which moves the Movers.)
-    if (UNLIKELY(melted)) melt(melt_at);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
+    if (UNLIKELY(melted)) melt(melt_at, row);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
     const entity::Handle self = ents_.handle(row);
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);
@@ -1406,14 +1416,14 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     // experience the player would have left (server/blocks/sculk.cpp).
     game_event_of(gen::game_event::kEntityDie, pi);
     const bool consumed = vitals_of(pi).experience_taken;
-    const Text message = death_message(pi);
+    // (Without the rule show_death_messages its client is shown nothing of it - "CommonComponents.EMPTY" - and nobody else.)
+    const Text message = show_death_messages_ ? death_message(pi) : Text::literal("");
     text_scratch_.clear();
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
-    broadcast_system(message);
-    stop_using(pi);  // LivingEntity.die
-    // "if (getGameRules().get(GameRules.FORGIVE_DEAD_PLAYERS)) tellNeutralMobsThatIDied()" - the rule is as it is made.
-    forgive_dead_player(pi);
+    if (show_death_messages_) broadcast_system(message);
+    stop_using(pi);                                      // LivingEntity.die
+    if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied
     if (!players_[pi].spectator()) {
         drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a

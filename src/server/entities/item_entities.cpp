@@ -223,7 +223,7 @@ void Game::tick_item(u32 slot, u32 row) {
     if (UNLIKELY(body.melted)) {
         const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
         body.melted = false;
-        melt(at);
+        melt(at, row);
     }
 
     // mergeWithNeighbours: every other tick while it goes from block to block, every 40 where it lies.

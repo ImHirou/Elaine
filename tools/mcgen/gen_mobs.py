@@ -222,7 +222,7 @@ GOALS = {
                                            "digest": {ENTITY_ + "monster.Enderman$EndermanLookForPlayerGoal": "6ad2cffe3adc",
                                                       "target.NearestAttackableTargetGoal": "038d5a069099",
                                                       "target.TargetGoal": "49958e882dbb"}},
-    # (The game rule universal_anger is as it is made - off: its canUse answers no.)
+    # (Its one argument, alertOthersOfSameType, is read off the constructor's text: kOptAlert, and the types of its class.)
     "ResetUniversalAngerTargetGoal": {"flags": "", "declares": {"canUse", "start"},
                                       "digest": {"target.ResetUniversalAngerTargetGoal": "a2c909b7ba3c"}},
     # ---- a shulker's (server/mobs/mob_shulker.cpp). Its ShulkerNearestAttackGoal is a NearestAttackableTargetGoal of a
@@ -2663,8 +2663,8 @@ inline constexpr unsigned char kFloor[] = {
 
     named_selectors = list(dict.fromkeys(list(SELECTORS.values())[SELECTORS_HERE:]))
 
-    def row_of(t: dict, prio: int, cls: str, params: dict) -> str:
-        """A goal as a GoalRow: what its constructor was given, by kind."""
+    def row_of(t: dict, prio: int, cls: str, params: dict, args: str) -> str:
+        """A goal as a GoalRow: what its constructor was given, by kind (`args`: the same as the jar's text)."""
         short = t["name"].split(":", 1)[1]
         kind = GOALS.get(cls)
         if kind is None:
@@ -2760,6 +2760,9 @@ inline constexpr unsigned char kFloor[] = {
                                                     if chains[name][0] not in params.get("but", ())])
             elif "but" in params:
                 die(f"{t['name']}: a HurtByTargetGoal that alerts nobody, and classes it does not alert")
+        if cls == "ResetUniversalAngerTargetGoal" and args == "1":
+            opts.append("kOptAlert")
+            type_first, type_count = type_list(of_class(t["class"][0], t["name"]))
         if cls == "AvoidEntityGoal":
             type_first, type_count = type_list(of_class(params["avoid"], t["name"]))
             f[0], speed, speed2 = params["distance"], params["walk"], params["sprint"]
@@ -2871,10 +2874,10 @@ inline constexpr unsigned char kFloor[] = {
         count = {"goal": 0, "target": 0}
         for selector in ("goal", "target"):
             first[selector] = len(rows_out)
-            for sel, prio, cls, _, params in goals + late:
+            for sel, prio, cls, args, params in goals + late:
                 if sel != selector:
                     continue
-                rows_out.append(row_of(t, prio, cls, params))
+                rows_out.append(row_of(t, prio, cls, params, args))
                 count[selector] += 1
             if count[selector] > 32:
                 die(f"{t['name']} has more than 32 goals in a selector: a mind keeps a bit a row")

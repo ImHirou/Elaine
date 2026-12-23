@@ -13,7 +13,6 @@
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
 //
 // What is NOT here:
-//   * the game rule mob_griefing: as it is made, on ("&& serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)");
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
@@ -237,10 +236,10 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
 
 // Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`: its flag, the caller's to ask, or its class, asked here): every
 // item whose box touches its own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1), or its class's), that
-// may be picked up by now, is one it
-// wants or does not. NoAI does not stop it. True: it took something.
+// may be picked up by now, is one it wants or does not. NoAI does not stop it; without the game rule mob_griefing nobody takes
+// anything. True: it took something.
 bool Game::pick_up_loot(u32 slot) {
-    if (LIKELY(item_slot_.empty())) return false;
+    if (LIKELY(item_slot_.empty()) || !mob_griefing_) return false;
     u32 row = ents_.by_slot(slot);
     const ClassHooks& own_code = hooks_of(ents_.type[row]);
     if (UNLIKELY(own_code.picks_up != nullptr) && !own_code.picks_up(*this, row)) return false;

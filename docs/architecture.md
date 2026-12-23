@@ -2328,8 +2328,7 @@ tick queue under load and the random pass belong with the first claim that any o
   the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
-  entities always drop.
+- **Game rules.** `advance-time` is a setting of the server.
 - **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a
   distance (`updateIndirectNeighbourShapes`): neither block exists. A signal is still "a block
   of redstone beside me".
@@ -3361,8 +3360,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
-entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
-`keep_inventory`; a slime's by its size (it is the smallest); trading; statistics and advancements.
+entity that is gone, and flies on to where it was; the rule `keep_inventory`; a slime's by its size (it is the smallest); trading; statistics and advancements.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -5547,8 +5545,7 @@ becomes of a hole in the grass. What differs is listed here:
 
 ### Not there
 
-Weather (and what rain takes from the sky's light), game rules as such (`/gamerule` has two),
-everything else the timelines carry for a server - when monsters burn, when villagers work.
+Weather (and what rain takes from the sky's light), everything else the timelines carry for a server - when monsters burn, when villagers work.
 (The one thing in vanilla that moves a clock without a command, a night that is slept through,
 is in "Beds, sleep and the night".)
 
