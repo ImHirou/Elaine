@@ -16,6 +16,7 @@
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/pickup.hpp"
 #include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
@@ -301,8 +302,9 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             for (u32 a = 0; a < 3; ++a) seat[a] = seat[a] + more[a];
             break;
         }
-        case gr::kSeatCube:  // AbstractCubeMob: "dimensions.height() - 0.015625 * getSize() * scale" (all of size one here)
-            seat[1] = static_cast<double>(size_of(vehicle).height) - 0.015625;
+        case gr::kSeatCube:  // AbstractCubeMob: "(double) dimensions.height() - 0.015625 * (double) getSize() * (double) scale"
+            seat[1] =
+                static_cast<double>(size_of(vehicle).height) - 0.015625 * static_cast<double>(CubeCode::size(*this, vehicle));
             break;
         case gr::kSeatBoat: {  // AbstractBoat
             const bool chest = v.room == 1;
@@ -765,7 +767,8 @@ void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) 
                         push_cell_of(box.max[2] + reach), [&](u32 slot) {
                             const u32 row = ents_.by_slot(slot);
                             if (slot == but || (row < players_.size() && players_[row].spectator())) return;
-                            if (pushable(row) && world::intersects(box, box_of(row))) out.push_back(slot);
+                            if (pushable(row) && world::intersects(box, box_of(row)) && !out_of_sections(row, box))
+                                out.push_back(slot);
                         });
 }
 
@@ -988,7 +991,8 @@ std::array<double, 3> Game::known_speed(u32 row) const {
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
 }
 
-// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more).
+// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more) - and who pushes a sulfur
+// cube, sitting on what they do not steer.
 void Game::ask_known_speeds() {
     if (speeds_until_ == 0 || speeds_until_ < entity_tick_) speeds_from_ = std::max<u64>(entity_tick_, 1);
     speeds_until_ = entity_tick_ + 2;

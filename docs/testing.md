@@ -36,7 +36,7 @@ The whole of them; AGENTS.md has the gate.
   server of ours: a sheep that walks by is no part of what is recorded.
   A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,
   dropped on something - is summoned with no speed (`NO_SPEED` in run.py: it turns and looks about, and goes
-  nowhere), not with `NoAI`, which keeps a mob from being moved at all (it neither falls nor is thrown, as on a
+  nowhere - but a rabbit, whose every hop pushes it a quarter of a block), not with `NoAI`, which keeps a mob from being moved at all (it neither falls nor is thrown, as on a
   vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown). One that
   must keep its speed is put back to its place every tick. What a mob with a Brain makes of who stands by it is asked once
   all its sensors have looked (`SETTLED` ticks: `docs/conventions/mob-brains.md`, which has the rest of what such a scenario

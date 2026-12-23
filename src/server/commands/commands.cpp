@@ -666,8 +666,12 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         for (u32 i = 0; i < np && rows.size() < limit; ++i)
             if (matches(listed[i])) rows.push_back(listed[i]);
     } else {
+        // "level.getEntities(type, absoluteAabb, predicate, result, limit)": who is looked for in a box is looked for in the
+        // sections about it, where who is wider than four blocks may not be, though its own box meets this one. (Of players alone
+        // each is asked: getPlayers.)
+        const world::Aabb box{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
         for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
-            if (matches(row)) rows.push_back(row);
+            if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
     }
     // sortAndLimit
     if (unsorted) {
@@ -1085,8 +1089,12 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 }
 
 // Entity.discard, whatever the entity is.
-void Game::remove_entity(u32 slot, bool leaves) {
+void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
+    // LivingEntity.remove, behind what its class does ahead of "super.remove(reason)": "if (reason == KILLED || reason ==
+    // DISCARDED) triggerOnDeathMobEffects(level, reason)" - of one that is discarded no effect does anything -, and what these do
+    // may make entities.
+    if (UNLIKELY(killed)) effects_of_the_dead(ents_.by_slot(slot), true);
     if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
     unride(ents_.by_slot(slot), leaves);                              // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {

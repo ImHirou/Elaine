@@ -33,6 +33,7 @@
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -749,7 +750,10 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         // PiercingWeapon.canHitEntity: not what nothing hurts, for good or for a while yet (isInvulnerable), not what is dying;
         // no marker (canBeHitByProjectile: isPickable); a player only where players may hurt players.
         const entity::Cold* cold = ents_.cold(row);
-        if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) continue;
+        if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) {
+            const auto proof = hooks_of(ents_.type[row]).spear_proof;  // (isInvulnerableToPiercingWeapon)
+            if (LIKELY(proof == nullptr) || proof(*this, row)) continue;
+        }
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (player && row < players_.size() && !pvp_) continue;

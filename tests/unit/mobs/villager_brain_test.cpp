@@ -104,6 +104,27 @@ TEST(VillagerBrain, TheDayOfAVillager) {
     EXPECT_EQ(at(true, 12000), "rest");
 }
 
+// Brain.availableBehaviorsByPriority: within one priority the activities are walked as a HashMap of sixteen buckets has them, and
+// of two that share a bucket the one that was added later is first, for computeIfAbsent puts it ahead of what is there. (The list
+// is what java.util.HashMap itself prints of the ten names, put in as Villager.getActivities adds them.) At night one asks for a
+// bed to go to, or for a place in the village, before it asks for what lies about.
+TEST(VillagerBrain, AsksRestBeforeCore) {
+    constexpr std::string_view kAsJava[] = {"play", "rest", "core", "hide", "meet", "pre_raid", "idle", "work", "raid", "panic"};
+    for (const u32 brain : {kGrown, kFarmer, kYoung}) {
+        const auto rows = rows_of(brain);
+        const auto at = [&](u32 r) { return std::ranges::find(kAsJava, mobs::kActivityNames[rows[r].activity]) - kAsJava; };
+        u32 both = 0;  // priorities in which each of the two has something
+        for (u32 r = 1; r < mobs::kBrains[brain].top; ++r) {
+            EXPECT_GE(rows[r].priority, rows[r - 1].priority) << brain << " " << r;
+            if (rows[r].priority != rows[r - 1].priority) continue;
+            EXPECT_GE(at(r), at(r - 1)) << brain << " " << r;
+            both += at(r) == 2 && at(r - 1) == 1;
+        }
+        EXPECT_EQ(both, 3u)
+            << brain;  // the competitors and the walk home, who trades and the bed, what lies there and who has no bed
+    }
+}
+
 // VillagerGoalPackages: what is where in them, of what a villager alone does.
 TEST(VillagerBrain, WhatItDoesWhen) {
     for (const u32 brain : {kGrown, kFarmer, kYoung}) {

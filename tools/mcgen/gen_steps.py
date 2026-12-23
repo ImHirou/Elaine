@@ -334,7 +334,8 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                 elif step[0] == "copper":
                     # (By how far it has weathered: kCopperGolem below.)
                     by.update(how="kSound", when="kGreen", sound=sound("COPPER_GOLEM_STEP"), volume=1.0)
-                # ("cube": nothing of one that holds a block, else the block's own. None here holds one, nor is any moved.)
+                elif step[0] == "cube":
+                    by.update(how="kCube", volume=0.15)
             if by["how"] == "kBlock":
                 by["volume"] = 0.15
             if nearest(chain, PLAYERS):
@@ -362,6 +363,7 @@ enum : unsigned char {
     kBlock,   // the block's own step sound, at `volume` of its volume and at its pitch
     kSound,   // `sound` at `volume` - or `other`, by `when`
     kHorse,   // AbstractHorse's: by what the block sounds like, and what lies on it
+    kCube,    // SulfurCube's: the block's own, but nothing of one that has a block in it ("if (!hasBodyItem()) super...")
     kSilent,  // nothing
     kPlayer,  // Player's: the block's own, or what lies on it, and in water a stroke besides (Game::play_player_step)
 };

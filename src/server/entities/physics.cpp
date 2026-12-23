@@ -39,6 +39,7 @@
 
 #include "ai/control.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -219,7 +220,6 @@ void Game::tick_entities() {
     if (UNLIKELY(shot_cells_kept_) && tick_ - shots_asked_ > kShotCellsKept) keep_shot_cells(false);
     if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
-    if (UNLIKELY(!ages_apart_.empty())) ages_apart_wait();
     if (UNLIKELY(!laying_.empty())) lay_eggs_due();
     refresh_pending_attributes();
     tick_untickable_vitals();
@@ -494,6 +494,7 @@ void Game::moving_effects(u32 slot, phys::Body& b, bool ticked) const {
 // pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
 // moves: think_at_rest) - what is left is the body's.
 void Game::tick_living(u32 slot, u32 row, bool thought) {
+    if (!thought && UNLIKELY(laid_.slot == slot)) laid_.slot = kNone;  // (its tick begins here)
     if (UNLIKELY(movers_[slot].boots)) {  // LivingEntity.baseTick, of enchanted boots (server/entities/boots.cpp)
         tick_boots(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -525,15 +526,14 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
-        const PoseSize size = size_of(row);
-        phys::resize(own, size.width, size.height, size.eyes);
+        resize_body(row, own);
     }
     // A shulker is the body of how far it is open (Shulker.getDefaultDimensions), and has no velocity: whatever gave
     // it one gave it none ("getDeltaMovement() { return Vec3.ZERO; }").
     const bool shulker = UNLIKELY(ents_.type[row] == entity_type::kShulker);
     if (shulker) {
         if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
-        const PoseSize size = shulker_size(row);
+        const PoseSize size = size_of(row);
         phys::resize(own, size.width, size.height, size.eyes);
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     }
@@ -541,7 +541,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (Camel.getDefaultDimensions, refuseToMove): both as they are now, and again behind a thought, which may change them.
     const bool camel = UNLIKELY(entity::is_camel(ents_.type[row]));
     const auto as_it_lies = [&] {
-        const PoseSize size = camel_size(row);
+        const PoseSize size = LIKELY(!ents_.sleeping(row)) ? camel_size(row) : size_of(row);
         phys::resize(own, size.width, size.height, size.eyes);
         mvp->body.holds_still = camel_holds_still(row);
     };
@@ -649,10 +649,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 m = motion_of(row);
                 std::copy_n(m.pos, 3, before);
                 as_it_was();
-                if (resizes) {
-                    const PoseSize size = size_of(row);
-                    phys::resize(own, size.width, size.height, size.eyes);
-                }
+                if (resizes) resize_body(row, own);
             }
         }
         // (Of one that has thought it was asked before it did: think_at_rest.)
@@ -687,10 +684,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                     m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
                     if (!mvp->body.stroked) std::copy_n(m.pos, 3, before);
                 }
-                if (resizes) {
-                    const PoseSize size = size_of(row);
-                    phys::resize(own, size.width, size.height, size.eyes);
-                }
+                if (resizes) resize_body(row, own);
                 store_self(row, t.self);
                 wants |= std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
@@ -736,14 +730,19 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.x = m.pos[0], self.z = m.pos[2];
         self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
+        // (`before` goes along with who is put elsewhere for good, an enderman; who lay down or got up in this tick was there:
+        // Laid.)
+        const bool laid = UNLIKELY(laid_.slot == slot);
+        const double began_x = laid ? laid_.x : before[0], began_z = laid ? laid_.z : before[2];
         // (Shulker.ShulkerBodyRotationControl.clientTick: nothing - its body is turned as it was made.)
         const auto turns = own_code.turn_body;
-        if (!(UNLIKELY(turns != nullptr) && turns(*this, row, *mind, self, before[0], before[2])) &&
+        if (!(UNLIKELY(turns != nullptr) && turns(*this, row, *mind, self, began_x, began_z)) &&
             !(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
-            ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
+            ai::body_rotation(*mind, self, began_x, began_z, UNLIKELY(ents_.mounted(row)) && carries_mob(row));
         ents_.head_yaw[row] = self.head_yaw;
-        if (UNLIKELY(sleeping(row))) ents_.pitch[row] = 0.0f;  // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)"
     }
+    // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)". (Without a mind a tag alone has one asleep.)
+    if (UNLIKELY(mind ? sleeping(row) : ents_.sleeping(row))) ents_.pitch[row] = 0.0f;
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
     if (UNLIKELY(first_tick))
@@ -1072,7 +1071,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         const bool shulker = UNLIKELY(ents_.type[other] == entity_type::kShulker);
         if (shulker && ents_.type[row] != entity_type::kShulker) wake(slot);
         // Entity.push(Entity): "if (!isPassengerOfSameVehicle(entity) && !entity.noPhysics && !this.noPhysics)" - nobody pushes a
-        // dragon, nor it anybody. (And no player is pushed by another: see above.)
+        // dragon, nor it anybody -, and LivingEntity's, "if (!isSleeping())". (And no player is pushed by another: see above.)
         const bool apart = shulker || UNLIKELY(movers_[slot].kind == gp::kMoverDragon) || (row < np && other < np) ||
                            UNLIKELY(sleeping(other)) || (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row));
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
@@ -1099,6 +1098,8 @@ bool Game::push_entities(u32 row, float width, float height) {
 float Game::side_of(u32 type, float width) {
     if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
     if (UNLIKELY(type == entity_type::kShulker)) return 1.5f;
+    // (...and a slime that comes by itself is up to four times as wide as its type, which is as wide as the smallest.)
+    if (UNLIKELY(CubeCode::is_cube(type))) return width * 2.0f;
     return UNLIKELY(type == entity_type::kSalmon) ? width * 0.75f : width / 2.0f;
 }
 
@@ -1107,12 +1108,13 @@ float Game::side_of(u32 type, float width) {
 // search look further for as long as the server runs. (All the types there are, looked through once.) `still`: which grid.
 void Game::left_grid(u32 type, float& widest, bool still) {
     count_type(type, -1);
-    if (LIKELY(type_count(type) != 0)) return;
-    const bool grown = !still && UNLIKELY(grown_half_width_ != 0.0f);
-    const float side = side_of(type, entity_type::kInfo[type].width);
-    if (LIKELY((grown && sized_by_class(type) ? std::max(side, grown_half_width_) : side) < widest)) return;
+    if (LIKELY(type_count(type) != 0 || side_of(type, entity_type::kInfo[type].width) < widest)) return;
+    look_as_far(widest, still);
+}
+
+// ...as the widest of those that are left in it does.
+void Game::look_as_far(float& widest, bool still) const {
     widest = still ? 0.0f : 0.3f;  // (a player's side)
-    bool any_grown = false;
     for (u32 left = 0; left < type_counts_.size(); ++left) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
@@ -1120,21 +1122,26 @@ void Game::left_grid(u32 type, float& widest, bool still) {
                             mover == gp::kMoverDragon || mover == gp::kMoverBoat || mover == gp::kMoverMinecart;
         if (pushed == still) continue;
         widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
-        any_grown |= grown && sized_by_class(left);
     }
-    if (any_grown)
-        widest = std::max(widest, grown_half_width_);
-    else if (grown)
-        grown_half_width_ = 0.0f;
+    if (UNLIKELY(!still && !wide_.empty()))
+        for (const u32 slot : wide_) widest = std::max(widest, size_of(ents_.by_slot(slot)).width / 2.0f);
 }
 
 // One that something moves, and whose class says how large it is (ClassHooks::size), is said to be another size: whoever looks
-// for it by its box looks as far as it reaches by now.
+// for it by its box looks as far as it reaches by now. One that is wider than anything of its type is by itself - a slime that a
+// command made of size a hundred - has every search look so far for as long as it is there, and so large.
 void Game::grew_wider(u32 row) {
-    const float half = size_of(row).width / 2.0f;
-    if (half <= side_of(ents_.type[row], entity_type::kInfo[ents_.type[row]].width)) return;
-    grown_half_width_ = std::max(grown_half_width_, half);
-    push_half_width_ = std::max(push_half_width_, half);
+    const u32 slot = ents_.slot[row], type = ents_.type[row];
+    if (slot >= movers_.size() || !movers_[slot].in_grid) return;
+    const bool wide = size_of(row).width / 2.0f > side_of(type, entity_type::kInfo[type].width);
+    const auto at = std::find(wide_.begin(), wide_.end(), slot);
+    if (at != wide_.end()) {
+        if (!wide) wide_.erase(at);
+        look_as_far(push_half_width_, false);
+    } else if (UNLIKELY(wide)) {
+        wide_.push_back(slot);
+        look_as_far(push_half_width_, false);
+    }
 }
 
 // Mobs and players, and boats and carts, by 4-block cell: who could be touching whom.
@@ -1159,7 +1166,9 @@ void Game::leave_push_grid(u32 slot) {
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
+    const bool wide = UNLIKELY(!wide_.empty()) && std::erase(wide_, slot) != 0;
     if (const u32 row = ents_.by_slot(slot); row != kNone) left_grid(ents_.type[row], push_half_width_, false);
+    if (UNLIKELY(wide)) look_as_far(push_half_width_, false);
 }
 
 void Game::move_in_push_grid(u32 slot, double x, double z) {

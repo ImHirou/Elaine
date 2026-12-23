@@ -135,7 +135,9 @@ void Game::send_note(const Note& note, std::span<const u8> tail) {
     box_.send(kHub, MailKind::kNote, bytes);
 }
 
-void Game::run_notes() {
+// `stopping`: these are the last, of a game that has left its loop. A place of this world that somebody gave up in another one is
+// free, or it would be held for ever: the file of the places is still to be written. Everything else is for a game that goes on.
+void Game::run_notes(bool stopping) {
     std::vector<std::vector<u8>> notes = std::move(notes_in_);
     notes_in_.clear();
     for (const std::vector<u8>& bytes : notes) {
@@ -143,6 +145,7 @@ void Game::run_notes() {
         if (bytes.size() < sizeof note) continue;
         std::memcpy(&note, bytes.data(), sizeof note);
         const std::span<const u8> tail = std::span<const u8>(bytes).subspan(sizeof note);
+        if (stopping && note.kind != Note::kPlaceFree) continue;
         switch (note.kind) {
             case Note::kPull: on_pull(note); break;
             case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;

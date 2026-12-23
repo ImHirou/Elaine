@@ -435,7 +435,7 @@ Game::Coming Game::coming(const Arrival& a, bool player, const Player::Respawn* 
 }
 
 // ...and those among the keys the classes of a mob read for themselves (their entries' "times": a villager's `LastRestock` and
-// `LastGossipDecay`; nought is never). (What is kept for who has no mind yet - entity::Cold::unread - is flags and counts.)
+// `LastGossipDecay`; nought is never). (What a zombie villager keeps of the villager it was - entity::Cold::unread - has none.)
 void rebase_saved(std::vector<u8>& saved, i64 ahead) {
     nbt::Doc doc;
     if (LIKELY(saved.empty()) || doc.parse(saved, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;

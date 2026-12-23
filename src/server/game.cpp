@@ -686,6 +686,7 @@ void Game::stop_with_the_hub() {
     // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
     // here (it has left the other world, and nobody writes it but this one).
     if (!came_across_.empty()) place_crossers(true);
+    run_notes(true);
 }
 
 void Game::drain(u32 ri) {
