@@ -2827,7 +2827,7 @@ struct Game::Commands {
         if (g.player_of(in.source) == pi) {
             in.success(tr("commands.gamemode.success.self").arg(mode_name(mode)));
         } else {
-            g.system_message(pi, tr("gameMode.changed").arg(mode_name(mode)));  // (sendCommandFeedback: no game rules)
+            if (g.send_command_feedback_) g.system_message(pi, tr("gameMode.changed").arg(mode_name(mode)));
             in.success(tr("commands.gamemode.success.other").arg(g.display_name(pi)).arg(mode_name(mode)));
         }
         return true;

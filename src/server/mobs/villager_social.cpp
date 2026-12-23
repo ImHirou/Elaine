@@ -47,7 +47,7 @@ bool VillagerMind::socialize(T& t, const Row&, void*) {
         return false;
     if (Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row); }) == kNone) return false;  // contains
     const u32 who =
-        Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row) && distance_sqr(g, row, t.row) <= 32.0; });
+        Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row) && distance_sqr(g.ents_, row, t.row) <= 32.0; });
     if (who == kNone) return true;
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryInteractionTarget, g.ents_.handle(who));
     Behaviors::set_look_target(t, Behaviors::entity_tracker(g, who, true));
@@ -80,7 +80,7 @@ void VillagerMind::barter_tick(T& t, const Row&, void* state) {
     const BarterState& s = *static_cast<BarterState*>(state);
     Game& g = t.g;
     u32 target = entity_in(t, mobs::kMemoryInteractionTarget);
-    if (target == kNone || distance_sqr(g, t.row, target) > 5.0) return;
+    if (target == kNone || distance_sqr(g.ents_, t.row, target) > 5.0) return;
     const u32 its = g.ents_.slot[target];
     Behaviors::lock_gaze_and_walk(t, target, kTowardsEachOther, 2);
     Villagers::gossip(t, target, t.env.game_time);
@@ -147,7 +147,7 @@ bool VillagerMind::love_can_still_use(T& t, const Row&, void* state) {
 void VillagerMind::love_tick(T& t, const Row&, void* state) {
     Game& g = t.g;
     const u32 partner = entity_in(t, mobs::kMemoryBreedTarget);
-    if (partner == kNone || distance_sqr(g, t.row, partner) > 5.0) return;
+    if (partner == kNone || distance_sqr(g.ents_, t.row, partner) > 5.0) return;
     Behaviors::lock_gaze_and_walk(t, partner, kTowardsEachOther, 2);
     if (t.env.game_time >= static_cast<BirthState*>(state)->at) {
         Villagers::eat_and_digest_food(g, t.row);
@@ -259,7 +259,7 @@ bool VillagerMind::follow_can_start(T& t, const Row&, void*) {
     const u32 pi = t.g.trading_player(t.row);
     // wasHurtRecently: "hurtTime > 0", which the tick counts down ahead of the brain in vanilla and behind it here
     return pi != kNone && t.g.alive(t.row) && !t.self.in_water && t.g.movers_[t.slot].vitals.hurt_time <= 1 &&
-           distance_sqr(t.g, t.row, pi) <= 16.0;
+           distance_sqr(t.g.ents_, t.row, pi) <= 16.0;
 }
 void VillagerMind::follow(T& t, const Row& row, void*) {  // followPlayer
     const u32 pi = t.g.trading_player(t.row);
@@ -321,7 +321,7 @@ void VillagerMind::look_at_offers(T& t, ShowTradesState& s, u32 target) {
 bool VillagerMind::show_can_start(T& t, const Row&, void*) {
     const u32 target = entity_in(t, mobs::kMemoryInteractionTarget);
     return target != kNone && t.g.ents_.type[target] == entity_type::kPlayer && t.g.alive(t.row) && t.g.alive(target) &&
-           !Behaviors::is_baby(t.g, t.row) && distance_sqr(t.g, t.row, target) <= 17.0;
+           !Behaviors::is_baby(t.g, t.row) && distance_sqr(t.g.ents_, t.row, target) <= 17.0;
 }
 void VillagerMind::show_start(T& t, const Row&, void* state) {
     ShowTradesState& s = *static_cast<ShowTradesState*>(state);

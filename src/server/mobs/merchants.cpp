@@ -15,6 +15,7 @@
 #include "server/game.hpp"
 #include "server/items/trades.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/pickup.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_LOOT_HPP
@@ -422,7 +423,7 @@ bool MerchantTag::any() const {
 }
 
 // AbstractVillager.readAdditionalSaveData: "offers = input.read("Offers", MerchantOffers.CODEC).orElse(null);
-// readInventoryFromTag(input)" - InventoryCarrier's list of stacks, one after the other as SimpleContainer.addItem puts them.
+// readInventoryFromTag(input)".
 void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
     if (const nbt::Tag offers = tag.get("Offers"); offers.type == nbt::kCompound)
         out.has_offers = true, out.offers = item::offers_from_nbt(offers);
@@ -431,11 +432,7 @@ void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
             if (const u32 set = e.type == nbt::kString ? trades::find_set(e.str()) : trades::kNoSet;
                 set != trades::kNoSet && out.due.size() < trades::set_count())
                 out.has_offers = true, out.due.push_back({static_cast<u8>(set), 0});
-    if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList)
-        for (const nbt::Tag e : list.elements()) {
-            ItemStack stack;
-            if (item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to(out.inventory, stack);
-        }
+    pickup::read_inventory(tag, out.inventory);
 }
 
 void Game::take_merchant_tag(u32 row, MerchantTag&& tag) {
@@ -459,15 +456,7 @@ void Game::write_merchant_tag(u32 row, nbt::Writer& w, bool all) const {
         w.begin_list("DueTrades", nbt::kString, static_cast<u32>(m->due.size()));
         for (const Merchant::Due& d : m->due) w.put_string(trades::set_name(d.set));
     }
-    const u32 n = static_cast<u32>(std::ranges::count_if(m->inventory, [](const ItemStack& s) { return !s.empty(); }));
-    if (n == 0 && !all) return;
-    w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
-    for (const ItemStack& s : m->inventory) {
-        if (s.empty()) continue;
-        w.begin_compound();
-        item::stack_to_nbt(s, w);
-        w.end_compound();
-    }
+    pickup::write_inventory(m->inventory, w, all);
 }
 
 // ---------------------------------------------------------------------------- the class's hooks

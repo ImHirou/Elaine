@@ -7,7 +7,7 @@
 //   lead_to, let_go   Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
 //                     (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
 //   tick_leash        Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it
-//   tick_still_leads  ...of who has one and no tick of its own here (whoever has no mind yet): it is not pulled
+//   tick_still_leads  ...of who has one, by a tag, and no tick of a mob's here - the dragon: it is not pulled
 //   leash_interact    a hand on an entity
 //   knot_interact     ...on a knot
 //   bind_led          ...on a fence
@@ -334,7 +334,7 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
             }
             if (const auto fn = hooks_of(ents_.type[row]).pulled; UNLIKELY(fn != nullptr) && mind) fn(*this, row, *mind);
         } else if ((type.flags & leashes::kStaysClose) && mind && !panicking(row)) {
-            // PathfinderMob.closeRangeLeashBehaviour. (Of one that has no mind nothing walks.)
+            // PathfinderMob.closeRangeLeashBehaviour.
             mind->disabled &= static_cast<u8>(~ai::kFlagMove);
             double to[3];
             phys::close_range(m.pos, end.at, to);
@@ -351,8 +351,8 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
         ents_.yaw[now] = yaw;
 }
 
-// ...and of those that have no tick of their own here: they are looked for, let go of, and out of reach where the holder walks
-// away.
+// ...and of those that have no such tick here - the dragon of the end, which a tag alone puts on a lead: they are looked for, let
+// go of, and out of reach where the holder walks away.
 void Game::tick_still_leads() {
     still_leads_.clear();
     ents_.leads.each([&](u32 slot, const entity::Lead&) {

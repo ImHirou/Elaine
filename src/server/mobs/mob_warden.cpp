@@ -188,7 +188,7 @@ struct ClassCode<Warden> {
     }
     static void see_again(const Game& g, ai::Mind& m, u32 who) {
         WardenOwn& o = own_of(m);
-        const BlockPos at = block_of(g, who);
+        const BlockPos at = block_position(g.ents_, who);
         o.seen_at[0] = at.x, o.seen_at[1] = at.y, o.seen_at[2] = at.z;
         // (Creeper.explodeCreeper: "this.dead = true; level.explode(..); .. this.discard()", in one tick. A player that has died
         // and is back is another ServerPlayer.)
@@ -229,9 +229,6 @@ struct ClassCode<Warden> {
             look->v.tracker = Behaviors::block_tracker(at);
         if (ai::Memory* place = remember(m, mobs::kMemoryDisturbanceLocation, kDisturbedFor)) place->v.pos = at;
         forget(m, mobs::kMemoryWalkTarget);
-    }
-    static BlockPos block_of(const Game& g, u32 row) {
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
     }
     // setAttackTarget, of one it has seen (`see`)
     static void attack_target(ai::Mind& m, u64 whom) {
@@ -290,7 +287,7 @@ struct ClassCode<Warden> {
         if (what.owner != kNone) {
             if (closer_than(g.ents_, row, what.owner, kProjectileWithin)) {
                 if (has(m, mobs::kMemoryRecentProjectile)) {
-                    if (can_target(g, row, what.owner)) suspicious = block_of(g, what.owner);
+                    if (can_target(g, row, what.owner)) suspicious = block_position(g.ents_, what.owner);
                     increase_anger(g, row, m, what.owner);
                 } else {
                     increase_anger(g, row, m, what.owner, kProjectileAnger);
@@ -404,7 +401,7 @@ struct ClassCode<Warden> {
         const u32 who = remembered(g, t.mind, mobs::kMemoryNearestAttackable);
         if (!can_target(g, t.row, who)) return;
         if (closer_than(g.ents_, t.row, who, kSmellsXz, kSmellsY)) increase_anger(g, t.row, t.mind, who);
-        if (!has(t.mind, mobs::kMemoryDisturbanceLocation)) disturb(g, t.row, t.mind, block_of(g, who));
+        if (!has(t.mind, mobs::kMemoryDisturbanceLocation)) disturb(g, t.row, t.mind, block_position(g.ents_, who));
     }
 
     // ---- it roars, and looks at whoever it is about to be after
@@ -614,7 +611,7 @@ struct ClassCode<Warden> {
         if (g.no_ai(row) || has(m, mobs::kMemoryTouchCooldown)) return true;
         remember(m, mobs::kMemoryTouchCooldown, kTouchCooldown);
         increase_anger(g, row, m, other);
-        disturb(g, row, m, block_of(g, other));
+        disturb(g, row, m, block_position(g.ents_, other));
         return true;
     }
 

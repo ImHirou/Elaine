@@ -369,7 +369,6 @@ void Game::mob_sheared(u32 slot, u32 pi) {
 // Mob.ate, and of a sheep: its wool is back, and a young one is a minute older.
 void Game::mob_ate(u32 row) {
     game_event_of(events::kEat, row);
-    if (const auto fn = hooks_of(ents_.type[row]).ate; UNLIKELY(fn != nullptr)) return fn(*this, row);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassSheep)) return;
     if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
@@ -521,7 +520,6 @@ void Game::passed_by(u32 slot, u32 row) {
         if (AnimalOwn& a = own<AnimalOwn>(*m, mobs::kClassAnimal); a.love_until > entity_tick_) ++a.love_until;
     if (is_a(*m, mobs::kClassChicken))
         if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
-    if (const auto fn = hooks_of(m->type).passed_by; UNLIKELY(fn != nullptr)) fn(*this, slot, row, *m);
 }
 
 // ...of what is kept with the entity and not with a mind: its age.

@@ -6,7 +6,7 @@
 //
 //   Villagers::restock(g, row);
 //
-// `row` is a villager's. One that has no mind answers as one of which nothing was said (nothing eaten, nothing heard).
+// `row` is a villager's.
 //
 // Those that are given a MobTick may make an entity (an iron golem, a child): `t.row` is asked for again behind them, and every
 // other row their caller holds has to be asked for again by its slot. So it has behind `reward_trade_xp`, which makes an orb,
@@ -152,7 +152,7 @@ struct ClassCode<Villager> {
     static std::span<const item::ItemStack> carried(const Game& g, u32 row);  // getInventory: none, of one that never had any
 
   private:
-    static VillagerOwn* own_of(const Game& g, u32 row);  // null: it has no mind
+    static VillagerOwn& own_of(const Game& g, u32 row);
     static void update_demand(Game& g, u32 row);
 };
 using Villagers = ClassCode<Villager>;
