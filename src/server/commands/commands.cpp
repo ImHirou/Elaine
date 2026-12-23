@@ -2644,6 +2644,7 @@ struct Game::Commands {
     //
     // An argument is an entity's or a block's by its type (both are called `target`, and `source`).
     static bool of_block(const Invocation& in, std::string_view name) { return in.value(name)->type == cmd::Type::kBlockPos; }
+    static constexpr std::string_view kTooMuchToBring = "These stacks are too much to bring from one dimension to another";
     // BlockItemAccessor.getContainer: asked when its slots are, not when the place is read.
     static bool item_container(Invocation& in, BlockPos pos, std::string_view not_one) {
         switch (Slots::OfBlock(in.game, pos).look()) {
@@ -2655,13 +2656,11 @@ struct Game::Commands {
         }
     }
     // LootContextParams.THIS_ENTITY, whose slots a source may ask for: who runs the line. It has to be here, and so has to be
-    // everybody the line names - vanilla has them all in one place.
-    static bool item_self(Invocation& in, u32& slot) {
-        const cmd::Value* const from = in.value("sourceSlots");
+    // everybody it is asked for (`all_here`) - vanilla has them all in one place.
+    static bool item_self(Invocation& in, const SlotSource& asks, bool all_here, u32& slot) {
         slot = kNone;
-        const bool asked = in.value("slots")->slots->asks_who_runs_it() || (from && from->slots->asks_who_runs_it());
-        if (!asked || (in.source.player == cmd::kNone && !in.source.cart)) return true;
-        if (!in.lists.empty() || in.game.remote(in.source))
+        if (!asks.asks_who_runs_it() || (in.source.player == cmd::kNone && !in.source.cart)) return true;
+        if (!all_here || in.game.remote(in.source))
             return in.fail(Text::literal("The slots of who runs this are not reached from another dimension"));
         const u32 row = in.game.entity_of(in.source);
         if (row != kNone) slot = in.game.ents_.slot[row];
@@ -2681,6 +2680,14 @@ struct Game::Commands {
                 g.raining(),
                 g.thundering()};
     }
+    // What a modifier may draw for so many stacks is no more than the thread stands still for. (Said here by a game that does not
+    // speak for the others too: what it leaves undone nobody else knows.)
+    static bool item_draws(Invocation& in, const ItemModifier& how, usize stacks) {
+        if (how.rounds == 0 || stacks == 0 || how.rounds <= kMostRoundsOfALine / static_cast<i64>(stacks)) return true;
+        in.failed = true;
+        in.game.command_failure(in.source, Text::literal("That is more to draw than one command may here"));
+        return false;
+    }
     // ItemCommands.getItems: copies of what lies in the slots of all it names, each changed by the modifier.
     static bool item_source(Invocation& in, std::vector<ItemStack>& out) {
         Game& g = in.game;
@@ -2688,24 +2695,36 @@ struct Game::Commands {
         u32 self;
         if (of_block(in, "source")) {
             BlockPos pos;
-            if (!loaded_block_pos(in, "source", pos) || !item_self(in, self) ||
+            if (!loaded_block_pos(in, "source", pos) || !item_self(in, *where.slots, true, self) ||
                 !item_container(in, pos, "commands.item.source.not_a_container"))
                 return false;
             Slots::OfBlock its(g, pos);
             item_copies(g, *where.slots, its, self, out);
         } else if (const cmd::NamedList* list = in.named_for(in.value("source")->selector)) {
             if (list->all.empty()) return in.fail(tr("argument.entity.notfound.entity"));
-            if (!item_self(in, self)) return false;
-            for (const cmd::Named& n : list->all) Slots::unpack(n.stacks, out);
+            const bool all_here =
+                std::all_of(list->all.begin(), list->all.end(), [&](const cmd::Named& n) { return n.game == g.dimension_; });
+            if (!item_self(in, *where.slots, all_here, self)) return false;
+            for (const cmd::Named& n : list->all) {
+                if (n.game == g.dimension_) {  // (found a moment ago: run_found)
+                    Slots::OfEntity its(g, n.slot);
+                    item_copies(g, *where.slots, its, self, out);
+                } else if (n.stacks.empty()) {
+                    return in.fail(Text::literal(kTooMuchToBring));
+                } else {
+                    Slots::unpack(n.stacks, out);
+                }
+            }
         } else {
             std::vector<u32> slots;
-            if (!entities(in, "source", slots) || !item_self(in, self)) return false;
+            if (!entities(in, "source", slots) || !item_self(in, *where.slots, true, self)) return false;
             for (const u32 slot : slots) {
                 Slots::OfEntity its(g, slot);
                 item_copies(g, *where.slots, its, self, out);
             }
         }
         if (const cmd::Value* how = in.value("modifier")) {
+            if (!item_draws(in, *how->modifier, out.size())) return false;
             const ModifierContext ctx = item_context(g);
             for (ItemStack& s : out) s = modified(*how->modifier, s, ctx);
         }
@@ -2750,7 +2769,22 @@ struct Game::Commands {
         }
         const ItemStack given = known ? items.items[0] : ItemStack();
         u32 self;
-        if (!item_self(in, self) || (block && !item_container(in, pos, "commands.item.target.not_a_container"))) return 0;
+        if (!item_self(in, *where.slots, in.share == Invocation::kWhole, self) ||
+            (block && !item_container(in, pos, "commands.item.target.not_a_container")))
+            return 0;
+        if (changes && in.value("modifier")->modifier->rounds) {
+            std::vector<ItemStack> all;
+            if (block) {
+                Slots::OfBlock its(g, pos);
+                item_copies(g, *where.slots, its, self, all);
+            }
+            for (const u32 slot : slots) {
+                Slots::OfEntity its(g, slot);
+                item_copies(g, *where.slots, its, self, all);
+            }
+            const auto lie = std::count_if(all.begin(), all.end(), [](const ItemStack& s) { return !s.empty(); });
+            if (!item_draws(in, *in.value("modifier")->modifier, static_cast<usize>(lie))) return 0;
+        }
         // CommandResponseTracker: how many slots were set, of how many - and the one, if it is one.
         i32 total = 0, selected = 0;
         u32 counted = 0;
@@ -2781,7 +2815,9 @@ struct Game::Commands {
         }
         const Text none = where.text.empty() ? tr("commands.item.target.no_such_slot.unnamed")
                                              : tr("commands.item.target.no_such_slot").arg(where.text);
-        const Text failed = known ? tr("commands.item.target.failed.known_item").arg(item_display_name(given))
+        // (The stack itself and not what it is called: as an argument of a text it is ItemStack.toString.)
+        const Text failed = known ? tr("commands.item.target.failed.known_item")
+                                        .arg(std::to_string(given.count()) + " " + std::string(world::item_name(given.item())))
                                   : tr("commands.item.target.failed");
         // "commands.item.<entity|block>.<replace|modify>.success[...]", with the stack behind the rest where the line says it
         const auto said = [&](std::string key, auto&& args) {
@@ -2827,7 +2863,7 @@ struct Game::Commands {
         if (g.player_of(in.source) == pi) {
             in.success(tr("commands.gamemode.success.self").arg(mode_name(mode)));
         } else {
-            g.system_message(pi, tr("gameMode.changed").arg(mode_name(mode)));  // (sendCommandFeedback: no game rules)
+            if (g.send_command_feedback_) g.system_message(pi, tr("gameMode.changed").arg(mode_name(mode)));
             in.success(tr("commands.gamemode.success.other").arg(g.display_name(pi)).arg(mode_name(mode)));
         }
         return true;
@@ -3271,8 +3307,7 @@ bool Game::reaches_across(cmd::Handler run) { return run == &Commands::teleport_
 bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
     std::vector<ItemStack> stacks;
     if (!Commands::item_source(in, stacks)) return false;
-    Slots::pack(stacks, out);
-    return true;
+    return Slots::pack(stacks, out) || in.fail(text::Text::literal(Commands::kTooMuchToBring));
 }
 
 // The commands in vanilla's own words: the nodes, their names and their order are those of

@@ -30,12 +30,6 @@ struct EatBlockState {
 
 constexpr u32 kNone = entity::kNone;
 
-// Entity.distanceToSqr(entity)
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
-
 }  // namespace
 
 const u16 Goals::kBreedState = sizeof(BreedState);

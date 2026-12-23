@@ -1127,11 +1127,13 @@ bool resource_or_id(Reader& r, std::string_view registry, bool (*read)(nbt::Tag,
     }
     std::vector<u8> tag;
     if (!parse_nbt(r.s, r.at, false, tag, err)) return false;
+    // (The readers call themselves for what lies in what: no deeper than any pack goes, where vanilla goes as deep as a tag may.)
+    constexpr nbt::Limits kNested{nbt::kTrusted.quota, 128};
     nbt::Doc doc;
     auto made = std::make_shared<T>();
     std::string why;
-    if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-        why = "Too deep a tag";
+    if (doc.parse(tag, nbt::Form::kNameless, kNested) != nbt::Error::kNone)
+        why = "It is nested deeper than this server reads";
     else if (read(doc.root(), *made, why))
         return out = std::move(made), true;
     err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));

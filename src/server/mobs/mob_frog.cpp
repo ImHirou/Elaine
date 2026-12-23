@@ -37,10 +37,6 @@ constexpr float kEatingDistance = 1.75f;                                        
 constexpr i32 kCatchTicks = 6, kTongueTicks = 10, kPathTicks = 10, kLostTicks = 100;  // CATCH_ANIMATION_DURATION ...
 constexpr i32 kCroakTicks = 60;                                                       // Croak.CROAK_TICKS
 
-BlockPos block_of(const entity::Store& ents, u32 row) {
-    return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
-}
-
 }  // namespace
 
 // customServerAiStep, behind "getBrain().tick(level, this)": FrogAi.updateActivity - TONGUE, LAY_SPAWN, LONG_JUMP, SWIM,
@@ -117,7 +113,7 @@ bool Behaviors::tongue_can_start(T& t, const Row&, void*) {
     const u32 target = attack_target(t);
     if (target == kNone) return false;  // (gone in this tick: StopAttackingIfTargetInvalid lets it be, with its next)
     // canPathfindToTarget: "path = getNavigation().createPath(target, 0); path != null && path.getDistToTarget() < 1.75f"
-    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
+    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_position(g.ents_, target), 0);
     const bool reaches = path && path->dist_to_target < kEatingDistance;
     if (path && path != t.way().nav.path) t.env.pool.drop(path);
     if (!reaches) {
@@ -140,7 +136,7 @@ void Behaviors::tongue_start(T& t, const Row&, void* state) {
     if (target == kNone) return;
     set_look_target(t, entity_tracker(g, target, true));  // BehaviorUtils.lookAtEntity
     g.ents_.set_tongue_target(t.row, g.ents_.net_id(target));
-    set_walk_target(t, block_tracker(block_of(g.ents_, target)), 2.0f, 0);  // "new WalkTarget(target.position(), 2.0f, 0)"
+    set_walk_target(t, block_tracker(block_position(g.ents_, target)), 2.0f, 0);  // "new WalkTarget(target.position(), 2.0f, 0)"
     s.path_counter = kPathTicks;
     s.step = ShootTongueState::kMove;
 }
@@ -195,7 +191,7 @@ void Behaviors::tongue_tick(T& t, const Row&, void* state) {
                 s.eat_timer = 0;
                 s.step = ShootTongueState::kCatch;
             } else if (s.path_counter <= 0) {
-                set_walk_target(t, block_tracker(block_of(g.ents_, target)), 2.0f, 0);
+                set_walk_target(t, block_tracker(block_position(g.ents_, target)), 2.0f, 0);
                 s.path_counter = kPathTicks;
             } else {
                 --s.path_counter;

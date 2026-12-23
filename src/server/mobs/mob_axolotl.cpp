@@ -55,12 +55,6 @@ struct ClassCode<Axolotl> {
         const entity::Cold* c = g.ents_.cold(row);
         return c && c->from_bucket;
     }
-    // Entity.isInWater, as its last tick found it. (Of what has no tick here, where it stands.)
-    static bool in_water(const Game& g, u32 row) {
-        const u32 slot = g.ents_.slot[row];
-        if (slot < g.movers_.size() && g.movers_[slot].kind != gen::physics::kMoverNone) return g.movers_[slot].body.in_water;
-        return world::water_around(g.world_, g.box_of(row), g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]).in;
-    }
 
     // ---------------------------------------------------------------------------- its tick
 
@@ -92,7 +86,7 @@ struct ClassCode<Axolotl> {
     // SoundEvents.AXOLOTL_IDLE_WATER : SoundEvents.AXOLOTL_IDLE_AIR"
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
         if (plays_dead(g, row)) return mobs::kNoSound;
-        return in_water(g, row) ? u32{gen::sound::kEntityAxolotlIdleWater} : sound;
+        return g.in_any_water(row) ? u32{gen::sound::kEntityAxolotlIdleWater} : sound;
     }
 
     // ---------------------------------------------------------------------------- a fight
@@ -103,7 +97,7 @@ struct ClassCode<Axolotl> {
         const float health = g.health(row);
         if (!g.no_ai(row) && g.random_int(3) == 0 &&
             (static_cast<float>(g.random_int(3)) < damage || health / g.max_health(row) < 0.5f) && damage < health &&
-            in_water(g, row) && (source.cause != entity::kNoEntity || source.direct != entity::kNoEntity) &&
+            g.in_any_water(row) && (source.cause != entity::kNoEntity || source.direct != entity::kNoEntity) &&
             !plays_dead(g, row)) {
             ai::Brain* b;
             const ai::BrainDef* d;
@@ -132,7 +126,7 @@ struct ClassCode<Axolotl> {
             if (!base::among(mobs::axolotl::kAlwaysHostiles, type) && (sated || !base::among(mobs::axolotl::kHuntTargets, type)))
                 return false;
             const double dx = g.ents_.x[row] - t.self.x, dy = g.ents_.y[row] - t.self.y, dz = g.ents_.z[row] - t.self.z;
-            return dx * dx + dy * dy + dz * dz <= kDetection && in_water(g, row) && Behaviors::attackable(t, row);
+            return dx * dx + dy * dy + dz * dz <= kDetection && g.in_any_water(row) && Behaviors::attackable(t, row);
         });
         if (found == kNone)
             ai::erase_memory(b, d, mobs::kMemoryNearestAttackable);

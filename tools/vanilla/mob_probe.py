@@ -167,7 +167,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             hit before its first tick (it lets that be), after it, and whom it could go for only 100 and only 101 ticks behind
             the hit; seven cows turned to a place, turned by angles alone, and sent somewhere while they run (what most of
             them do: each may look about or set out in that tick); an open shulker sent to another block, before its first
-            tick and after it; and, of monsters with a mind here and without one, of animals and of golems, who is left with
+            tick and after it; and, of monsters, of animals and of golems, who is left with
             the first tick of a peaceful world. (Not here: a chunk that is loaded and does not tick - which that is, is the
             simulation distance's to say there -, and the light of the end.)
 
@@ -384,6 +384,7 @@ class Watcher(Actor):
         self.added: list = []       # every entity that was shown, in order: its id (an id may come again, on a server that reuses them)
         self.kinds: list = []       # ...and its type
         self.health = None          # this bot's own, as it was last told (set_health)
+        self.healths: list = []     # ...and each time it was
         self.effects: list = []     # (entity id, effect, amplifier, duration): update_mob_effect
         self.level_events: list = []    # (type, (x, y, z), data): level_event
         self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
@@ -449,6 +450,7 @@ class Watcher(Actor):
                 self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
             elif name == "set_health":
                 self.health = r.f32()
+                self.healths.append(self.health)
             elif name == "entity_event":
                 self.events.append((r.i32(), r.u8()))
             elif name == "set_entity_link":
@@ -874,15 +876,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     summoned = [0]
 
     def asked(tag: str) -> dict | None:
-        """The mob of that tag as `/data get entity` shows it to an operator."""
+        """The mob of that tag as `/data get entity` shows it to an operator. (Waited for as `query` does: see there.)"""
         mark = len(a.log)
         a.c.send("chat_command", mc.mc_str(f"data get entity @e[tag={tag},limit=1]"))
-        lock.sync()
-        for kind, data in a.log[mark:]:
-            if kind == "system_chat":
-                said = mc.Reader(bytes.fromhex(data)).nbt()
-                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
-                    return _state(_plain(said["with"][-1]))
+        for _ in range(5):
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                        return _state(_plain(said["with"][-1]))
+                    if isinstance(said, dict) and said.get("color") == "red":
+                        return None
         return None
 
     def walk(sc: dict) -> dict:

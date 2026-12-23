@@ -271,8 +271,7 @@ The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEn
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
 a small armor stand, a marker - each another body to the physics, which has no recording of them -
-and a name with a part of a text that is not read. (So would be a young one of a type whose young have
-no size, `Game::can_be_baby`: every type has.) What the classes below those save is read as well (a pig's
+and a name with a part of a text that is not read. What the classes below those save is read as well (a pig's
 variant, a slime's `Size`, a villager's gossip); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
 (`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
@@ -2662,7 +2661,7 @@ latter, and one cache miss an item was two thirds of the pass.
 ### Compared with vanilla, and what is not there
 
 - In a fluid: a mob that thinks floats by its mind (a `FloatGoal`, which is a jump as chance has it; a Brain's `Swim`); one
-  without a mind, or with `NoAI`, sinks. What is heard: the splash of what goes into water,
+  with `NoAI` sinks. What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
   ("A player's body"). Particles: none anywhere.

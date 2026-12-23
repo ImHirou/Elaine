@@ -42,8 +42,6 @@ struct SpearState {    // SpearUseGoal.SpearUseState
     bool done, has_away;
 };
 
-BlockPos block_of(const entity::Store& e, u32 row) { return {floor_int(e.x[row]), floor_int(e.y[row]), floor_int(e.z[row])}; }
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- RangedCrossbowAttackGoal
@@ -87,7 +85,7 @@ void Goals::crossbow_tick(T& t, const Row& row, void* state) {
         if (--s.path_delay <= 0) {
             // "getNavigation().moveTo(target, canRun() ? speedModifier : speedModifier * 0.5)" - it runs while it is unloaded -,
             // and PATHFINDING_DELAY_RANGE.sample: twenty to forty ticks
-            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target),
+            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target),
                                    s.step == CrossbowState::kUncharged ? row.speed : row.speed * 0.5);
             s.path_delay = static_cast<i32>(t.next_int(21)) + 20;
         }
@@ -191,7 +189,7 @@ void Goals::spear_tick(T& t, const Row& row, void* state) {
     ai::set_look_at(t.mind, at[0], eyes, at[2], 30.0f, 30.0f);
     if (s.engage_time < 0) {                                   // notEngagedYet
         if (far > static_cast<double>(row.f[0] * row.f[0])) {  // approachDistanceSq
-            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), charge * row.speed2);
+            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), charge * row.speed2);
             return;
         }
         s.engage_time = ai::reduced_tick_delay(damage_use_duration(t));
@@ -218,7 +216,7 @@ void Goals::spear_tick(T& t, const Row& row, void* state) {
         }
         s.has_away = false;
     } else {
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), charge * row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), charge * row.speed);
         if (far < static_cast<double>(row.f[1] * row.f[1]) || t.way().nav.done()) {  // targetInRangeRadiusSq
             const double distance = std::sqrt(far);
             s.has_away = ai::land_random_pos_away(pos_ask(t), 6.0 + mount - distance, 7.0 + mount - distance, 7, at, s.away);

@@ -40,12 +40,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr float kChanceOfDance = 0.1f;      // PiglinAi.PROBABILITY_OF_CELEBRATION_DANCE
 constexpr double kCloseEnoughToRide = 1.0;  // Mount.CLOSE_ENOUGH_TO_START_RIDING_DIST
 
-// Entity.distanceToSqr(entity), of the mob whose tick it is
-double distance_sqr(const Game::MobTick& t, const entity::Store& e, u32 other) {
-    const double dx = t.self.x - e.x[other], dy = t.self.y - e.y[other], dz = t.self.z - e.z[other];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 bool nemesis(u32 type) { return type == entity_type::kWitherSkeleton || type == entity_type::kWither; }
 
 // "brain.setMemory(type, Optional)", of an entity: `row`, or nobody.
@@ -177,7 +171,7 @@ bool ClassCode<Piglin>::stop_admiring_far(T& t, const Row& row, void*) {
     if (has(t, mobs::kMemoryNearestVisibleWantedItem)) {
         const double far = static_cast<double>(row.n[0]);
         const u32 item = remembered(t, mobs::kMemoryNearestVisibleWantedItem);
-        if (item == kNone || distance_sqr(t, t.g.ents_, item) < far * far) return false;
+        if (item == kNone || t.distance_sqr(item) < far * far) return false;
     }
     ai::erase_memory(*t.brain, *t.def, mobs::kMemoryAdmiringItem);
     return true;
@@ -292,8 +286,7 @@ bool ClassCode<Piglin>::copy_memory(T& t, const Row& row, void* state) {
 bool ClassCode<Piglin>::back_up(T& t, const Row& row, void*) {
     const u32 target = Behaviors::attack_target(t);
     const double close = static_cast<double>(row.n[0]);
-    if (target == kNone || !(distance_sqr(t, t.g.ents_, target) < close * close) || !Behaviors::visible_contains(t, target))
-        return false;
+    if (target == kNone || !(t.distance_sqr(target) < close * close) || !Behaviors::visible_contains(t, target)) return false;
     Behaviors::set_look_target(t, Behaviors::entity_tracker(t.g, target, true));
     Behaviors::strafe(t, -row.f[0], 0.0f);
     t.self.yaw = ai::rotate_if_necessary(t.self.yaw, t.self.head_yaw, 0.0f);
@@ -308,7 +301,7 @@ bool ClassCode<Piglin>::mount(T& t, const Row& row, void*) {
     if (g.is_passenger(t.row)) return false;
     const u32 ride = remembered(t, mobs::kMemoryRideTarget);
     if (ride == kNone) return true;  // (gone: let be within the tick, by `dismount`)
-    if (distance_sqr(t, g.ents_, ride) < kCloseEnoughToRide * kCloseEnoughToRide) {
+    if (t.distance_sqr(ride) < kCloseEnoughToRide * kCloseEnoughToRide) {
         g.start_riding(t.row, ride);
         t.row = g.ents_.by_slot(t.slot);
         return true;
@@ -341,8 +334,7 @@ bool ClassCode<Piglin>::dismount(T& t, const Row& row, void*) {
     if (on == kNone && !has(t, mobs::kMemoryRideTarget)) return false;
     const u32 vehicle = on != kNone ? on : remembered(t, mobs::kMemoryRideTarget);
     const double far = static_cast<double>(row.n[0]);
-    if (vehicle != kNone && g.alive(vehicle) && distance_sqr(t, g.ents_, vehicle) < far * far &&
-        !wants_to_stop_riding(t, vehicle))
+    if (vehicle != kNone && g.alive(vehicle) && t.distance_sqr(vehicle) < far * far && !wants_to_stop_riding(t, vehicle))
         return false;
     if (on != kNone) get_off(t);
     ai::erase_memory(*t.brain, *t.def, mobs::kMemoryRideTarget);

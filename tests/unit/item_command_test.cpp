@@ -150,6 +150,7 @@ TEST(SlotSources, AreANameOrWrittenOut) {
     EXPECT_EQ(read("{type:contents,component:damage,slot_source:{type:empty}}"),
               "Failed to parse structure: No items in component 'damage' @57");
     EXPECT_EQ(read("{}"), "Failed to parse structure: Unknown type of slot source '' @2");
+    EXPECT_EQ(read("[[{type:empty}]]"), "Failed to parse structure: Not a slot source @16");  // (a list is no element of one)
 }
 
 TEST(SlotSources, TheCommandsTreeNamesThem) {
@@ -191,7 +192,11 @@ struct Holder final : SlotHolder {
         held[static_cast<usize>(n)] = std::move(s);
         return true;
     }
-    void changed_within(i32 n, ItemStack s) override { held[static_cast<usize>(n)] = std::move(s); }
+    bool changed_within(i32 n, ItemStack s) override {
+        if (n == stiff) return false;
+        held[static_cast<usize>(n)] = std::move(s);
+        return true;
+    }
 };
 
 std::shared_ptr<const SlotSource> source(std::string_view text) {
@@ -292,6 +297,21 @@ TEST(SlotCollections, ReachIntoStacks) {
     EXPECT_EQ(told(b.held), R"(bundle*1{"minecraft:bundle_contents":[{count:40,id:"minecraft:stone"}]})");
 }
 
+// What is not kept is not counted: more than a stack may hold here (item::kMaxPatchBytes), and what its holder does not take.
+TEST(SlotCollections, WhatDoesNotGoIntoAStackIsNotCounted) {
+    const std::string in = R"({type:contents,component:charged_projectiles,slot_source:{type:slot_range,slots:"container.*"}})";
+    Holder h({of("crossbow")});
+    h.stiff = 0;
+    EXPECT_EQ(put(h, in, ItemProvider::kOnce, {of("arrow")}), "0/1: crossbow*1");
+    h.stiff = -1;
+    // A thousand and twenty-four places, and a stack of sixty kilobytes for each: none of it goes in, and no more than a mebibyte
+    // of the sixty is put together to find that out.
+    const ItemStack heavy = of("stone[custom_data={a:'" + std::string(60000, 'x') + "'}]");
+    ASSERT_FALSE(heavy.empty());
+    EXPECT_EQ(put(h, in, ItemProvider::kCycle, {heavy}), "0/1024: crossbow*1");
+    EXPECT_EQ(put(h, in, ItemProvider::kOnce, {heavy, heavy, heavy}).substr(0, 3), "3/3");
+}
+
 TEST(SlotCollections, AreModifiedWhereTheyLie) {
     const std::shared_ptr<const SlotSource> all = source("container.*");
     Holder h({of("dirt"), {}, of("stone", 5)});
@@ -319,6 +339,7 @@ TEST(ItemModifiers, CountAndGoOnFromThere) {
     EXPECT_EQ(made("[{type:set_count,count:-4},{type:set_count,count:5,add:true}]", stone), "stone*5");
     EXPECT_EQ(made("{type:limit_count,limit:{min:2,max:4}}", stone), "stone*4");
     EXPECT_EQ(made("{type:limit_count,limit:{min:12}}", stone), "stone*12");
+    EXPECT_EQ(made("{type:limit_count,limit:{min:10,max:3}}", of("stone", 5)), "stone*3");  // ends that cross: the upper one
     EXPECT_EQ(made("{type:set_count,count:{type:constant,value:7}}", stone), "stone*7");
     EXPECT_EQ(made("{type:set_count,count:{type:uniform,min:2,max:5}}", stone, {{3}, {}}), "stone*5");
     EXPECT_EQ(made("{type:set_count,count:{type:binomial,n:4,p:0.5f}}", stone, {{}, {0.1f, 0.6f, 0.2f, 0.9f}}), "stone*2");
@@ -326,6 +347,74 @@ TEST(ItemModifiers, CountAndGoOnFromThere) {
     EXPECT_EQ(made("{type:discard}", stone), "-");
     EXPECT_EQ(made("{type:set_count,count:5}", {}), "-");
     EXPECT_EQ(made("[]", stone), "stone*10");
+}
+
+// ContextFloatProvider.getFloat and ContextIntProvider.getInt: what is no finite number is nought, and so is what asks for it.
+TEST(ItemModifiers, WhatIsNoFiniteNumberIsNought) {
+    EXPECT_EQ(made("{type:set_damage,damage:1e39d}", of("diamond_sword")), R"(diamond_sword*1{"minecraft:damage":1561})");
+    EXPECT_EQ(made("{type:set_count,count:{type:binomial,n:5,p:1e39d}}", of("stone", 9)), "-");
+    EXPECT_EQ(made("{type:set_count,add:true,count:{type:uniform,min:3,max:{type:binomial,n:5,p:1e39d}}}", of("stone", 9)),
+              "stone*9");  // (the whole of it, not that term)
+    EXPECT_EQ(made("{type:discard,condition:{type:random_chance,chance:1e39d}}", of("stone")), "stone*1");
+    // ...asked of the whole: from less than nought to more than any number is no finite one, whatever is drawn.
+    EXPECT_EQ(made("{type:discard,condition:{type:random_chance,chance:{type:uniform,min:-3e38f,max:3e38f}}}", of("stone"),
+                   {{}, {0.9f, 0.1f}}),
+              "stone*1");
+    // The bare numbers of a table are no providers.
+    EXPECT_EQ(made("{type:discard,condition:{type:table_bonus,enchantment:fortune,chances:[1e39d]}}", of("stone"), {{}, {0.99f}}),
+              "-");
+}
+
+// Whoever types a line sends it with every letter: what it costs to read is its length, however deep it goes. (Each of these
+// would take twice as long for every level, if what lies in it were looked at twice.)
+TEST(ItemModifiers, AreReadInTheTimeTheirLengthTakes) {
+    const auto nested = [](std::string_view before, std::string_view middle, std::string_view behind, usize levels) {
+        std::string s;
+        for (usize i = 0; i < levels; ++i) s += before;
+        s += middle;
+        for (usize i = 0; i < levels; ++i) s += behind;
+        return s;
+    };
+    const ItemStack stone = of("stone", 5);
+    const auto count = [&](const std::string& n) { return made("{type:set_count,count:" + n + "}", stone); };
+    EXPECT_EQ(count(nested("{type:uniform,max:1,min:", "1", "}", 120)), "stone*1");
+    EXPECT_EQ(count(nested("{type:uniform,min:1,max:", "1", "}", 120)), "stone*1");
+    EXPECT_EQ(count(nested("{type:binomial,p:2.0,n:", "3", "}", 120)), "stone*3");
+    EXPECT_EQ(made("{type:set_damage,damage:" + nested("{type:uniform,max:1,min:", "1", "}", 120) + "}", of("diamond_sword")),
+              "diamond_sword*1");
+    EXPECT_EQ(made("{type:discard,condition:" + nested("{type:inverted,term:", "{type:killed_by_player}", "}", 119) + "}", stone),
+              "-");
+    EXPECT_EQ(made(nested("{type:sequence,functions:", "{type:discard}", "}", 120), stone), "-");
+    EXPECT_EQ(made(nested("{type:filtered,item_filter:{},on_pass:", "{type:discard}", "}", 120), stone), "-");
+    // Deeper than any pack goes is refused, not gone into.
+    const std::string deep = "Failed to parse structure: It is nested deeper than this server reads";
+    EXPECT_EQ(made(nested("{type:sequence,functions:", "{type:discard}", "}", 128), stone).substr(0, deep.size()), deep);
+    EXPECT_EQ(count(nested("{type:uniform,max:1,min:", "1", "}", 400)).substr(0, deep.size()), deep);
+    std::string name;
+    std::shared_ptr<const SlotSource> where;
+    cmd::Error err;
+    u32 cursor = 0;
+    EXPECT_TRUE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 120), cursor, name,
+                                       where, err));
+    cursor = 0;
+    EXPECT_FALSE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 128), cursor, name,
+                                        where, err));
+}
+
+// How much may be drawn for one stack is known before anything is: the rounds of every binomial in it, and what lies in a stack.
+TEST(ItemModifiers, SayHowMuchTheyMayDraw) {
+    const auto rounds = [](std::string_view modifier) {
+        std::shared_ptr<const ItemModifier> how;
+        cmd::Error err;
+        u32 cursor = 0;
+        return cmd::parse_loot_modifier(modifier, cursor, how, err) ? how->rounds : -1;
+    };
+    const std::string_view kMany = "{type:set_count,count:{type:binomial,n:{type:uniform,min:2,max:60000},p:0.5}}";
+    EXPECT_EQ(rounds("{type:set_count,count:{type:uniform,min:1,max:9}}"), 0);
+    EXPECT_EQ(rounds(kMany), 60000);
+    EXPECT_EQ(rounds("[" + std::string(kMany) + ",{type:sequence,functions:[" + std::string(kMany) + "]}]"), 120000);
+    EXPECT_EQ(rounds("{type:modify_contents,component:container,modifier:" + std::string(kMany) + "}"), 60000 * 1024);
+    EXPECT_EQ(rounds("{type:set_random_dyes,number_of_dyes:7}"), 7);
 }
 
 TEST(ItemModifiers, AreOnCondition) {
@@ -439,6 +528,12 @@ TEST(ItemModifiers, WhatIsNotReadIsRefusedByItsName) {
               "The condition 'minecraft:entity_properties' is not read by this server yet");
     EXPECT_EQ(refused(R"({type:set_name,name:"x",entity:this})"),
               "A text that is resolved for an entity is not read by this server yet");
+    EXPECT_EQ(refused(R"({type:set_lore,lore:["x"],mode:append,entity:this})"),
+              "A text that is resolved for an entity is not read by this server yet");
+    EXPECT_EQ(refused(R"({type:set_lore,lore:["x"],mode:append,entity:nonsense})"), "Unknown entity target 'nonsense'");
+    // A list is no element of a list.
+    EXPECT_EQ(refused("[[{type:discard}]]"), "Not an item modifier");
+    EXPECT_EQ(refused("{type:sequence,functions:[[{type:discard}]]}"), "Not an item modifier");
     EXPECT_EQ(refused("{type:set_item,item:air}"), "Item must not be minecraft:air");
     EXPECT_EQ(refused("{type:set_count,count:{type:binomial,n:2147483647,p:0.5}}"),
               "A binomial number of more than 65536 rounds is not read by this server yet");

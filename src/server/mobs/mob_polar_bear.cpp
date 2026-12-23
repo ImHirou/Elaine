@@ -32,11 +32,6 @@ constexpr u32 kNone = entity::kNone;
 // getEntitiesOfClass(PolarBear.class, ...): no class is below it.
 constexpr unsigned short kPolarBears[] = {proto::gen::entity_type::kPolarBear};
 
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
-
 }  // namespace
 
 // PolarBear.setStanding: DATA_STANDING_ID, which its client stands it up by.

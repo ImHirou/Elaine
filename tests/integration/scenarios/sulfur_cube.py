@@ -303,6 +303,26 @@ def a_sulfur_cube_with_a_block_is_pushed_on(srv: Server):
 
     _sulfur(a, at, None, f"Size:1,Tags:[ball],{NO_SPEED},NoAI:1b")
     assert walks_up() == (0.0, 0.0, 0.0)
+    a.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
+    _sulfur_gone(a)
+
+    # Who sits on something pushes with that: by its place, by its height - a ball a block up is over the back of a pig, and before the
+    # chest of who sits on it -, as fast as it had gone when its tick began (Entity.computeSpeed), and about half as hard (0.16 for 0.3).
+    # A pig that a player sits on ticks in a game that stands still (TickRateManager.isEntityFrozen), the ball does not: it gathers what
+    # it is given while the pig slides up to it. That comes within reach with its third tick, so all it has gone since its first is in
+    # there. (It stands on the ground as it comes, and is pressed to it as anybody who stands is: in the air it would slide further, and
+    # into the ball.)
+    for up in (0, 1):
+        _sulfur(a, (x, y + up, z + 3), "tnt", "Size:1,NoAI:1b,Tags:[ball]")
+        _mob(a, "kPig", f"summon pig {x} {y} {z + 1} {{Tags:[under],{NO_SPEED},OnGround:1b,Motion:[0.0d,-0.0784d,0.4d]}}")
+        run_command(a, "ride @s mount @e[tag=under,limit=1]")
+        settle(a, ticks=40)
+        went = _lies(a, "@e[tag=under,limit=1]")[2] - (z + 1 + 0.4)
+        given = _sulfur_speed(a)
+        assert 0.4 < went < 0.5 and abs(given[2] - (2.0 * (went * 2.0 * f32(0.16)) if up == 0 else 0.0)) < 1e-6, (up, went, given)
+        run_command(a, "ride @s dismount")
+        run_command(a, f"tp @s {x} {y} {z}")
+        _sulfur_gone(a)
 
 
 @test()
@@ -321,17 +341,21 @@ def a_sulfur_cube_bounces_and_makes_no_steps(srv: Server):
             down += len(_sulfur_heard(a, "kEntitySulfurCubeBounce", mark))
             highs.append(_lies(a, BALL)[1] - y)
         lows = [i for i in range(1, len(highs) - 1) if highs[i] <= highs[i - 1] and highs[i] < highs[i + 1]]
-        tops = [max(highs[i:]) for i in lows]
-        assert len(lows) >= 2 and down >= 2 and least < tops[0] < most and tops == sorted(tops, reverse=True), (block, lows, tops, down)
+        tops = [max(highs[i:j]) for i, j in zip(lows, lows[1:])]        # (between one time that it came down and the next)
+        assert len(tops) >= 2 and down >= 3 and least < tops[0] < most and tops == sorted(tops, reverse=True), (block, lows, tops, down)
         _sulfur_gone(a)
 
-    # Packed ice slides (friction_modifier 0.05): what an arrow gives it takes it blocks far.
+    # Packed ice slides (friction_modifier 0.05, air_drag_modifier 0.01): of the speed an arrow gives it it keeps 0.98 * 0.9991 a tick,
+    # where grass takes four tenths from anybody. (computeModifiedFriction: "1 - (1 - friction) * modifier".)
     _sulfur(a, (x + 3, y, z), "packed_ice", "Size:1,Tags:[ball]")
     del a.step_sounds[:]
     run_command(a, f"summon arrow {x + 3} {y + 0.5} {z - 1.5} {{Motion:[0.0d,0.0d,2.0d]}}")
-    step_game(a, 80)
-    went = _lies(a, BALL)[2] - z
-    assert went > 3.0 and not [s for s in a.step_sounds if s[1] == NEUTRAL_SOURCE], (went, a.step_sounds)
+    step_game(a, 5)
+    was = _sulfur_speed(a)[2]
+    step_game(a, 40)
+    kept = _sulfur_speed(a)[2] / was
+    assert was > 0.02 and abs(kept - (0.98 * 0.9991) ** 40) < 1e-5, (was, kept)
+    assert _lies(a, BALL)[2] > z + 1.0 and not [s for s in a.step_sounds if s[1] == NEUTRAL_SOURCE], a.step_sounds
 
 
 @test()
@@ -365,8 +389,9 @@ def a_sulfur_cube_with_tnt_is_lit(srv: Server):
     # ---- it burns down, whatever is done to it
     e = ball()
     _use_on(a, e, I["kFlintAndSteel"])
+    spared = failure(tr("commands.damage.invulnerable"))
     said = said_one(a, f"damage {BALL} 5 minecraft:magic")
-    assert said["translate"] == "commands.damage.invulnerable", said
+    assert said == spared, said
     for item in ("kShears", "kStone", "kBucket"):
         _use_on(a, e, I[item])
         step_game(a, 1)
@@ -398,7 +423,7 @@ def a_sulfur_cube_with_tnt_is_lit(srv: Server):
     # ---- fire, an explosion
     said = said_one(a, f"damage {BALL} 1 minecraft:in_fire")
     settle(a)
-    assert said["translate"] == "commands.damage.invulnerable" and _sulfur_fuse(e) == 120, (said, e.data)      # (it is lit first)
+    assert said == spared and _sulfur_fuse(e) == 120, (said, e.data)      # (it is lit first)
     _sulfur_gone(a)
     _ask_all(a, [f'summon sulfur_cube {x + 3 + i} {y} {z} {{NoAI:1b,Tags:[b{i}],equipment:{{body:{{id:"minecraft:tnt"}}}}}}' for i in range(8)])
     step_game(a, 2)
@@ -407,7 +432,10 @@ def a_sulfur_cube_with_tnt_is_lit(srv: Server):
     shorts = [_sulfur_fuse(cube) for cube in of_type(a, "kSulfurCube").values()]
     assert all(m["translate"] == "commands.damage.success" for m in said) and len(shorts) == 8, (said, shorts)
     assert all(15 <= fuse <= 44 for fuse in shorts) and len(set(shorts)) > 1, shorts       # (all the same: once in 30^7)
+    # (What is dying burns down all the same, and one with a fuse that short goes off before it is gone.)
+    run_command(a, "gamerule tnt_explodes false")
     _sulfur_gone(a)
+    run_command(a, "gamerule tnt_explodes true")
 
     # ---- an arrow, and one that burns
     for fire, fuse in (("", -1), (",Fire:200s", 120)):
@@ -435,9 +463,38 @@ def a_sulfur_cube_with_tnt_is_lit(srv: Server):
 
 
 @test()
+def what_a_sulfur_cube_blows_up(srv: Server):
+    """The end of SulfurCube.tickFuse: a blast that is TNT's - it breaks what stands about, but not where mob_griefing is off, and a portal
+    too, but not of one that has come through one a while ago (PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR). One whose block is no TNT has a
+    fuse that is over, and that is all."""
+    a = _sulfur_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    fx, fz = x + 8, z + 2
+    for more, griefs, spares in (("", "true", False), (",PortalCooldown:300", "true", True), ("", "false", True)):
+        run_command(a, f"fill {fx - 4} {y - 3} {fz - 6} {fx + 7} {y - 1} {fz + 4} stone")
+        run_command(a, f"fill {fx} {y - 1} {fz} {fx + 3} {y + 3} {fz} obsidian")
+        run_command(a, f"fill {fx + 1} {y} {fz} {fx + 2} {y + 2} {fz} nether_portal[axis=x]")
+        run_command(a, f"gamerule mob_griefing {griefs}")
+        mark = len(a.explosions)
+        _mob(a, "kSulfurCube", f'summon sulfur_cube {fx + 2} {y} {fz - 1} {{Size:1,NoAI:1b,fuse:2{more},equipment:{{body:{{id:"minecraft:tnt"}}}}}}')
+        changed = step_game(a, 2)
+        settle(a)
+        assert len(a.explosions) == mark + 1 and not of_type(a, "kSulfurCube"), (more, griefs, a.explosions[mark:])
+        assert (changed.get((fx + 2, y - 1, fz - 2)) == 0) == (griefs == "true"), (more, griefs, changed)
+        assert ((fx + 1, y, fz) in changed, (fx + 2, y, fz) in changed) == (not spares, not spares), (more, griefs, changed)
+        run_command(a, "kill @e[type=!player]")
+    run_command(a, "gamerule mob_griefing true")
+    e = _sulfur(a, (x + 3.5, y, z + 0.5), "stone", "Size:1,NoAI:1b,fuse:5,Tags:[ball]")
+    mark = len(a.explosions)
+    step_game(a, 20)
+    assert e.id in a.entities and _entity_tag(a, BALL, "fuse") == "0" and len(a.explosions) == mark and _sulfur_block(e) == plain("kStone"), e.data
+
+
+@test()
 def a_dispenser_lights_a_sulfur_cube(srv: Server):
     """FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities: before anything else it lights one that holds TNT and is not lit, and
-    wears by it; what is lit already, or holds none, it sets a fire under."""
+    wears by it; what is lit already, or holds none, it sets a fire under. And DispenseItemBehavior's of TNT: a cube swallows it - where it
+    may go off, which is asked first."""
     a = _sulfur_start(srv)
     gun = Gun(a)
     e = _mob(a, "kSulfurCube", f'summon sulfur_cube {gun.middle} {{Size:1,NoAI:1b,Tags:[ball],equipment:{{body:{{id:"minecraft:tnt"}}}}}}')
@@ -453,6 +510,20 @@ def a_dispenser_lights_a_sulfur_cube(srv: Server):
     step_game(a, 2)
     _, _, changed = gun.fire("flint_and_steel")
     assert _sulfur_fuse(e) == -1 and changed.get(gun.front) == mc.BLOCK["kFire"], (e.data, changed)
+    setblock(a, gun.front, "air")
+    _sulfur_gone(a)
+
+    # (That it was a success is said of one that was lit, and that it was none of one that was refused; of what a cube swallows neither: so
+    # behind one that was refused a cube is fed with a click, until one has been lit again. The brush of a dispenser is such another.)
+    for rule, eats, how in (("true", True, DISPENSED), ("false", False, CLICKED), ("true", True, CLICKED), ("true", None, DISPENSED),
+                            ("true", True, DISPENSED)):
+        run_command(a, f"gamerule tnt_explodes {rule}")
+        e = None if eats is None else _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{Size:1,NoAI:1b}}")
+        events, holds, _ = gun.fire("tnt")
+        assert events == [how, SMOKE] and ("minecraft:tnt" in holds) == (eats is False), (rule, eats, events, holds)
+        assert len(of_type(a, "kTnt")) == (1 if eats is None else 0), (rule, eats, of_type(a, "kTnt"))
+        assert e is None or _sulfur_block(e) == (plain("kTnt") if eats else None), (rule, eats, e.equipment)
+        _sulfur_gone(a)
 
 
 @test()
@@ -536,18 +607,19 @@ def what_is_in_a_sulfur_cube_floats_or_sinks(srv: Server):
             assert len(highs) > 1 and all(2.4 < high < 2.75 for high in highs), (block, highs)
         else:
             assert all(abs(high) < 1e-6 for high in highs), (block, highs)
-        assert _entity_tag(a, BALL, "Air") == "300" and _entity_tag(a, BALL, "Health") == "8.0f", block
+        kept = _entity_tag(a, BALL, "Air"), _entity_tag(a, BALL, "Health")
+        assert kept == ("300s", "8.0f"), (block, kept)
         _sulfur_gone(a)
     _sulfur(a, (bx + 1.5, by, bz + 1.5), None, "Size:1,NoAI:1b,Tags:[ball]")
     step_game(a, 20)
-    assert int(_entity_tag(a, BALL, "Air")) < 300
+    assert int(_entity_tag(a, BALL, "Air").rstrip("s")) < 300
     _sulfur_gone(a)
     run_command(a, f"fill {bx - 1} {by} {bz - 1} {bx + 3} {by + 3} {bz + 3} air")
     setblock(a, (bx, by, bz), "powder_snow")
     for block in ("stone", None):
-        _sulfur(a, (bx + 0.5, by, bz + 0.5), block, "NoAI:1b,Tags:[ball]")
+        e = _sulfur(a, (bx + 0.5, by, bz + 0.5), block, "NoAI:1b,Tags:[ball]")
         step_game(a, 10)
-        assert (int(_entity_tag(a, BALL, "TicksFrozen")) > 0) == (block is None), block
+        assert ("TicksFrozen" in _cube_tag(a, e)) == (block is None), block       # (nought is not written)
         _sulfur_gone(a)
 
 
@@ -612,6 +684,34 @@ def a_lead_holds_a_sulfur_cube_that_has_a_block(srv: Server):
         settle(a)
         assert e.leash_holder == (a.entity_id if block else 0), (block, e.leash_holder)
         _sulfur_gone(a)
+
+    # One that has been led about lies as still as before when it is let go: its navigation told it where to go, and it does nothing about
+    # that (SulfurCubeMobMoveControl). By the server's own account, a line in a hundred of its ticks: nobody is told who rests.
+    e = _sulfur(a, (x + 3, y, z), "stone", "Size:1,Tags:[ball]")
+
+    def wakes() -> int:
+        """How many are not at rest, after a while."""
+        step_game(a, 100)
+        lines = len(tick_stats(srv))
+        for _ in range(2000):
+            if len(told := tick_stats(srv)) > lines + 1:
+                return int(told[-1][7]) - int(told[-1][8])
+            settle(a, ticks=1)
+        raise AssertionError("no account of its ticks")
+    before = wakes()
+    _use_on(a, e, I["kLead"])
+    run_command(a, f"tp @s {x - 6} {y} {z}")
+    was = _lies(a, BALL)
+    step_game(a, 60)
+    assert _lies(a, BALL)[0] < was[0] - 1.0, (was, _lies(a, BALL))
+    run_command(a, "clear @s")
+    run_command(a, "kill @e[type=item]")
+    run_command(a, f"tp @s {_lies(a, BALL)[0] - 2.5} {y} {z}")
+    _use_on(a, e, None)
+    settle(a)
+    assert e.leash_holder == 0, e.leash_holder
+    run_command(a, "kill @e[type=item]")
+    assert wakes() == before, (before, tick_stats(srv)[-1])
 
 
 def _sulfur_told(a: Client, asked) -> tuple:

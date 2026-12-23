@@ -528,7 +528,7 @@ void Game::list_walker(ai::Mind& m) {
 // ---------------------------------------------------------------------------- a mob that steers, and one that carries
 
 // Mob.getNavigation, getMoveControl: "if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()", which
-// asks the same of what that steers: who walks for a mob is the lowest of those that steer each other - and have a mind here.
+// asks the same of what that steers: who walks for a mob is the lowest of those that steer each other.
 u32 Game::walks_for(u32 row) const {
     for (u32 on; (on = controlled_vehicle(row)) != kNone && mind_of(ents_.slot[on]);) row = on;
     return row;
@@ -728,20 +728,6 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
     return {{near_players_.data() + cell.first, cell.count}, cell.within8};
-}
-
-// Mob.checkDespawn's first question - "level().getDifficulty() == Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()":
-// discard() - of the monsters that have no mind here. What thinks is asked in its turn of every pass (despawn_check);
-// nobody comes to these, whether something moves them or not, so they are looked for once, as the first pass behind the
-// change begins. (One that would come later is not made: can_spawn. And a game that stands still takes nobody, as
-// vanilla's: ServerLevel.tick asks "isEntityFrozen" first.)
-void Game::take_monsters() {
-    turned_peaceful_ = false;
-    constexpr u8 kMonster = gen::spawning::kMob | gen::spawning::kPeaceful;
-    // (From the last row down: what comes into the place of one that goes was behind it, and has been asked.)
-    for (u32 row = ents_.size(); row-- > players_.size();)
-        if ((gen::spawning::kTypes[ents_.type[row]].flags & kMonster) == gen::spawning::kMob && !mind_of(ents_.slot[row]))
-            remove_entity(ents_.slot[row]);
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
@@ -1208,7 +1194,6 @@ void Game::set_target(u32 row, ai::Mind& m, u32 target) {
         m.target = ents_.handle(target);
     // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
-    if (UNLIKELY(own_code.target_set != nullptr)) own_code.target_set(*this, row, m, target);
 }
 
 // LivingEntity.resolveMobResponsibleForDamage: what lives and hurt it is remembered - "setLastHurtByMob" - unless

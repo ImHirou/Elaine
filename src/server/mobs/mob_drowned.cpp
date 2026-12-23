@@ -85,12 +85,8 @@ struct ClassCode<struct Drowned> {
     using T = Game::MobTick;
     using Row = mobs::GoalRow;
 
-    static bool in_water(const Game& g, u32 row) {  // Entity.isInWater
-        const u32 slot = g.ents_.slot[row];
-        return slot < g.movers_.size() && g.movers_[slot].body.in_water;
-    }
     // "if (target != null) return !level().isBrightOutside() || target.isInWater(); return false"
-    static bool ok_target(const Game& g, u32 target) { return target != kNone && (!g.bright_outside() || in_water(g, target)); }
+    static bool ok_target(const Game& g, u32 target) { return target != kNone && (!g.bright_outside() || g.in_water(target)); }
     static bool holds_trident(const Game& g, u32 row) {  // "getMainHandItem().is(Items.TRIDENT)"
         const ItemStack& held = g.equipment(row, eq::kMainhand);
         return !held.empty() && held.item() == it::kTrident;
@@ -100,7 +96,7 @@ struct ClassCode<struct Drowned> {
     static bool wants_to_swim(const Game& g, u32 row, const ai::Mind& m) {
         if (own<DrownedOwn>(m, mobs::kClassDrowned).searching_for_land) return true;
         const u32 target = g.target_of(row, m);
-        return target != kNone && in_water(g, target);
+        return target != kNone && g.in_water(target);
     }
 
     // DrownedMoveControl.tick
@@ -125,7 +121,7 @@ struct ClassCode<struct Drowned> {
     }
 
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
-        return in_water(g, row) ? u32{snd::kEntityDrownedAmbientWater} : sound;
+        return g.in_water(row) ? u32{snd::kEntityDrownedAmbientWater} : sound;
     }
 
     // ---- what it holds

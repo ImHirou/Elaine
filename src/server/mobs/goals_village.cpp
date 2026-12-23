@@ -18,8 +18,6 @@ namespace poi = world::poi;
 
 namespace {
 
-ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
-
 struct MoveThroughState {
     ai::Path* path;  // path: from canUse to start
     BlockPos poi;    // poiPos
@@ -75,14 +73,14 @@ bool Goals::move_through_village_can_use(T& t, const Row& row, void* state) {
         --s.visited_count;
     }
     if (row.f[0] != 0.0f && g.bright_outside()) return false;
-    const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
+    const BlockPos at = block_position(t.self);
     if (LIKELY(!g.close_to_village(at, 6))) return false;
     Weigh weigh{g.poi_, s, at};
     ai::PosAsk ask = pos_ask(t);
     ask.value = &Weigh::value, ask.ctx = &weigh;
     double land[3];
     if (!ai::land_random_pos(ask, 15, 7, land)) return false;
-    const std::optional<BlockPos> target = next_place(g.poi_, s, {floor_i(land[0]), floor_i(land[1]), floor_i(land[2])});
+    const std::optional<BlockPos> target = next_place(g.poi_, s, {floor_int(land[0]), floor_int(land[1]), floor_int(land[2])});
     if (!target) return false;
     s.poi = *target;
     // "navigation.setCanOpenDoors(canDealWithDoors.getAsBoolean()); createPath(...); navigation.setCanOpenDoors(true)" - and true
@@ -103,7 +101,7 @@ bool Goals::move_through_village_can_use(T& t, const Row& row, void* state) {
                                    static_cast<double>(s.poi.z) + 0.5};
         double step[3];
         if (!ai::default_random_pos_towards(pos_ask(t), 10, 7, towards, 1.5707963705062866, step)) return false;
-        s.path = path_to({floor_i(step[0]), floor_i(step[1]), floor_i(step[2])}, breaks_doors);
+        s.path = path_to({floor_int(step[0]), floor_int(step[1]), floor_int(step[2])}, breaks_doors);
         if (!s.path) return false;
     }
     // A door on the way: it goes as far as the door, and not beyond.

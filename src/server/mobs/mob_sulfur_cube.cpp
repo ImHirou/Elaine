@@ -172,8 +172,8 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
         if (was.empty()) {  // (of one that holds another block now there are none any more)
             T t = g.tick_of(slot, row, *m, g.kind_of(slot, row));
             g.remove_goals(t);
-            // (Its MoveControl does nothing while there is a block in it, and nobody tells it anything: what it was told last -
-            // by a goal that was stopped just now, it may be - it does when the block is out again, and it rests until then.)
+            // (Its MoveControl does nothing while there is a block in it: what it was told last - by a goal that was stopped just
+            // now, it may be - it does when the block is out again, and it rests until then.)
             o.wanted = m->move_op, m->move_op = ai::kMoveWait;
         }
         ai::set_speed(*m, 0.0f);
@@ -494,7 +494,9 @@ void SulfurCubeCode::step(T& t) {
 
 // SulfurCubeMobMoveControl.tick: "if (!mob.hasBodyItem()) super.tick()"
 void SulfurCubeCode::move_control(T& t) {
-    if (!has_block(t.g, t.row)) CubeCode::move_control(t);
+    if (LIKELY(!has_block(t.g, t.row))) return CubeCode::move_control(t);
+    // (Nobody tells it anything but the lead it is on, whose way it goes: that, too, is for when the block is out.)
+    if (UNLIKELY(t.mind.move_op != ai::kMoveWait)) its(t.mind).wanted = t.mind.move_op, t.mind.move_op = ai::kMoveWait;
 }
 
 // SulfurCubeLookControl.tick: one with a block in it lies on one of its sides - "closeAngle = Mth.wrapDegrees90(getYRot());

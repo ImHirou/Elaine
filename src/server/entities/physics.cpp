@@ -60,9 +60,6 @@ float player_height(u32 pose_now) { return pose_size(pose_now).height; }
 
 // ---------------------------------------------------------------------------- the list
 
-// EntityTypeTags.BURN_IN_DAYLIGHT
-static bool burns_in_daylight(u32 type) { return mobs::kBurnsInDaylight[type >> 6] >> (type & 63) & 1; }
-
 // Level.addFreshEntity, for what ticks: its place at the end of the list, and its Body.
 void Game::start_ticking(u32 slot, u8 mover) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -218,7 +215,6 @@ void Game::tick_entities() {
     entities_ticked_ = true;
     ticked_ = 0;
     if (UNLIKELY(shot_cells_kept_) && tick_ - shots_asked_ > kShotCellsKept) keep_shot_cells(false);
-    if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
     if (UNLIKELY(!laying_.empty())) lay_eggs_due();
     refresh_pending_attributes();
@@ -229,19 +225,14 @@ void Game::tick_entities() {
     if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
-    const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
         if (entry & kAsleep) {
             // A hole; or a living entity at rest, whose tick changes nothing; or an item at rest.
-            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns | kAsleepBoat | kAsleepKnot))) continue;
+            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBoat | kAsleepKnot))) continue;
             if (entry & kAsleepItem) {
                 rest_item(entry & kSlotMask);
-                continue;
-            }
-            if (entry & kAsleepBurns) {  // ...or a body at rest that the sun burns: which is all that could change it
-                if (sun) burn_at_rest(entry & kSlotMask);
                 continue;
             }
             if (entry & kAsleepKnot) {  // ...or a lead's knot: who is older than it is still held in the tick that takes it down
@@ -507,7 +498,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
-    const bool sunned = !mind && burns_in_daylight(ents_.type[row]);
     // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
     // was made once - or its own.
     phys::Kind own;
@@ -800,14 +790,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of a body that has no mind here, where it is one that the sun burns. (Of one at
-    // rest too: burn_at_rest. One that has just been set alight has a tick in full before it.)
-    if (UNLIKELY(sunned)) {
-        if ((row = ents_.by_slot(slot)) == kNone) return;
-        burn_undead(row);
-        if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
-        wants |= movers_[slot].body.fire_ticks > 0;
-    }
     // ...and the tail of Shulker.tick: where it can stay, and how far it is open by now.
     if (UNLIKELY(mind != nullptr) && UNLIKELY(kind.never_moves)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -834,14 +816,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (same && !pushed && !hurting && !wants && LIKELY(!w.walled) && !portal_counts(slot)) sleep(slot);
 }
 
-// What of the tick of a body at rest may change it, where the sun burns it and it has no mind here (kAsleepBurns): Mob.aiStep's
-// burnUndead. (Set alight it is awake: Game::ignite.)
-void Game::burn_at_rest(u32 slot) {
-    const u32 row = ents_.by_slot(slot);
-    const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-    if (LIKELY(chunk != nullptr) && chunk->ticking) burn_undead(row);
-}
-
 // At rest from now on: tick_entities() passes it by (a living entity), or gives it rest_item() or boat_stirs(). (Not who rides,
 // nor what is ridden: the one is taken along, the other has the ticks of who sits on it behind its own.)
 void Game::sleep(u32 slot) {
@@ -850,13 +824,9 @@ void Game::sleep(u32 slot) {
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
     const bool item = mv.kind == gp::kMoverItem;
-    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none. A boat goes
-    // on looking for who is about it.)
-    const u32 still = item                                                 ? kAsleepItem
-                      : mv.kind == gp::kMoverBoat                          ? kAsleepBoat
-                      : mind_of(slot)                                      ? kAsleepThinks
-                      : burns_in_daylight(ents_.type[ents_.by_slot(slot)]) ? kAsleepBurns
-                                                                           : 0;
+    // (A mob goes on thinking: tick_entities gives it think_at_rest. A boat goes on looking for who is about it. An armor stand
+    // does neither.)
+    const u32 still = item ? kAsleepItem : mv.kind == gp::kMoverBoat ? kAsleepBoat : mind_of(slot) ? kAsleepThinks : 0;
     tick_order_[mv.order] = slot | kAsleep | still;
     ++asleep_;
     asleep_living_ += !item;
