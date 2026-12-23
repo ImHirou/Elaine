@@ -296,8 +296,8 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # ordinal - NEUTRAL, but what is hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant
 # nothing here is).
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
-            "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
-SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
+            "kSplashPlayer", "kSplashDolphin"]                        # entity.player.splash, entity.player.splash.high_speed; entity.dolphin.splash
+SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer", "Dolphin": "kSplashDolphin"}
 SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "SulfurCube": 6, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7,
                 "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
@@ -864,6 +864,9 @@ struct Shape {
                         NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
                         set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS | DRIFTS):
                     die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
+                # (...and one that is in a table for something else says nothing of its splash.)
+                if "getSwimSplashSound" in declared.get(c, set()) and c not in SPLASH:
+                    die(f"{name}: {c} has a splash of its own, and SPLASH has no word for it")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
             die(f"{name}: gamedata/entities.json has no eye_height / fire_immune for it - run: mcgen.py gamedata")

@@ -173,6 +173,8 @@ bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     if (UNLIKELY(row.f[0] != 0.0f) && g.ents_.type[by] == g.ents_.type[t.row]) return false;
     // ...and a vindicator's is Raider's: whoever is of that class (kOptIgnoreRaiders).
     if (UNLIKELY(row.opts & mobs::kOptIgnoreRaiders) && listed(mobs::kRaiders, g.ents_.type[by])) return false;
+    // ...and of a family's own what its selector says (a dolphin's: Guardian.class).
+    if (UNLIKELY(row.select != 0) && !named_select(t, row.select, by)) return false;
     // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
     Game::Targeting how;
     how.combat = true, how.line_of_sight = false, how.test_invisible = false;

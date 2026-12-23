@@ -249,9 +249,13 @@ and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_co
 **A goal that moves its mob itself** (`BreathAirGoal.tick`: `moveRelative`, then `move`) does so by `Game::stroke`: two moves in a tick,
 and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
 
-What is still a class's own, and no row: a squid's velocity (the tail of its `aiStep`: the hook `after`), a dolphin's leap,
-its moistness and its full breath with `NoAI`, a fish's flop, a guardian's on land. None of this is recorded: it is held by
-`tests/unit/swim_test.cpp`, and by the probe's steps of each of these mobs once they think.
+**A squid's velocity is its class's** (the tail of its `aiStep`: the hook `after`, `server/mobs/mob_squid.cpp`): `travel` takes it where the last
+tick left it, and then its stroke says what it has for the next - the arithmetic is `ai/squid.hpp`. In water it never rests: its strokes go
+on, and its clients are told of each. A dolphin's leap, its flop on land, its moistness, and that one with `NoAI` has all its air, are its
+class's too (`server/mobs/mob_dolphin.cpp`).
+
+What is still to come, and no row: a fish's flop, a guardian's on land. None of all this is recorded: it is held by
+`tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the probe's steps of each of these mobs (`mob_probe.py`, parts `squids`, `dolphin`).
 
 ## A player's velocity
 
