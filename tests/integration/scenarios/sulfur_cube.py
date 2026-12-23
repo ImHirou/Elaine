@@ -86,7 +86,7 @@ def sulfur_cubes_are_of_two_sizes(srv: Server):
     give(a, 36, I["kSulfurCubeSpawnEgg"], 2)
     hold(a, 0)
     click(a, (int(x) + 2, int(y) - 1, int(z)), 1, 1)
-    settle(a)
+    collect(a)
     (grown,) = of_type(a, "kSulfurCube").values()
     _sulfur_is(a, grown, 2, False, 8.0)
     _use_on(a, grown, I["kSulfurCubeSpawnEgg"])
@@ -166,15 +166,17 @@ def a_sulfur_cube_is_what_its_block_makes_of_it(srv: Server):
     (equipItem: collectEquipmentChanges at once) - before it has ticked."""
     a = _sulfur_start(srv)
     x, y, z = SPAWN
+    # (An explosion's push nothing makes larger - that attribute is nought at the least -, a blow's is by a ball of wool.)
     names = ("knockback_resistance", "explosion_knockback_resistance", "bounciness", "friction_modifier", "air_drag_modifier")
     makes = {None: (0.0, 0.0, 0.0, 1.0, 1.0),
              "stone": (0.4000000059604645, 0.4000000059604645, 0.6000000238418579, 1.0 + -0.699999988079071, 1.0 + -0.9499999992549419),
-             "white_wool": (-1.0, -1.0, 1.0, 1.0 + -0.699999988079071, 1.0 + 0.7999999523162842),
-             "oak_planks": (-2.0, -2.0, 0.8999999761581421, 1.0 + -0.699999988079071, 1.0 + -0.9900000002235174),
+             "white_wool": (-1.0, 0.0, 1.0, 1.0 + -0.699999988079071, 1.0 + 0.7999999523162842),
+             "oak_planks": (-2.0, 0.0, 0.8999999761581421, 1.0 + -0.699999988079071, 1.0 + -0.9900000002235174),
              "iron_block": (0.5, 0.5, 0.4000000059604645, 1.0 + -0.5999999940395355, 1.0 + -0.8999999985098839)}
     for block, is_ in makes.items():
         e = _sulfur(a, (x + 3, y, z), block, "NoAI:1b,Tags:[ball]")
-        assert tuple(_attribute(a, [e], f"{name} get")[0] for name in names) == is_, block
+        got = tuple(_attribute(a, [e], f"{name} get")[0] for name in names)
+        assert got == is_, (block, got, is_)
         _sulfur_gone(a)
 
     e = _sulfur(a, (x + 3, y, z), None, "Size:1,NoAI:1b,Tags:[ball]")
@@ -305,21 +307,23 @@ def a_sulfur_cube_with_a_block_is_pushed_on(srv: Server):
 
 @test()
 def a_sulfur_cube_bounces_and_makes_no_steps(srv: Server):
-    """BOUNCINESS, and AbstractCubeMob.tick: one with wool in it that falls five blocks comes up again, more than once, and is heard to each
-    time it comes down (SULFUR_CUBE_BOUNCE); one that slides over the ground is not heard to step (playStepSound: "if (!hasBodyItem())")."""
+    """BOUNCINESS, and AbstractCubeMob.tick: one with planks in it that falls five blocks comes up again nine tenths as fast as it came down,
+    more than once - one with wool in it, which the air holds up, not half a block -, and is heard to each time it comes down
+    (SULFUR_CUBE_BOUNCE); one that slides over the ground is not heard to step (playStepSound: "if (!hasBodyItem())")."""
     a = _sulfur_start(srv)
     x, y, z = SPAWN
-    _sulfur(a, (x + 3, y + 5, z), "white_wool", "Size:1,Tags:[ball]")
-    highs, down, was = [], 0, 5.0
-    for _ in range(120):
-        mark = len(a.sounds)
-        step_game(a, 1)
-        down += len(_sulfur_heard(a, "kEntitySulfurCubeBounce", mark))
-        highs.append(_lies(a, BALL)[1] - y)
-    lows = [i for i in range(1, len(highs) - 1) if highs[i] <= highs[i - 1] and highs[i] < highs[i + 1]]
-    tops = [max(highs[i:]) for i in lows]
-    assert len(lows) >= 2 and down >= 2 and 1.0 < tops[0] < was and tops == sorted(tops, reverse=True), (lows, tops, down)
-    _sulfur_gone(a)
+    for block, least, most in (("oak_planks", 3.0, 5.0), ("white_wool", 0.3, 0.6)):
+        _sulfur(a, (x + 3, y + 5, z), block, "Size:1,Tags:[ball]")
+        highs, down = [], 0
+        for _ in range(100):
+            mark = len(a.sounds)
+            step_game(a, 1)
+            down += len(_sulfur_heard(a, "kEntitySulfurCubeBounce", mark))
+            highs.append(_lies(a, BALL)[1] - y)
+        lows = [i for i in range(1, len(highs) - 1) if highs[i] <= highs[i - 1] and highs[i] < highs[i + 1]]
+        tops = [max(highs[i:]) for i in lows]
+        assert len(lows) >= 2 and down >= 2 and least < tops[0] < most and tops == sorted(tops, reverse=True), (block, lows, tops, down)
+        _sulfur_gone(a)
 
     # Packed ice slides (friction_modifier 0.05): what an arrow gives it takes it blocks far.
     _sulfur(a, (x + 3, y, z), "packed_ice", "Size:1,Tags:[ball]")
@@ -355,10 +359,8 @@ def a_sulfur_cube_with_tnt_is_lit(srv: Server):
         settle(a)
         assert _sulfur_fuse(e) == 120 and _entity_tag(a, BALL, "fuse") == "120", (item, e.data)
         assert len(_sulfur_heard(a, "kEntityTntPrimed", mark)) == 1 and server_menu(a)[36] == left, (item, server_menu(a)[36])
-        if item == "fire_charge":
-            _sulfur_gone(a)
+        _sulfur_gone(a)
     change_mode(a, "gamemode creative")
-    _sulfur_gone(a)
 
     # ---- it burns down, whatever is done to it
     e = ball()
@@ -519,6 +521,7 @@ def what_is_in_a_sulfur_cube_floats_or_sinks(srv: Server):
     x, y, z = SPAWN
     bx, by, bz = int(x) + 3, int(y), int(z) - 2
     run_command(a, f"fill {bx - 1} {by} {bz - 1} {bx + 3} {by + 3} {bz + 3} glass")
+    run_command(a, f"fill {bx} {by + 3} {bz} {bx + 2} {by + 3} {bz + 2} air")
     run_command(a, f"fill {bx} {by} {bz} {bx + 2} {by + 2} {bz + 2} water")
     for block, floats in (("white_wool", True), ("oak_planks", True), ("stone", False), ("iron_block", False)):
         _sulfur(a, (bx + 1.5, by + 1.0, bz + 1.5), block, "Size:1,Tags:[ball]")
@@ -666,7 +669,8 @@ def a_sulfur_cube_crosses_with_what_is_in_it(srv: Server):
     x, y, z = SPAWN
     e = _sulfur(a, (x + 3, y, z), "tnt", "Size:1,NoAI:1b,NoGravity:1b,Tags:[ball]")
     _use_on(a, e, I["kFlintAndSteel"])
-    before = _sulfur_told(a, lambda what: said_one(a, what))
+    # (With somebody in the nether every dimension is asked who the ball is: the answer comes some loops later.)
+    before = _sulfur_told(a, lambda what: reaches(a, what, (b,))[0])
     assert before[0] == "1" and before[3] == "120" and before[6] == '"minecraft:tnt"', before
     reaches(a, f"execute in minecraft:the_nether run tp {BALL} 10.5 90 8.5", (b,))
     pass_ticks((a, b), lambda _: of_type(b, "kSulfurCube") and e.id not in a.entities)

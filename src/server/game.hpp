@@ -2077,6 +2077,7 @@ class Game {
     float scale_by_class(u32 row) const;                      // ClassHooks::scale; 1 of one that has none
     static std::span<const unsigned short> touching_types();  // ...and those that have ClassHooks::touched
     void touch_mobs(u32 pi);
+    std::vector<entity::Handle> touch_scratch_;
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
     PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now

@@ -31,9 +31,12 @@ struct ClassCode<Cubes> {
     static void look_at(ai::Self& self, double xd, double yd, double zd);
     static void wants(T& t, double speed_modifier);
     static void heads_for(T& t, float yaw, bool aggressive);
-    // NaturalSpawner turns what it makes, and no head: that looks south, and with it, once it is said to be of another size than
-    // the smallest, all of it (onSyncedDataUpdated) - before its finalizeSpawn.
-    static void looks_south(Game& g, u32 slot, SpawnReason reason);
+    // How the head is turned of one that nobody has turned, which is as LivingEntity's constructor leaves it:
+    // "setYRot(random.nextFloat() * 6.2831855f); yHeadRot = getYRot()" - degrees, and so all but south. "snapTo(..)", which puts
+    // whoever comes by itself or of another where it is to be, turns no head - and with that goes all of it, once it is said to
+    // be of another size than the smallest (onSyncedDataUpdated). `comes_by_itself`: ahead of its finalizeSpawn; of nobody else.
+    static void head_as_made(Game& g, u32 row);
+    static void comes_by_itself(Game& g, u32 slot, SpawnReason reason);
 
     // ---- its tick, and what is about it: the hooks of AbstractCubeMob (each the port of the method it is named for there)
     static void made(Game& g, ai::Mind& m);

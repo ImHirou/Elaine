@@ -30,8 +30,9 @@ def _cubes_gone(a: Client) -> None:
 
 
 def _cube_heard(a: Client, ticks: int, jump: str, squish: str, tag: str | None = None) -> tuple[list, list, list]:
-    """Of so many ticks those in which a cube was heard to jump, and to come down: (tick, source, volume, pitch). And, of one with a
-    tag, where it was at the end of each."""
+    """Of so many ticks those in which a cube was heard to jump, and to come down behind that: (tick, source, volume, pitch). And, of
+    one with a tag, where it was at the end of each. (The first time it is heard to come down is where it was put, and its first
+    jump is due at once.)"""
     up, down, been = [], [], []
     for tick in range(ticks):
         mark = len(a.sounds)
@@ -41,7 +42,7 @@ def _cube_heard(a: Client, ticks: int, jump: str, squish: str, tag: str | None =
                 (up if sound == mc.SOUND[jump] else down).append((tick, source, volume, pitch))
         if tag:
             been.append(_lies(a, f"@e[tag={tag},limit=1]"))
-    return up, down, been
+    return up, [landed for landed in down if up and landed[0] > up[0][0]], been
 
 
 def _cube_tag(a: Client, e) -> str:
@@ -213,7 +214,7 @@ def cubes_are_after_who_is_near_their_height(srv: Server):
     a = monster_start(srv)
     run_command(a, "tick rate 1000")
     x, y, z = SPAWN
-    run_command(a, "gamemode survival")
+    change_mode(a, "gamemode survival")
     # (One without a speed hops where it is, a block and a quarter high: from seven blocks up nobody is ever within four of it.)
     setblock(a, (int(x), int(y) + 6, int(z)), "stone")
     for off, near in ((7, False), (0, True)):
@@ -233,33 +234,32 @@ def cubes_are_after_who_is_near_their_height(srv: Server):
 def cubes_hurt_whom_they_touch(srv: Server):
     """dealDamage: whom a cube touches it hurts by its blow - by its size, a magma cube two more -, as often as they may be hurt; the
     smallest slime hurts nobody, a cube without an AI neither. A player in survival is hurt by one that stands beside them, and heard to
-    be hit."""
+    be hit. (And in a game that stands still, too: who plays ticks on, and touches what is there. So nobody counts those ticks here,
+    and she has the health for any number of them.)"""
     a = monster_start(srv)
     run_command(a, "tick rate 1000")
     x, y, z = SPAWN
-    run_command(a, "gamemode survival")
+    change_mode(a, "gamemode survival")
     step_game(a, 60)        # (whoever has just come cannot be hurt for a while)
+    run_command(a, "gamerule natural_health_regeneration false")
+    run_command(a, "attribute @s minecraft:max_health base set 1000")
     for name, size, more, hurts in (("slime", 4, "", 4.0), ("slime", 2, "", 2.0), ("slime", 1, "", None), ("magma_cube", 1, "", 3.0),
                                     ("magma_cube", 2, "", 4.0), ("slime", 4, "NoAI:1b,", None)):
         run_command(a, "effect give @s minecraft:instant_health 1 9")
         step_game(a, 21)
-        assert a.health == 20.0
+        assert a.health == 1000.0, a.health
+        mark, heard = len(a.damage_events), len(a.sounds)
         # Close enough that the box of the one meets the box of the other, a block wider: not so near that it hops onto them.
         e = _cube(a, name, (x + 0.3 + 0.26 * size + 0.4, y, z), f"{more}Size:{size - 1},{NO_SPEED}")
-        mark, heard = len(a.damage_events), len(a.sounds)
-        step_game(a, 1)
-        first = a.health
-        step_game(a, 24)
+        step_game(a, 31)
         hits = a.damage_events[mark:]
         if hurts is None:
-            assert not hits and a.health == 20.0, (name, size, more, hits, a.health)
+            assert not hits and a.health == 1000.0, (name, size, more, hits, a.health)
         else:
             mob_attack = mc.DAMAGE_TYPE["minecraft:mob_attack"]
-            # (DAMAGE_COOLDOWN 20: again as soon as half of it is over - a hit in ten ticks.)
-            assert first == 20.0 - hurts and hits, (name, size, first, hits)
             assert all(hit[:4] == (a.entity_id, mob_attack, e.id, e.id) for hit in hits), hits
-            # (...and what is well fed mends meanwhile, by a point in ten ticks at the most.)
-            assert 2 <= len(hits) <= 3 and 20.0 - len(hits) * hurts <= a.health <= 22.0 - len(hits) * hurts, (hits, a.health)
+            # (DAMAGE_COOLDOWN 20: again as soon as half of it is over - a hit in ten ticks.)
+            assert len(hits) >= 3 and a.health == 1000.0 - len(hits) * hurts, (name, size, hits, a.health)
             attack = [s for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntitySlimeAttack"]]
             assert len(attack) == len(hits) and all(s[3] == 1.0 and 0.8 <= s[4] <= 1.2 for s in attack), attack
         _cubes_gone(a)

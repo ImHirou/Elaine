@@ -2677,8 +2677,8 @@ inline constexpr unsigned char kFloor[] = {
     stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
     stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
 
-    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
-    # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
+    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one
+    # (Game::frog_eats).
     frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
 
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")

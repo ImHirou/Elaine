@@ -109,7 +109,7 @@ void CubeCode::set_size(Game& g, u32 row, i32 size, bool heals) {
     const i32 actual = std::clamp(size, kMinSize, kMaxSize);  // "Mth.clamp(size, 1, 127)"
     if (g.ents_.set_shown(row, kIdSize, actual)) {
         // onSyncedDataUpdated: "refreshDimensions(); setYRot(yHeadRot); yBodyRot = yHeadRot; if (isInWater() &&
-        // random.nextInt(20) == 0) doWaterSplashEffect()" - so one that spawns somewhere, whose head nobody turned, looks south
+        // random.nextInt(20) == 0) doWaterSplashEffect()" - so one that spawns somewhere looks as its head does (head_as_made),
         // unless it is the smallest.
         g.ents_.yaw[row] = g.ents_.head_yaw[row];
         if (ai::Mind* m = g.mind_of(slot)) m->body_yaw = g.ents_.head_yaw[row];
@@ -139,6 +139,7 @@ u32 CubeCode::make(Game& g, u32 type, double x, double y, double z, i32 size) {
     if (!g.can_spawn(type) || g.ents_.full()) return kNone;
     const u32 slot = g.summon(type, x, y, z, 0.0f);
     const u32 row = g.ents_.by_slot(slot);
+    head_as_made(g, row);
     set_size(g, row, size, true);
     g.ents_.yaw[row] = g.random_float() * 360.0f;  // (snapTo turns its body no more than its head)
     g.tracker_.created_as_it_is(row);
@@ -152,6 +153,10 @@ u32 CubeCode::make(Game& g, u32 type, double x, double y, double z, i32 size) {
 void CubeCode::made(Game& g, ai::Mind& m) {
     const u32 row = g.ents_.by_slot(m.slot);
     g.ents_.make_cold(row);  // (its size is its own: ClassHooks::size)
+    // CubeMobMoveControl's constructor: "yRot = 180.0f * cubeMob.getYRot() / 3.1415927f", of what LivingEntity's has just turned
+    // it to, "random.nextFloat() * 6.2831855f": some way or other, all round. It turns there for as long as no goal says another:
+    // what is made in the air - a part of one that died - goes that way until it comes down.
+    own<CubeOwn>(m, mobs::kClassAbstractCubeMob).yaw = 180.0f * (g.random_float() * 6.2831855f) / 3.1415927f;
     set_size(g, row, kMinSize, true);
 }
 
@@ -246,7 +251,7 @@ float CubeCode::volume(const Game& g, u32 row, float volume) { return volume * s
 // << sizeScale, true)".
 void CubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
     if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable, group.baby_chance = 0.0f;
-    looks_south(g, slot, reason);
+    comes_by_itself(g, slot, reason);
     g.finalize_shared(slot, group, reason);
     const u32 row = g.ents_.by_slot(slot);
     if (row == kNone) return;
@@ -256,12 +261,19 @@ void CubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason
     set_size(g, row, 1 << scale, true);
 }
 
+// (Its MoveControl was made of the same draw.)
+void CubeCode::head_as_made(Game& g, u32 row) {
+    ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+    if (!m) return;
+    g.ents_.head_yaw[row] = own<CubeOwn>(*m, mobs::kClassAbstractCubeMob).yaw * 3.1415927f / 180.0f;
+    m->body_yaw = 0.0f;
+}
+
 // "mob.snapTo(x, y, z, random.nextFloat() * 360.0f, 0.0f)", which turns no head.
-void CubeCode::looks_south(Game& g, u32 slot, SpawnReason reason) {
+void CubeCode::comes_by_itself(Game& g, u32 slot, SpawnReason reason) {
     if (reason != SpawnReason::kNatural && reason != SpawnReason::kChunkGeneration) return;
     const u32 row = g.ents_.by_slot(slot);
-    g.ents_.head_yaw[row] = 0.0f;
-    if (ai::Mind* m = g.mind_of(slot)) m->body_yaw = 0.0f;
+    head_as_made(g, row);
     g.tracker_.created_turned(row);
 }
 
@@ -311,6 +323,7 @@ void CubeCode::removed(Game& g, u32 slot, bool leaves) {
         g.convert_common(slot, made, false);
         // setUpSplitCube: "cubeMob.setSize(halfSize, true); cubeMob.snapTo(..., random.nextFloat() * 360.0f, 0.0f)"
         const u32 part = g.ents_.by_slot(made);
+        head_as_made(g, part);
         set_size(g, part, half, true);
         g.ents_.yaw[part] = g.random_float() * 360.0f;
         if (sulfur) g.set_age(part, Game::baby_start_age(type));  // SulfurCube.setUpSplitCube: "cubeMob.setBaby(true)"
