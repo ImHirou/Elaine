@@ -1196,6 +1196,7 @@ void Game::leave_wall_grid(u32 slot) {
 // One that is a wall now and not then (ClassHooks::solid, which says to whom) may be one to somebody from now on, or is one to
 // nobody. Its class says so wherever that changes: whoever is among the walls costs every move about it.
 void Game::be_wall(u32 row, bool on) {
+    DCHECK(!on || static_cast<double>(size_of(row).width) / 2.0 <= kWallReach);  // (else nobody finds it by its rim: wall_boxes)
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size() || !(movers_[slot].in_grid || movers_[slot].in_still_grid) || (movers_[slot].wall != kNone) == on)
         return;
@@ -1236,12 +1237,12 @@ bool Game::collides_with_all(u32 slot) const {
 
 bool Game::wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const {
     if (LIKELY(wall_grid_.size() == 0)) return false;
-    // How far a box of theirs may reach from where its entity is (side_of): a happy ghast's is four blocks wide. (A shulker's,
-    // open at a wall: a block and a half.)
-    constexpr double kReach = 2.0;
-    static_assert(static_cast<double>(entity_type::kInfo[entity_type::kHappyGhast].width / 2.0f) <= kReach && [] {
+    // How far a box of theirs may reach from where its entity is (side_of) - of a type that is one always; who is one at times
+    // is asked by be_wall. (A shulker's, open at a wall: a block and a half.)
+    constexpr double kReach = kWallReach;
+    static_assert([] {
         for (const entity_type::Info& info : entity_type::kInfo)
-            if (info.solid && static_cast<double>(info.width / 2.0f) > kReach) return false;
+            if (info.solid && static_cast<double>(info.width / 2.0f) > kWallReach) return false;
         return true;
     }());
     const world::Aabb wide = world::inflated(area, 1.0E-7, 1.0E-7, 1.0E-7);

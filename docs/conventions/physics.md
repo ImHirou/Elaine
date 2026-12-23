@@ -90,7 +90,8 @@ row to a vanilla server.
 carries somebody and meets another happy ghast. Whoever moves is stopped by such a box, stands on it, steps up onto it, and an item
 inside one looks for a way out, as of a block; what flies hits it as before. Which type is one is `SOLID` in gen.py (held to the
 classes that declare the method); **one that is a wall now and not then** calls `Game::be_wall(row, on)` wherever that changes, and
-says to whom with its class's `ClassHooks::solid`. They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
+says to whom with its class's `ClassHooks::solid` - and `Game::wake_at_wall(row)` where it was among them already and is one to more from
+now on, for an item that rests in it. None may be wider than `Game::kWallReach` says. They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
 `Game::phys_world` hands a tick the question (`phys::World::walls_in`) only where there is anybody in it: in a world without one
 a move pays a test. Rules that go with it:
 
