@@ -18,10 +18,7 @@
 // a menu does is server/items/inventory.cpp.
 //
 // What is NOT here:
-//   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
-//   * what a leaving player has on a menu's cursor or in a crafting grid is not dropped: a
-//     player's inventory is not kept either;
-//   * ContainerOpenersCounter counts by a box around the chest; here a player counts while its
+//   * ContainerOpenersCounter counts by a box around the chest; here a player who is no spectator counts while its
 //     menu is open on the chest - and that closes when it walks away (stillValid). A copper golem
 //     counts as it does there (Game::golems_at_chest).
 #include <algorithm>
