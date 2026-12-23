@@ -103,7 +103,8 @@ struct ClassCode<Parrot> {
 
     // ---- its tick
 
-    // aiStep, ahead of super's: "if (level().getRandom().nextInt(400) == 0) imitateNearbyMobs(level(), this)".
+    // aiStep, ahead of super's: "if (level().getRandom().nextInt(400) == 0) imitateNearbyMobs(level(), this)" - ahead of its base
+    // tick here, which changes nothing of it: one at rest has no other (ClassHooks::acts), and is heard as well.
     static bool before(Game& g, u32, u32& row, ai::Mind&) {
         if (UNLIKELY(g.random_int(400) == 0)) g.imitate_nearby(row);
         return true;

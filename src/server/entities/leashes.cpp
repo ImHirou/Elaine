@@ -19,7 +19,6 @@
 // What is NOT here:
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
 //     one that can hold four) is pulled as it is there;
-//   * mob_griefing, whose rule is as it is made;
 //   * the statistic and the advancement of who used the item.
 #include "server/entities/leashes.hpp"
 
@@ -265,7 +264,7 @@ u32 Game::lead_holder(u32 slot) {
                        (dirty_[holder] & kLeaving) && !players_[holder].dead && !players_[holder].respawn_whole);
     if (away && !gone) return kNone;
     if (gone || holder == kNone || !holds_leads(holder)) {
-        let_go(slot, true);  // (GameRules.ENTITY_DROPS is as it is made)
+        let_go(slot, entity_drops_);  // "if (getGameRules().get(ENTITY_DROPS)) dropLeash(); else removeLeash()"
         return kNone;
     }
     return holder;
@@ -391,7 +390,7 @@ bool Game::drop_all_leads(u32 row, u32 by) {
 // Entity.shearOffAllLeashConnections(player): ...and it is heard.
 bool Game::shear_leads(u32 row, u32 by) {
     const BlockPos at = block_at(ents_.x[row], ents_.y[row], ents_.z[row]);
-    const u32 source = gp::kEntity[ents_.type[by != kNone ? by : row]].sound_source;
+    const u32 source = sound_source(by != kNone ? by : row);
     if (!drop_all_leads(row, by)) return false;
     play_sound(gen::sound::kItemShearsSnip, source, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f, 1.0f);
     return true;
@@ -547,7 +546,7 @@ void Game::tick_knot(u32 slot) {
 
 // BlockAttachedEntity.hurtServer, whatever the damage - and skipAttackInteraction, a player's hand. False: it takes nothing.
 bool Game::hurt_knot(u32 row, const DamageSource& source) {
-    if (invulnerable_to_base(row, source)) return false;
+    if (invulnerable_to_base(row, source) || spared_by_rule(source)) return false;
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     take_knot(row, true, by);
     return true;

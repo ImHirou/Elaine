@@ -262,7 +262,7 @@ bool Game::cart_took(u32 slot, const double before[3], u32 pricks) {
     if (UNLIKELY(body.melted)) {
         const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
         body.melted = false;
-        melt(at);
+        melt(at, row);
     }
     if (LIKELY(pricks == 0 && !burnt.any())) return false;
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
@@ -462,6 +462,7 @@ bool Game::cart_destroyed(u32 row, const DamageSource& source) {
 
 // MinecartTNT.primeFuse. Who is behind it - of what somebody lit first - is behind what it blows up (ignitionSource).
 void Game::light_cart(u32 row, const DamageSource* source) {
+    if (!tnt_explodes_) return;
     Cart& cart = *carts_.find(ents_.slot[row]);
     cart.fuse = kFuse;
     if (source && !cart.lit) {
@@ -488,6 +489,10 @@ void Game::explode_cart(u32 row, double speed2, u32 cause) {
     const u32 slot = ents_.slot[row];
     Cart& cart = *carts_.find(slot);
     if (cart.exploding) return;
+    if (!tnt_explodes_) {  // "else if (isPrimed()) discard()"
+        if (cart.fuse > -1) remove_entity(slot);
+        return;
+    }
     cart.exploding = true;
     const double speed = std::min(std::sqrt(speed2), 5.0);
     const float power = static_cast<float>(static_cast<double>(cart.power) +
@@ -508,16 +513,18 @@ bool Game::tnt_cart_shot(u32 row, const DamageSource& source) {
     const u8 kind = shots_[source.direct].kind;
     if (!(arrow_kind(kind) || kind == kShotTrident) || !on_fire(direct)) return false;
     const double vx = ents_.vx[direct], vy = ents_.vy[direct], vz = ents_.vz[direct];
+    const entity::Handle self = ents_.handle(row);
     explode_cart(row, vx * vx + vy * vy + vz * vz, source.cause == entity::kNoEntity ? kNone : source.cause);
-    return true;
+    return ents_.resolve(self) == kNone;  // (with tnt_explodes off one that is not primed is there still: a hit like any other)
 }
 
 // MinecartTNT.causeFallDamage: of three blocks and more it goes off, harder the further it fell. True: it is gone.
 bool Game::tnt_cart_fell(u32 row, double distance) {
     if (!(distance >= 3.0)) return false;
     const double power = distance / 10.0;
+    const entity::Handle self = ents_.handle(row);
     explode_cart(row, power * power, lit_by(*carts_.find(ents_.slot[row])));
-    return true;
+    return ents_.resolve(self) == kNone;
 }
 
 // ---------------------------------------------------------------------------- a cart with a hopper

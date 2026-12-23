@@ -27,7 +27,7 @@ def _rabbit_hops(a: Client, one, done, ticks: int) -> tuple:
 
 @test()
 def rabbit_goes_in_hops(srv: Server):
-    """A rabbit goes nowhere but in hops (Rabbit.customServerAiStep): after a carrot it leaves the ground once in some seventeen ticks -
+    """A rabbit goes nowhere but in hops (Rabbit.customServerAiStep): after a carrot it leaves the ground once in some twenty ticks -
     ten of them it has stood since it came down -, and whoever sees it is told of each hop (event 1), and hears it. One that runs from a
     player who is not creative stands for three, and so it does from a monster. (RabbitAvoidEntityGoal, setLandingDelay.)"""
     a = monster_start(srv)
@@ -38,7 +38,8 @@ def rabbit_goes_in_hops(srv: Server):
     hops, heard = _rabbit_hops(a, one, lambda: math.dist(one.pos, SPAWN) < 3.5, 600)
     assert len(hops) >= 3 and hops == heard, (hops, heard)
     gaps = [later - sooner for sooner, later in zip(hops, hops[1:])]
-    assert min(gaps) >= 14, gaps
+    # (In the air for nine ticks or eleven, by whether its jump pushes it up as well - six at the speed it strolls at -, and ten on the ground.)
+    assert min(gaps) >= 16, gaps
 
     def runs(line: str | None) -> None:
         run_command(a, "kill @e[type=!player]")
@@ -53,7 +54,7 @@ def rabbit_goes_in_hops(srv: Server):
             return math.hypot(one.pos[0] - x, one.pos[2] - z) > 8
         hops, _ = _rabbit_hops(a, one, away, 600)
         gaps = [later - sooner for sooner, later in zip(hops, hops[1:])]
-        assert "RabbitAvoidEntityGoal" in ran and min(gaps) < 14, (ran, hops)
+        assert "RabbitAvoidEntityGoal" in ran and min(gaps) < 16, (ran, hops)     # (...and three)
 
     run_command(a, "clear @s")
     runs(f"summon zombie {x + 1} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}")
@@ -144,7 +145,8 @@ def rabbit_that_is_a_killer(srv: Server):
 @test()
 def rabbit_eats_what_is_ripe_of_a_garden(srv: Server):
     """A rabbit that stands at carrots that are ripe bites them: they are one age younger, in the crumbs of what they were, and it wants
-    no more for a while (Rabbit.RaidGardenGoal: MoreCarrotTicks). What is not ripe it leaves alone, as does one that has had enough."""
+    no more for a while (Rabbit.RaidGardenGoal: MoreCarrotTicks). What is not ripe it leaves alone, as does one that has had enough -
+    and all of it by the rule mob_griefing."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     CARROTS = B["kCarrots"]
@@ -156,6 +158,10 @@ def rabbit_eats_what_is_ripe_of_a_garden(srv: Server):
         setblock(a, (cx, cy, cz), f"carrots[age={age}]")
     for (cx, cy, cz), tag in ((full, '["full"],MoreCarrotTicks:100000'), (eaten, '["eats"]'), (green, '["green"]')):
         _mob(a, "kRabbit", f"summon rabbit {cx + 0.5} {cy - 0.0625} {cz + 0.5} {{{NO_SPEED},RabbitType:1,Tags:{tag}}}")
+    # (Not while mobs may not change the world: the rule is asked with every look.)
+    run_command(a, "gamerule minecraft:mob_griefing false")
+    assert not step_game(a, 10)
+    run_command(a, "gamerule minecraft:mob_griefing true")
     mark = len(a.level_events)
     got = step_game(a, 3)
     assert got.get(eaten) == CARROTS + 6 and full not in got and green not in got, got

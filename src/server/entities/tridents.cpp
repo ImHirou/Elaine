@@ -266,7 +266,7 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
         at[0] = (box.min[0] + box.max[0]) / 2.0, at[1] = box.min[1], at[2] = (box.min[2] + box.max[2]) / 2.0;
     };
     look(victim);
-    const u32 heard_as = part == kNone ? u32{gp::kEntity[ents_.type[victim]].sound_source} : u32{cb::Sound::kSourceNeutral};
+    const u32 heard_as = part == kNone ? sound_source(victim) : u32{cb::Sound::kSourceNeutral};
     const entity::Cold* const its = ents_.cold(victim);
     const bool silent = part == kNone && its && (its->bits & entity::cold::kSilent);
     const bool hurt = hurt_part(victim, part, source, damage);

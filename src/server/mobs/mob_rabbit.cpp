@@ -22,8 +22,7 @@
 //     the goal in the selector's next look: its way goes on without it, and it eats only what it stands at as the goal begins.
 //
 // What is NOT here:
-//   * what only a client does: its hop and the tilt of its head (setupAnimationStates; setLeashData stops the one), its dust;
-//   * the game rule mob_griefing, which RaidGardenGoal asks first: as it is made, on.
+//   * what only a client does: its hop and the tilt of its head (setupAnimationStates; setLeashData stops the one), its dust.
 #include "server/mobs/class_hooks.hpp"
 
 #include "ai/control.hpp"
@@ -313,7 +312,8 @@ struct ClassCode<Rabbit> {
     static bool raid_can_use(T& t, const Row& row, void* state) {
         MoveToBlockState& s = *static_cast<MoveToBlockState*>(state);
         RabbitOwn& o = of(t.mind);
-        if (s.next_start <= 0) {  // (mob_griefing: on)
+        if (s.next_start <= 0) {
+            if (!t.g.mob_griefing_) return false;
             o.can_raid = false;
             o.wants_to_raid = o.more_carrots <= 0;  // wantsMoreFood
         }
