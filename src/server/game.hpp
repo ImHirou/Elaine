@@ -5284,6 +5284,7 @@ class Game {
     void run_ticketed(const Ticket& t, i32 by);
     void tend_tickets();
     bool ticketed(i32 cx, i32 cz, bool its_own = false) const;
+    bool somebody_has(i32 cx, i32 cz) const;  // hasChunk: it is in the world, and for somebody - not only not gone yet
     i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
 
