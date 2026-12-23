@@ -224,6 +224,19 @@ these two. What a spawner saves goes where the world's other files are written (
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,
 `sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
 
+**Cats** (`CatSpawner`): once in 1200 ticks, by one of the players, in a village with over four beds held or in a witch's hut (whose pieces' boxes a
+chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`VillageSiege`): rolled for at the clock's marker
+`roll_village_siege` (`at_marker`), twenty zombies about a player who is in a village (`villages.md`).
+
+## What a mob costs, and how long somebody lived there
+
+- **`spawn_costs`** (`kCosts`: five rows, two biomes of the nether): behind the other questions of a place, a type that costs something there comes only
+  where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
+  weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
+- **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let
+  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: never wrong by more than that. `effective_difficulty` asks it. As
+  in vanilla it does not mark its chunk: it is written when something else does.
+
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
 `Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard, where it is after somebody or somebody hurt it and its
@@ -266,12 +279,9 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
-  biome of another kind does.
 - **Of the custom spawners** those whose file is empty ("The custom spawners").
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
-- **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.

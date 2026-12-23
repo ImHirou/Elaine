@@ -44,6 +44,10 @@ bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out
 // within a quarter turn of the way from it to the mob, or, of a mob that stands right in it, of a way that is drawn.
 bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
 
+// LandRandomPos.getPosTowards(mob, horizontalDist, verticalDist, towardsPos): likewise, of places that lie towards `towards` -
+// within a quarter turn of the way from the mob to it.
+bool land_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double out[3]);
+
 // ---- of what flies. The way (dir_x, dir_z) is a direction, not a place, and `radians` how far from it a place may lie.
 
 // AirAndWaterRandomPos.getPos(mob, horizontalDist, verticalDist, flyingHeight, xDir, zDir, maxXzRadiansDifference): a place in

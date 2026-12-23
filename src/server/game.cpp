@@ -435,6 +435,7 @@ void Game::run() {
         if (UNLIKELY(!framed_.empty() || !tracker_.frames_shown().empty())) tend_framed();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
+        if (UNLIKELY(poi_.writing())) tend_poi_file();
         if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());                   // looked at once a second
         // The date once a minute: it changes once a day, and localtime_r takes glibc's lock of the time zone - in each
         // game's loop, a lock for nothing every second. (A mob made in the minute after midnight is made as the day

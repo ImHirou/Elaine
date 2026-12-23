@@ -2994,6 +2994,9 @@ class Game {
     void tick_patrol_spawner(bool enemies);
     void tick_cat_spawner(bool enemies);
     void tick_village_siege(bool enemies);
+    bool set_up_siege();            // tryToSetupSiege (server/mobs/village_siege.cpp)
+    bool siege_pos(double out[3]);  // findRandomSpawnPos
+    void send_siege_zombie();       // trySpawn
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
@@ -3003,10 +3006,21 @@ class Game {
         return sections <= world::poi::kMaxVillageDistance && sections_to_village(pos) <= sections;
     }
     bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
+    // Villager.wantsToSpawnGolem(gameTime), of the villager in a row (server/mobs/villages.cpp).
+    bool villager_wants_golem(u32 row);
+    std::vector<u32> village_rows_;                         // whom a golem's stroll draws from, a cats' spawner counts...
+    std::vector<world::poi::SectionPos> village_sections_;  // ...and the sections a stroll draws from: kept for their room
     void load_poi();
     void save_poi();
+    void tend_poi_file();
+    void finish_poi();
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
+    void count_inhabited();
+    double spawn_energy(proto::BlockPos pos, double charge);
+    std::vector<SpawnCharge> spawn_charges_;  // of this tick, once something that costs was tried
+    bool spawn_charges_known_ = false;
+    u32 spawn_first_new_ = 0;  // the first row of what this tick makes itself
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void spawn_pending_chunks();
     void spawn_generation_mobs(world::Chunk& c);
@@ -3507,6 +3521,7 @@ class Game {
         bool stopped = false;                            // the server is closing
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
+    i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();

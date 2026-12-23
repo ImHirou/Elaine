@@ -389,7 +389,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
     const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
-    const float special = special_multiplier(at);
+    const float special = special_multiplier(group.asks_at(at));
     if (is_a(*m, mobs::kClassZombie)) {
         // Zombie.finalizeSpawn: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"; one in twenty
         // is a baby (getSpawnAsBabyOdds) - and one in twenty of those rides a chicken that is near, or else

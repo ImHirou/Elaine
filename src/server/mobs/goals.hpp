@@ -410,6 +410,9 @@ struct BlockGoal {
     bool itself = false;    // getMoveToTarget: the block, and not the cell above it
 };
 
+// DoorBlock.isWoodenDoor: a door a hand opens (goals_doors.cpp).
+bool wooden_door(world::BlockState state);
+
 // The goals, by family (a friend of the game: what a goal reads is the game's).
 struct Goals {
     using Row = mobs::GoalRow;
@@ -625,6 +628,11 @@ struct Goals {
     static void heal_raider_start(T& t, const Row& row, void* state);
     static bool witch_attack_can_use(T& t, const Row& row, void* state);
     static const u16 kPatrolState, kBannerState, kToRaidState, kThroughVillageState;
+    // ---- goals_village.cpp: from place to place of a village by night (a zombie)
+    static bool move_through_village_can_use(T& t, const Row& row, void* state);
+    static bool move_through_village_can_continue(T& t, const Row& row, void* state);
+    static void move_through_village_start(T& t, const Row& row, void* state);
+    static void move_through_village_stop(T& t, const Row& row, void* state);
     // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
     static bool johnny_can_use(T& t, const Row& row, void* state);
     static void johnny_start(T& t, const Row& row, void* state);

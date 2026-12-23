@@ -22,7 +22,6 @@
 //     no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
 //     reaches as a fist does);
-//   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
 //   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
 //
 // A mob whose tag says NoAI has a mind like any other - its goals are told to an operator, it is heard, it
@@ -1325,21 +1324,23 @@ bool Game::monsters_burn() const {
 
 // ServerLevel.getCurrentDifficultyAt(pos).getEffectiveDifficulty() - DifficultyInstance.calculateDifficulty: the
 // difficulty's number times a scale that grows with the age of the world (from its third day to its sixtieth)
-// and with the moon, and - not here: a chunk's inhabited time is not counted, and is nought - with how long
-// players have been about the place.
-float Game::effective_difficulty(BlockPos) const {
+// and with the moon, and with how long players have been about the place (Chunk::inhabited). Where the chunk is not there,
+// neither of these two is asked: "localTime = 0; moonBrightness = 0.0f".
+float Game::effective_difficulty(BlockPos pos) const {
     if (difficulty_ == Difficulty::kPeaceful) return 0.0f;
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     float scale = 0.75f;
     const float global = hit::clamp((static_cast<float>(total) + -72000.0f) / 1440000.0f, 0.0f, 1.0f) * 0.25f;
     scale = scale + global;
     float local = 0.0f;
-    local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
+    const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+    const float here = chunk ? static_cast<float>(chunk->inhabited) : 0.0f;
+    local = local + hit::clamp(here / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
     // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
     // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
     const bool phases = type_of(kDimensions[dimension_]).has_moon;
-    const float moon = kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0];
+    const float moon = chunk ? kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0] : 0.0f;
     local = local + hit::clamp(moon * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;

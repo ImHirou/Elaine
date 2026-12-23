@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `/locate structure`: LocateCommand of the 26.3 jar, and what it asks -
-// ChunkGenerator.findNearestMapStructure, which is worldgen's (worldgen/locate.hpp).
+// `/locate structure` and `/locate poi`: LocateCommand of the 26.3 jar, and what it asks -
+// ChunkGenerator.findNearestMapStructure, which is worldgen's (worldgen/locate.hpp), and the points of interest
+// (world/poi.hpp), which answer there and then.
 //
 // Vanilla searches on the server's thread and answers when it has searched; a rare structure is
 // seconds of a server that stands still. Here a search is a record that goes to a worker, a few
@@ -18,6 +19,7 @@
 
 namespace server {
 
+using proto::BlockPos;
 using text::Color;
 using text::Text;
 
@@ -43,6 +45,19 @@ std::string minecraft(std::string_view path) {
     std::string id = "minecraft:";
     id += path;
     return id;
+}
+
+// LocateCommand.showLocateResult, where the height is not told: what is said, and how far off it is - "Mth.floor(dist(x1, z1,
+// x2, z2))": over the ground, the squares summed as ints (which wrap) and the root taken of a float.
+Text located(std::string_view key, const std::string& name, i32 from_x, i32 from_z, i32 at_x, i32 at_z, i32& distance) {
+    const u32 dx = static_cast<u32>(at_x) - static_cast<u32>(from_x), dz = static_cast<u32>(at_z) - static_cast<u32>(from_z);
+    const float squared = static_cast<float>(static_cast<i32>(dx * dx + dz * dz));
+    distance = proto::floor_int(static_cast<double>(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
+    // The place in brackets, green; a click on it writes a /tp there. The height is not known: "~".
+    const std::string x = std::to_string(at_x), z = std::to_string(at_z);
+    Text coordinates = tr("chat.square_brackets").arg(tr("chat.coordinates").arg(at_x).arg("~").arg(at_z));
+    coordinates.color(Color::kGreen).suggest_command("/tp @s " + x + " ~ " + z).hover_text(tr("chat.coordinates.tooltip"));
+    return tr(key).arg(name).arg(std::move(coordinates)).arg(distance);
 }
 
 }  // namespace
@@ -82,6 +97,25 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
     return 1;
+}
+
+// LocateCommand.locatePoi: the nearest within 256 blocks of one of `types`, held by anybody or not. `id`: as it was asked for.
+// What it returns is how far off that is. (The index knows of chunks that are not in the world too, as vanilla's files do.)
+i32 Game::locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types) {
+    namespace poi = world::poi;
+    const std::string name = (tag ? "#" : "") + std::string(id);
+    // "BlockPos.containing(source.getPosition())": `execute positioned` takes any three numbers, and nothing is out there
+    const BlockPos from{proto::floor_int(in.source.x), proto::floor_int(in.source.y), proto::floor_int(in.source.z)};
+    std::optional<poi::Record> found;
+    if (constexpr i32 kFarthest = 30'000'512;
+        std::abs(static_cast<i64>(from.x)) < kFarthest && std::abs(static_cast<i64>(from.z)) < kFarthest)
+        found = poi_.find_closest(types, from, 256, poi::Occupancy::kAny);
+    if (!found) return in.fail(tr("commands.locate.poi.not_found").arg(name));
+    i32 distance = 0;
+    in.success(located("commands.locate.poi.success", tag ? name + " (" + poi::kNames[found->type] + ")" : name, from.x, from.z,
+                       found->pos.x, found->pos.z, distance),
+               false);
+    return distance;
 }
 
 // The search that is first in line goes to a worker.
@@ -154,16 +188,8 @@ void Game::answer_locating(const Locating& l) {
     // What was found: the structure asked for, or the tag with the one of it that was found.
     const std::string found = minecraft(worldgen::structure_name(s.structure));
     const std::string name = l.tag ? l.name + " (" + found + ")" : l.name;
-    // "Mth.floor(dist(x1, z1, x2, z2))": over the ground, the squares summed as ints (which wrap)
-    // and the root taken of a float.
-    const u32 dx = static_cast<u32>(s.at[0]) - static_cast<u32>(s.x), dz = static_cast<u32>(s.at[2]) - static_cast<u32>(s.z);
-    const float squared = static_cast<float>(static_cast<i32>(dx * dx + dz * dz));
-    const i32 distance = proto::floor_int(static_cast<double>(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
-    // The place in brackets, green; a click on it writes a /tp there. The height is not known: "~".
-    const std::string x = std::to_string(s.at[0]), z = std::to_string(s.at[2]);
-    Text coordinates = tr("chat.square_brackets").arg(tr("chat.coordinates").arg(s.at[0]).arg("~").arg(s.at[2]));
-    coordinates.color(Color::kGreen).suggest_command("/tp @s " + x + " ~ " + z).hover_text(tr("chat.coordinates.tooltip"));
-    command_success(l.source, tr("commands.locate.structure.success").arg(name).arg(std::move(coordinates)).arg(distance), false);
+    i32 distance = 0;
+    command_success(l.source, located("commands.locate.structure.success", name, s.x, s.z, s.at[0], s.at[2], distance), false);
     LOG_INFO("Locating element %s took %llu ms", name.c_str(),
              static_cast<unsigned long long>((base::now_ns() - l.began_ns) / 1'000'000));
 }
