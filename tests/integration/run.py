@@ -31661,11 +31661,11 @@ def brewing_stand(srv: Server):
     settle(a, ticks=2)
     menu_click(a, 33, 0, QUICK_MOVE)
     menu_click(a, 34, 0, QUICK_MOVE)
-    settle(a, ticks=2)
+    got = collect(a)            # (its block shows the third bottle with the stand's next tick)
     assert a.window["slots"][1] == plain("kGlassBottle", 1) and a.window["slots"][34] == plain("kGlassBottle", 4), a.window["slots"]
     assert plain("kDirt", 3) in a.window["slots"][5:32]
+    assert got.get(stand) == empty - 7, got
     close_window(a)
-    assert collect(a).get(stand, empty - 7) == empty - 7
     # A name is its menu's title, and what it holds it spills.
     put((10, -60, 11), 'brewing_stand{CustomName:"Still"}')
     hit((10, -60, 11))
