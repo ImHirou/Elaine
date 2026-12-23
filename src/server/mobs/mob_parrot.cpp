@@ -121,7 +121,7 @@ struct ClassCode<Parrot> {
     // hurtServer: "if (isInvulnerableTo(level, source)) return false; setOrderedToSit(false); return super.hurtServer(...)" -
     // what hurts it has it up.
     static bool hurt(Game& g, u32 row, const entity::DamageSource& source, float damage) {
-        if (UNLIKELY(landed(g, row)) || g.invulnerable_to_base(row, source) || g.immune_to(row, source)) return false;
+        if (UNLIKELY(landed(g, row)) || g.invulnerable_to(row, source)) return false;
         g.tell_to_sit(row, false);
         return g.hurt_living(row, source, damage);
     }

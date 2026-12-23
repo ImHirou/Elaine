@@ -161,8 +161,8 @@ void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
     u32 sound = e.sound;
     if (!player)
         if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = fn(*this, row, stack);
-    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row],
-               e.drink ? 0.5f : eat_volume, e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
+    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.drink ? 0.5f : eat_volume,
+               e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
 }
 
 // A player's own tick, of what it is using (LivingEntity.updatingUsingItem): behind its base tick, before its body travels.
