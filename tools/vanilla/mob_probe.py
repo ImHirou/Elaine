@@ -249,7 +249,9 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and whether a block that is clicked opened)
           "open_screen",
           # (...and who sits on whom, and the screen of what one rides)
-          "set_passengers", "mount_screen_open", "container_close"}
+          "set_passengers", "mount_screen_open", "container_close",
+          # (...and what a merchant sells)
+          "merchant_offers"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}

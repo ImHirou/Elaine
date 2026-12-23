@@ -219,6 +219,16 @@ wandering trader -, each tick as `tickChunks` ends (behind the random ticks), wh
 is `spawn_enemies_`. Each is a struct of `CustomSpawners` (its numbers, `Game::custom_spawners_`) and one function in a file of its own
 (`spawner_phantoms.cpp`, `spawner_patrols.cpp`, `spawner_cats.cpp`, `village_siege.cpp`, `spawner_trader.cpp`): whoever writes one fills
 these two. What a spawner saves goes where the world's other files are written (`Game::save_time`).
+`Game::spawn_type(type, pos, reason)` is `EntityType.spawn(level, pos, reason)`: one at the foot of a block, turned any way, finished
+and heard - and nothing asked of the place.
+
+**The wandering trader** (`WanderingTraderSpawner`): every 1200 ticks a minute goes off `spawn_delay`, a day at first; when it is over
+it begins anew, `spawn_chance` (of a hundred) is a quarter more for the next time - 75 at the most, and 25 again once one came - and is
+drawn against. Then one time in ten it comes: to a player that is drawn of all who live, or rather to the bell of a village within 48
+blocks of them (`poi_.find`), in one of ten columns drawn about that, where there is room for two by three by two, and not in
+`#without_wandering_trader_spawns`. Its two numbers are the world's (`TraderVisits`: `wandering_trader` in `world.json`, and read of a
+vanilla world's `data/minecraft/wandering_trader.dat`); the 1200 ticks are each run's own, as in vanilla. The rule is
+`spawn_wandering_traders`. A column in a chunk that is not there is none, as in vanilla (`Level.getHeight`: the bottom of the world).
 
 `Game::try_spawn_mob` is `SpawnUtil.trySpawnMob`, for a village's golem: a column drawn about a place, the first ground in it by one of
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,

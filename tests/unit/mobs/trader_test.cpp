@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../nbt_bytes.hpp"
+#include "item/container.hpp"
 #include "item/food.hpp"
 #include "item/trading.hpp"
 #include "nbt/nbt.hpp"
@@ -129,18 +130,23 @@ TEST(Trading, OffersAreReadFromATagAndWritten) {
          i("specialPrice", static_cast<u32>(-1)), i("demand", 6), entry(5, "priceMultiplier", be32(0x3D4CCCCD)), i("xp", 9)});
     const Bytes plain = compound(
         {c("buy", {s("id", "minecraft:emerald"), i("count", 1)}), c("sell", {s("id", "minecraft:bone"), i("count", 1)})});
-    const Bytes given =
-        root(10, compound({l("Recipes", 10,
-                             {good, compound({c("sell", {s("id", "minecraft:bone")})}),                    // no price
-                              compound({c("buy", {s("id", "minecraft:emerald")})}),                        // no gift
-                              compound({c("buy", {s("id", "emerald"), i("count", static_cast<u32>(-4))}),  // a price of 1
-                                        c("buyB", {s("id", "minecraft:nothing_of_it")}), s("uses", "often"),
-                                        c("sell", {s("id", "bone")})})})}));
+    const Bytes given = root(
+        10, compound({l(
+                "Recipes", 10,
+                {good, compound({c("sell", {s("id", "minecraft:bone")})}),                    // no price
+                 compound({c("buy", {s("id", "minecraft:emerald")})}),                        // no gift
+                 compound({c("buy", {s("id", "emerald"), i("count", static_cast<u32>(-4))}),  // a price of 1
+                           c("buyB", {s("id", "minecraft:nothing_of_it")}), s("uses", "often"), c("sell", {s("id", "bone")})}),
+                 compound({c("buy", {s("id", "minecraft:emerald"), i("count", 0)}),
+                           c("buyB", {s("id", "minecraft:stick"), i("count", 0)}), c("sell", {s("id", "minecraft:bone")})})})}));
     nbt::Doc doc;
     ASSERT_EQ(doc.parse(given, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
     const Offers offers = item::offers_from_nbt(doc.root());
-    ASSERT_EQ(offers.size(), 2u);
+    ASSERT_EQ(offers.size(), 3u);
     const Offer& o = offers[0];
+    // `buy` is a fieldOf, of which what could be read is kept; `buyB` a lenientOptionalFieldOf, which is right or not there.
+    EXPECT_EQ(offers[2].a.count, 1);
+    EXPECT_TRUE(offers[2].b.none());
     EXPECT_EQ(o.a.shown.item(), it::kEmerald);
     EXPECT_EQ(o.a.count, 3);
     EXPECT_EQ(o.b.shown.item(), it::kStick);
@@ -168,7 +174,7 @@ TEST(Trading, OffersAreReadFromATagAndWritten) {
     item::offers_to_nbt({}, w, "None");
     w.end_compound();
     EXPECT_EQ(std::vector<u8>(out.data, out.data + out.len),
-              root(10, compound({c("Offers", {l("Recipes", 10, {good, plain})}), c("None", {})})));
+              root(10, compound({c("Offers", {l("Recipes", 10, {good, plain, plain})}), c("None", {})})));
 }
 
 // ClientboundMerchantOffersPacket, MerchantOffer.writeToStream, ItemCost.STREAM_CODEC
@@ -386,4 +392,63 @@ TEST(MerchantMenu, AChosenTradeIsPaidFromTheInventory) {
     t.m.select_trade(0, t.cx());
     EXPECT_EQ(t.at(0), Is(it::kEmerald, 8));
     EXPECT_EQ(t.at(2), Is(it::kDiamond, 1));
+}
+
+// MerchantContainer.setItem: "itemStack.limitSize(getMaxStackSize(itemStack))", of the result too. The offer keeps what it says.
+TEST(MerchantMenu, WhatIsSoldIsAStackAtTheMost) {
+    Counter t({offer(it::kEmerald, 1, it::kDiamondSword, 5), offer(it::kStick, 1, it::kEnderPearl, 40)});
+    t.pays(0, ItemStack(it::kEmerald, 1));
+    EXPECT_EQ(t.at(2), Is(it::kDiamondSword, 1));
+    EXPECT_EQ(t.offers[0].result.count(), 5u);
+    t.m.inv.items[10] = ItemStack(it::kStick, 1);
+    t.m.select_trade(1, t.cx());
+    EXPECT_EQ(t.at(2), Is(it::kEnderPearl, 16));
+}
+
+// A shift-click with room for no more, and one that sells out in the middle.
+TEST(MerchantMenu, AShiftClickEndsWhereThereIsNoRoomOrNothingLeft) {
+    Counter t({offer(it::kEmerald, 1, it::kDiamondSword, 1, 9)});
+    t.pays(0, ItemStack(it::kEmerald, 9));
+    for (ItemStack& s : t.m.inv.items) s = ItemStack(it::kDirt, 64);
+    t.m.inv.items[20] = {};
+    t.click(2, C::kQuickMove);
+    EXPECT_EQ(t.offers[0].uses, 1);
+    EXPECT_EQ(t.at(0), Is(it::kEmerald, 8));
+    EXPECT_EQ(t.at(2), Is(it::kDiamondSword, 1));
+    Counter few({offer(it::kEmerald, 1, it::kBone, 1, 3)});
+    few.pays(0, ItemStack(it::kEmerald, 9));
+    few.click(2, C::kQuickMove);
+    EXPECT_EQ(few.offers[0].uses, 3);
+    EXPECT_EQ(few.at(0), Is(it::kEmerald, 6));
+    EXPECT_EQ(few.at(2), kEmpty);
+}
+
+// Offers that take the place of others (Game::drop_offers, set_offers): the result that shows was the old one's, and is not to be
+// had for the price of the new.
+TEST(MerchantMenu, AResultGoesWithItsOffer) {
+    Counter t({offer(it::kEmerald, 9, it::kDiamond, 1)});
+    t.pays(0, ItemStack(it::kEmerald, 9));
+    EXPECT_EQ(t.at(2), Is(it::kDiamond, 1));
+    t.offers = {offer(it::kEmerald, 1, it::kBone, 1)};
+    t.m.forget_trade();
+    EXPECT_EQ(t.at(2), kEmpty);
+    t.click(2);
+    EXPECT_EQ(t.offers[0].uses, 0);
+    EXPECT_EQ(t.at(0), Is(it::kEmerald, 9));
+    t.m.update_trade(t.cx());  // (Game::show_offers)
+    EXPECT_EQ(t.at(2), Is(it::kBone, 1));
+}
+
+// SimpleContainer.addItem, setItem: an empty slot takes all, and keeps a stack of it.
+TEST(Trading, WhatOneCarries) {
+    ItemStack carried[3];
+    EXPECT_TRUE(item::add_to(carried, ItemStack(it::kBread, 40)).empty());
+    EXPECT_TRUE(item::add_to(carried, ItemStack(it::kBread, 40)).empty());
+    EXPECT_EQ(carried[0].count(), 64u);
+    EXPECT_EQ(carried[1].count(), 16u);
+    EXPECT_TRUE(item::add_to(carried, ItemStack(it::kDiamondSword, 5)).empty()) << "(what is over is gone)";
+    EXPECT_EQ(carried[2].count(), 1u);
+    EXPECT_FALSE(item::can_add_to(carried, ItemStack(it::kDirt, 1)));
+    EXPECT_TRUE(item::can_add_to(carried, ItemStack(it::kBread, 64)));
+    EXPECT_EQ(item::add_to(carried, ItemStack(it::kBread, 64)).count(), 16u);
 }

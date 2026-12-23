@@ -79,11 +79,12 @@ struct ClassCode<TraderVisitor> {
         // ServerLevel.getRandomPlayer: one of who lives, a spectator too
         u32 living = 0, who = kNone;
         const u32 np = static_cast<u32>(g.players_.size());
-        for (u32 pi = 0; pi < np; ++pi) living += g.alive(pi);
+        const auto here = [&](u32 pi) { return g.in_level(pi) != kNone && g.alive(pi); };
+        for (u32 pi = 0; pi < np; ++pi) living += here(pi);
         if (living == 0) return true;
         u32 nth = g.random_int(living);
         for (u32 pi = 0; pi < np && who == kNone; ++pi)
-            if (g.alive(pi) && nth-- == 0) who = pi;
+            if (here(pi) && nth-- == 0) who = pi;
         if (g.random_int(10) != 0) return false;  // SPAWN_ONE_IN_X_CHANCE
         // The bell of a village within 48 blocks of that one, held by anybody or not; else to where they are.
         const BlockPos at{floor_int(g.ents_.x[who]), floor_int(g.ents_.y[who]), floor_int(g.ents_.z[who])};
@@ -121,22 +122,6 @@ void Game::tick_trader_spawner(bool) {
     v.spawn_chance = std::clamp(java_add(chance, kChanceMore), kLeastChance, kMostChance);
     if (static_cast<i32>(random_int(100)) > chance) return;
     if (ClassCode<TraderVisitor>::come(*this)) v.spawn_chance = kLeastChance;
-}
-
-// EntityType.spawn(level, pos, reason): create, "snapTo(x + 0.5, y, z + 0.5, wrapDegrees(random.nextFloat() * 360.0f), 0.0f)",
-// its head and its body as it is turned, finalizeSpawn, addFreshEntityWithPassengers, playAmbientSound. (Of a kind that peace
-// allows: EntityType.canSpawn is the caller's.)
-u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why) {
-    if (ents_.full()) return kNone;
-    const float yaw = ai::wrap_degrees(random_float() * 360.0f);
-    const u32 slot =
-        summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y), static_cast<double>(at.z) + 0.5, yaw);
-    if (slot == kNone) return kNone;
-    finalize_spawn(slot, nullptr, why);
-    const u32 row = ents_.by_slot(slot);
-    if (row == kNone) return kNone;
-    if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
-    return slot;
 }
 
 }  // namespace server

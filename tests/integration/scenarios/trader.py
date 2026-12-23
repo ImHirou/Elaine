@@ -4,6 +4,9 @@
 TRADER_AT = f"{SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2]}"
 TRADER_ONE = "@e[type=wandering_trader,limit=1]"
 
+# (what_is_a_mobs_own_is_kept: AbstractVillager's and WanderingTrader's)
+OWN_KEYS["wandering_trader"] = {"DespawnDelay": "1234", "wander_target": "[I; 1, -60, 3]", "Offers": "{}", "Inventory": "[]"}
+
 
 def _trader(a: Client, more: str = "", at: str = TRADER_AT):
     """A trader that goes nowhere, two ticks old: it stands, and what it asks of the ground is answered."""
@@ -128,7 +131,7 @@ def trader_deals_with_one_at_a_time(srv: Server):
 
     step_game(a, 30)
     none = _trader(a, _trader_offers())
-    assert _trader_click(a, none) is None and _entity_tag(a, TRADER_ONE, "Offers") == "{Recipes: []}"
+    assert _trader_click(a, none) is None and _entity_tag(a, TRADER_ONE, "Offers") == "{}"
     run_command(a, f"kill {TRADER_ONE}")
     step_game(a, 30)
     trader = _trader(a, goods)
@@ -353,3 +356,85 @@ def trader_comes_to_a_bell():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def trader_menu_is_owed_to_who_chooses_too_fast(srv: Server):
+    """To choose a trade has every offer asked whether it is paid for, and a tag may give any number of them: who chooses among a
+    thousand two hundred and forty times at once is not answered every time. Its client has moved the stacks already
+    (MerchantScreen.postButtonClick: menu.tryMoveItems), so what is refused is made up for by the menu as it is here - and the next is
+    done again. What costs: each of the four times that a payment comes or goes, 32 bytes an offer (Menu::kOfferAsked) - 128 KB a
+    choice, of the sixteen megabytes that may be used at once."""
+    a = wet_start(srv)
+    first = _trader_offer("stick*1", "bone*1", ",buyB:{id:egg,count:1}")
+    trader = _trader(a, _trader_offers(first, *["{buy:{id:egg},sell:{id:egg}}"] * 1000))
+    give(a, 37, I["kStick"], 3)
+    give(a, 38, I["kEgg"], 3)
+    settle(a)
+    w = _trader_click(a, trader)
+    assert len(w["trades"]["offers"]) == 1001
+    a.send("select_trade", varint(0))
+    settle(a)
+    assert w["slots"][:3] == [plain("kStick", 3), plain("kEgg", 3), plain("kBone")], w["slots"][:3]
+    wholes = lambda: sum(m[0] == "container_set_content" for m in a.menu_log[mark:])        # noqa: E731
+    mark = len(a.menu_log)
+    a.send_together(*[("select_trade", varint(0))] * 60)
+    settle(a, ticks=10)
+    assert not wholes(), "within what it may"
+    a.send_together(*[("select_trade", varint(0))] * 240)
+    for _ in range(100):
+        settle(a, ticks=1)
+        if wholes():
+            break
+    assert wholes(), "nobody told its client what was refused"
+    settle(a, ticks=10)
+    a.send("select_trade", varint(1))
+    settle(a)
+    assert w["slots"][:3] == [plain("kEgg", 3), None, plain("kEgg")], w["slots"][:3]
+
+
+@test()
+def trader_sells_no_more_than_a_stack(srv: Server):
+    """What a tag has sold by more than a stack comes as one (MerchantContainer.setItem: limitSize), whatever the list says."""
+    a = wet_start(srv)
+    trader = _trader(a, _trader_offers(_trader_offer("stick*1", "diamond_sword*5")))
+    give(a, 37, I["kStick"], 3)
+    settle(a)
+    w = _trader_click(a, trader)
+    assert w["trades"]["offers"][0]["result"] == plain("kDiamondSword", 5), w["trades"]
+    a.send("select_trade", varint(0))
+    settle(a)
+    assert w["slots"][:3] == [plain("kStick", 3), None, plain("kDiamondSword")], w["slots"][:3]
+    menu_click(a, 2, 0, PICKUP)
+    settle(a)
+    assert a.cursor == plain("kDiamondSword") and _entity_tag(a, TRADER_ONE, "Offers.Recipes[0].sell.count") == "5", a.cursor
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def trader_has_its_maps_looked_for(srv: Server):
+    """An offer that is a map has its place looked for by a worker (docs/conventions/trading.md), and the click that asked for it is
+    done when that is known - with what was in the hand, or not at all. (DueTrades is this server's own: the sets a merchant is still to
+    draw. Of a cartographer's three of the third level two are drawn, and two of the three are maps.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    for name, takes, opens in (("kept", None, True), ("other", "kStick", False)):
+        due = f'summon wandering_trader ~1 ~ ~ {{NoAI:1b,NoGravity:1b,Invulnerable:1b,Tags:["{name}"],DueTrades:["minecraft:trade_set/cartographer/level_3"]}}'
+        trader = _mob(a, "kWanderingTrader", due)
+        # (Both are read in one loop, and no place is known in the loop it was asked for.)
+        a.send_together(("interact", mc.interact(trader.id, 0)),
+                        *([("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I[takes]))] if takes else []))
+        for _ in range(2000):
+            if _trader_is(a, f"@e[tag={name},limit=1]", "Offers.Recipes[0]"):
+                break
+        else:
+            raise AssertionError("nothing was found")
+        settle(a)
+        assert bool(a.window) == opens, (name, a.window)
+        if opens:
+            sold = [o["result"] for o in a.window["trades"]["offers"]]
+            assert len(sold) == 2 and any(s[0] == I["kFilledMap"] and "kMapId" in s[2] for s in sold), sold
+            close_window(a)
+            settle(a)

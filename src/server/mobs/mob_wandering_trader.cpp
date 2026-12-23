@@ -159,7 +159,7 @@ struct ClassCode<WanderingTrader> {
     // aiStep: "super.aiStep(); maybeDespawn()" - "if (despawnDelay > 0 && !isTrading() && --despawnDelay == 0) discard()".
     static bool after(Game& g, u32 slot, u32 row, ai::Mind& m) {
         WanderingTraderOwn& o = of(m);
-        if (LIKELY(o.despawn_delay <= 0) || g.is_trading(row)) return false;
+        if (o.despawn_delay <= 0 || g.is_trading(row)) return false;
         if (--o.despawn_delay == 0) g.remove_entity(slot);
         return false;
     }
