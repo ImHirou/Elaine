@@ -206,10 +206,6 @@ struct TargetState {
     i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
     // (A DefendVillageTargetGoal's potentialTarget is `target`, and which of its lives that player was in, `timestamp`.)
 };
-struct LookAtState {  // LookAtPlayerGoal, and the classes of it
-    u64 look_at;      // lookAt: an entity handle
-    i32 look_time;    // lookTime
-};
 struct EndermiteOwn {  // Endermite
     i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
 };

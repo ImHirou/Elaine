@@ -260,8 +260,8 @@ from the next tick on; of one at rest `think_at_rest` asks, ahead of its thought
 could not come to rest else. A class of a smooth one that sometimes does nothing (an axolotl that plays dead) enters both the numbers
 and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_control`.
 
-**A goal that moves its mob itself** (`BreathAirGoal.tick`: `moveRelative`, then `move`) does so by `Game::stroke`: two moves in a tick,
-and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
+**A goal that moves its mob itself** (`BreathAirGoal.tick`: `moveRelative`, then `move`) does so by `Game::stroke`: a move more in a tick
+for each goal that does (`Body::kMaxMoves`: three, and the tick's own), and the blocks are asked about all of these ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
 
 **A squid's velocity is its class's** (the tail of its `aiStep`: the hook `after`, `server/mobs/mob_squid.cpp`): `travel` takes it where the last
 tick left it, and then its stroke says what it has for the next - the arithmetic is `ai/squid.hpp`. In water it never rests: its strokes go

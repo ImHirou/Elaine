@@ -232,16 +232,18 @@ struct ClassCode<Dolphin> {
         DolphinOwn& o = own_of(t.mind);
         o.stuck = false;
         ai::nav_stop(t.way().nav, t.env.pool);
-        // (One that is still out for a goal that stopped is this one's: it was asked a few blocks from here.)
-        if (o.search == DolphinOwn::kNoSearch) {
+        // (One that is still out for a goal that stopped is this one's where it was asked from here.)
+        const BlockPos here{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};
+        if (o.search == DolphinOwn::kNoSearch || !(o.asked == here)) {
             worldgen::Search search;
             if (!worldgen::structure_tag("dolphin_located", search.wanted)) search.wanted.clear();
-            search.x = floor_int(t.self.x), search.y = floor_int(t.self.y), search.z = floor_int(t.self.z);
+            search.x = here.x, search.y = here.y, search.z = here.z;
             search.max_radius = kTreasureRadius;
             if (search.wanted.empty() || !t.g.queue_search_for(t.g.ents_.handle(t.row), std::move(search), treasure_found)) {
                 o.stuck = true;  // "if (treasurePos == null) { stuck = true; return; }": a world that starts no structures
                 return;
             }
+            o.asked = here;
         }
         o.search = DolphinOwn::kSearching;
     }
@@ -252,6 +254,7 @@ struct ClassCode<Dolphin> {
         ai::Mind* const m = row == kNone ? nullptr : g.mind_of(g.ents_.slot[row]);
         if (!m || !is_a(*m, mobs::kClassDolphin)) return;
         DolphinOwn& o = own_of(*m);
+        if (!(o.asked == BlockPos{search.x, search.y, search.z})) return;  // (it asked again since, from elsewhere)
         if (std::exchange(o.search, DolphinOwn::kNoSearch) != DolphinOwn::kSearching) return;
         if (!search.found) {
             o.stuck = true;

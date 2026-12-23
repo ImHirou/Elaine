@@ -155,12 +155,12 @@ struct Kind {
     // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
     double box_down = 0.0;
     // ---- of what flies (gen::physics::kFlight has them by type; docs/conventions/physics.md, "What flies")
-    u8 air_travel = 0;        // gen::physics::kAir*: LivingEntity.travel, or travelFlying in its place - no gravity, no drag of a
-                              // fluid's own, nothing it climbs -, and by which speed
-    float air_speed = 0.0f;   // ...where that is a number of its own
-    bool all_ways = false;    // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
+    u8 air_travel = 0;       // gen::physics::kAir*: LivingEntity.travel, or travelFlying in its place - no gravity, no drag of a
+                             // fluid's own, nothing it climbs -, and by which speed
+    float air_speed = 0.0f;  // ...where that is a number of its own
+    bool all_ways = false;   // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
     bool grips = false;  // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something (climbs_at)
-    bool never_held = false;  // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
+    bool never_held = false;    // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
     bool passes_walls = false;  // a Vex: without physics for the length of its tick - but blocks act on it (isAffectedByBlocks)
     double liquid_jump = 0.0;   // jumpInLiquid: what it adds in a fluid (a bee's 0.01), where that is not a Mob's
     double tick_keeps = 1.0;    // what the tail of its tick leaves of how fast it goes up or down (a bat's 0.6: Body::hangs)
@@ -489,9 +489,12 @@ struct Body {
     // only ever holds what move() recorded this tick and is emptied into the second before
     // anything reads either, so one array does: `moves` says that last[0] is this tick's and
     // not yet final, `finals` how many of `last` are the final movements.
+    // (Four: a dolphin that goes up for air beside a boat and a nautilus that are both steered is moved by three goals, and then
+    // by its tick.)
+    static constexpr u32 kMaxMoves = 4;
     u8 moves = 0;
     u8 finals = 0;
-    Movement last[2];
+    Movement last[kMaxMoves];
 };
 
 struct Scratch {  // reused between calls: no allocation once it has grown
