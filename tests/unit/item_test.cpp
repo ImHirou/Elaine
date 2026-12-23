@@ -1327,7 +1327,7 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 95u);
+        EXPECT_EQ(read, 96u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||

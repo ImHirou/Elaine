@@ -47387,12 +47387,13 @@ OWN_KEYS = {
     "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
     "warden": {"anger": "{suspects: [{uuid: [I; 1, 2, 3, 4], anger: 77}]}",
-               "listener": '{event: {game_event: "minecraft:step", distance: 5.5f, pos: [1.5d, -60.0d, 3.5d]}, '
-                           'selector: {tick: -1L}, event_delay: 4}',
+               "listener": '{selector: {tick: -1L}, event_delay: 4, '
+                           'event: {distance: 5.5f, pos: [1.5d, -60.0d, 3.5d], game_event: "minecraft:step"}}',
                "Brain": '{memories: {"minecraft:dig_cooldown": {value: {}, ttl: 900L}}}'},
     "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
+    "copper_golem": {"weather_state": '"weathered"', "next_weather_age": "90000L"},
     "snow_golem": {"Pumpkin": "0b"},
     # TamableAnimal's and, of the second, ZombieNautilus's
     "nautilus": {"Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b", "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
@@ -47400,6 +47401,7 @@ OWN_KEYS = {
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
+    "ghast": {"ExplosionPower": "3b"}, "happy_ghast": {"still_timeout": "7"},
     "endermite": {"Lifetime": "100"},
     "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
     "bat": {"BatFlags": "1b"},
@@ -47494,9 +47496,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
         assert key is None or entries[key] == value, (kind, key, entries)
     # Every key a new one shows beyond what any mob has - a blaze's class keeps nothing - is one of those above.
     any_mob = set(before[kinds.index("blaze")]) | {"equipment", "drop_chances", "active_effects", "Age", "ForcedAge", "AgeLocked", "InLove"}
-    for kind, entries in zip(kinds, before):
-        more = set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {}))
-        assert not more, f"{kind} keeps {more}: say so in OWN_KEYS"
+    more = {kind: set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {})) for kind, entries in zip(kinds, before)}
+    assert not any(more.values()), f"kept, and not in OWN_KEYS: { {kind: keys for kind, keys in more.items() if keys} }"
 
     # Away, until their chunk has left the world - nobody is found any more - and back.
     walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)

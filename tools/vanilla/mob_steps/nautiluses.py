@@ -3,7 +3,8 @@
 
 What one is made with; what a hand does to a wild one, a tame one and a young one, thing by thing; what it wears, by hand, from a
 dispenser and off again, and what is heard of that in water and out of it; its screen; who sits on it - how it is turned, its dash, the
-breath it gives -; its home; its charge, tick by tick, and how whom it hits is thrown; the pufferfish; the lead; the sun. Whether a fish
+breath it gives -; its home; its charge, tick by tick, how whom it hits is thrown, who is hit of several, what ends it, and that a boat
+keeps from it; the pufferfish; the lead; the sun. Whether a fish
 tames one is drawn, and so are where one swims and when the sun lights it: of those it is said what every draw has in common.
 
 (What carries a player is ticked with every loop of a server, frozen or not: of a ride it is compared what comes of it and in which
@@ -59,6 +60,7 @@ def record(p) -> dict:
         lock.console("difficulty normal")
         lock.console(f"clear {p.name_b}")
         lock.console(f"effect clear {p.name_b}")
+        lock.console(f"effect give {p.name_b} minecraft:instant_health 1 5")        # (whole: a step may take three points of it)
         if stands is None:
             lock.console("tp %s %r %d %r" % (p.name_b, *p.park))
         else:
@@ -353,16 +355,21 @@ def record(p) -> dict:
             ("a nautilus with speed II", "nautilus", "", STILL, ("speed infinite 1",), (11, 0.0, 8)),
             ("a nautilus with slowness I", "nautilus", "", STILL, ("slowness infinite 0",), (11, 0.0, 8)),
             ("a nautilus that is his", "nautilus", HIS, STILL, (), (11, 0.0, 8)), ("a young nautilus", "nautilus", YOUNG, STILL, (), (11, 0.0, 8))):
-        begin((6, 0, 8), *BASIN, survives=True)
-        lock.console(f"effect give {p.name_b} minecraft:water_breathing infinite 0 true")
-        lock.console("gamerule minecraft:natural_health_regeneration false")
-        eid, tag = one(kind, start or (11, 0.0, 8), more + LETS_BE, speed)
-        for effect in effects:
-            lock.console(f"effect give @e[tag={tag}] minecraft:{effect}")
-        step(25)        # (its senses have looked by then)
-        forget()
-        lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {p.name_b}")
-        lock.sync()
+        def angered() -> tuple:
+            """One that B has just hurt, both in the water."""
+            begin((6, 0, 8), *BASIN, survives=True)
+            lock.console(f"effect give {p.name_b} minecraft:water_breathing infinite 0 true")
+            lock.console("gamerule minecraft:natural_health_regeneration false")
+            made = one(kind, start or (11, 0.0, 8), more + LETS_BE, speed)
+            for effect in effects:
+                lock.console(f"effect give @e[tag={made[1]}] minecraft:{effect}")
+            step(25)        # (its senses have looked by then)
+            forget()
+            lock.console(f"damage @e[tag={made[1]},limit=1] 1 minecraft:player_attack by {p.name_b}")
+            lock.sync()
+            return made
+
+        eid, tag = angered()
         facts, hits = {}, None
         for tick in range(1, 25):
             step()
@@ -372,13 +379,24 @@ def record(p) -> dict:
             if thrown():
                 hits = tick
                 break
+        if hits and start is not None:
+            # (Where they touch they push each other, and he is no part of what stands still between two steps: with every loop of the
+            # server, of which there are as many as it is asked something. So of this tick only where it is - and how he is thrown by
+            # ticks that follow one another at once, below.)
+            facts[f"tick {hits}"] = facts[f"tick {hits}"][0]
         facts["hits"] = hits if start is not None else hits is not None
         facts["then"] = [memory["activities"], memory.get("attack_target") == "-", memory.get("charge_cooldown_ticks")]
-        step(4)
+        fast = [(x * x + z * z) ** 0.5 for x, _, z in thrown()]
+        step(20)        # (a sensor sees that it was hurt within twenty: it panics as well)
         ran = a.ran.get(eid, set())     # (what else it is at, on its way somewhere, is drawn)
         facts.update({"angry": memory.get("angry_at") != "-", "heard": heard(), "B's health": b.health if hits else None,
-                      "began": [name for name in ("AnimalPanic", "ChargeAttack") if any(name in line for line in ran)],
-                      "thrown": thrown() if start is not None else [round((x * x + z * z) ** 0.5, 2) for x, _, z in thrown()]})
+                      "began": [name for name in ("AnimalPanic", "ChargeAttack") if any(name in line for line in ran)]})
+        if start is None:
+            facts["thrown"] = [1.1 < v < 1.2 for v in fast]       # (four fifths of 0.2 and 1.2, and the push)
+        else:
+            angered()
+            step(24)
+            facts["thrown"] = thrown()
         out.append((f"the charge of {name}", facts))
     WALL = (*BASIN, ((3, 0, 3), (6, 1, 13), "stone"), ((3, 2, 3), (6, 2, 13), "air"))
     for name, build, up in (("on land at B on land", (), 0.0), ("in water at B on a wall", WALL, 2.0)):
@@ -393,6 +411,106 @@ def record(p) -> dict:
             memory = memories(eid)
             facts[f"{tick} on"] = [memory["activities"], memory.get("attack_target") == "-", memory.get("angry_at") != "-"]
         out.append((f"no charge {name}", facts))
+    # ---- who is in its way: of several the first that is found is hit, and where that is who sits on it nobody is; an armor stand is
+    # somebody where mobs may grief. And what ends it: twelve blocks, whom it is after eleven off - but not that they are gone.
+    PAIR = ',Passengers:[{id:"minecraft:drowned",NoAI:1b,Tags:["mp"]}]'
+    # (Four deep: a nautilus rises while it waits, and the eyes of who sits on it are to stay under the lid - it hits nobody it does not see.)
+    DEEP = (((0, 0, 2), (15, 4, 14), "glass"), ((1, 0, 3), (14, 3, 13), "water"))
+
+    def hurt(tag: str, by: str, how: str = "player_attack") -> None:
+        forget()
+        lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:{how} by {by}")
+        lock.sync()
+
+    def goes(eid: int, tag: str, meanwhile=None, delay: int = 0) -> dict:
+        """Tick by tick, until its charge is over: the time to its next runs. (Whom it is after is told as nobody here once they are gone,
+        and by name there.) `meanwhile`: what is done so many ticks after it has found them - it begins with the next."""
+        facts, found = {}, None
+        for tick in range(1, 40):
+            step()
+            facts[f"tick {tick}"] = (moved(tag) or [None])[0]        # (how fast it is hangs on the loops between two steps once it touches B)
+            memory = memories(eid)
+            if found is None and memory.get("attack_target") != "-":
+                found = tick
+            if memory.get("charge_cooldown_ticks") != "-":
+                break
+            if meanwhile and found is not None and tick == found + delay:
+                meanwhile()
+                lock.sync()
+        facts.update({"found": found, "ends": tick, "then": [memory["activities"], memory.get("charge_cooldown_ticks")], "heard": heard()})
+        return facts
+
+    def between(what: str) -> str | None:
+        """A cow, or an armor stand, half way."""
+        if what == "cow":
+            return p.summon_even("cow", *there((9, 0, 8)), ",NoAI:1b")[1]
+        x, y, z = there((9, 0, 8))
+        lock.console(f'summon minecraft:armor_stand {x!r} {y!r} {z!r} {{Tags:["mp"]}}')
+        return None
+
+    for name, kind, more, what, first, rule in (
+            ("a zombie nautilus with a drowned on it, a cow there before them", "zombie_nautilus", PAIR, "cow", True, "true"),
+            ("a zombie nautilus with a drowned on it, a cow there after them", "zombie_nautilus", PAIR, "cow", False, "true"),
+            ("a zombie nautilus, a cow there after it", "zombie_nautilus", "", "cow", False, "true"),
+            ("a nautilus, an armor stand", "nautilus", "", "stand", True, "true"),
+            ("a nautilus, an armor stand, no griefing", "nautilus", "", "stand", True, "false")):
+        begin((6, 0, 8), *DEEP, survives=True)
+        lock.console(f"effect give {p.name_b} minecraft:water_breathing infinite 0 true")
+        lock.console(f"gamerule minecraft:mob_griefing {rule}")
+        cow = between(what) if first else None
+        eid, tag = one(kind, (12, 0.0, 8), more + LETS_BE)
+        if not first:
+            cow = between(what)
+        step(25)
+        hurt(tag, p.name_b)
+        facts = goes(eid, tag)
+        step(2)
+        out.append((f"the way of {name}", {**facts, "the cow's health": cow and p.of_tag(cow, "Health"), "B's health": b.health}))
+    lock.console("gamerule minecraft:mob_griefing true")
+
+    LONG = (((-1, 0, 2), (16, 2, 14), "glass"), ((0, 0, 3), (15, 1, 13), "water"))
+    for name, to in (("aside", (9, 0, 5)), ("far off", (1, 0, 8))):
+        begin((9, 0, 8), *LONG, survives=True)
+        lock.console(f"effect give {p.name_b} minecraft:water_breathing infinite 0 true")
+        eid, tag = one("nautilus", (14, 0.0, 8), LETS_BE)
+        step(25)
+        hurt(tag, p.name_b)
+        x, y, z = there(to)
+        facts = goes(eid, tag, lambda: lock.console(f"tp {p.name_b} {x!r} {y!r} {z!r} 0 0"), 2)
+        out.append((f"the way of a nautilus, B {name} meanwhile", {**facts, "B's health": b.health}))
+
+    # (In peace a monster is gone with its next tick, wherever it is and whatever it does.)
+    for name, delay in (("before it begins", 0), ("on its way", 3)):
+        begin(None, *BASIN)
+        husk = p.summon_even("husk", *there((6, 0, 8)), ",NoAI:1b")[1]
+        cow = p.summon_even("cow", *there((4, 0, 8)), ",NoAI:1b")[1]
+        eid, tag = one("nautilus", (11, 0.0, 8), LETS_BE)
+        step(25)
+        hurt(tag, of(husk), "mob_attack")
+        facts = goes(eid, tag, lambda: lock.console("difficulty peaceful"), delay)
+        out.append((f"the way of a nautilus, whom it is after gone {name}", {**facts, "gone": p.of_tag(husk, "Health") is None,
+                                                                             "the cow's health": p.of_tag(cow, "Health")}))
+
+    # ---- who sits in a boat is in no water, though their feet are lower than it stands
+    begin(None, ((0, 0, 2), (15, 1, 14), "glass"), ((1, 0, 3), (14, 1, 13), "water"), survives=True)
+    x, y, z = there((6, 2 - 1 / 9 - 0.65 * 0.5625, 8))
+    lock.console(f'summon minecraft:oak_boat {x!r} {y!r} {z!r} {{Tags:["mp","boat"]}}')
+    lock.console(f"ride {p.name_b} mount @e[tag=boat,limit=1,sort=nearest,x={x!r},y={y!r},z={z!r}]")
+    lock.sync()
+    eid, tag = one("nautilus", (11, 0.0, 8), LETS_BE)
+    step(25)
+    hurt(tag, p.name_b)
+    facts = {"in the boat": []}
+    for _ in range(12):
+        step()
+        facts["in the boat"].append(memories(eid).get("attack_target") == "-")
+    facts["angry"] = memories(eid).get("angry_at") != "-"
+    x, y, z = there((6, 0, 8))
+    lock.console(f"tp {p.name_b} {x!r} {y!r} {z!r} 0 0")
+    lock.sync()
+    step(2)
+    facts["in the water"] = memories(eid).get("attack_target") != "-"
+    out.append(("a nautilus and B in a boat", facts))
     lock.console("gamerule minecraft:natural_health_regeneration true")
 
     # ---- a pufferfish, which it goes for every other time (each try sets the time anew); one that is somebody's lets it be
@@ -421,11 +539,13 @@ def record(p) -> dict:
                 b.give(36, item)
                 b.select(0)
                 lock.sync()
-                step(100)
+                nearest = 99.0          # (it swims to and fro)
+                for _ in range(20):
+                    step(5)
+                    st = p.asked(tag)
+                    nearest = min(nearest, sum((v - u) ** 2 for v, u in zip(st["pos"], there((3, 0, 8)))) ** 0.5)
                 follows = any("FollowTemptation" in line for line in a.ran.get(eid, ()))
-                st = p.asked(tag)
-                away = st and sum((v - u) ** 2 for v, u in zip(st["pos"], there((3, 0, 8)))) ** 0.5
-                facts = {"follows": follows, "near": bool(follows and away and away < (3.5 if not more else 2.5) + 0.5)}
+                facts = {"follows": follows, "near": follows and nearest < (3.5 if not more else 2.5) + 0.5}
                 b.give(36, None)
                 lock.sync()
                 step(25)
@@ -489,11 +609,12 @@ def record(p) -> dict:
                                                "shown": [a.data.get(eid, {}).get(VARIANT) for eid in hatched]}))
 
     # ---------------------------------------------------------------- two in love
+    # (There 60 to 109 ticks after they found each other - in that very tick, if they are within three blocks of each other just then.)
     begin(None, *BASIN)
-    pair = [one("nautilus", place, HIS + ",InLove:600", QUICK) for place in ((3, 0.5, 8), (12, 0.5, 8))]
+    pair = [one("nautilus", place, HIS + ",InLove:600") for place in ((6, 0.5, 8), (8, 0.5, 8))]
     known = len(a.added)
     born: list = []
-    for _ in range(40):
+    for _ in range(14):
         step(10)
         born = [eid for eid in a.added[known:] if eid in a.mobs and a.mobs[eid][0] == mc.ENTITY_TYPE["kNautilus"]]
         if born:
