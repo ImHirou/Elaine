@@ -3,8 +3,8 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant) and of a camel husk. What the others save (a villager's trades) is not read;
-// of those a structure comes with it is kept as the tag said it (kUnread).
+// them of what thinks here (a pig's variant). What the others save (a villager's trades) is not read; of those a structure
+// comes with it is kept as the tag said it (kUnread).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -130,9 +130,6 @@ void read_anger(nbt::Tag tag, Tag& out) {
 // to trade with: whoever gets one reads its keys itself, and leaves this list.
 constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
                                               "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
-constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
-                                                    "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
-constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
 constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
 constexpr std::string_view kPiglinKeys[] = {
@@ -147,16 +144,12 @@ constexpr struct {
 } kUnread[] = {
     {entity_type::kAxolotl, kBrainKeys},
     {entity_type::kCat, kCatKeys},
-    {entity_type::kDrowned, kDrownedKeys},
-    {entity_type::kEvoker, kRaiderKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kTadpole, kBrainKeys},
     {entity_type::kVillager, kVillagerKeys},
-    {entity_type::kWitch, kRaiderKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
-    {entity_type::kZombieVillager, kZombieVillagerKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
                           [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
@@ -351,8 +344,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
     }
-    const bool husk = type == entity_type::kCamelHusk;
-    if (const u8 mob = mobs::kMobOf[type]; husk || (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal))) {
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal)) {
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
         // each that is one here - a frog and a camel husk too, which are never young and have no age read of them.
         out.in_love = number(tag, "InLove", 0);
@@ -364,6 +356,13 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const bool mooshroom = type == entity_type::kMooshroom;
         c.variant = named_entry(tag, mooshroom ? "Type" : "variant", kinds.names, !mooshroom);
         if (kinds.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", kinds.sound_names, true);
+        // "stewEffects = input.read("stew_effects", SuspiciousStewEffects.CODEC).orElse(null)"
+        if (mooshroom)
+            if (const nbt::Tag stew = tag.get("stew_effects")) {
+                base::ByteBuf value;
+                if (item::value_from_nbt(item::component::kSuspiciousStewEffects, stew, value) == item::Verdict::kOk)
+                    c.stew.assign(value.data, value.data + value.len);
+            }
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
         // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
@@ -446,30 +445,22 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.no_trade = true;
         if (c.villager_settled) c.villager_level = 1;
     }
-    // (What a body does something about: server/mobs/mob_zombie_villager.cpp.)
-    if (entity::is_zombie_body(type) && flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
-    if (type == entity_type::kZombieVillager) {
-        out.cure_time = number(tag, "ConversionTime", -1);
-        out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
-    }
     read_bucketed_tag(type, tag, c);  // (server/items/mob_buckets.cpp)
     keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
         out.has_brain = read_brain_tag(tag, out.memories);
-    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
-    // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
+    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors", and its
+    // drowningTracker's "InWaterTime" and "DrownedConversionTime"; Skeleton's tracker; Bogged's "sheared"; Creeper's
     // "powered", "ignited", "Fuse" and "ExplosionRadius"; Endermite's "Lifetime".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const mobs::ClassMask classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            if (classes & (mobs::kClassHusk | mobs::kClassZombifiedPiglin)) {  // ConversionTracker.readAdditionalSaveData:
-                out.affliction_time = number(tag, "InWaterTime", 0);           // "getIntOr(..., 0)", "(..., -1)"
-                out.conversion_time = number(tag, "DrownedConversionTime", -1);
-            }
+            out.affliction_time = number(tag, "InWaterTime", 0);              // ConversionTracker.readAdditionalSaveData:
+            out.conversion_time = number(tag, "DrownedConversionTime", -1);   // "getIntOr(..., 0)", "(..., -1)"
             if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
@@ -599,6 +590,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                 c.power = power.as_double();
         // LargeFireball: "explosionPower = input.getByteOr("ExplosionPower", (byte) 1)"
         if (kind == kShotLargeFireball) out.explosion_power = static_cast<i8>(byte_or(tag, "ExplosionPower", 1));
+        // WitherSkull: "setDangerous(input.getBooleanOr("dangerous", false))"
+        if (kind == kShotWitherSkull) out.skull_dangerous = flag(tag, "dangerous");
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
         // FireworkRocketEntity: "FireworksItem", all of it.
         if (const nbt::Tag stack = tag.get(kind == kShotRocket ? "FireworksItem"
@@ -654,16 +647,17 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     if (type == entity_type::kAreaEffectCloud && !read_cloud_tag(tag, out.cloud, why))
         return false;  // (server/entities/clouds.cpp)
+    if (type == entity_type::kEvokerFangs) out.fangs = read_fangs_tag(tag);
     if (type == entity_type::kOminousItemSpawner && !read_item_spawner_tag(tag, out.item_spawner, why))
         return false;  // (server/entities/item_spawners.cpp)
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
+                   c.horse || c.temper || c.last_pose_tick ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until || c.figure ||
-        c.from_bucket || !c.unread.empty() || c.tame || c.told_to_sit || c.owner.some)
+        c.from_bucket || !c.unread.empty() || !c.stew.empty() || c.tame || c.told_to_sit || c.owner.some)
         out.has_cold = true;
     return true;
 }
@@ -719,6 +713,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         set_beam_target(row, t.has_beam ? &beam : nullptr);
         ents_.set_crystal_bottom(row, t.show_bottom);
     }
+    if (UNLIKELY(ents_.type[row] == entity_type::kEvokerFangs)) load_fangs(slot, t.fangs);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
     if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
@@ -782,9 +777,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (UNLIKELY(entity::is_cart(type))) take_cart_tag(slot, std::move(t.cart));
         if (UNLIKELY(entity::is_horse(type))) take_horse_tag(slot, std::move(t.horse));
         if (UNLIKELY(entity::is_tamable(type))) tame_loaded(ents_.by_slot(slot));
-        if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
-            zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
-                               t.has_cure_starter ? &t.cure_starter : nullptr);
         const ai::Mind* m = mind_of(slot);
         if (!m) return;
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
@@ -855,13 +847,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (entity::is_camel(ents_.type[row])) {
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk) {
-            c.love_below = std::min(t.in_love, 0);
-            if (t.in_love > 0) {
-                c.love_until = next_pass() + static_cast<u64>(t.in_love);
-                count_apart(row);
-            }
-        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
@@ -907,7 +892,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
         t.item = {};
         return;
     }
-    if (!has_item(s.kind)) return;
+    if (!has_item(s.kind)) return shot_told(slot, t);
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
         if (!t.item.empty()) ents_.set_thrown_item(row, s.kind == kShotRocket ? t.item : t.item.with_count(1));
@@ -933,11 +918,12 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
 
 // What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
 // through, what is heard where it hits, how long what a spectral one hurt glows, whether a trident has hit; how long a rocket
-// has flown and will; how wide a ghast's fireball blows up.
+// has flown and will; how wide a ghast's fireball blows up; whether a wither's skull is a blue one.
 void Game::shot_told(u32 slot, const EntityTag& t) {
     Shot& s = shots_[slot];
     s.glow = t.arrow_duration;
     s.explosion_power = t.explosion_power;
+    if (s.kind == kShotWitherSkull) ents_.set_dangerous(ents_.by_slot(slot), t.skull_dangerous);
     if (s.kind == kShotRocket) {
         s.life = t.rocket_life, s.lifetime = t.rocket_lifetime;
         ents_.set_arrow_flag(ents_.by_slot(slot), entity::shot::kAtAngle, t.rocket_at_angle);
@@ -950,12 +936,14 @@ void Game::shot_told(u32 slot, const EntityTag& t) {
 bool Game::shot_tells(u32 slot) const {
     const Shot& s = shots_[slot];
     return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket || s.kind == kShotTrident ||
-           s.explosion_power != 1 || (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
+           s.explosion_power != 1 || (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0) ||
+           (s.kind == kShotWitherSkull && ents_.dangerous(ents_.by_slot(slot)));
 }
 void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
     const Shot& s = shots_[slot];
     if (s.glow != kSpectralDuration) w.put_int("Duration", s.glow);
     if (s.explosion_power != 1) w.put_byte("ExplosionPower", s.explosion_power);
+    if (s.kind == kShotWitherSkull && ents_.dangerous(ents_.by_slot(slot))) w.put_byte("dangerous", 1);
     if (s.kind == kShotRocket) {
         w.put_int("Life", s.life), w.put_int("LifeTime", s.lifetime);
         if (ents_.shot_flags[ents_.by_slot(slot)] & entity::shot::kAtAngle) w.put_byte("ShotAtAngle", 1);
@@ -1187,6 +1175,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_goat_tag(row, w, false);
     write_dragon_tag(row, w);
     write_crystal_tag(row, w);
+    write_fangs_tag(row, w);
     write_creaking_tag(row, w);
     if (entity::is_boat(ents_.type[row])) write_boat_tag(row, w, false);
     if (entity::is_cart(ents_.type[row])) write_cart_tag(row, w, false);
@@ -1195,7 +1184,6 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_own_tag(row, w, false);
-    write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
     write_bucketed_tag(row, w, false);
     write_hung_tag(row, w);
@@ -1263,6 +1251,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
             w.put_string(ents_.type[row] == entity_type::kMooshroom ? "Type" : "variant", v.names[c->variant - 1u]);
         if (c->sound && c->sound <= v.sound_names.size()) w.put_string("sound_variant", v.sound_names[c->sound - 1u]);
     }
+    if (!c->stew.empty()) item::value_to_nbt(item::component::kSuspiciousStewEffects, c->stew, w, "stew_effects");
     if (c->wool) {
         w.put_byte("Color", static_cast<i8>(c->wool & 15));
         if (c->wool & 16) w.put_byte("Sheared", 1);

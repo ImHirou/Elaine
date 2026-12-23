@@ -503,6 +503,14 @@ TEST(Loot, WhoKilledItDecidesWhatAMobGives) {
     EXPECT_EQ(dies(et::kGuardian, drawn({0, 3, 60}, {0.01f}), by_player),
               (Drops{{it::kPrismarineCrystals, 1}, {it::kSalmon, 1}}));
     EXPECT_EQ(dies(et::kGuardian, drawn({0, 4, 60}, {0.01f}), burning), (Drops{{it::kCookedSalmon, 1}}));
+    // An elder: the fish weighs three; to a player a wet sponge, for certain; and to anybody one time in five the template of a
+    // tide.
+    EXPECT_EQ(dies(et::kElderGuardian, drawn({2, 2, 3})), (Drops{{it::kPrismarineShard, 2}, {it::kCod, 1}}));
+    EXPECT_EQ(dies(et::kElderGuardian, drawn({0, 5, 4})), (Drops{{it::kTideArmorTrimSmithingTemplate, 1}}));
+    EXPECT_EQ(dies(et::kElderGuardian, drawn({0, 4, 3}, {0.5f}), by_player),
+              (Drops{{it::kPrismarineCrystals, 1}, {it::kWetSponge, 1}}));
+    EXPECT_EQ(dies(et::kElderGuardian, drawn({0, 5, 60, 4}, {0.01f}), by_player),
+              (Drops{{it::kWetSponge, 1}, {it::kSalmon, 1}, {it::kTideArmorTrimSmithingTemplate, 1}}));
 }
 
 // EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP: the curse of vanishing has it, beside whatever else is on the piece.

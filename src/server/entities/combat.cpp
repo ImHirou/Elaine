@@ -23,7 +23,7 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
+//   * teams (isAlliedTo), statistics, advancements.
 #include <algorithm>
 #include <cmath>
 
@@ -88,12 +88,17 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
 u32 Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
                          u32 item, u32 block, const cb::LevelParticles::Vibration* vibration) {
+    const float s = static_cast<float>(speed);
+    return send_particles(cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
+                                             static_cast<float>(dz), s, s, s, count, 0, item, block, nullptr, vibration});
+}
+
+u32 Game::send_particles(const cb::LevelParticles& particles) {
     if (UNLIKELY(!may_be_loud())) return 0;
     scratch_.clear();
-    const float s = static_cast<float>(speed);
-    write_packet(scratch_, s_.compression_threshold,
-                 cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item, block, nullptr, vibration});
+    write_packet(scratch_, s_.compression_threshold, particles);
+    const double x = particles.x, y = particles.y, z = particles.z;
+    const bool vibration = particles.vibration != nullptr;
     u32 told = 0;
     // (Of vibrations a tick may bring thousands: asked are those near its chunk, who are all that can be so near.)
     const std::span<const u32> near = vibration ? players_near(chunk_of(x), chunk_of(z)).players : std::span<const u32>{};
@@ -406,8 +411,8 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3], c
 }
 
 // Who may touch `area`, by the cells they are in: what lives and moves, players among them (push_grid_), and what stays where it
-// was put because nothing here moves it (still_grid_: a mannequin, an elder guardian - and what does not live, a crystal). Slots,
-// which stay where rows move, into push_scratch_; whether the box of one touches is for the caller to see.
+// was put because nothing here moves it (still_grid_: a mannequin - and what does not live, a crystal). Slots, which stay where
+// rows move, into push_scratch_; whether the box of one touches is for the caller to see.
 void Game::gather_near(const world::Aabb& area) {
     push_scratch_.clear();
     const auto in = [&](const PushGrid& grid, float half_width) {

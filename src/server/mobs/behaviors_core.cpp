@@ -55,7 +55,7 @@ ai::Path* const kOtherPath = reinterpret_cast<ai::Path*>(static_cast<uintptr_t>(
 // "body.isInFluidDeeperThan(body.getFluidJumpThreshold(), fluid) || body.isInLava()" - canStillUse is the same.
 bool Behaviors::swim_can_start(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
-    return body.water_height > phys::fluid_jump_threshold(t.self.eye_height) || t.self.in_lava;
+    return body.water_height > t.jump_threshold() || t.self.in_lava;
 }
 
 void Behaviors::swim_tick(T& t, const Row& row, void*) {
@@ -533,9 +533,12 @@ const BehaviorOps kBehaviorOpsArmadilloBallUp = {Behaviors::ball_up_can_start,  
                                                  Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
                                                  Behaviors::ball_up_stop,          sizeof(BallUpState)};
 const BehaviorOps kBehaviorOpsArmadilloRollOut = {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0};
-const BehaviorOps kBehaviorOpsCamelPanic = {Behaviors::panic_can_start,     Behaviors::camel_panic_start,
-                                            Behaviors::panic_can_still_use, Behaviors::panic_tick,
-                                            Behaviors::panic_stop,          0};
+const BehaviorOps kBehaviorOpsCamelPanic = {Behaviors::camel_panic_can_start,
+                                            Behaviors::camel_panic_start,
+                                            Behaviors::panic_can_still_use,
+                                            Behaviors::panic_tick,
+                                            Behaviors::panic_stop,
+                                            0};
 const BehaviorOps kBehaviorOpsRandomSitting = {
     Behaviors::random_sitting_can_start, Behaviors::random_sitting_start, nullptr, nullptr, nullptr, 0};
 // (behaviors_away.cpp)

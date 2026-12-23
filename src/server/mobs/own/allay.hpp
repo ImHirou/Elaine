@@ -9,7 +9,7 @@ namespace server {
 
 struct AllayOwn {                // Allay
     MobEar ear;                  // vibrationData
-    item::ItemStack carried;     // inventory: "new SimpleContainer(1)" (given back as it goes: ClassHooks::removed)
+    item::ItemStack carried;     // inventory: "new SimpleContainer(1)" (given back with its mind: end_own)
     i64 duplication_cooldown;    // duplicationCooldown (any int: a tag says it)
     proto::BlockPos jukebox_at;  // jukeboxPos, where it has one
     bool has_jukebox;

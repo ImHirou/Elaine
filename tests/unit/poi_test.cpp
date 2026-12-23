@@ -180,7 +180,7 @@ TEST(Poi, AVillageIsWhereSomethingIsHeld) {
     Index p(kMinSection, kSections);
     std::mt19937 rng(3);
     std::vector<BlockPos> beds;
-    std::set<std::tuple<i32, i32, i32>> held;  // the middles
+    std::set<std::tuple<i32, i32, i32>> held, ever;  // the middles, and all that ever was one
     for (i32 i = 0; i < 60; ++i) {
         const BlockPos at{static_cast<i32>(rng() % 640) - 320, static_cast<i32>(rng() % 384) - 64,
                           static_cast<i32>(rng() % 640) - 320};
@@ -190,11 +190,17 @@ TEST(Poi, AVillageIsWhereSomethingIsHeld) {
     }
     EXPECT_EQ(p.sections_to_village({0, 4, 0}), poi::kNoVillage);  // a bed nobody sleeps in is no village
     const auto check = [&] {
+        // PoiManager.DistanceTracker: a middle is told five sections far ("if (onlyDecrease && level >= levelCount - 2) return",
+        // of seven levels); what was told once and is no longer says 6, "levelCount - 1"; what never was, defaultReturnValue(7).
         const auto far = [&](SectionPos s) {
-            i32 best = 7;
-            for (const auto& [x, y, z] : held)
-                best = std::min(best, std::max({std::abs(s.x - x), std::abs(s.y - y), std::abs(s.z - z)}));
-            return best;
+            const auto nearest = [&](const std::set<std::tuple<i32, i32, i32>>& of) {
+                i32 best = 100;
+                for (const auto& [x, y, z] : of)
+                    best = std::min(best, std::max({std::abs(s.x - x), std::abs(s.y - y), std::abs(s.z - z)}));
+                return best;
+            };
+            if (const i32 now = nearest(held); now <= 5) return now;
+            return nearest(ever) <= 5 ? 6 : 7;
         };
         for (i32 k = 0; k < 60; ++k) {
             const SectionPos s{static_cast<i32>(rng() % 60) - 30, static_cast<i32>(rng() % 30) - 8,
@@ -222,9 +228,10 @@ TEST(Poi, AVillageIsWhereSomethingIsHeld) {
     for (const BlockPos& at : beds) {
         const bool is_bed = p.type_at(at) == poi::kHome;
         EXPECT_EQ(p.take_at(at, poi::kAllTypes), is_bed);
-        if (is_bed) held.insert(middle(at));
+        if (is_bed) held.insert(middle(at)), ever.insert(middle(at));
         check();
     }
+    std::set<std::tuple<i32, i32, i32>> all_held = held;
     // ...and no more once it is given back, or gone.
     for (usize i = 0; i < beds.size(); ++i) {
         if (p.type_at(beds[i]) != poi::kHome) continue;
@@ -237,7 +244,45 @@ TEST(Poi, AVillageIsWhereSomethingIsHeld) {
             if (p.type_at(beds[k]) == poi::kHome) held.insert(middle(beds[k]));
         check();
     }
-    EXPECT_EQ(p.sections_to_village({0, 4, 0}), poi::kNoVillage);
+    ASSERT_FALSE(all_held.empty());
+    for (const auto& [x, y, z] : all_held) EXPECT_EQ(p.sections_to_village({x, y, z}), poi::kWasVillage);
+}
+
+// One bed in the section (0, 4, 0), and what stands in a row beside it: as vanilla's tracker, run by hand, has it.
+TEST(Poi, AVillageIsToldFiveSectionsFar) {
+    Index p(kMinSection, kSections);
+    const BlockPos at{3, 70, 5};
+    const auto row = [&] {
+        std::vector<i32> out;
+        for (i32 x = 0; x < 9; ++x) out.push_back(p.sections_to_village({x, 4, 0}));
+        return out;
+    };
+    put(p, at, bed(true));
+    EXPECT_EQ(row(), std::vector<i32>(9, 7));
+    EXPECT_EQ(p.closest_to_village({7, 4, 0}, 2), (SectionPos{7, 4, 0}));
+    ASSERT_TRUE(p.take_at(at, poi::kAllTypes));
+    EXPECT_EQ(row(), (std::vector<i32>{0, 1, 2, 3, 4, 5, 7, 7, 7}));
+    // From seven off the cube of two reaches what says five: the first of those, z and y before x. From eight it reaches none.
+    EXPECT_EQ(p.closest_to_village({7, 4, 0}, 2), (SectionPos{5, 2, -2}));
+    EXPECT_EQ(p.closest_to_village({8, 4, 0}, 2), (SectionPos{8, 4, 0}));
+    // Given back: it is no village, and the places it was told in say 6 - which is nearer than 7 is.
+    ASSERT_TRUE(p.release(at));
+    EXPECT_EQ(row(), (std::vector<i32>{6, 6, 6, 6, 6, 6, 7, 7, 7}));
+    EXPECT_EQ(p.closest_to_village({7, 4, 0}, 2), (SectionPos{5, 2, -2}));
+    EXPECT_EQ(p.closest_to_village({2, 4, 0}, 2), (SectionPos{2, 4, 0}));
+    std::vector<SectionPos> found{{1, 1, 1}};
+    p.villages_in({0, 4, 0}, 2, found);
+    EXPECT_TRUE(found.empty());
+    // ...and one again.
+    ASSERT_TRUE(p.take_at(at, poi::kAllTypes));
+    EXPECT_EQ(row(), (std::vector<i32>{0, 1, 2, 3, 4, 5, 7, 7, 7}));
+    // It is of this run: a file says nothing of it.
+    ASSERT_TRUE(p.release(at));
+    base::ByteBuf out;
+    p.write(out);
+    Index q(kMinSection, kSections);
+    ASSERT_TRUE(q.read({out.data, out.len}));
+    EXPECT_EQ(q.sections_to_village({0, 4, 0}), poi::kNoVillage);
 }
 
 struct TestChunk {
@@ -288,10 +333,22 @@ TEST(Poi, AChunkSaysWhatThereIs) {
     p.adopt(t.c);
     EXPECT_EQ(p.type_at(bell), poi::kShepherd);
     EXPECT_EQ(p.free_tickets(bell), 1);
-    EXPECT_EQ(p.sections_to_village(poi::section_of(bell)), poi::kNoVillage);
+    EXPECT_EQ(p.sections_to_village(poi::section_of(bell)), poi::kWasVillage);
     t.set(bell, kAir), t.set(late, kAir);
     p.adopt(t.c);
     EXPECT_EQ(p.columns(), 0u);
+}
+
+// SectionPos.blocksInside goes through a section by z, then y, then x: of two beds in one place of the set, "(y + z * 31) * 31 +
+// x" the same in its last four bits, the first is the one with the lesser z, though it lies higher.
+TEST(Poi, AChunkIsWalkedAsVanillaWalksIt) {
+    Index p(kMinSection, kSections);
+    TestChunk t(0, 0);
+    // 31 * 73 + 961 * 1 + 4 = 3228, 31 * 65 + 961 * 9 + 4 = 10668: both 12 of sixteen
+    const BlockPos high{4, 73, 1}, low{4, 65, 9};
+    t.set(low, bed(true)), t.set(high, bed(true));
+    p.adopt(t.c);
+    EXPECT_EQ(all(p, poi::kAllTypes, {4, 70, 4}, 16, Occupancy::kAny), (std::vector<BlockPos>{high, low}));
 }
 
 TEST(Poi, ItsFileHoldsEverything) {
@@ -315,9 +372,51 @@ TEST(Poi, ItsFileHoldsEverything) {
     for (const BlockPos& at : places) {
         EXPECT_EQ(q.type_at(at), p.type_at(at));
         EXPECT_EQ(q.free_tickets(at), p.free_tickets(at));
-        EXPECT_EQ(q.sections_to_village(poi::section_of(at)), p.sections_to_village(poi::section_of(at)));
+        // (Where a village was is known for the run it was in: to whoever reads the file it is none.)
+        const i32 told = p.sections_to_village(poi::section_of(at));
+        EXPECT_EQ(q.sections_to_village(poi::section_of(at)), told == poi::kWasVillage ? poi::kNoVillage : told);
     }
     EXPECT_EQ(all(q, poi::kAllTypes, {0, 64, 0}, 60, Occupancy::kAny), all(p, poi::kAllTypes, {0, 64, 0}, 60, Occupancy::kAny));
+}
+
+// The file by and by, while places come and go: whatever chunk was there from the first of it to the last is in it once and as it
+// was at one moment between; and when nothing changes, it is what is written all at once.
+TEST(Poi, ItsFileIsWrittenByAndBy) {
+    std::mt19937 rng(23);
+    for (u32 round = 0; round < 40; ++round) {
+        Index p(kMinSection, kSections);
+        const auto place = [&](i32 chunk) { return BlockPos{chunk * 16 + 3, 70, 5}; };
+        std::set<i32> there;
+        for (i32 i = 0; i < 40; ++i) put(p, place(i), bed(true)), there.insert(i);
+        std::set<i32> stayed = there;
+        p.begin_file();
+        EXPECT_FALSE(p.unsaved());
+        for (i32 fresh = 40; !p.write_some(3);) {
+            for (u32 k = rng() % 4; k && !there.empty(); --k) {
+                const i32 gone = *std::next(there.begin(), rng() % there.size());
+                p.changed(place(gone), bed(true), kAir);
+                there.erase(gone), stayed.erase(gone);
+                EXPECT_TRUE(p.unsaved());
+            }
+            if (rng() % 2) put(p, place(fresh), bed(true)), there.insert(fresh++);
+        }
+        EXPECT_FALSE(p.writing());
+        Index q(kMinSection, kSections);
+        ASSERT_TRUE(q.read({p.file().data, p.file().len}));  // (whole: as many as it says there are)
+        for (const i32 chunk : stayed) EXPECT_EQ(q.type_at(place(chunk)), poi::kHome) << chunk;
+        p.begin_file();
+        while (!p.write_some(7)) {}
+        EXPECT_FALSE(p.unsaved());
+        Index r(kMinSection, kSections);
+        ASSERT_TRUE(r.read({p.file().data, p.file().len}));
+        EXPECT_EQ(r.columns(), there.size());
+        for (const i32 chunk : there) EXPECT_EQ(r.type_at(place(chunk)), poi::kHome) << chunk;
+    }
+    Index none(kMinSection, kSections), read(kMinSection, kSections);
+    none.begin_file();
+    ASSERT_TRUE(none.write_some(5));
+    EXPECT_TRUE(read.read({none.file().data, none.file().len}));
+    EXPECT_EQ(read.columns(), 0u);
 }
 
 TEST(Poi, AFileThatIsNoneIsRefused) {

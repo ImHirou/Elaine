@@ -1789,6 +1789,30 @@ TEST(Packets, ParticlesOfATrailLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// SpellParticleOption.streamCodec, in the same place: "ByteBufCodecs.INT" - its colour - and "ByteBufCodecs.FLOAT", its power.
+// The speeds are three (xSpeed, ySpeed, zSpeed), and the RandomizationType's id ends it: ALTERNATIVE_WITH_SPEED is 2.
+TEST(Packets, ParticlesOfASpellLayout) {
+    const cb::LevelParticles::Spell spell{-1, 0.5f};
+    cb::LevelParticles pkt{23, false, false, 0.5, -59.3, 8.5, 0.5f, 0.0f, 0.5f, 0.0f, 0.2f, 0.0f, 4, 2};
+    pkt.spell = &spell;
+    u8 buf[160];
+    const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 23u);
+    EXPECT_EQ(r.be32(), 0xFFFFFFFFu);
+    EXPECT_EQ(r.f32(), 0.5f);
+    EXPECT_FALSE(r.boolean());
+    EXPECT_FALSE(r.boolean());
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.3);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (const float f : {0.5f, 0.0f, 0.5f, 0.0f, 0.2f, 0.0f}) EXPECT_EQ(r.f32(), f);
+    EXPECT_EQ(r.varint(), 4u);
+    EXPECT_EQ(r.varint(), 2u);
+    EXPECT_TRUE(r.done());
+}
+
 TEST(Packets, ChunkBatchReceivedLayout) {
     const u8 body[] = {0x41, 0x48, 0x00, 0x00};  // 12.5f
     Reader r(body, sizeof body);

@@ -55,7 +55,7 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
     """An item in the hand of a player is given to an allay whose hand is empty - one of it, for who is not creative -, which
     everybody else hears, and from then on it likes who gave it (Allay.mobInteract); a second one it does not take. An empty main
     hand - no other - takes it back: its arm swings, it likes nobody, and what it had found falls where it is. Whoever sees it is
-    told of what it holds only if that is another item to it (equipmentHasChanged)."""
+    told of what it holds - if that is another item to it (equipmentHasChanged)."""
     a, b = _allay_with_bob(srv)
     x, y, z = SPAWN[0] + 2, SPAWN[1] + 1, SPAWN[2]
     GIVEN, TAKEN = "entity.allay.item_given", "entity.allay.item_taken"
@@ -97,6 +97,24 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
     assert [eid for name, eid, _ in b.entity_log[mark:] if name == "swing_animation"] == [one.id], b.entity_log[mark:]
     assert seen() is None and _memories(a, one)["liked_player"] == "-", (seen(), _memories(a, one))
     assert not items_of(a, "kDiamond") and _entity_tag(a, "@e[tag=one,limit=1]", "CanPickUpLoot") == "0b"
+
+    # ---- a diamond for a diamond, between two ticks: the one it has now has a name, and nobody is told of another
+    hold(a, 0)
+    settle(a, b)
+    _use_on(a, one, None)
+    step_game(a, 1)
+    settle(a, b)
+    assert seen() == plain("kDiamond"), b.entities[one.id].equipment
+    run_command(a, "give @s diamond[custom_name='x']")
+    mark = len(b.entity_log)
+    for slot in (2, 1):         # (an empty hand, and the named one)
+        hold(a, slot)
+        settle(a, b)
+        _use_on(a, one, None)
+    step_game(a, 2)
+    settle(a, b)
+    assert "custom_name" in _entity_tag(a, "@e[tag=one,limit=1]", "equipment.mainhand.components"), "it has the other one"
+    assert seen() == plain("kDiamond") and not [n for n in b.entity_log[mark:] if n[:2] == ("set_equipment", one.id)], b.entity_log[mark:]
     run_command(a, "kill @e[tag=one]")
 
     # ---- one that has found some: they fall, with no speed of their own, and it is said to have thrown them
@@ -113,6 +131,14 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
     assert _entity_tag(a, _dashed(lies), "Thrower") == whose and _entity_tag(a, _dashed(lies), "Motion") == "[0.0d, 0.0d, 0.0d]"
     step_game(a, 1)
     assert _brain(a, full)["inventory"] == "" and _entity_tag(a, _dashed(full), "Inventory") == "[]"
+
+    # ---- a dispenser puts nothing on it, whatever its tag says it may pick up (canDispenserEquipIntoSlot): the helmet flies out
+    at = (math.floor(x) + 3, math.floor(SPAWN[1]), math.floor(z))
+    bare = _mob(a, "kAllay", f'summon allay {at[0] + 0.5} {at[1] + 1} {at[2] + 0.5} {{{ALLAY_STILL},CanPickUpLoot:1b}}')
+    setblock(a, at, 'dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:iron_helmet",count:1}]}')
+    setblock(a, (at[0] + 1, at[1], at[2]), "redstone_block")
+    step_game(a, 6)
+    assert len(items_of(a, "kIronHelmet")) == 1 and not bare.equipment, (items_of(a, "kIronHelmet"), bare.equipment)
 
 
 @test()

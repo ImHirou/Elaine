@@ -88,6 +88,8 @@ ItemStack potion_stack(u32 item, u32 potion);
 ItemStack water_bottle();  // ...of (Items.POTION, Potions.WATER)
 // SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+// "new ItemStack(Items.SUSPICIOUS_STEW)" with SUSPICIOUS_STEW_EFFECTS set to `value`, as the component keeps it.
+ItemStack suspicious_stew(std::span<const u8> value);
 // OminousBottleAmplifier.value.
 u32 ominous_amplifier(const ItemStack& stack);
 // UseCooldown.ticks() of an item that is not consumed (a pearl): the ticks before the next use of one after a use

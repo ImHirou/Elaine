@@ -213,6 +213,8 @@ struct ClassCode<Allay> {
         const ai::Mind* m = g.mind_of(g.ents_.slot[row]);
         return m && !in_hand(g, row).empty() && !remembered(*m, mobs::kMemoryItemPickupCooldownTicks);
     }
+    // canDispenserEquipIntoSlot: "return false", whatever it may take up itself
+    static Answer dispenser_slot(const Game&, u32, u32) { return Answer::kNo; }
     // getPickupReach: ITEM_PICKUP_REACH, (1, 1, 1)
     static double pickup_reach(const Game&, u32) { return 1.0; }
     // wantsToPickUp: what is the same as what it holds, if it has room for one of it - and mobs may do as they like
@@ -247,10 +249,6 @@ struct ClassCode<Allay> {
         if (held.empty() || loot::never_drops(held)) return;
         g.spawn_item(held, x, y, z, 10);
         g.equip_in_world(g.ents_.by_slot(slot), eq::kMainhand, {});
-    }
-    // It goes: the stack is given back, for what a class keeps behind its mind is plain memory. (Its tag is written by then.)
-    static void removed(Game& g, u32 slot, bool) {
-        if (ai::Mind* const m = g.mind_of(slot)) state(*m).carried = {};
     }
 
     // ---------------------------------------------------------------------------- a hand on it
@@ -405,9 +403,6 @@ struct ClassCode<Allay> {
         }
         s.ear.heard = Game::read_listener(tag);
         set_cooldown(g, row, int_or(tag, "DuplicationCooldown", 0));
-        // (Mob.readAdditionalSaveData's setCanPickUpLoot, which its canPickUpLoot never asks.)
-        if (const entity::Cold* c = g.ents_.cold(row); c && (c->bits & entity::cold::kPickUpLoot))
-            g.ents_.make_cold(row).bits &= static_cast<u16>(~entity::cold::kPickUpLoot);
     }
     static void write(const Game&, u32, const ai::Mind& m, nbt::Writer& w, bool all) {
         const AllayOwn& s = state(m);
@@ -435,7 +430,6 @@ constinit const ClassHooks kHooksAllay = {
     .ally = ClassCode<Allay>::likes,
     .hurt = ClassCode<Allay>::hurt,
     .drops = ClassCode<Allay>::drops,
-    .removed = ClassCode<Allay>::removed,
     .loaded = ClassCode<Allay>::loaded,
     .write = ClassCode<Allay>::write,
     .interact = ClassCode<Allay>::interact,
@@ -445,6 +439,7 @@ constinit const ClassHooks kHooksAllay = {
     .pick_up = ClassCode<Allay>::pick_up,
     .inventory = ClassCode<Allay>::inventory,
     .other_equipment = ClassCode<Allay>::other_equipment,
+    .dispenser_slot = ClassCode<Allay>::dispenser_slot,
 };
 
 constinit const BehaviorOps kBehaviorOpsGoAndGiveItemsToTarget = {ClassCode<Allay>::give_can,

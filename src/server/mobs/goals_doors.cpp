@@ -23,6 +23,12 @@ using namespace proto;
 namespace cold = entity::cold;
 namespace block_kind = proto::gen::block_kind;
 
+// DoorBlock.isWoodenDoor: "block instanceof DoorBlock door && door.type().canOpenByHand()" - copper's too.
+bool wooden_door(world::BlockState state) {
+    const world::BlockInfo& info = world::block_info_of(state);
+    return info.kind == block_kind::kDoor && (info.alt[2] & gen::kOpensByHand);
+}
+
 namespace {
 
 // What BreakDoorGoal.tick has heard and seen (LevelEvent): a blow on the door, the door giving way.
@@ -36,12 +42,6 @@ struct BreakDoorState : DoorState {
     i32 break_time;  // breakTime: the ticks it has been at it
     i32 shown;       // lastBreakProgress and one: the stage of the cracks that was last told; nought (-1) as a goal is made
 };
-
-// DoorBlock.isWoodenDoor: "block instanceof DoorBlock door && door.type().canOpenByHand()" - copper's too.
-bool wooden_door(world::BlockState state) {
-    const world::BlockInfo& info = world::block_info_of(state);
-    return info.kind == block_kind::kDoor && (info.alt[2] & gen::kOpensByHand);
-}
 
 // DoorInteractGoal.canUse, of one that walks on the ground: it runs against something on its way, and a door is at one
 // of the nodes of its path up to the one behind the next - "mob.distanceToSqr(doorPos.getX(), mob.getY(),
@@ -183,22 +183,21 @@ bool Game::mob_swinging(u32 row) const {
     return s.who == ents_.handle(row) && static_cast<i64>(next_pass() - s.from) <= std::max<i64>(i64{s.len} + 1, 0);
 }
 
-// Zombie.setCanBreakDoors, of one that walks on the ground (every zombie that thinks): "if (canBreakDoors != this one) {
-// canBreakDoors = ...; navigation.setCanOpenDoors(canBreakDoors); if (canBreakDoors) goalSelector.addGoal(1,
+// Zombie.setCanBreakDoors, of one that walks on the ground (canNavigateGround: every zombie, a drowned too): "if (canBreakDoors
+// != this one) { canBreakDoors = ...; navigation.setCanOpenDoors(canBreakDoors); if (canBreakDoors) goalSelector.addGoal(1,
 // breakDoorGoal); else goalSelector.removeGoal(breakDoorGoal); }". Whether it is so already is asked of the goal, not of
 // the flag: a tag has set that by the time its class reads it (monster_loaded).
 void Game::set_can_break_doors(u32 row, bool on) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
-    if (!m) return body_breaks_doors(row, on);
-    if (!is_a(*m, mobs::kClassZombie)) return;
+    if (!m || !is_a(*m, mobs::kClassZombie)) return;
     if (on)
         ents_.make_cold(row).monster |= cold::kBreaksDoors;
     else if (ents_.monster(row, cold::kBreaksDoors))
         ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBreaksDoors);
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m->type]];
     const u32 goal = type.goal_count - 1u;
-    DCHECK(type.nav == mobs::kNavGround && type.late == 1 && mobs::kRows[type.goals + goal].kind == mobs::kGoalBreakDoor);
+    DCHECK(ai::nav_on_ground(m->nav) && type.late == 1 && mobs::kRows[type.goals + goal].kind == mobs::kGoalBreakDoor);
     if (on != ((m->absent >> goal & 1) != 0)) return;
     m->nav.can_open_doors = on;
     if (on) {
