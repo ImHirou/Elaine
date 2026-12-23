@@ -23,6 +23,7 @@
 #include "item/codec.hpp"
 #include "item/trading.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/drowned.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -62,8 +63,7 @@ nbt::Tag read(std::span<const u8> bytes, nbt::Doc& doc) {
     return !bytes.empty() && doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ? doc.root() : nbt::Tag{};
 }
 
-// Is this one of GossipContainer.CODEC's list - {Target: a UUID, Type: a GossipType, Value: more than nought}? (One that
-// is not is left out, and the others are read: TagValueInput.read.)
+// Is this one of GossipContainer.CODEC's list?
 bool is_gossip(nbt::Tag e) {
     Uuid whom;
     if (e.type != nbt::kCompound || !uuid_of(e.get("Target"), whom)) return false;
@@ -72,10 +72,9 @@ bool is_gossip(nbt::Tag e) {
     return std::ranges::any_of(kGossipKinds, [&](const auto& k) { return type.str() == k.name; });
 }
 
-// `Gossips`, of what one has heard; `cured_by`: the player it owes its life to. Being cured is worth as much as a villager thinks
-// of anybody: "gossips.add(id, MAJOR_POSITIVE, 20); gossips.add(id, MINOR_POSITIVE, 25)" - the most there is of either
-// (GossipType.max), whatever it had heard before.
-void put_gossips(nbt::Tag heard, const Uuid* cured_by, nbt::Writer& w) {
+}  // namespace
+
+void zombie_villager::put_gossips(nbt::Tag heard, const Uuid* cured_by, nbt::Writer& w) {
     static constexpr struct {
         std::string_view type;
         i32 value;
@@ -102,8 +101,6 @@ void put_gossips(nbt::Tag heard, const Uuid* cured_by, nbt::Writer& w) {
         w.end_compound();
     }
 }
-
-}  // namespace
 
 template <>
 struct ClassCode<struct ZombieVillager> {
@@ -188,7 +185,7 @@ void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kep
     w.root(nbt::kCompound);
     for (const std::string_view key : {"Offers", "DueTrades", "Xp"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    put_gossips(own.get("Gossips"), cured_by, w);
+    zombie_villager::put_gossips(own.get("Gossips"), cured_by, w);
     if (const auto n = std::ranges::count_if(undropped, [](const ItemStack& s) { return !s.empty(); }); n != 0) {
         w.begin_list("Inventory", nbt::kCompound, static_cast<u32>(n));
         for (const ItemStack& s : undropped) {
@@ -378,7 +375,8 @@ void ZombieVillagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag)
     if (const nbt::Tag offers = tag.get("Offers"); offers.type == nbt::kCompound)
         item::offers_to_nbt(item::offers_from_nbt(offers), w, "Offers");
     if (const nbt::Tag due = tag.get("DueTrades"); due.type == nbt::kList) w.put_raw("DueTrades", due.type, due.bytes());
-    if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList) put_gossips(gossips, nullptr, w);
+    if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
+        zombie_villager::put_gossips(gossips, nullptr, w);
     const bool any = kept.len != none;
     w.end_compound();
     if (any)

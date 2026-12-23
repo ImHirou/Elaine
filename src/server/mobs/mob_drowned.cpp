@@ -17,6 +17,7 @@
 #include "base/among.hpp"
 #include "item/ammo.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/drowned.hpp"
 #include "server/mobs/pickup.hpp"
 #include "world/block.hpp"
 
@@ -51,7 +52,33 @@ bool may_be_stood_on(world::BlockState s) {
     return world::collision_face_full(s, world::kUp) || (m.flags & gp::kAskedShape) || m.inside == gp::kInsidePowderSnow;
 }
 
+// "setDeltaMovement(getDeltaMovement().add(x, y, z))": which takes no vector that is not finite.
+void add_to(double vel[3], double x, double y, double z) {
+    const double v[3] = {vel[0] + x, vel[1] + y, vel[2] + z};
+    if (LIKELY(std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]))) vel[0] = v[0], vel[1] = v[1], vel[2] = v[2];
+}
+
 }  // namespace
+
+namespace drowned {
+
+void swim(ai::Mind& m, ai::Self& self, double vel[3], bool rises, bool path_done) {
+    if (rises) add_to(vel, 0.0, 0.002, 0.0);
+    if (m.move_op != ai::kMoveTo || path_done) return ai::set_speed(m, 0.0f);
+    const double xd = m.wanted[0] - self.x, zd = m.wanted[2] - self.z;
+    double yd = m.wanted[1] - self.y;
+    yd /= std::sqrt(xd * xd + yd * yd + zd * zd);  // (of its height alone; right where it wants to be that is no number)
+    ai::turn_to(m, self, xd, zd);
+    ai::ease_speed(m, self);
+    const double speed = static_cast<double>(m.steer.speed);
+    add_to(vel, speed * xd * 0.005, speed * yd * 0.1, speed * zd * 0.005);
+}
+
+void sink(const ai::Self& self, double vel[3]) {
+    if (!self.on_ground) add_to(vel, 0.0, -0.008, 0.0);
+}
+
+}  // namespace drowned
 
 template <>
 struct ClassCode<struct Drowned> {
@@ -83,28 +110,17 @@ struct ClassCode<struct Drowned> {
         const bool wants = wants_to_swim(g, t.row, m);
         // (One that rests has no base tick, and it is that which has it swim, or no longer, to who sees it: updateSwimming.)
         if (UNLIKELY(wants != g.movers_[t.slot].body.wants_to_swim)) g.wake(t.slot);
-        // "setDeltaMovement(getDeltaMovement().add(x, y, z))": which takes no vector that is not finite.
-        const auto add = [&](double x, double y, double z) {
-            const double v[3] = {g.ents_.vx[t.row] + x, g.ents_.vy[t.row] + y, g.ents_.vz[t.row] + z};
-            if (UNLIKELY(!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2]))) return;
-            g.ents_.vx[t.row] = v[0], g.ents_.vy[t.row] = v[1], g.ents_.vz[t.row] = v[2];
-        };
-        if (!wants || !t.self.in_water) {
-            if (!t.self.on_ground) add(0.0, -0.008, 0.0);
+        double vel[3] = {g.ents_.vx[t.row], g.ents_.vy[t.row], g.ents_.vz[t.row]};
+        if (wants && t.self.in_water) {
+            const u32 target = g.target_of(t.row, m);
+            const bool rises =
+                (target != kNone && g.ents_.y[target] > t.self.y) || own<DrownedOwn>(m, mobs::kClassDrowned).searching_for_land;
+            drowned::swim(m, t.self, vel, rises, t.way().nav.done());
+        } else {
+            drowned::sink(t.self, vel);
             ai::move_control(m, t.self, g.world_);
-            return;
         }
-        const u32 target = g.target_of(t.row, m);
-        if ((target != kNone && g.ents_.y[target] > t.self.y) || own<DrownedOwn>(m, mobs::kClassDrowned).searching_for_land)
-            add(0.0, 0.002, 0.0);
-        if (m.move_op != ai::kMoveTo || t.way().nav.done()) return ai::set_speed(m, 0.0f);
-        const double xd = m.wanted[0] - t.self.x, zd = m.wanted[2] - t.self.z;
-        double yd = m.wanted[1] - t.self.y;
-        yd /= std::sqrt(xd * xd + yd * yd + zd * zd);  // (of its height alone; right where it wants to be that is no number)
-        ai::turn_to(m, t.self, xd, zd);
-        ai::ease_speed(m, t.self);
-        const double speed = static_cast<double>(m.steer.speed);
-        add(speed * xd * 0.005, speed * yd * 0.1, speed * zd * 0.005);
+        g.ents_.vx[t.row] = vel[0], g.ents_.vy[t.row] = vel[1], g.ents_.vz[t.row] = vel[2];
     }
 
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {

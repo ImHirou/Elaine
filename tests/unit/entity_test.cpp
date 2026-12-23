@@ -2694,9 +2694,9 @@ TEST(Tracker, WhoStandsInAVillageIsShownAsWhatATagSaidOfThem) {
 }
 
 TEST(Tracker, AZombieVillagerIsShownYoungAndOnItsWayBack) {
-    // It has no mind, and a client draws it by what every zombie shows (Zombie.DATA_BABY_ID) and by its own
-    // (ZombieVillager.DATA_CONVERTING_ID: it shakes) - which is not the accessor by which a zombie shakes that drowns. Whoever
-    // comes later is shown the same, and what ends is told as ended. A drowned is a zombie without a mind too, and may be young.
+    // A client draws it by what every zombie shows (Zombie.DATA_BABY_ID, and DATA_DROWNED_CONVERSION_ID, by which one shakes that
+    // drowns - a tag may say it of this one, which never does) and by its own (ZombieVillager.DATA_CONVERTING_ID: it shakes on its
+    // way back). Whoever comes later is shown the same, and what ends is told as ended. A drowned is a zombie too, and may be young.
     namespace cold = entity::cold;
     World w;
     const u32 a = w.add_player(0.5, 64, 0.5, 10);
@@ -2707,15 +2707,19 @@ TEST(Tracker, AZombieVillagerIsShownYoungAndOnItsWayBack) {
     w.store.set_monster(drowned, cold::kBabyZombie, true, ed::zombie::kBaby);
     entity::Cold& c = w.store.make_cold(cured);
     c.villager_type = proto::gen::villager_type::kSnow, c.villager_level = 2;
-    w.store.set_monster(cured, cold::kConverting, true, ed::zombie_villager::kConverting);
+    w.store.set_shown(cured, ed::zombie_villager::kConverting, 1);
+    w.store.set_monster(young, cold::kConverting, true, ed::zombie::kDrownedConversion);
     w.ticks(2);
     const double snow = proto::gen::villager_type::kSnow * 10000 + proto::gen::villager_profession::kNone * 100 + 2;
-    EXPECT_EQ(w.view(a, young).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
+    EXPECT_EQ(w.view(a, young).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}, {ed::zombie::kDrownedConversion, 1.0}}));
     EXPECT_EQ(w.view(a, drowned).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
     EXPECT_TRUE(w.view(a, grown).data.empty());
     EXPECT_EQ(w.view(a, cured).data,
               (std::map<u32, double>{{ed::zombie_villager::kConverting, 1.0}, {ed::zombie_villager::kVillagerData, snow}}));
-    w.store.set_monster(cured, cold::kConverting, false, ed::zombie_villager::kConverting);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, cured).data, w.view(a, cured).data);
+    w.store.set_shown(cured, ed::zombie_villager::kConverting, 0);
     w.ticks(2);
     EXPECT_EQ(w.view(a, cured).data.at(ed::zombie_villager::kConverting), 0.0);
 }
