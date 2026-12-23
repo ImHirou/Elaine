@@ -71,10 +71,9 @@ version's, as everywhere in that file.
 
 ## The numbers
 
-An advancement's number is its place among all: those with a `display` first, by id, then the rest (1740 recipes' advancements, which no
-client is ever told of). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its file - so an
-advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
-recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1740 of the recipes: a client is told
+of one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order
+of its file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
 ## Statistics
 
@@ -132,32 +131,41 @@ are, the namespace `advancement` beside it says, by their numbers.
   or another award may move (see "Saying that something happened").
 - **What a client is told** (`flushDirty`) is told once a loop, by `Game::tell_advancements`, of those alone of whom something changed: each stands on
   `advancements_changed_` once (`Advancements::noted`), and a loop in which that is empty has cost a test. Its place is where `ServerPlayer.tick` has
-  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** - with one of them behind it, a newcomer's first packet
-  would come a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
+  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** (`Game::sync_menus` asks them, the last three by way of
+  `Tracks::tick`: each player's behind its menu, of whoever is in the level) - with one of them behind it, a newcomer's first packet would come
+  a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
   Only `/advancement grant ... everything` tells by itself, before and after, so that nothing of it slides in.
+- **The same is made once.** The clock is read once a loop (`Game::awards_ms_`), so whoever is awarded the same in it is told the same bytes, and
+  `AdvancementFrame` copies the last frame to who is told the very same next: `/recipe give @a *` is 395 KB for each, everything 463.
 - **Which it is shown** is `evaluate_visibility` (`AdvancementVisibilityEvaluator`): a done one and everything above it, whatever its display; and what is
   one or two below a done one, if all of them have a display and none that is not done is hidden. So **a recipe's advancement that is made is told of
   as any other, and the root of them with it** (a client draws nothing of either).
 - **The first packet begins anew** (`reset`), if there is anything in it, and that is whoever comes to the server. Neither a death nor another
   dimension tells anything again, and the open tab stays open: `Advancements` goes along. Who has been dead for twenty ticks is in no
   level and has no ticks: what it makes meanwhile it hears of when it is back.
-- **The order is a HashSet's** where a client sees it: it lays out its tabs in the order in which it was sent the roots
-  (`in_the_order_of_a_set`: by buckets, in a bucket as they came). `everything` goes by id, and so do the announcements of it.
+- **The order is a HashSet's** where a client sees it (`in_the_order_of_a_set`: by buckets, in a bucket as they came): it lays out its tabs in
+  the order in which it was sent the roots, and what is done slides in in the order of the progress it reads. That goes through two sets: what
+  changed (`progressChanged`, which keeps its buckets when it is emptied: `Now::buckets`), then the packet's own map. As they came is as they
+  were awarded: behind the milliseconds of a time stands which of its loop it was. `everything` goes by id, and so do the announcements of it.
 - **In the file** (version 1): each criterion that is met by a key made of both its names - its number moves when a version puts an advancement in
   between, the key does not; the generator sees that no two have one -, and when, in seconds, as vanilla's file has it. A key that is
-  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there.
+  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there. One that a version **renames** is
+  another to it: what has to be done then, and if two ever have one key, stands at `gen_advancements._key`.
 - **Announced** is what has a display that says so - all but the roots -, to every dimension (`broadcast_system`), unless the rule
   `show_advancement_messages` is off. A scenario or a probe that lists what was said meets those lines: `mcproto.is_announcement` passes over them.
+  **`/advancement grant @a everything` is 121 of them for each who is online, to each**: every one is made and framed once (some 35 us) and copied,
+  330 bytes to a reader. That is 16 MB in one loop with twenty online, 0.4 GB with a hundred, and with five hundred 10 GB and two seconds to make them.
+  Vanilla says each as well. (What each is told of its own is little beside it: some 5 ms for the first, under one for each of the others.)
 - **`/advancement`** is `Commands::advancements`; the selector's `advancements={...}` is read in `command_args.cpp` into numbers and asked in `Game::select`. A new
   command that names an advancement takes the argument type `advancement` and looks it up itself (`advancement::find`): that there is none is
   the command's error, not the parser's.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's.
+as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
 
-Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model),
-`scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
+Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
+of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
 field, `advancement_shown` which are shown with each of the 126 made by itself.
 
 ## Triggers
