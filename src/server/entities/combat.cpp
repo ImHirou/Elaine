@@ -276,9 +276,10 @@ void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
         if (h == self || h == target) continue;
         const u32 n = ents_.resolve(h);
         if (n == kNone) continue;
-        // knockbackPredicate: no marker, nobody who flies as a creative player - and no animal that is its holder's ("!attacker.
-        // isAlliedTo(nearby)"), or that of whom it came down on ("animal.isTame() && animal.isOwnedBy(<the victim>)").
-        if (UNLIKELY(is_tame(n)) && (allied(holder, n) || owned_by(n, row))) continue;
+        // knockbackPredicate: no marker, nobody who flies as a creative player - and nobody who is its holder's ally ("!attacker.
+        // isAlliedTo(nearby)": its own wolf, an allay that likes it), or the animal of whom it came down on ("animal.isTame() &&
+        // animal.isOwnedBy(<the victim>)").
+        if (UNLIKELY(allied(holder, n)) || (UNLIKELY(is_tame(n)) && owned_by(n, row))) continue;
         const entity::Cold* cold = ents_.cold(n);
         if (ents_.type[n] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (n < players_.size() && players_[n].mode == GameType::kCreative && players_[n].flying) continue;
@@ -469,7 +470,7 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         if (row == kNone) continue;
         const entity::Cold* cold = ents_.cold(row);
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
-        if (UNLIKELY(is_tame(row)) && allied(pi, row)) continue;  // "!isAlliedTo(nearby)": its own wolf
+        if (UNLIKELY(allied(pi, row))) continue;  // "!isAlliedTo(nearby)": its own wolf, an allay that likes it
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         if (dx * dx + dy * dy + dz * dz >= 9.0) continue;  // "distanceToSqr(nearby) < 9.0"
         const ItemStack weapon = weapon_item(pi);
