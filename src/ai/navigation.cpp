@@ -111,12 +111,14 @@ Walker asking(const Mind& m, const Self& self, const NavEnv& env) {
     return who;
 }
 
-// PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
-Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
+// PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength). (Nearly always of one target.)
+Path* create_path(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach, float max_length) {
     Nav& nav = m.nav;
+    if (UNLIKELY(targets.empty())) return nullptr;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
     if (!can_update_path(nav, self)) return nullptr;
-    if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
+    if (nav.path && !nav.path->done() && nav.has_target && std::ranges::find(targets, nav.target) != targets.end())
+        return nav.path;
     Walker who = asking(m, self, env);
     float swimming[path::kTypeCount];
     if (UNLIKELY(who.amphibious)) {
@@ -128,7 +130,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i
     const PathAsk ask{max_length, reach, nav.max_visited, nav.visited_multiplier};
     PathDebug* debug = env.capture ? new PathDebug : nullptr;
     if (debug) debug->id = env.pool.next_debug_id();
-    Path* found = find_path(env.blocks, who, {&pos, 1}, ask, env.scratch, env.pool, debug);
+    Path* found = find_path(env.blocks, who, targets, ask, env.scratch, env.pool, debug);
     if (found) {
         found->debug = debug;
         nav.target = found->target, nav.has_target = true;
@@ -281,14 +283,31 @@ Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos po
     if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
     // (PathNavigation.createPath, which what goes in the water and what flies have: no question about the chunk, no surface.)
     if (UNLIKELY(in_the_water(m.nav) || flying(m.nav)))
-        return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+        return create_path(m, self, env, {&pos, 1}, reach, max_path_length(m.nav, self));
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
-    return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+    return create_path(m, self, env, {&pos, 1}, reach, max_path_length(m.nav, self));
 }
 
 Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length) {
-    return create_path(m, self, env, pos, reach, static_cast<float>(max_length));
+    return create_path(m, self, env, {&pos, 1}, reach, static_cast<float>(max_length));
+}
+
+Path* nav_create_path_to_any(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach) {
+    // As the HashSet they are put in is walked: sixteen buckets for no more than twelve, each block's "(y + z * 31) * 31 + x"
+    // (Vec3i.hashCode) spread over them, and of one bucket in the order they are given in. The search puts them in a map of its
+    // own (find_path), which walks two of one bucket as they came: that is all this order decides.
+    DCHECK(targets.size() <= kMostTargets);
+    const auto bucket_of = [](const proto::BlockPos& p) {
+        const u32 h = (static_cast<u32>(p.y) + static_cast<u32>(p.z) * 31) * 31 + static_cast<u32>(p.x);
+        return (h ^ h >> 16) & 15;
+    };
+    proto::BlockPos ordered[kMostTargets];
+    u32 n = 0;
+    for (u32 bucket = 0; bucket < 16; ++bucket)
+        for (const proto::BlockPos& p : targets)
+            if (bucket_of(p) == bucket && n < kMostTargets) ordered[n++] = p;
+    return create_path(m, self, env, {ordered, n}, reach, max_path_length(m.nav, self));
 }
 
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier) {

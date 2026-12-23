@@ -16,6 +16,7 @@
 #pragma once
 
 #include <limits>
+#include <span>
 
 #include "ai/mind.hpp"
 
@@ -142,5 +143,10 @@ bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, prot
 // GroundPathNavigation overrides only the one without a length, and looks for no ground under this one's. Whose the
 // path is, is as with nav_create_path's.
 Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length);
+// PathNavigation.createPath(Set<BlockPos>, reachRange): a path to whichever of them is the nearest way off (Path::target), or -
+// if none can be got to - to where it comes nearest to one. To the blocks themselves, loaded or not, as with a length above. No
+// more than twelve of them. None: null.
+inline constexpr u32 kMostTargets = 12;
+Path* nav_create_path_to_any(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach);
 
 }  // namespace ai

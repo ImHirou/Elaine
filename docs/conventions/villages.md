@@ -59,7 +59,22 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
   from the start.
 - Another dimension's index is another thread's: a bed of the overworld whose villager dies in the nether is free a loop later
   (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`).
+- ...and what *is* there is not asked over there: a villager that comes through a portal with a workplace in mind, and stands within two
+  blocks of where that would be, has the place for its own as vanilla has it, and no trade by it (`AssignProfessionFromJobSite`).
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
+
+## Who asks, and how often
+
+A villager's brain (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`), and a tick in which nothing is due costs it none of these:
+
+- **A bed, a workplace, a bell it has not** (`AcquirePoi`): once in twenty to forty ticks the five nearest with room within 48 blocks, one path
+  search over all of them (`ai::nav_create_path_to_any`) - and those no way led to rest for forty to eighty ticks, forty to eighty more
+  each time, four hundred at the most. A nitwit has no workplace to look for: its types are none.
+- **What it has** (`ValidateNearbyPoi`): one `exists` a tick within sixteen blocks.
+- **Somebody else at its workplace** (`PoiCompetitorScan`): vanilla walks the list of everybody about it every tick, a crowd's square. Here the
+  list is walked once: again when it is another (`EntityList::stamp`) or somebody was given a workplace since (`Game::jobs_given_`, raised
+  by whoever gives one: `assign`, `remake_brain`).
+- **A bed to lie by, and one to jump on** (`SetClosestHomeAsWalkTarget`, `NearestBedSensor`): four of them at a time, once in one to two seconds.
 
 ## Tests
 

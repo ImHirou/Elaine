@@ -84,6 +84,19 @@ const Layouts& layouts() {
     return made;
 }
 
+// The fields of the behaviour object a row is (BehaviorOps::state_size).
+ALWAYS_INLINE void* state_of(ai::Brain& b, const ai::BrainDef& d, u32 row) {
+    return ai::row_state(b, d, row) + (d.rows[row].shape == mobs::kShapeBehavior ? sizeof(ai::RunState) : 0);
+}
+
+// A brain that is gone, or is about to be made anew, gives back what it has on the heap: its memories' lists, and what a
+// behaviour keeps there.
+void give_back(ai::Brain& b, const ai::BrainDef& d) {
+    for (u32 r = 0; r < d.rows.size(); ++r)
+        if (const auto end = kBehaviorOps[d.rows[r].kind].end) end(state_of(b, d, r));
+    ai::free_lists(b, d);
+}
+
 // Whose behaviours a brain's rows are: the functions of each row's kind, over its state. (A behaviour may have
 // ended its mob - a blow that thorns answered - and then nothing more of this tick is asked.)
 struct BrainHost {
@@ -91,9 +104,7 @@ struct BrainHost {
     ai::Brain& b;
     const ai::BrainDef& d;
     ALWAYS_INLINE const mobs::BehaviorRow& row(u32 r) const { return d.rows[r]; }
-    ALWAYS_INLINE void* state(u32 r) const {
-        return ai::row_state(b, d, r) + (d.rows[r].shape == mobs::kShapeBehavior ? sizeof(ai::RunState) : 0);
-    }
+    ALWAYS_INLINE void* state(u32 r) const { return state_of(b, d, r); }
     ALWAYS_INLINE bool gone() const { return UNLIKELY(t.row == kNoRow); }
     bool pre(u32 r) {
         if (gone()) return false;
@@ -194,10 +205,11 @@ void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> 
         }
     }
     ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
+    if (ai::has_memory(b, d, mobs::kMemoryJobSite)) ++jobs_given_;  // (PoiCompetitorScan: villager_places.cpp)
 }
 
 void Game::end_brain(ai::Mind& m) {
-    if (ai::Brain* b = brain_of(m)) ai::free_lists(*b, brain_def(b->def));
+    if (ai::Brain* b = brain_of(m)) give_back(*b, brain_def(b->def));
 }
 
 // ---------------------------------------------------------------------------- its turn
@@ -272,7 +284,7 @@ void Game::renew_brain(MobTick& t, u32 brain) {
         }
         kept.push_back(std::move(s));
     }
-    ai::free_lists(b, d);
+    give_back(b, d);
     remake_brain(t.mind, brain, kept);
     t.def = &brain_def(brain);
 }
@@ -629,7 +641,7 @@ void Behaviors::sense_hurt_by(T& t) {
         if (ai::Memory* m = ai::set_memory(b, d, mobs::kMemoryHurtBy))
             m->v.hurt = {v.last_damage_by, static_cast<u16>(v.last_damage_type)};
         if (const u32 by = g.ents_.resolve(v.last_damage_by); by != kNoRow && g.living(by))
-            ai::set_entity(b, d, mobs::kMemoryHurtByEntity, v.last_damage_by);
+            ai::set_remembered(b, d, mobs::kMemoryHurtByEntity, remember(g, by));  // (a villager walks away from where it was)
     } else {
         ai::erase_memory(b, d, mobs::kMemoryHurtBy);
     }
@@ -1019,7 +1031,7 @@ void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
     ai::Mind* mind = mind_of(ents_.slot[row]);
     ai::Brain* b = mind ? brain_of(*mind) : nullptr;
     if (!b) return;
-    ai::free_lists(*b, brain_def(b->def));
+    give_back(*b, brain_def(b->def));
     remake_brain(*mind, b->def, kept);
 }
 

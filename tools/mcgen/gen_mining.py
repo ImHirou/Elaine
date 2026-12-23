@@ -513,6 +513,10 @@ MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
 # ...and what a fishing rod draws out of the water (FishingHook.retrieve: BuiltInLootTables.FISHING), whose three tables name no
 # mob, and which has a quality by which luck weighs them.
 MOB_TABLES["kFishing"] = ("minecraft:gameplay/fishing", "minecraft:fishing")
+# ...and what a villager gives a hero of its village (GiveGiftToHero): by its trade, of one that has none, of a young one.
+MOB_TABLES |= {f"kGift{who.capitalize()}": (f"minecraft:gameplay/hero_of_the_village/{who}_gift", "minecraft:gift") for who in (
+    "armorer", "baby", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher", "leatherworker", "librarian", "mason",
+    "shepherd", "toolsmith", "unemployed", "weaponsmith")}
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")

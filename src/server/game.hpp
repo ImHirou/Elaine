@@ -3068,6 +3068,10 @@ class Game {
     // PoiManager.release, of a place of whichever dimension: if one of `held` is there still.
     void release_place(const ai::Place& at, world::poi::Types held);
     void on_place_free(const Note& note);
+    std::vector<world::poi::Record> poi_found_;  // (scratch: what a villager's search of it has found)
+    // How often a villager was given a workplace, a trade or a brain that remembers one: whoever watches for somebody at its own
+    // looks again when it is another (PoiCompetitorScan: server/mobs/villager_places.cpp).
+    u32 jobs_given_ = 0;
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -4508,6 +4512,7 @@ class Game {
     void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
     world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
+    world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- candles (server/blocks/candles.cpp)

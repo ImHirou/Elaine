@@ -73,6 +73,7 @@ struct EntityList {
     u64* items;
     u8* seen;
     u32 count, cap;
+    u32 stamp;  // another each time the list is another (commit_list): who has been through it all need not go again
 };
 // An entity a memory may outlive, of one whose place is asked for (AVOID_TARGET): with where it was when it was last
 // asked for - vanilla's memory holds the object, which has its place also once it is gone. Its handle stands where that
@@ -289,6 +290,7 @@ ALWAYS_INLINE void commit_list(Brain& b, const BrainDef& d, u32 memory, bool kee
     const u8 slot = d.type->slot_of[memory];
     if (slot == mobs::kNoSlot) return;
     Memory& m = memories(b, d)[slot];
+    ++m.v.list.stamp;
     if (m.v.list.count == 0 && !keep_empty) return erase_memory(b, d, memory);
     b.present |= 1ull << slot, b.expiring &= ~(1ull << slot);
     m.ttl = kNeverExpires;

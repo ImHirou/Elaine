@@ -558,6 +558,8 @@ def go_to_wanted_item(text: str, speed: float, interrupts: bool, distance: int, 
 #               Game::change_brain(row, mobs::kBrainVillagerBaby) gives a mob it. All of a class's stand behind one another.
 #   provider    what its provider names for the activities, where that is no lambda of its class; `handed_on`: what
 #               getActivities hands a method that makes one of them
+#   reads       of a brain whose activities are made otherwise than by a method of `ai` each: its family's own function, which holds
+#               the rows to what makes them (called once for all of a class's brains). (A villager's.)
 BRAINS = {
     "Armadillo": {
         "class": ENTITY + "animal.armadillo.Armadillo",
@@ -1016,11 +1018,14 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
         if not found or found.group(1) != provider:
             die(f"{where}.sensors: {brain['class']} reads {found.group(1) if found else None!r}, the entry makes {provider!r}")
         methods = methods_of(version, brain["ai"])
+        if "reads" in brain and "variant_of" not in brain:
+            brain["reads"](version, fields_of)
         handed_on = brain.get("handed_on", {})
-        listed = f"return List.of({', '.join(act['method'] + '(' + handed_on.get(act['method'], '') + ')' for act in brain['activities'])});"
-        if methods.get("getActivities") != [listed]:
+        listed = None if "reads" in brain else \
+            f"return List.of({', '.join(act['method'] + '(' + handed_on.get(act['method'], '') + ')' for act in brain['activities'])});"
+        if listed and methods.get("getActivities") != [listed]:
             die(f"{where}.activities: {brain['ai']}.getActivities reads {methods.get('getActivities')}, the entry makes {listed!r}")
-        for act in brain["activities"]:
+        for act in brain["activities"] if listed else ():
             line = _activity_line(act)
             if methods.get(act["method"]) != [line]:
                 die(f"{where}: {brain['ai']}.{act['method']} reads\n         {methods.get(act['method'])}\n       the entry makes\n"
