@@ -572,7 +572,7 @@ PORTED_MOBS = {
             "defineSynchedData": "elsewhere", "canBreed": "engine", "getAge": "ported", "ageUp": "ported",
             "setAge": "ported", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
             "onSyncedDataUpdated": "elsewhere", "aiStep": "ported", "canAgeUp": "ported", "makeAgeLockedParticle": "ported",
-            "ageBoundaryReached": "left out: riding (a boat that a grown one no longer fits)", "getBabyStartAge": "engine",
+            "ageBoundaryReached": "ported", "getBabyStartAge": "engine",
             "isBaby": "ported", "setBaby": "ported", "getSpeedUpSecondsWhenFeeding": "ported", "getForcedAge": "ported",
             "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
         },
@@ -611,7 +611,7 @@ PORTED_MOBS = {
             "getInLoveTime": "ported", "getLoveCause": "ported", "isInLove": "ported",
             "resetLove": "ported", "canMate": "ported",
             "spawnChildFromBreeding": "ported", "finalizeSpawnChildFromBreeding": "ported",
-            "handleEntityEvent": "client", "getDismountLocationForPassenger": "left out: riding",
+            "handleEntityEvent": "client", "getDismountLocationForPassenger": "elsewhere",
         },
     },
     "AbstractCow": {

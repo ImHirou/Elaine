@@ -7,6 +7,13 @@ QUICK_TURTLE = 'attributes:[{id:"minecraft:movement_speed",base:1d}]'
 YOUNG_TURTLE = "Age:-24000"
 
 
+def turtle_start(srv: Server) -> Client:
+    """monster_start, and what dies leaves nothing: a turtle's seagrass goes into the hand of who stands near, and leads the next."""
+    a = monster_start(srv)
+    run_command(a, "gamerule minecraft:mob_drops false")
+    return a
+
+
 def _turtle(a: Client, at: tuple, *more: str):
     return _mob(a, "kTurtle", f"summon turtle {at[0]} {at[1]} {at[2]} {{{','.join(more)}}}")
 
@@ -116,7 +123,7 @@ def test_turtle_is_bred_for_an_egg(srv: Server):
 def test_turtle_lays_at_home_on_sand_alone(srv: Server):
     """One that has an egg lays it within nine blocks of its home, and on sand: not on grass, not elsewhere. It is not fed into
     love meanwhile. One that has laid and may be bred is in love for it (TurtleLayEggGoal.tick: setInLoveTime(600))."""
-    a = monster_start(srv)
+    a = turtle_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     HAS = "has_egg:1b"
     here = _home(x + 2, y, z)
@@ -145,13 +152,14 @@ def test_turtle_lays_at_home_on_sand_alone(srv: Server):
 
 
 @test()
-def test_turtle_goes_home_to_lay(srv: Server):
-    """One that has an egg goes to its home, wherever it is (TurtleGoHomeGoal), and lays there. One that has none goes home only
-    from over sixty-four blocks off, and a young one never."""
-    a = monster_start(srv)
+def test_turtle_goes_home_with_its_egg(srv: Server):
+    """One that has an egg goes to its home, wherever that is, until it is within seven blocks of it (TurtleGoHomeGoal) - and from
+    nine on it is after sand (TurtleLayEggGoal). One that has none goes home only from over sixty-four blocks off, and a young one
+    never. (When it lays there is chance: whenever it has no way it is sent home again, whether it is there or not, for it has an
+    egg; what it digs meanwhile adds up.)"""
+    a = turtle_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     home = (x + 14, y, z)
-    # (The sand is wider than the way there may err: a tenth of a half turn to a side.)
     run_command(a, f"fill {home[0] - 1} {y - 1} {z - 8} {home[0] + 2} {y - 1} {z + 8} sand")
     idle = _turtle(a, (x + 2.5, y, z + 0.5), QUICK_TURTLE, _home(*home))
     young = _turtle(a, (x + 2.5, y, z + 3.5), QUICK_TURTLE, YOUNG_TURTLE, "has_egg:1b", _home(*home))
@@ -161,17 +169,11 @@ def test_turtle_goes_home_to_lay(srv: Server):
     step_game(a, 22)
 
     one = _turtle(a, (x + 2.5, y, z + 0.5), QUICK_TURTLE, "has_egg:1b", _home(*home))
-    # Twelve blocks at a tenth of one a tick, some of it out of its way, and two hundred ticks of digging.
-    changes, ran = {}, set()
-    for _ in range(90):
-        changes.update(step_game(a, 10))
-        ran.update(_running(a, one))
-        if changes:
-            break
-    EGG = mc.BLOCK["kTurtleEgg"]
-    ((at, state),) = changes.items()
-    assert EGG <= state < EGG + 12 and at[1] == y and home[0] - 1 <= at[0] <= home[0] + 2 and math.dist(at, home) < 9, (at, state)
-    assert {"TurtleGoHomeGoal", "TurtleLayEggGoal"} <= ran and not _turtle_shows(one, D_HAS_EGG), ran
+    # Five blocks at a tenth of one a tick, each way within a tenth of a half turn of the straight one.
+    away = lambda: _flat_distance(one, home[0] + 0.5, home[2] + 0.5)       # noqa: E731
+    assert away() == 12.0
+    (ran,) = _runs_within(a, [one], 200, lambda: away() < 6.9)
+    assert away() < 6.9 and {"TurtleGoHomeGoal", "TurtleLayEggGoal"} <= ran, (away(), ran)
 
 
 @test()
@@ -179,7 +181,7 @@ def test_turtle_goes_to_the_water(srv: Server):
     """A turtle on land goes to water that is two blocks below its feet, grown or young (TurtleGoToWaterGoal looks on that level
     alone: its verticalSearchStart of -1 leads past every other) - and no further than it takes to be in it. One that has
     an egg does not."""
-    a = monster_start(srv)
+    a = turtle_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     pool = f"{x + 5} {{}} {z - 4} {x + 10} {y - 1} {z + 8}"
     places = [(x + 2.5, y, z + 0.5), (x + 2.5, y, z + 3.5), (x + 2.5, y, z - 2.5)]
@@ -275,7 +277,6 @@ def test_turtle_grows_up_and_leaves_a_scute(srv: Server):
     young = _turtle(a, (x + 3.5, y, z + 0.5), NO_SPEED, "Age:-2")
     step_game(a, 6)
     assert young.data[BABY] == (BOOL, False) and not of_type(a, "kItem"), (young.data, of_type(a, "kItem"))
-    run_command(a, "gamerule minecraft:mob_drops true")
     run_command(a, "kill @e[type=turtle]")
     step_game(a, 22)
 
@@ -284,7 +285,7 @@ def test_turtle_grows_up_and_leaves_a_scute(srv: Server):
         _turtle(a, (x + 3.5, y, z + 0.5), NO_SPEED, tag)
         a.sounds.clear()
         run_command(a, "damage @e[type=turtle,limit=1] 1 minecraft:generic")
-        step_game(a, 1)
+        step_game(a, 12)        # (within ten ticks of a blow what takes more is not heard, nor who dies of it: hurtServer)
         run_command(a, "kill @e[type=turtle]")
         step_game(a, 22)
         assert [s[0] for s in a.sounds if s[0] in voices] == [S[hurt], S[dies]], a.sounds
@@ -306,7 +307,7 @@ def test_turtle_has_a_home(srv: Server):
     """Its home is where a turtle was spawned (Turtle.finalizeSpawn), and what its tag says of it - which says where it is put,
     if it says no home (readAdditionalSaveData), which of one that a command puts somewhere is nowhere, 0 0 0; and so it is of
     a young one that an egg makes of a grown one. No number a tag may have for it does any harm."""
-    a = monster_start(srv)
+    a = turtle_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     home = lambda which: _entity_tag(a, f"@e[type=turtle,{which},limit=1]", "home_pos")      # noqa: E731
     one = _mob(a, "kTurtle", f"summon turtle {x + 3.5} {y} {z + 0.5}")
@@ -319,7 +320,7 @@ def test_turtle_has_a_home(srv: Server):
     run_command(a, "kill @e[type=turtle]")
     step_game(a, 22)
     click(a, (x + 3, y - 1, z + 2), 1, seq=1)
-    settle(a)
+    collect(a)
     assert len(of_type(a, "kTurtle")) == 1 and home("tag=!t") == f"[I; {x + 3}, {y}, {z + 2}]"
     for i, (tag, says) in enumerate((("", "[I; 0, 0, 0]"), ("Pos:[5.5d,-59.0d,-7.5d]", "[I; 5, -59, -8]"), (_home(1, -2, 3), "[I; 1, -2, 3]"),
                                      ("home_pos:[I;1,2]", "[I; 0, 0, 0]"),

@@ -4,6 +4,8 @@
 How it crawls and swims after seagrass, to the bit (TurtleMoveControl draws nothing, and neither does TemptGoal); which water it goes
 to, by itself and in a panic; its egg, from the love to the block; its home and its scute. Where it travels, and by which way it goes
 home, is drawn: of those it is said whether."""
+import math
+
 import mcproto as mc
 
 PARTS = {"turtle"}
@@ -73,12 +75,17 @@ def record(p) -> dict:
     def began(eid: int, goal: str) -> bool:
         return a.started.get((eid, goal), 0) > 0
 
-    def states(tag: str, ticks: int) -> dict:
+    def states(tag: str, ticks: int, led: bool) -> dict:
+        """How it goes, tick by tick - who is led until it is there: what it does of its own from then on is drawn, and so is
+        whether somebody who is not led looks up at B."""
         got = {}
         for tick in range(1, ticks + 1):
             step(1)
             st = p.asked(tag)
-            got[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]), st["ground"])
+            got[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]) if led else st["rot"][0], st["ground"])
+            x, _, z = there((11, 0, 8))
+            if led and (st is None or math.hypot(st["pos"][0] - x, st["pos"][2] - z) < 2.5):
+                break
         return got
 
     # ---- led by seagrass, tick by tick: over the grass, over a block (it steps up one), and through water - at the pace it has
@@ -98,8 +105,8 @@ def record(p) -> dict:
         b.give(36, "kSeagrass")
         lock.console("tp %s %r %r %r" % (p.name_b, *there((11, 0, 8))))
         lock.sync()
-        eid, tag = turtle(start, more, up)
-        facts = states(tag, ticks)
+        eid, tag = turtle(start, more if "home_pos" in more else more + near, up)
+        facts = states(tag, ticks, led=True)
         facts["led"] = began(eid, "TemptGoal")
         facts["its goals"] = [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
         out.append((f"a turtle led {name}", facts))
@@ -112,22 +119,24 @@ def record(p) -> dict:
                               ("on every side", tuple(((x, -2, z), (x, -1, z), "water") for x, z in ((1, 8), (7, 8), (4, 5), (4, 11))), ""),
                               ("askew", tuple(((x, -2, z), (x, -1, z), "water") for x, z in ((2, 6), (6, 10), (2, 10), (6, 6))), "")):
         begin(*build)
-        eid, tag = turtle((4, 0, 8), QUICK + more)
+        eid, tag = turtle((4, 0, 8), QUICK + (more if "home_pos" in more else more + home((4, 0, 8))))
         step(3)
         facts = {"it goes": began(eid, "TurtleGoToWaterGoal"), "to": way_to(eid) if began(eid, "TurtleGoToWaterGoal") else None}
         if name.startswith("two") and "egg" not in name:
-            facts.update(states(tag, 40))
+            facts.update(states(tag, 20, led=False))
             facts["in it after"] = wait(lambda: float((p.asked(tag) or {"pos": (0, 0, 0)})["pos"][1]) < FLOOR - 0.3, 120)
         out.append((f"a turtle and water {name}", facts))
 
     # ---- hurt: to water seven blocks off, not eight
     for off in (6, 7, 8):
         begin(((3 + off, -1, 2), (15, -1, 14), "water"))
-        eid, tag = turtle((3, 0, 8), STILL)
+        eid, tag = turtle((3, 0, 8), STILL + home((3, 0, 8)))
         step(4)
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:cactus")
         lock.sync()
-        facts = {"it runs": wait(lambda: began(eid, "TurtlePanicGoal"), 4)}
+        ran = wait(lambda: began(eid, "TurtlePanicGoal"), 38)
+        # (Where it runs with no water about is drawn, and may be nowhere: it looks again as long as the blow is forty ticks old.)
+        facts = {"it runs": ran if off < 8 else ran is not None}
         if off < 8:
             facts["to"] = way_to(eid)
         out.append((f"a turtle is hurt, water {off} blocks off", facts))
@@ -148,7 +157,7 @@ def record(p) -> dict:
     known, dug = len(a.added), len(a.level_events)
     facts["an egg after"] = wait(lambda: any(shows(eid, HAS_EGG) for eid, _ in pair), 120)
     facts["whose"] = [shows(eid, HAS_EGG) for eid, _ in pair]
-    facts["what is said of them"] = [event for _, event in a.events]
+    facts["what is said of them"] = [event for eid, event in a.events if eid in (pair[0][0], pair[1][0])]
     facts["orbs"], facts["young"] = len(p.new_of("kExperienceOrb", known)), len(p.new_of("kTurtle", known))
     facts["ages and loves"] = [(p.of_tag(tag, "Age"), p.of_tag(tag, "InLove"), p.of_tag(tag, "has_egg")) for _, tag in pair]
     out.append(("two turtles fed", facts))
@@ -161,8 +170,9 @@ def record(p) -> dict:
     mark = len(a.heard)
     facts["it lays after"] = wait(lambda: not shows(mother, HAS_EGG), 260)
     facts["where"], facts["it digs still"] = laid(), shows(mother, LAYING_EGG)
-    facts["seen"] = [(kind, local(place), data) for kind, place, data in a.level_events[dug:]]
-    facts["heard"] = [(sound, source, local(place), volume, 0.9 <= pitch <= 1.1) for sound, source, place, volume, pitch in a.heard[mark:]
+    # (Where it stands is drawn: with an egg it is sent home whenever it has no way, though it is there - TurtleGoHomeGoal.canUse.)
+    facts["seen"] = [(kind, data, kind == 2012 and local(place)) for kind, place, data in a.level_events[dug:]]
+    facts["heard"] = [(sound, source, volume, 0.9 <= pitch <= 1.1) for sound, source, _, volume, pitch in a.heard[mark:]
                       if sound == mc.SOUND["kEntityTurtleLayEgg"]]
     facts["in love"] = p.of_tag(tag, "InLove")
     out.append(("it lays its egg", facts))
@@ -182,12 +192,16 @@ def record(p) -> dict:
             facts["in love"] = p.of_tag(tag, "InLove")
         out.append((f"a turtle with an egg, {name}", facts))
 
-    # ---- home, twelve blocks off, to lay
+    # ---- home, twelve blocks off
     begin(((12, -1, -1), (15, -1, 16), "sand"))
     eid, tag = turtle((1, 0, 8), QUICK + ",has_egg:1b" + home((13, 0, 8)))
-    facts = {"it lays": wait(lambda: not shows(eid, HAS_EGG), 1000) is not None, "it went home": began(eid, "TurtleGoHomeGoal")}
-    facts["on the sand"] = [x >= 12 for x, _, _ in laid()]
-    out.append(("a turtle goes home to lay", facts))
+
+    def is_home() -> bool:
+        st, (x, _, z) = p.asked(tag), there((13, 0, 8))
+        return st is not None and math.hypot(st["pos"][0] - x, st["pos"][2] - z) < 6.9
+    facts = {"it is home": wait(is_home, 300) is not None, "it went home": began(eid, "TurtleGoHomeGoal")}
+    facts["it is after the sand"] = began(eid, "TurtleLayEggGoal")
+    out.append(("a turtle with an egg goes home", facts))
 
     # ---- travels: in water, not on land, not with an egg
     for name, build, up, more in (("in water", tank, 1.0, near), ("in water with an egg", tank, 1.0, near + ",has_egg:1b"), ("on land", (), 0.0, "")):
@@ -201,13 +215,15 @@ def record(p) -> dict:
         begin()
         known = len(a.added)
         eid, tag = turtle((8, 0, 8), STILL + f",Age:{age}")
-        facts = {"something lies there after": wait(lambda: bool(p.new_of("kItem", known)), 20), "what": p.items_of(known)}
+        facts = {"something lies there after": wait(lambda: bool(p.items_of(known)), 20), "what": p.items_of(known)}
         out.append((f"a turtle whose age ends, {name}", facts))
 
     # ---- its home: by a command without a tag, with one, with a place in it, and of the young one an egg makes of it
     begin()
     x, y, z = there((8, 0, 8))
     facts = {}
+    lock.console("kill @e[type=turtle]")        # (who was sent away is a while in dying)
+    step(22)
     lock.console(f"summon minecraft:turtle {x!r} {y!r} {z!r}")
     lock.sync()
     a.absorb()
@@ -221,7 +237,7 @@ def record(p) -> dict:
     known = len(a.added)
     p.use_on(eid, "kTurtleSpawnEgg")
     facts["young ones"] = len(p.new_of("kTurtle", known))
-    facts["of the young one"] = p.query("@e[type=turtle,tag=!mp,limit=1]", "home_pos")
+    facts["of the young one"] = p.query("@e[type=turtle,nbt={Age:-24000},limit=1]", "home_pos")
     out.append(("the home of a turtle", facts))
     p.away()
     p.clear_plot()
