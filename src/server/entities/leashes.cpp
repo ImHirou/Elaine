@@ -585,8 +585,9 @@ void Game::write_leash_tag(u32 row, nbt::Writer& w) const {
     }
     if (const entity::Home* home = ents_.homes.find(slot)) {
         w.put_int("home_radius", home->radius);
-        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it: that is what there is then.)
-        if (!heart_bound(row)) w.put_int_array("home_pos", home->at);
+        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it, and Turtle's its beach: that is what
+        // there is then.)
+        if (!heart_bound(row) && ents_.type[row] != entity_type::kTurtle) w.put_int_array("home_pos", home->at);
     }
 }
 

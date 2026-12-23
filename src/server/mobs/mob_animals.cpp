@@ -239,7 +239,8 @@ bool Game::panicking(u32 row) const {
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
         if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
-            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic)
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic ||
+            kind == mobs::kGoalTurtlePanic)
             return true;
     return false;
 }
@@ -315,21 +316,13 @@ void Game::breed(MobTick& t, u32 partner) {
     u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
     if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
-    const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = frog ? Offspring{} : offspring_of(t.row, partner);
     if (UNLIKELY(young.type != ~0u)) {  // (its class's getBreedOffspring says which, or that there is none)
         if (young.type == mobs::kNoOffspring || !can_spawn(young.type)) return;
         type = young.type;
     }
-    // finalizeSpawnChildFromBreeding. (Of the six thousand ticks, this tick's is counted for whichever of the two has
-    // its aiStep still before it in this pass: the one whose goal this is, and the other if it ticks behind it.)
-    set_age(t.row, kParentAge);
-    --ents_.make_cold(t.row).grows_at;
-    set_age(partner, kParentAge);
-    if (movers_[partner_slot].order > movers_[t.slot].order) --ents_.make_cold(partner).grows_at;
-    reset_love(t.row);
-    reset_love(partner);
+    both_bred(t, partner);  // finalizeSpawnChildFromBreeding
     entity_event(t.row, 18);
     spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
     if (lays)
@@ -339,6 +332,19 @@ void Game::breed(MobTick& t, u32 partner) {
     t.row = ents_.by_slot(t.slot);
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
+}
+
+// "setAge(6000); partner.setAge(6000); resetLove(); partner.resetLove()", of the two whose goal this is. (Of the six thousand
+// ticks, this tick's is counted for whichever of the two has its aiStep still before it in this pass: the one whose goal this
+// is, and the other if it ticks behind it.)
+void Game::both_bred(MobTick& t, u32 partner) {
+    const u32 partner_slot = ents_.slot[partner];
+    set_age(t.row, kParentAge);
+    --ents_.make_cold(t.row).grows_at;
+    set_age(partner, kParentAge);
+    if (movers_[partner_slot].order > movers_[t.slot].order) --ents_.make_cold(partner).grows_at;
+    reset_love(t.row);
+    reset_love(partner);
     wake(partner_slot);
 }
 

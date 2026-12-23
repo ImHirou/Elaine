@@ -151,6 +151,8 @@ struct ClassHooks {
     // canFallInLove; canMate(partner), of two of a type that are both in love
     bool (*may_love)(const Game& g, u32 row) = nullptr;
     bool (*may_mate)(const Game& g, u32 row, u32 partner) = nullptr;
+    // breed, of a BreedGoal of its own, in the place of BreedGoal's: Game::breed is "super.", Game::both_bred the two's rest.
+    void (*bred)(Game::MobTick& t, u32 partner) = nullptr;
     // canBreed: a villager's
     bool (*can_breed)(const Game& g, u32 row) = nullptr;
     // getBreedOffspring: what the young one of the two is one of. False: there is none. And the young one, once it is made -

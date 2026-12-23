@@ -24,10 +24,6 @@ namespace {
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 // The goal objects' fields.
-struct BreedState {
-    u64 partner;    // partner: an entity handle
-    i32 love_time;  // loveTime
-};
 struct FollowParentState {
     u64 parent;          // parent: an entity handle
     i32 time_to_recalc;  // timeToRecalcPath
@@ -112,8 +108,11 @@ void Goals::breed_tick(T& t, const Row& row, void* state) {
     ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, row.speed);
     ++s.love_time;
     if (s.love_time >= ai::adjusted_tick_delay(60, (row.bits & mobs::kRowEveryTick) != 0) &&
-        distance_sqr(t.self, px, py, pz) < 9.0)
-        g.breed(t, partner);  // breed: "animal.spawnChildFromBreeding(level, partner)"
+        distance_sqr(t.self, px, py, pz) < 9.0) {
+        // breed: "animal.spawnChildFromBreeding(level, partner)" - or what its class's own goal has there
+        if (const auto fn = hooks_of(t.mind.type).bred; UNLIKELY(fn != nullptr)) return fn(t, partner);
+        g.breed(t, partner);
+    }
 }
 
 // ---------------------------------------------------------------------------- FollowParentGoal
