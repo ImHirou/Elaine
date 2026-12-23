@@ -136,8 +136,8 @@ was put there (`wake_touching`: a summon, a teleport, a piston), and what walks 
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
 it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns
 (`gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
-by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. Those of a structure stay for good,
-and there are more of them the further somebody has walked. Where a chunk stops ticking whoever rests in it is woken too
+by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. (Every type of that tag thinks now, so
+there is none.) Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
 behind the boxes, once a chunk) but a horse and its kin, whose own `isPushable` asks nothing of the kind
 (`EntityPhysics::pushed_anyhow`).
