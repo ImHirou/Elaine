@@ -1237,79 +1237,6 @@ def who_a_chunk_came_with_is_made_by_the_rules():
 
 
 @test()
-def who_cannot_walk_out_of_a_block_is_put_beside_it():
-    """Not vanilla's, and only for as long as they have no minds: there a villager that comes to stand on the edge of a bed with its
-    eyes in the ceiling is hurt, and walks away. Here one without a mind is shown where its structure made it, hurt once under the
-    ceiling, as there, and comes down on the slab that it is over by a fiftieth; that is a block that smothers it, and it is put at
-    the nearest place within a block where it has room (Game::make_room): beside the slab, on the floor, where it stays and is not
-    hurt again. One with NoAI is left to it, and one that a command puts there, and both die; so does one that is walled in on all
-    sides and has nowhere to go. A command's that comes back with its chunk before it is dead is put aside: so are those that an
-    earlier build made."""
-    world = tempfile.mkdtemp(prefix="world-room-")
-    srv = None
-    # Each cell has a ceiling two blocks over the floor, and on that a slab. Who is made there is a block over the floor.
-    CELLS = {"villager": (1, 1), "still": (1, 11), "told": (11, 1)}
-    made = {name: (x + 1.28, -59.0, z + 0.5) for name, (x, z) in CELLS.items()}
-    made.update(walled=(12.5, -59.0, 5.5), free=(12.5, -60.0, 12.5))
-    beside = {name: (x + 1.3, -60.0, z + 0.5) for name, (x, z) in CELLS.items()}
-    tag = lambda name, **more: {"id": "minecraft:villager", "Pos": [mc.Double(v) for v in made[name]], **more}       # noqa: E731
-
-    def opened() -> Client:
-        nonlocal srv
-        srv = Server(EXE, world=world)
-        srv.console("tick freeze")
-        srv.wait_log("The game is frozen")
-        c = srv.client()
-        join(c, "Alice")
-        c.send("player_loaded")
-        settle(c, ticks=6)
-        make_op(srv, c, "Alice")
-        return c
-
-    def closed() -> None:
-        nonlocal srv
-        assert srv.stop() == 0, srv.read_log()
-        os.unlink(srv.log.name)
-        srv = None
-
-    def at(c: Client, pos: tuple) -> list:
-        """The villagers that are shown there, to a thousandth of a block."""
-        return [e for e in of_type(c, "kVillager").values() if all(abs(u - v) < 1e-3 for u, v in zip(e.pos, pos))]
-
-    try:
-        a = opened()
-        for x, z in CELLS.values():
-            run_command(a, f"fill {x - 1} -58 {z - 1} {x + 3} -58 {z + 1} stone")
-            run_command(a, f"setblock {x} -60 {z} stone_slab")
-        run_command(a, "fill 11 -60 4 13 -56 6 stone")
-        closed()
-        rewrite_chunk(world, 0, 0, with_made_entities(tag("villager"), tag("still", NoAI=mc.Byte(1)), tag("walled"), tag("free")))
-
-        a = opened()
-        run_command(a, "summon villager {} {} {}".format(*made["told"]))
-        assert {name: len(at(a, pos)) for name, pos in made.items()} == dict.fromkeys(made, 1), of_type(a, "kVillager")
-        # (Who is in a wall loses a point every ten ticks: the last of twenty in the hundred and ninety-first, and lies for twenty.)
-        step_game(a, 220)
-        assert len(of_type(a, "kVillager")) == 2, of_type(a, "kVillager")
-        for pos, health in ((beside["villager"], "19.0f"), (made["free"], "20.0f")):
-            (one,) = at(a, pos)
-            assert _entity_tag(a, _dashed(one), "Health") == health, one.pos
-        run_command(a, "summon villager {} {} {}".format(*made["told"]))
-        closed()
-
-        a = opened()
-        (told,) = at(a, made["told"])
-        step_game(a, 220)
-        assert at(a, beside["told"]) == [told] and _entity_tag(a, _dashed(told), "Health") == "19.0f", told.pos
-        (one,) = at(a, beside["villager"])
-        assert _entity_tag(a, _dashed(one), "Health") == "19.0f"
-    finally:
-        if srv:
-            srv.stop()
-        shutil.rmtree(world, ignore_errors=True)
-
-
-@test()
 def join_offline_compressed(srv: Server):
     c = srv.client()
     j = join(c, "Alex", view=10)
@@ -29499,7 +29426,8 @@ def experience_orbs(srv: Server):
     assert not orbs() and a.xp[1] == 26 and server_menu(a)[36][2]["kDamage"] == 4, (a.xp, server_menu(a)[36])
     said("summon experience_orb ~ ~ ~ {Value:7}")
     settle(a, ticks=4)
-    assert not orbs() and a.xp[1] == 31 and server_menu(a)[36][2].get("kDamage", 0) == 0, (a.xp, server_menu(a)[36])
+    # (...and what is mended whole has no damage of its own any more: PatchedDataComponentMap.set.)
+    assert not orbs() and a.xp[1] == 31 and "kDamage" not in server_menu(a)[36][2], (a.xp, server_menu(a)[36])
 
 
 @test()
@@ -34801,6 +34729,7 @@ def a_copper_golem_statue(srv: Server):
     assert hit(at).get(at) == AIR
     (golem,) = of_type(a, "kCopperGolem").values()
     assert golem.spawned[0] == (8.5, -60.0, 11.5), golem.spawned       # (it is off as soon as it is there)
+    assert _entity_tag(a, "@e[type=copper_golem,limit=1]", "PersistenceRequired") == "1b"      # (its constructor's: no tag is read)
     assert S["kEntityCopperGolemSpawn"] in [s[0] for s in a.sounds], a.sounds
     run_command(a, "kill @e[type=copper_golem]")
     # Its name is its block entity's: picked with the block and its pose, kept through wax and the axe, the golem's again.
@@ -41032,7 +40961,7 @@ def a_villager_minds_who_hits_it(srv: Server):
     assert _gossip(a, _dashed(v), 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
     step_game(a, 11)
     hit("Alice", "player_attack", 100)          # (it is dying: a selector finds it no more, but its UUID does)
-    assert _gossip(a, _dashed(v), 1) == (alice, '"minor_negative"', "75") and angry() == 2
+    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "75") and angry() == 2
 
 
 @test()
@@ -41191,9 +41120,10 @@ def a_zombie_villager_is_cured(srv: Server):
     assert mc.AGEABLE_DATA["kBaby"] not in cured[one.pos].data and int(asked("two", "Age")) <= -23999
     assert (asked("one", "CustomName"), asked("one", "Xp"), asked("one", "Offers")) == ('"Olaf"', "70", offers)
     gossip = lambda tag, i: {key: asked(tag, f"Gossips[{i}].{key}") for key in ("Type", "Value", "Target")}
-    assert [gossip("one", i) for i in range(3)] == [
+    # (In no order: vanilla keeps them in hash maps.)
+    assert sorted((gossip("one", i) for i in range(3)), key=str) == sorted([
         {"Type": '"trading"', "Value": "9", "Target": "[I; 1, 2, 3, 4]"}, {"Type": '"major_positive"', "Value": "20", "Target": alice},
-        {"Type": '"minor_positive"', "Value": "25", "Target": alice}]
+        {"Type": '"minor_positive"', "Value": "25", "Target": alice}], key=str)
     assert asked("two", "Gossips") == "[]"
     # (Beside the last tick of the strength that its cure gave it, in no order: a HashMap's.)
     (sick,) = re.findall(r'duration: (\d+), [^}]*id: "minecraft:nausea"', asked("one", "active_effects"))
@@ -47418,10 +47348,11 @@ ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
-    # - and Mob's lead, by who holds it and by the fence, and its home
+    # - and Mob's lead, by who holds it and by the fence, and its home; and LivingEntity's bed
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
             "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"', "leash": "{UUID: [I; 1, 2, 3, 4]}"},
-    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7"},
+    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7",
+            "sleeping_pos": "[I; 1, -60, 3]"},
     "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000", "IsChickenJockey": "1b"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
@@ -47510,13 +47441,14 @@ OWN_KEYS = {
                 "AttackTick": "3", "StunTick": "-4", "RoarTick": "5"},
     "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                  "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
-    # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's.
-    # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
+    # AbstractVillager's and Villager's. (What one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
-                 "Offers": "{Recipes: []}", "Inventory": "[]",
-                 "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
-                 "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
+                 "Offers": '{Recipes: [{maxUses: 5, buyB: {count: 2, id: "minecraft:stick"}, buy: {count: 3, id: "minecraft:emerald"}, '
+                           'sell: {count: 1, id: "minecraft:bone"}, xp: 7, uses: 2, specialPrice: -3, priceMultiplier: 0.5f, demand: 4, '
+                           'rewardExp: 0b}]}',
+                 "Inventory": '[{count: 3, id: "minecraft:bread"}]', "FoodLevel": "3b",
+                 "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
+                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',
@@ -48938,8 +48870,8 @@ def a_camel_crosses_to_another_clock():
         for last in (100 - above, above - 60, 20000 - above, above - 20000):
             _mob(a, "kCamel", f"summon camel {x + 4} {y} {z} {{NoAI:1b,LastPoseTick:{last}L}}")
         _mob(a, "kEnderman", f"summon enderman {x + 4} {y} {z} {{NoAI:1b,anger_end_time:{above + 300}L}}")
-        # ...and a villager, whose times nobody reads yet: they are kept as its tag said them, and moved all the same. (Nought is
-        # never, on any clock.)
+        # ...and a villager, with the tick it last restocked in and the one its brain says it last slept in. (Nought is never, on
+        # any clock.)
         _mob(a, "kVillager", f"summon villager {x + 4} {y} {z} {{NoAI:1b,LastRestock:{above - 400}L,LastGossipDecay:0L,Xp:7,"
                              f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
         kept = ("LastRestock", "LastGossipDecay", 'Brain.memories."minecraft:last_slept".value', "Xp")

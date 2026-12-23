@@ -3,8 +3,7 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant). What the others save (a villager's trades) is not read; of those a structure
-// comes with it is kept as the tag said it (kUnread).
+// them (a pig's variant).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -124,39 +123,7 @@ void read_anger(nbt::Tag tag, Tag& out) {
     out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
 }
 
-// What the classes of the mobs that a structure comes with and that have no mind yet save of themselves, and nothing here
-// reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
-// as the tag said it (entity::Cold::unread), so that a village that stands today has its trades on the day there are minds
-// to trade with: whoever gets one reads its keys itself, and leaves this list.
-constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
-                                              "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
-constexpr struct {
-    u32 type;
-    std::span<const std::string_view> keys;
-} kUnread[] = {
-    {entity_type::kVillager, kVillagerKeys},
-};
-static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
-                          [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
-              "a type that has a mind now reads what its class saves by itself: take its row out");
-
-void keep_unread(u32 type, nbt::Tag tag, std::vector<u8>& out) {
-    for (const auto& of : kUnread) {
-        if (of.type != type) continue;
-        base::ByteBuf kept;
-        nbt::Writer w(kept);
-        w.root(nbt::kCompound);
-        const usize none = kept.len;
-        for (const std::string_view key : of.keys)
-            if (const nbt::Tag t = tag.get(key)) w.put_raw(key, t.type, t.bytes());
-        if (kept.len == none) return;
-        w.end_compound();
-        out.assign(kept.data, kept.data + kept.len);
-        return;
-    }
-}
-
-// ...and of a type with a mind, what the hooks of its classes read of it (ClassHooks::loaded), kept until its entity is made:
+// What the hooks of its classes read of a tag (ClassHooks::loading, loaded), kept until its entity is made:
 // the keys their entries name (tools/mcgen/mobs/<family>.py: "saves").
 void keep_saved(u32 type, nbt::Tag tag, std::vector<u8>& out) {
     const u8 mob = mobs::kMobOf[type];
@@ -269,6 +236,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric()) c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
+        // "input.read("sleeping_pos", BlockPos.CODEC).ifPresentOrElse(.., this::clearSleepingPos)": it lies there from its first
+        // tick on. (One so far off that no packet could say it is no bed's place: vanilla has it up again a tick later.)
+        if (i32 bed[3]; three_ints(tag.get("sleeping_pos"), bed))
+            if (const u64 at = pack_block_pos(bed[0], bed[1], bed[2]); unpack_block_pos(at) == BlockPos{bed[0], bed[1], bed[2]})
+                c.bits |= cold::kSleeping, c.sleeping_pos = at;
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
         out.has_hurt_by = uuid_of(tag.get("last_hurt_by_mob"), out.hurt_by);
@@ -430,7 +402,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (c.villager_settled) c.villager_level = 1;
     }
     read_bucketed_tag(type, tag, c);  // (server/items/mob_buckets.cpp)
-    keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
@@ -811,6 +782,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
     if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    // LivingEntity.readAdditionalSaveData, of one that sleeps: "setSleepingPos(pos); entityData.set(DATA_POSE, Pose.SLEEPING)" -
+    // and of one that had ticks before it is put to its bed, or gets up, at once, and not in its first (tick_lying: beds.cpp).
+    if (UNLIKELY(c.bits & cold::kSleeping)) {
+        ents_.set_pose(row, proto::gen::pose::kSleeping);
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::living_entity::kSleepingPos;
+    }
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
@@ -864,6 +841,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (affected) load_effects(row, std::move(effects));
     of_its_class();
+    if (const u32 its = ents_.by_slot(slot);
+        its != kNone && UNLIKELY(ents_.sleeping(its)) && slot < movers_.size() && !movers_[slot].body.first_tick)
+        tick_lying(slot, true);
     wake(slot);
 }
 
@@ -1220,6 +1200,10 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (!c->data.empty()) w.put_raw("data", nbt::kCompound, {c->data.data() + 1, c->data.size() - 1});
     if (info.living && c->health >= 0.0f) w.put_float("Health", c->health);
     if (info.living && c->absorption != 0.0f) w.put_float("AbsorptionAmount", c->absorption);
+    if (c->bits & cold::kSleeping) {  // BlockPos.CODEC
+        const BlockPos bed = unpack_block_pos(c->sleeping_pos);
+        w.put_int_array("sleeping_pos", {{bed.x, bed.y, bed.z}});
+    }
     if (std::any_of(std::begin(c->worn), std::end(c->worn), [](const ItemStack& s) { return !s.empty(); })) {
         w.begin_compound("equipment");
         for (u32 slot = 0; slot < equip::kCount; ++slot) {

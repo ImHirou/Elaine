@@ -121,8 +121,8 @@ SWIM_BY_HAND = {"SkeletonHorse": "7399cb3d18a0"}
 SWIM_VOLUME = {"Turtle": (1.5, None, "5bef3d417a6b"), "SkeletonHorse": (25.0, 0.1, "222922cff976")}
 
 # ---- isFlapping, onFlap: a game event (phys::fly) - and a parrot's is heard (entity.parrot.fly: Game::tell_move), and a dragon's,
-# which a client makes for itself. (What else flaps - an allay, a bat, a bee, a phantom, a vex: a game event by the count of its
-# ticks - is gen_physics.FLIES'.)
+# which a client makes for itself. (What else flaps - a bat, a bee, a phantom, a vex by the count of its ticks, an allay whenever it
+# is off the ground: a game event - is gen_physics.FLIES'.)
 FLAPS = {"Chicken": "bfa38b211296", "Parrot": "06e2bb37fff4", "EnderDragon": "ef78772fccad"}
 # ---- checkFallDamage: Entity's tells of who came down (HIT_GROUND), but these classes' is empty (Row::lands is false).
 NEVER_LAND = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Parrot", "Phantom"}

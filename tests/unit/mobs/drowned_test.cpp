@@ -2,8 +2,8 @@
 // The drowned and the zombie villager, of what asks no game: their rows against what the 26.3 jar says
 // (net.minecraft.world.entity.monster.zombie: Zombie.registerGoals, Drowned.addBehaviourGoals), how a drowned's move control
 // pushes it (DrownedMoveControl.tick, worked out by hand), what it would rather hold, how fast a zombie villager is cured
-// (ZombieVillager.getConversionProgress), and what a villager has heard once it is (GossipContainer.CODEC, GossipContainer.add,
-// Villager.onReputationEventFrom). NBT is written out by hand (nbt_bytes.hpp).
+// (ZombieVillager.getConversionProgress), and what of what it had heard is kept for the villager it is then
+// (GossipContainer.CODEC). NBT is written out by hand (nbt_bytes.hpp).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -179,16 +179,15 @@ struct Gossip {
 Bytes target(u32 of) { return entry(11, "Target", be32(4) + be32(0) + be32(0) + be32(0) + be32(of)); }
 Bytes said(u32 of, std::string_view type, u32 value) { return compound({target(of), s("Type", type), i("Value", value)}); }
 
-// What is written of a list of these entries, `cured_by` somebody (0: nobody).
-std::vector<Gossip> heard(const Bytes& gossips, u32 cured_by) {
+// What is written of a list of these entries.
+std::vector<Gossip> heard(const Bytes& gossips) {
     const Bytes in = root(10, compound({gossips}));
     nbt::Doc doc;
     EXPECT_EQ(doc.parse(in, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
     base::ByteBuf out;
     nbt::Writer w(out);
     w.root(nbt::kCompound);
-    const Uuid who{0, cured_by};
-    server::zombie_villager::put_gossips(doc.root().get("Gossips"), cured_by ? &who : nullptr, w);
+    server::zombie_villager::put_gossips(doc.root().get("Gossips"), w);
     w.end_compound();
     nbt::Doc again;
     EXPECT_EQ(again.parse({out.data, out.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
@@ -206,25 +205,13 @@ std::vector<Gossip> heard(const Bytes& gossips, u32 cured_by) {
 }  // namespace
 
 TEST(ZombieVillager, KeepsWhatIsAGossipAndLeavesOutWhatIsNone) {
-    EXPECT_EQ(heard(l("Gossips", 0, {}), 0), std::vector<Gossip>{});
+    EXPECT_EQ(heard(l("Gossips", 0, {})), std::vector<Gossip>{});
     EXPECT_EQ(heard(l("Gossips", 10,
                       {said(1, "trading", 9), said(1, "slander", 9), said(2, "minor_negative", 0),
                        said(2, "minor_negative", 0xFFFFFFFFu), compound({s("Type", "trading"), i("Value", 3)}),
                        compound({target(3), i("Value", 3)}), compound({target(3), s("Type", "trading")}),
-                       said(4, "major_negative", 2147483647)}),
-                    0),
+                       said(4, "major_negative", 2147483647)})),
               (std::vector<Gossip>{{1, "trading", 9}, {4, "major_negative", 2147483647}}));
-}
-
-TEST(ZombieVillager, ThinksTheMostOfWhoeverCuredIt) {
-    // Twenty and twenty-five are the most there is of either: what it had heard of them before is no more than that.
-    EXPECT_EQ(heard(l("Gossips", 0, {}), 7), (std::vector<Gossip>{{7, "major_positive", 20}, {7, "minor_positive", 25}}));
-    EXPECT_EQ(heard(l("Gossips", 10,
-                      {said(7, "major_positive", 20), said(7, "minor_negative", 50), said(8, "major_positive", 5),
-                       said(7, "minor_positive", 1)}),
-                    7),
-              (std::vector<Gossip>{
-                  {7, "minor_negative", 50}, {8, "major_positive", 5}, {7, "major_positive", 20}, {7, "minor_positive", 25}}));
 }
 
 TEST(ZombieVillager, IsCuredFasterAmongBedsAndIronBars) {

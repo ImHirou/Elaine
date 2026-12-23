@@ -41,11 +41,13 @@ ItemStack named(u32 item, u32 count) {
     return ItemStack(item, count, id);
 }
 
-// A container of three slots.
+// A container of three slots, of which the first `known` are known: behind them is loot that is still being drawn.
 struct Three {
     ItemStack slots[3];
+    u32 known = 3;
+    u32 asked = 0;  // how many of them were asked for
     auto at() {
-        return [this](u32 i) -> ItemStack& { return slots[i]; };
+        return [this](u32 i) -> ItemStack* { return asked = std::max(asked, i + 1), i < known ? &slots[i] : nullptr; };
     }
 };
 
@@ -84,35 +86,69 @@ TEST(CopperGolem, LeavesItWhereSomeOfItIsOrNothing) {
 }
 
 TEST(CopperGolem, PutsItOntoWhatThereIsAndIntoTheFirstEmptySlot) {
+    // The last of it goes into an empty slot: that stack is in the hand still (true), till that is emptied - which is heard.
     Three chest{{ItemStack(it::kStone, 60), {}, ItemStack(it::kStone, 1)}};
-    EXPECT_TRUE(transport::put_down(3, chest.at(), ItemStack(it::kStone, 16)).empty());
+    ItemStack held(it::kStone, 16);
+    EXPECT_TRUE(transport::put_down(3, chest.at(), held));
     EXPECT_EQ(chest.slots[0].count(), 64u);
     EXPECT_EQ(chest.slots[1].count(), 12u);  // (before the stack behind it is looked at)
     EXPECT_EQ(chest.slots[2].count(), 1u);
+    EXPECT_EQ(held.count(), 12u);
 
     // No room for all of it: the rest stays in the hand.
     Three close{{ItemStack(it::kStone, 60), ItemStack(it::kDirt, 1), ItemStack(it::kStone, 63)}};
-    const ItemStack left = transport::put_down(3, close.at(), ItemStack(it::kStone, 16));
-    EXPECT_EQ(left.item(), it::kStone);
-    EXPECT_EQ(left.count(), 11u);
+    held = ItemStack(it::kStone, 16);
+    EXPECT_FALSE(transport::put_down(3, close.at(), held));
+    EXPECT_EQ(held.item(), it::kStone);
+    EXPECT_EQ(held.count(), 11u);
     EXPECT_EQ(close.slots[2].count(), 64u);
 
     // What is not the same to the last component is beside it.
     Three with_name{{named(it::kStone, 1), {}, {}}};
-    EXPECT_TRUE(transport::put_down(3, with_name.at(), ItemStack(it::kStone, 2)).empty());
+    held = ItemStack(it::kStone, 2);
+    EXPECT_TRUE(transport::put_down(3, with_name.at(), held));
     EXPECT_EQ(with_name.slots[0].count(), 1u);
     EXPECT_EQ(with_name.slots[1].count(), 2u);
 
-    // Exactly as much as there is room for: nothing is left, and no slot more is taken.
+    // All of it onto what is there: nothing is in the hand, nothing is taken out of it (false: and nobody hears that), and no
+    // slot more is asked for.
     Three just{{ItemStack(it::kStone, 48), {}, {}}};
-    EXPECT_TRUE(transport::put_down(3, just.at(), ItemStack(it::kStone, 16)).empty());
+    held = ItemStack(it::kStone, 16);
+    EXPECT_FALSE(transport::put_down(3, just.at(), held));
+    EXPECT_TRUE(held.empty());
     EXPECT_EQ(just.slots[0].count(), 64u);
     EXPECT_TRUE(just.slots[1].empty());
+    EXPECT_EQ(just.asked, 1u);
 
     // A hand that a command gave more than a stack of it: what is over a stack is gone (setItem: limitSize).
     Three none;
-    EXPECT_TRUE(transport::put_down(3, none.at(), ItemStack(it::kStone, 99)).empty());
+    held = ItemStack(it::kStone, 99);
+    EXPECT_TRUE(transport::put_down(3, none.at(), held));
     EXPECT_EQ(none.slots[0].count(), 64u);
+}
+
+// CompoundContainer: no slot is asked for that the answer does not need - the loot of the left half of a double chest stays a
+// table while the right one has what the golem is after -, and one that is not known yet ends it.
+TEST(CopperGolem, AsksForNoSlotItDoesNotNeed) {
+    const ItemStack stone(it::kStone, 5);
+    Three chest{{ItemStack(it::kStone, 1), {}, {}}};
+    EXPECT_TRUE(transport::has_any(3, chest.at()));
+    EXPECT_TRUE(transport::takes(3, chest.at(), stone));
+    EXPECT_FALSE(transport::pick_up(3, chest.at()).empty());
+    EXPECT_EQ(chest.asked, 1u);
+
+    Three half{{ItemStack(it::kDirt, 1), {}, ItemStack(it::kStone, 1)}, 2};
+    EXPECT_TRUE(transport::has_any(3, half.at()));  // (what is known has something)
+    EXPECT_FALSE(transport::takes(3, half.at(), stone));
+    EXPECT_EQ(half.asked, 3u);
+    half.slots[0] = {};
+    EXPECT_FALSE(transport::has_any(3, half.at()));
+    EXPECT_FALSE(transport::takes(3, half.at(), stone));  // (not "it is empty")
+    EXPECT_TRUE(transport::pick_up(3, half.at()).empty());
+    half.known = 0;
+    ItemStack held(it::kStone, 5);
+    EXPECT_FALSE(transport::put_down(3, half.at(), held));
+    EXPECT_EQ(held.count(), 5u);
 }
 
 // CopperChestBlock.COPPER_TO_COPPER_CHEST_MAPPING and CarvedPumpkinBlock.getWeatherStateFromPattern, by name.

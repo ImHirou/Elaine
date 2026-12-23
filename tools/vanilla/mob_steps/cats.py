@@ -12,8 +12,10 @@ STILL = ',OnGround:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'
 TAMABLE, OCELOT = mc._constants("entities.hpp", "tamable_animal"), mc._constants("entities.hpp", "ocelot")
 SITS = 1
 GIFTS = ("kRabbitHide", "kRabbitFoot", "kChicken", "kFeather", "kRottenFlesh", "kString", "kPhantomMembrane")
-# What stands three blocks from a cat of his: a block, and what is behind it if it is a bed.
-SEATS = ("chest", "trapped_chest", "ender_chest", "furnace[lit=true]", "furnace[lit=false]", "smoker[lit=true]", "red_bed", "straw_bed", "stone")
+# What stands three blocks from a cat of his: a block, and what is behind it if it is a bed; and how far over the cat's floor (a cat lies
+# down on no bed that is on its own: verticalSearchStart).
+SEATS = (("chest", 0), ("trapped_chest", 0), ("ender_chest", 0), ("furnace[lit=true]", 0), ("furnace[lit=false]", 0), ("smoker[lit=true]", 0),
+         ("red_bed", 0), ("straw_bed", 0), ("stone", 0), ("red_bed", 1), ("red_bed", 2), ("straw_bed", 2))
 PREY = ("rabbit", "turtle", "turtle,Age:-24000", "chicken", "cod", "cow")
 
 
@@ -102,24 +104,26 @@ def record(p) -> dict:
             out.append((f"{name}, {whose}", rows))
 
     # ---- on what it sits down, and lies; whether it is seen there within ten seconds
-    for seat in SEATS:
+    for seat, up in SEATS:
         for whose, more in (("his", HIS), ("a stray", STILL)):
             begin((0, 0, 8))
             if "bed" in seat:
-                lock.console(f"setblock {at((9, 0, 8))} minecraft:{seat}[facing=east]")
-                lock.console(f"setblock {at((10, 0, 8))} minecraft:{seat}[facing=east,part=head]")
+                for step in range(up):      # (stairs to it: a block, then two)
+                    lock.console(f"fill {at((9 - up + step, 0, 8))} {at((9 - up + step, step, 8))} minecraft:stone")
+                lock.console(f"setblock {at((9, up, 8))} minecraft:{seat}[facing=east]")
+                lock.console(f"setblock {at((10, up, 8))} minecraft:{seat}[facing=east,part=head]")
             else:
                 lock.console(f"setblock {at((9, 0, 8))} minecraft:{seat}")
             eid, tag = made("cat", more)
             sat = lay = False
-            for _ in range(200):
+            for _ in range(300):
                 lock.run(1)
                 a.absorb()
                 sat = sat or bool(shows(eid, TAMABLE["kFlags"]) & SITS)
                 lay = lay or bool(shows(eid, mc.CAT_DATA["kIsLying"]))
                 if sat or lay:
                     break
-            out.append((f"{whose} by a {seat}", {"sits": sat, "lies": lay, "told to": of_tag(tag, "Sitting")}))
+            out.append((f"{whose} by a {seat}{f', {up} up' if up else ''}", {"sits": sat, "lies": lay, "told to": of_tag(tag, "Sitting")}))
 
     # ---- a comparator behind a chest with a cat on it
     for name, more in (("a stray that stands", ",NoAI:1b"), ("his that sits", HIS + ",NoAI:1b,Sitting:1b"), ("his that stands", HIS + ",NoAI:1b")):

@@ -67,9 +67,10 @@ i32 Goals::next_start_tick(T& t) {
     return ai::reduced_tick_delay(kIntervalTicks + static_cast<i32>(t.next_int(static_cast<u32>(kIntervalTicks))));
 }
 
-// findNearestBlock: the levels from `level_start` on - its own feet's block below, then one up, one down, ... -, in each
-// the rings from the middle outwards, and in a ring nearest its axes first. (Mob.isWithinHome is asked of
-// each: who is on a lead has a home.) `levels`: verticalSearchRange.
+// findNearestBlock: the levels from `level_start` on, "y = y > 0 ? -y : 1 - y" - from nought: its own feet's block below, then
+// one up, one down, ... (from another, not all of these: a cat's kLie, mob_felines.cpp) -, in each the rings from the middle
+// outwards, and in a ring nearest its axes first. (Mob.isWithinHome is asked of each: who is on a lead has a home.) `levels`:
+// verticalSearchRange.
 bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal) {
     const world::Dimension& w = t.g.world_;
     const BlockPos mob{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};  // blockPosition

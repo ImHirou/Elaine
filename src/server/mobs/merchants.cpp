@@ -34,9 +34,10 @@ constexpr u32 kNone = entity::kNone;
 
 const MerchantClass* Game::merchant_class(u32 type) {
     static constexpr MerchantClass kMerchants[] = {
-        // Villager (its mind's: server/mobs/mob_villager.cpp). showProgressBar is AbstractVillager's, "return true".
-        {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, nullptr, nullptr, nullptr, nullptr,
-         nullptr},
+        // (server/mobs/mob_villager.cpp.) showProgressBar is AbstractVillager's, "return true". (There is no stopTrading of its
+        // own: the prices it let the last one off for stay in its offers.)
+        {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, &Game::villager_update_trades,
+         &Game::villager_trades_updated, &Game::villager_rewards, &Game::villager_level, &Game::villager_xp},
         // (server/mobs/mob_wandering_trader.cpp)
         {entity_type::kWanderingTrader, false, false, snd::kEntityWanderingTraderYes, snd::kEntityWanderingTraderNo,
          &Game::trader_update_trades, nullptr, &Game::trader_rewards, nullptr, nullptr},

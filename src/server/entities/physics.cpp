@@ -499,6 +499,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
     speed_asked(slot, row);
+    if (!thought && UNLIKELY(ents_.sleeping(row))) {  // (server/blocks/beds.cpp)
+        tick_lying(slot, movers_[slot].body.first_tick);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
@@ -514,9 +518,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         UNLIKELY(own_code.picks_up != nullptr) || (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot));
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer, a goat and whoever's
     // class says how large it is that of what they do: its thought may have the first lie down to dig, or get up, the second
-    // begin a long jump or end one, and the rest of this tick is that body's (Entity.refreshDimensions), below.
-    const bool resizes =
-        UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat || own_code.size != nullptr);
+    // begin a long jump or end one, and the rest of this tick is that body's (Entity.refreshDimensions), below. (And a villager's
+    // has it lie down in its bed.)
+    const bool resizes = UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat ||
+                                  ents_.type[row] == entity_type::kVillager || own_code.size != nullptr);
     const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
@@ -590,7 +595,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (still) motion_before = m, body_before = mvp->body;
     };
     as_it_was();
-    const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
     // Its mind steers it, or is about to, or it is on a lead: it does not rest.
     const bool led = UNLIKELY(!ents_.leads.none()) && ents_.leads.find(slot) != nullptr;
     bool wants = led;
@@ -731,6 +735,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             !(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
             ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
         ents_.head_yaw[row] = self.head_yaw;
+        if (UNLIKELY(sleeping(row))) ents_.pitch[row] = 0.0f;  // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)"
     }
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
@@ -738,17 +743,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         change_attribute(row, entity::attr::kMovementSpeed,
                          [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
     const Burnt burnt = took_fire(row, mvp->body, before, true);
-    // One that stood in a block that smothers it as this tick began (which is when its head is asked about) and stands there
-    // still, and has no mind to walk out by: put beside it before it is hurt, with the rest of its way down to go. (Not
-    // vanilla's: watch_room, server/mobs/structure_mobs.cpp.)
-    if (UNLIKELY(stood) && (mvp->body.hurts & phys::kHurtInWall) && mvp->body.on_ground) {
-        mvp->asks_room = false;
-        if (make_room(row)) {
-            mvp->body.hurts &= static_cast<u8>(~phys::kHurtInWall);
-            m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
-            wants = true;
-        }
-    }
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
@@ -847,7 +841,6 @@ void Game::sleep(u32 slot) {
     Mover& mv = movers_[slot];
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
-    mv.asks_room = false;  // (nothing smothers it where it has come to rest)
     const bool item = mv.kind == gp::kMoverItem;
     // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none. A boat goes
     // on looking for who is about it.)

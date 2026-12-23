@@ -782,13 +782,12 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
-    // Mob: "persistenceRequired = input.getBooleanOr("PersistenceRequired", false)", of one whose constructor had it stay (an
-    // elder guardian's, a copper golem's).
-    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & cold::kPersistent))
-        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPersistent);
-    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false))" - of one whose constructor says yes: a dolphin.
-    if (const entity::Cold* c = row != kNone ? ents_.cold(row) : nullptr; c && (c->bits & cold::kPickUpLoot))
-        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPickUpLoot);
+    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false)); persistenceRequired =
+    // input.getBooleanOr("PersistenceRequired", false)", whatever its constructor said (of the first a villager's and a
+    // dolphin's, of the second an elder guardian's and a copper golem's).
+    constexpr u16 kSaid = cold::kPickUpLoot | cold::kPersistent;
+    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & kSaid))
+        ents_.make_cold(row).bits &= static_cast<u16>(~kSaid);
     // TamableAnimal.readAdditionalSaveData, of a tag that says nothing: "setTame(false, true)".
     if (row != kNone && UNLIKELY(entity::is_tamable(ents_.type[row]))) tame_loaded(row);
     ai::Mind* m = mind_of(slot);

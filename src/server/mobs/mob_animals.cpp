@@ -664,6 +664,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         lead = held;
         lead.angular_momentum = 0;
     }
+    // "from.getSleepingPos().ifPresent(to::setSleepingPos)" - and not its pose: a witch made of who slept stands, and is asleep.
+    if (UNLIKELY(ents_.sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
     convert_common(old_slot, slot, keep && keep_pick_up);
     tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
     remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"

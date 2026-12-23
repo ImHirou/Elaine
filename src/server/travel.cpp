@@ -152,6 +152,7 @@ void Game::run_notes() {
             case Note::kHookGone: on_hook_gone(note); break;
             case Note::kSeesCredits: holder_is_lost({note.who_hi, note.who_lo}); break;
             case Note::kSays: say_to(note, tail); break;
+            case Note::kPlaceFree: on_place_free(note); break;
             default: break;
         }
     }

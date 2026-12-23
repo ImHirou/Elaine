@@ -23,6 +23,7 @@ not be there.
 | `getRandom(types, filter, how, center, r, random)` | `random(types, center, r, how, filter, next_int)`: draws one less than there are in range |
 | `take(types, filter, center, r)` | `take(types, center, r, filter)`; of one that is chosen already (`take(types, (t, p) -> p.equals(target), target, 1)`) `take_at(target, types)` |
 | `release(pos)` | `release(pos)`: false where nobody holds it. Vanilla throws where there is none: ask `exists` or `type_at` first, as its callers do |
+| `server.getLevel(memory.dimension()).getPoiManager()`, `getType(pos)`, `release(pos)` | `g.release_place(place, types)`: of a place in whichever dimension, if one of `types` is there still |
 | `getType`, `exists`, `existsAtPosition`, `getFreeTickets` | `type_at` (`poi::kNoType`), `exists(pos, types)`, `free_tickets` |
 | `PoiType.validRange` | `poi::kValidRange[type]` |
 | `level.isVillage(pos)`, `isCloseToVillage(pos, n)`, `sectionsToVillage` | `g.is_village(pos)`, `g.close_to_village(pos, n)`, `g.sections_to_village(pos)`; of a section `poi_.sections_to_village(poi::section_of(pos))`: up to 5; 6 is where one was, 7 none ("Villages", below) |
@@ -33,7 +34,8 @@ A filter may ask the index, look for a way, read blocks; it changes nothing in t
 over). The middle of a section is `poi::center_of`.
 
 **What is held is given back by whoever holds it**: nothing here knows who that is. Vanilla's rule: when the memory of it goes - its
-holder dies, is another mob, changes its trade - `release`; and a place whose block went has no tickets to give back.
+holder dies, is another mob, changes its trade - `release`; and a place whose block went has no tickets to give back. A villager's
+four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`server/mobs/villager.hpp`), which know what each memory holds.
 
 ## Rules
 
@@ -61,25 +63,42 @@ holder dies, is another mob, changes its trade - `release`; and a place whose bl
 ## Who asks
 
 - **An iron golem** (`goals_idle.cpp`): `MoveBackToVillageGoal`, to the section within two that is nearest to a village; `GolemRandomStrollInVillageGoal`,
-  towards a villager that wants a golem - `Game::villager_wants_golem(row)`, **the one place that is answered** - or a place of a village section that is held.
+  towards a villager that wants a golem (`Villagers::wants_to_spawn_golem`: it has slept within a day, and seen no golem of late) or a place of a village
+  section that is held.
 - **A zombie** (`goals_village.cpp`): `MoveThroughVillageGoal`, by night from one held place to the next; it remembers fifteen. From its first look in
   a village on its ways lead through shut wooden doors, whether it may break them or not (vanilla's `setCanOpenDoors(true)`, never taken back).
 - **The cats' spawner and a siege** (`spawner_cats.cpp`, `village_siege.cpp`): two of the custom spawners (`spawning.md`). Vanilla finishes either's mob
   before it is put where it goes: what `finalizeSpawn` asks of a place it asks of (0, 0, 0) (`SpawnGroup::unplaced`: a class that asks a place
   there asks `group.asks_at(at)`).
 - **`/locate poi`** (`Game::locate_poi`, `commands/locate.cpp`): 256 blocks, held or not.
-- A raid (`raids.md`), an omen, a villager's behaviours (`mob-brains.md`).
+- A raid (`raids.md`), an omen - and a villager, more than all of them: "A villager's places", below.
 
 ## Where this differs from vanilla
 
 - Vanilla knows of a village once its chunk was read in this run, or somebody searched near it; here all that is in the file is known
   from the start.
-- Another dimension's index is another thread's: a villager whose bed is in the overworld gives it back when it is there again.
+- Another dimension's index is another thread's: a bed of the overworld whose villager dies in the nether is free a loop later
+  (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`).
+- ...and what *is* there is not asked over there: a villager that comes through a portal with a workplace in mind, and stands within two
+  blocks of where that would be, has the place for its own as vanilla has it, and no trade by it (`AssignProfessionFromJobSite`).
 - **A siege's young zombie and its chicken.** Vanilla finishes the zombie at (0, 0, 0), so both halves of it happen there: one in twenty of the young looks for
   a chicken within five blocks (three up and down) *of (0, 0, 0)*, and one in twenty of the rest has one made *there*, which stays behind, its rider being put
   into the village. Here both are of the place the zombie comes to: it may take a chicken of the village, and it comes riding on the one that is made for it.
 - A vanilla village that is imported is none until somebody here takes a bed in it ("The file").
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
+
+## A villager's places, and how often it asks
+
+Its brain's (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`; `mob-brains.md`). A tick in which nothing is due costs it none of these:
+
+- **A bed, a workplace, a bell it has not** (`AcquirePoi`): once in twenty to forty ticks the five nearest with room within 48 blocks, one path
+  search over all of them (`ai::nav_create_path_to_any`) - and those no way led to rest for forty to eighty ticks, forty to eighty more
+  each time, four hundred at the most. A nitwit has no workplace to look for: its types are none.
+- **What it has** (`ValidateNearbyPoi`): one `exists` a tick within sixteen blocks.
+- **Somebody else at its workplace** (`PoiCompetitorScan`): vanilla walks the list of everybody about it every tick, a crowd's square. Here the
+  list is walked once: again when it is another (`EntityList::stamp`) or somebody was given a workplace since (`Game::jobs_given_`, raised
+  by whoever gives one: `assign`, `remake_brain`).
+- **A bed to lie by, and one to jump on** (`SetClosestHomeAsWalkTarget`, `NearestBedSensor`): four of them at a time, once in one to two seconds.
 
 ## Tests
 

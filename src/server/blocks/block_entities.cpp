@@ -748,7 +748,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
             if (!watching) chest_opened(barrel, pi);  // Container.startOpen comes before the screen opens
-            p.open_counted = !watching;
+            p.open_counted = true;
             // (ShulkerBoxMenu: a ChestMenu of three rows in all but its type and what its slots take - no shulker box.)
             open_menu(pi, Menu::Kind::kChest, shulker ? gen::menu::kShulkerBox : gen::menu::kGeneric9x3, title, 3, 0, false,
                       shulker);
@@ -818,7 +818,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_opened(first, pi);
                 if (second != kNone) chest_opened(second, pi);
             }
-            p.open_counted = !watching;
+            p.open_counted = true;
             open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
                       second == kNone ? 3 : 6);
             p.open_pos = pos;
@@ -1251,7 +1251,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
         merchant_menu_closed(hold, pi);  // (server/mobs/merchants.cpp)
     else if (UNLIKELY(hold != 0))
         hold_closed(hold, pi);
-    if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
+    if (kind == Menu::Kind::kChest && p.counted_down()) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
             if (c != kNone && chests_[c].alive) chest_closed(c, pi);
     }
