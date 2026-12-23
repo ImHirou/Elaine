@@ -838,6 +838,8 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
+    create_wither_rose(row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
 }
@@ -1412,6 +1414,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
+    create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that

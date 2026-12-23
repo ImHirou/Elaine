@@ -1071,8 +1071,9 @@ class Game {
         kShotHook,              // server/entities/fishing.cpp
         kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
         kShotSpit,              // a llama's (server/mobs/mob_llama.cpp)
+        kShotWitherSkull,       // a wither's (server/mobs/wither_skulls.cpp)
     };
-    static constexpr u32 kShotKinds = kShotSpit + 1;
+    static constexpr u32 kShotKinds = kShotWitherSkull + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1140,11 +1141,12 @@ class Game {
         return kind == kShotSplashPotion || kind == kShotLingeringPotion;
     }  // AbstractThrownPotion
     static bool fireball_kind(u8 kind) {
-        return kind == kShotSmallFireball || kind == kShotDragonFireball || kind == kShotLargeFireball;
+        return kind == kShotSmallFireball || kind == kShotDragonFireball || kind == kShotLargeFireball ||
+               kind == kShotWitherSkull;
     }
     static bool has_item(u8 kind) {
         return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook &&
-               kind != kShotSpit;
+               kind != kShotSpit && kind != kShotWitherSkull;
     }  // shown, or picked up, as a stack
     static bool wind_charge_kind(u8 kind) {
         return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
@@ -1280,6 +1282,9 @@ class Game {
     // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
     // what that does where it hits.
     void large_fireball_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    // ...and what a wither shoots (server/mobs/wither_skulls.cpp)
+    void shoot_wither_skull(MobTick& t, const double from[3], const double direction[3], bool dangerous);
+    void wither_skull_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
     bool redirect_shot(u32 slot, const double* way, const entity::Ref& owner);
     bool deflect_projectile(u32 pi, u32 row);
     void shot_redirects(u32 slot, u32 target, const double* momentum = nullptr);
@@ -2951,6 +2956,11 @@ class Game {
     void leave_bars(u32 pi);
     void drop_from_bars(u32 pi);
     std::vector<BossBar*> shown_bars_;  // those that somebody sees: who goes is taken off each
+    // The bar a mob has of its own (WitherBoss.bossEvent), by its slot, for as long as it is here; and who has come to see such a
+    // one or sees it no more since the last loop (ClassHooks::seen).
+    std::unordered_map<u32, std::unique_ptr<BossBar>> mob_bars_;
+    void ask_who_sees();
+    void tell_seen();
     // ---- the bars of /bossbar (server/commands/bossbar.cpp): this game's copy of them all (server/custom_bars.hpp; docs/
     // conventions/dimensions.md, "What everyone hears"), and each as its own players are shown it.
     CustomBars custom_bars_;
@@ -3158,6 +3168,7 @@ class Game {
     void kill_entity(u32 row, u32 by);
     void ignite(u32 row, float seconds);
     void die(u32 row, const DamageSource& source);
+    void create_wither_rose(u32 row);  // (server/mobs/mob_wither.cpp)
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
@@ -3627,6 +3638,7 @@ class Game {
         u32 arrow_sound = kNone;     // `SoundEvent`; kNone: ARROW_HIT
         bool trident_dealt = false;  // `DealtDamage`
         i8 explosion_power = 1;      // a LargeFireball's: `ExplosionPower`
+        bool skull_dangerous = false;  // a WitherSkull's: `dangerous`
         // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
         i32 rocket_life = 0, rocket_lifetime = 0;
         bool rocket_at_angle = false;
@@ -4901,6 +4913,7 @@ class Game {
     // ---- golems out of blocks (server/blocks/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
     void try_spawn_wither(proto::BlockPos pos);
+    void make_invulnerable(u32 row);  // WitherBoss.makeInvulnerable (server/mobs/mob_wither.cpp)
     bool dispense_head(proto::BlockPos at, u32 item, u32 facing);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
@@ -5254,6 +5267,7 @@ class Game {
         bool keeps_blocks = false;
         bool from_centre = false;   // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
         bool spares_rails = false;  // a cart of TNT that was primed: a rail stays, and what is under it (BlastRule::kSparesRails)
+        bool blue_skull = false;    // a wither's blue skull: hardly a block resists it (BlastRule::kBlueSkull)
     };
     static Blast tnt_blast();
     static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)

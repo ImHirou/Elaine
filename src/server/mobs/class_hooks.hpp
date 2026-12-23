@@ -113,6 +113,9 @@ struct ClassHooks {
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
+    // startSeenByPlayer (`sees`) and stopSeenByPlayer, once that player's client has been told of it. Not of a player that leaves
+    // the server, and not as the mob itself goes: `removed` is asked then.
+    void (*seen)(Game& g, u32 row, u32 pi, bool sees) = nullptr;
     // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
     // unloaded).
     void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;

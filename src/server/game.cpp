@@ -198,6 +198,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     DCHECK(owner_ < mail.owners());
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
+    ask_who_sees();
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
     world_.random_ticks_go_further(s.simulation_distance > s.view_distance);
@@ -376,6 +377,7 @@ void Game::run() {
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
         tracker_.tick(out_.data());
+        if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();     // (whose bar goes with it)
         if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
         if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
         track_ns += base::now_ns() - t1;

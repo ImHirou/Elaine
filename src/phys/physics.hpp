@@ -246,6 +246,11 @@ inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a bl
     k.width = k.height = 1.0f;
     return k;
 }();
+inline constexpr Kind kBlueSkull = [] {  // WITHER_SKULL is as a small fireball; a blue one is slower (WitherSkull.getInertia)
+    Kind k = kHurting;
+    k.inertia = 0.73f;
+    return k;
+}();
 // ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
 // as fast in the end as in the beginning: its getInertia is 1, and its getLiquidInertia that).
 inline constexpr Kind kWindCharge = [] {
