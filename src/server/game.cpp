@@ -1565,7 +1565,7 @@ void Game::remove_player(u32 pi) {
     p.menu.leave(effects_);
     apply_effects(pi);
     if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
-    if (chest_open && p.open_counted) {
+    if (chest_open && p.counted_down()) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }

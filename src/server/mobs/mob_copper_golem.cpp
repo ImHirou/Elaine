@@ -16,15 +16,21 @@
 // What is NOT here:
 //   * the turning of its head and its sound (setupAnimationStates, playHeadSpinSound): a client's;
 //   * which of several chests that are just as near it goes to: vanilla takes the first a chunk's map of block entities comes to.
+// ...and what is otherwise on purpose (Slots, container):
+//   * a chest whose loot has a map in it that is still being drawn has nothing for it yet - vanilla draws it there and then;
+//   * half of a double chest that is broken while it stands there is no container any more: what it has for that half stays in
+//     its hand. Vanilla's is one that is empty, and what is put into it is gone.
 #include "server/mobs/class_hooks.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "ai/navigation.hpp"
 #include "base/among.hpp"
 #include "item/food.hpp"
 #include "nbt/nbt.hpp"
 #include "server/mobs/transport.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -171,31 +177,41 @@ struct ClassCode<CopperGolem> {
         return by_somebody(s.pos, s.chest) || (connected(t.g, s, half) && by_somebody(half.pos, half.chest));
     }
 
-    // The container of the target, as a hopper would see it: its slots, the right half's first. What it has a loot table for is
-    // there from here on (RandomizableContainerBlockEntity.unpackLootTable). False: that is not known yet - a map in it is still
-    // being drawn -, and it is taken for one that has nothing for the golem.
+    // The container of the target, as a hopper would see it: its halves, the right one first.
     // (Its half that is broken while the golem stands there is a container still, to vanilla: an empty one, and what is put into
     // it is gone. Here it is none.)
-    static bool container(Game& g, const Transport& s, ContainerView& c) {
-        c = {};
+    static ContainerView container(Game& g, const Transport& s) {
+        ContainerView c;
         const auto half = [&](BlockPos pos, u32 chest) {
             const world::BlockEntityRef* ref = g.world_.block_entity(pos.x, pos.y, pos.z);
-            if (!ref || ref->data != chest) return true;
-            if (g.has_loot_table(chest) && !g.unpack_loot(chest)) return false;
-            c.chest[c.count] = chest, c.pos[c.count] = pos, c.part[c.count] = g.chests_[chest].items;
+            if (!ref || ref->data != chest) return;
+            c.chest[c.count] = chest, c.pos[c.count] = pos;
             ++c.count;
-            return true;
         };
         c.kind = gen::block_kind::kChest, c.size = Chest::kSlots;
-        if (!s.pair) return half(s.pos, s.chest);
-        return right_half(s) ? half(s.pos, s.chest) && half(s.other, s.other_chest)
-                             : half(s.other, s.other_chest) && half(s.pos, s.chest);
+        if (s.pair && !right_half(s)) half(s.other, s.other_chest);
+        half(s.pos, s.chest);
+        if (s.pair && right_half(s)) half(s.other, s.other_chest);
+        return c;
     }
+    // Its slots (transport.hpp): what a half has a loot table for is there from the first of its slots that somebody asks for
+    // (RandomizableContainerBlockEntity.unpackLootTable) - null, while a map in it is still being drawn.
+    struct Slots {
+        Game& g;
+        const ContainerView& c;
+        bool there[2] = {false, false};
+        item::ItemStack* operator()(u32 i) {
+            const u32 half = i / c.size, chest = c.chest[half];
+            if (!there[half] && g.has_loot_table(chest) && !g.unpack_loot(chest)) return nullptr;
+            there[half] = true;
+            return &g.chests_[chest].items[i % c.size];
+        }
+        u32 count() const { return c.count * c.size; }
+    };
     static bool right_half(const Transport& s) {
         constexpr u32 kRight = 2;  // ChestType
         return (s.state - world::block_info_of(s.state).first_state) / gen::props::chest::kTypeStride % 3 == kRight;
     }
-    static item::ItemStack& slot_of(ContainerView& c, u32 i) { return c.part[i / c.size][i % c.size]; }
 
     // getInteractionRange: "hasFinishedPath(body) ? 1.0 : 0.5"
     static double interaction_range(const T& t) {
@@ -427,12 +443,10 @@ struct ClassCode<CopperGolem> {
 
     // doReachedTargetInteraction: what it can do there - "isPickingUpItems(body)": is there anything in it; else, is it empty, or
     // is there an item like the one in its hand
-    static u8 what_there(T& t, ContainerView& c, bool known) {
-        const u32 n = known ? c.count * c.size : 0;
-        const auto at = [&](u32 i) -> item::ItemStack& { return slot_of(c, i); };
+    static u8 what_there(T& t, Slots& at) {
         const item::ItemStack& held = t.g.equipment(t.row, eq::kMainhand);
-        if (held.empty()) return transport::has_any(n, at) ? Transport::kPickUp : Transport::kPickUpNothing;
-        return known && transport::takes(n, at, held) ? Transport::kPutDown : Transport::kPutDownNothing;
+        if (held.empty()) return transport::has_any(at.count(), at) ? Transport::kPickUp : Transport::kPickUpNothing;
+        return transport::takes(at.count(), at, held) ? Transport::kPutDown : Transport::kPutDownNothing;
     }
 
     // CopperGolemAi.onReachedTargetInteraction(state, sound): the lid goes up for it, and it shows what it is at; it is heard;
@@ -474,23 +488,25 @@ struct ClassCode<CopperGolem> {
         }
     }
 
-    static void pick_up(T& t, Transport& s, ContainerView& c) {  // pickUpItems
+    static void pick_up(T& t, Transport& s, Slots& at) {  // pickUpItems
         Game& g = t.g;
-        g.equip_in_world(t.row, eq::kMainhand,
-                         transport::pick_up(c.count * c.size, [&](u32 i) -> item::ItemStack& { return slot_of(c, i); }));
+        g.equip_in_world(t.row, eq::kMainhand, transport::pick_up(at.count(), at));
         g.ents_.make_cold(t.row).drop_chance[eq::kMainhand] = kGuaranteedDrop;
-        g.container_view_changed(c);
+        g.container_view_changed(at.c);
         begin_anew(t, s);
     }
 
     // putDownItem. What is left of it goes to the next chest: that it was at this one it goes on remembering.
-    static void put_down(T& t, Transport& s, ContainerView& c) {
+    static void put_down(T& t, Transport& s, Slots& at) {
         Game& g = t.g;
-        item::ItemStack left = transport::put_down(
-            c.count * c.size, [&](u32 i) -> item::ItemStack& { return slot_of(c, i); }, g.equipment(t.row, eq::kMainhand));
-        const bool all = left.empty();
-        g.container_view_changed(c);
-        g.equip_in_world(t.row, eq::kMainhand, std::move(left));
+        item::ItemStack& held = g.ents_.make_cold(t.row).worn[eq::kMainhand];
+        const bool moved = transport::put_down(at.count(), at, held);
+        const bool all = moved || held.empty();
+        g.container_view_changed(at.c);
+        if (moved)
+            g.equip_in_world(t.row, eq::kMainhand, {});
+        else
+            g.worn_pending_.push_back(g.ents_.handle(t.row));  // (it has fewer of it, or none: shown with its next tick)
         if (all)
             begin_anew(t, s);
         else
@@ -508,11 +524,11 @@ struct ClassCode<CopperGolem> {
             if (t.row == kNone) return;
         }
         if (s.ticks < kInteractionTime) return;
-        ContainerView c;
-        const bool known = container(t.g, s, c);
-        switch (what_there(t, c, known)) {
-            case Transport::kPickUp: pick_up(t, s, c); break;
-            case Transport::kPutDown: put_down(t, s, c); break;
+        const ContainerView c = container(t.g, s);
+        Slots at{t.g, c};
+        switch (what_there(t, at)) {
+            case Transport::kPickUp: pick_up(t, s, at); break;
+            case Transport::kPutDown: put_down(t, s, at); break;
             default: let_go(t, s);
         }
         if ((t.row = t.g.ents_.by_slot(t.slot)) != kNone) set_out(t, s);
@@ -543,9 +559,9 @@ struct ClassCode<CopperGolem> {
                 stand_still(t);
                 s.step = Transport::kQueuing;
             } else if (within(t, s, interaction_range(t))) {
-                ContainerView c;
-                const bool known = container(t.g, s, c);
-                s.what = what_there(t, c, known);
+                const ContainerView c = container(t.g, s);
+                Slots at{t.g, c};
+                s.what = what_there(t, at);
                 s.step = Transport::kInteracting;
             } else {
                 walk_to(t, row, s);
@@ -703,8 +719,8 @@ struct ClassCode<CopperGolem> {
         if (!all && !g.has_brain_tag(row)) g.write_brain_tag(row, w);
     }
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
-        const nbt::Tag next = tag.get("next_weather_age"), state = tag.get("weather_state");
-        own_of(m).next_weathering = next.numeric() ? next.as_long() : CopperGolemOwn::kUnset;
+        const nbt::Tag state = tag.get("weather_state");
+        own_of(m).next_weathering = long_or(tag, "next_weather_age", CopperGolemOwn::kUnset);
         u32 age = kUnaffected;
         if (state.type == nbt::kString)
             for (u32 i = 0; i < std::size(kWeatherNames); ++i)
@@ -750,10 +766,12 @@ u32 Game::golems_at_chest(BlockPos pos) {
             continue;
         }
         ++i;
+        // (Most stand at another chest, and of those the block is not looked up: the other half of one is beside it.)
+        if (o->opened.y != pos.y || std::abs(i64{o->opened.x} - pos.x) + std::abs(i64{o->opened.z} - pos.z) > 1) continue;
         constexpr double kReach = kInteractionRange + 4.0;
         const world::Aabb about{{pos.x - kReach, pos.y - kReach, pos.z - kReach},
                                 {pos.x + 1.0 + kReach, pos.y + 1.0 + kReach, pos.z + 1.0 + kReach}};
-        n += Code::has_open(*this, o->opened, pos) && world::intersects(about, box_of(row)) ? 1 : 0;
+        n += world::intersects(about, box_of(row)) && Code::has_open(*this, o->opened, pos) ? 1 : 0;
     }
     return n;
 }

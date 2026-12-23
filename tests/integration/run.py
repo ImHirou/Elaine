@@ -34801,6 +34801,7 @@ def a_copper_golem_statue(srv: Server):
     assert hit(at).get(at) == AIR
     (golem,) = of_type(a, "kCopperGolem").values()
     assert golem.spawned[0] == (8.5, -60.0, 11.5), golem.spawned       # (it is off as soon as it is there)
+    assert _entity_tag(a, "@e[type=copper_golem,limit=1]", "PersistenceRequired") == "1b"      # (its constructor's: no tag is read)
     assert S["kEntityCopperGolemSpawn"] in [s[0] for s in a.sounds], a.sounds
     run_command(a, "kill @e[type=copper_golem]")
     # Its name is its block entity's: picked with the block and its pose, kept through wax and the axe, the golem's again.
