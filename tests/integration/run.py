@@ -21008,6 +21008,11 @@ def an_entitys_counters_are_any_int(srv: Server):
         ("hen", f"chicken {x - 9} {y} {z - 3} {{NoAI:1b,Tags:[hen],EggLayTime:-2147483648}}", {"EggLayTime": "2147483647"}),
         # Armadillo.customServerAiStep: "--scuteTime <= 0";
         ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
+        # SpellcasterIllager.customServerAiStep: "if (spellCastingTickCount > 0) spellCastingTickCount--";
+        ("casts", f"evoker {x - 12} {y} {z - 3} {{{NO_SPEED},Tags:[casts],SpellTicks:-2147483648}}", {"SpellTicks": "-2147483648"}),
+        # Vex.tick: "limitedLifespan && --limitedLifeTicks <= 0", and EvokerFangs.tick: "--warmupDelayTicks < 0";
+        ("withers", f"vex {x - 12} {y + 4} {z - 6} {{NoAI:1b,Tags:[withers],life_ticks:-2147483648}}", {"life_ticks": "2147483647"}),
+        ("fangs", f"evoker_fangs {x - 12} {y} {z - 6} {{Tags:[fangs],Warmup:-2147483648}}", {"Warmup": "2147483647"}),
         # WitherBoss.customServerAiStep: "getInvulnerableTicks() - 1", for as long as it is above nought;
         ("gathers", f"wither {x - 12} {y} {z + 6} {{{NO_SPEED},Tags:[gathers],Invul:2147483647}}", {"Invul": "2147483646"}),
         # FallingBlockEntity.tick: "++time", and it is gone past six hundred. Where its `BlockState` is none - StateHolder.codec asks for

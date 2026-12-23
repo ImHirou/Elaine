@@ -96,9 +96,16 @@ def record(p) -> dict:
         zombie_id, _ = p.summon_even("zombie", x, float(y - 2), z, ',OnGround:1b,attributes:[{id:"minecraft:movement_speed",base:0d}],last_hurt_by_mob:'
                                      + _ints(a.uuids[cow_id]) + ",ticks_since_last_hurt_by_mob:1")
         eid, _ = p.summon_even("vex", x, float(y + 2), z, f",owner:{_ints(a.uuids[zombie_id])}" if whose == "its" else "")
-        lock.run(6)
-        a.absorb()
-        out.append((f"a vex and a zombie that is after a cow: {whose}", {"copies": "VexCopyOwnerTargetGoal" in p.running(eid)}))
+        # (Which of its goals for a target runs is not told: VexChargeAttackGoal is, of one that has a target - by a draw of one in
+        # seven every other tick that it is not on its way somewhere: hardly ever none in two hundred ticks.)
+        charges = False
+        for _ in range(100):
+            lock.run(2)
+            a.absorb()
+            charges = "VexChargeAttackGoal" in p.running(eid)
+            if charges:
+                break
+        out.append((f"a vex and a zombie that is after a cow: {whose}", {"charges": charges}))
 
     # ---- it keeps to its block (and where it is there, is drawn)
     begin()
