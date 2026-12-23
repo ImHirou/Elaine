@@ -68,13 +68,14 @@ def test_panda_sits_down_to_eat(srv: Server):
     assert not _panda(a, panda, "kIdFlags") & PANDA_SITS and _entity_tag(a, "@e[type=panda,limit=1]", "InLove") != "0"
     _use_on(a, panda, None)
     assert _panda(a, panda, "kIdFlags") == PANDA_SITS and _panda(a, panda, "kEatCounter") == 1, panda.data
-    assert panda.equipment.get(MAINHAND) == (I["kBamboo"], 1, {}), panda.equipment
     heard = len(a.heard)
     step_game(a, 60)
     assert _panda(a, panda, "kEatCounter") == 61 and _panda(a, panda, "kIdFlags") == PANDA_SITS, panda.data
+    assert panda.equipment.get(MAINHAND) == (I["kBamboo"], 1, {}), panda.equipment     # (shown at the head of the first of them)
     assert _heard_since(a, heard, "kEntityPandaEat") == 12, a.heard[heard:]        # (at 5, 10 ... 60)
-    # ("count > 80 && nextInt(20) == 1": over a hundred of them it has eaten it, and before that it only begins again.)
-    _panda_until(a, 1500, lambda: panda.equipment.get(MAINHAND) is None)
+    # "count > 80 && nextInt(20) == 1": over a hundred of them it has eaten it. Before that - two times in three - it only stops, and
+    # begins again when "nextInt(80) == 1": 364 ticks on the average, and more than four thousand one time in 40000.
+    _panda_until(a, 4000, lambda: panda.equipment.get(MAINHAND) is None)
     assert _panda(a, panda, "kIdFlags") == 0 and _panda(a, panda, "kEatCounter") == 0, panda.data
     run_command(a, "kill @e[type=panda]")
     step_game(a, 22)
@@ -98,8 +99,8 @@ def test_panda_sits_down_to_eat(srv: Server):
 @test()
 def test_panda_is_bred_where_bamboo_grows(srv: Server):
     """Panda.PandaBreedGoal: with no bamboo within seven blocks two that are in love have no young: one of them is unhappy about it for
-    thirty-two ticks and says so twice. With some about they have one, that has a gene of each - and what those do to its health
-    (setAttributes)."""
+    thirty-two ticks and says so twice. With some about they have one, that has a gene of each - and what those do to its health and its
+    speed (setAttributes). A golden dandelion keeps a young one as it is (super.mobInteract)."""
     a = monster_start(srv)
     x, y, z = SPAWN
     parents = [_mob(a, "kPanda", f"summon panda {x + 4} {y} {z + dz} {{{NO_SPEED},{_genes('weak')}}}") for dz in (-1, 1)]
@@ -117,17 +118,43 @@ def test_panda_is_bred_where_bamboo_grows(srv: Server):
     step_game(a, 100)
     assert young() == []
     run_command(a, f"setblock {math.floor(x) + 7} {math.floor(y)} {math.floor(z)} bamboo")
-    _panda_until(a, 200, young)     # (sixty ticks together)
-    (cub,) = young()
-    main, hidden = PANDA_GENES[_panda(a, cub, "kMainGene")], PANDA_GENES[_panda(a, cub, "kHiddenGene")]
-    # Weak of both - but one time in thirty-two each is drawn anew.
-    assert _attribute(a, [cub], "max_health base get") == [10.0 if (main, hidden) == ("weak", "weak") else 20.0], (main, hidden)
-    assert cub.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+
+    def cub_of(gene: str) -> tuple:
+        """What two of a gene have, once they are together for sixty ticks: its genes, its most health and its speed."""
+        _panda_until(a, 200, young)
+        (cub,) = young()
+        assert cub.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+        main, hidden = PANDA_GENES[_panda(a, cub, "kMainGene")], PANDA_GENES[_panda(a, cub, "kHiddenGene")]
+        (most,), (speed,) = _attribute(a, [cub], "max_health base get"), _attribute(a, [cub], "movement_speed base get")
+        assert most == (10.0 if (main, hidden) == ("weak", "weak") else 20.0), (main, hidden, most)
+        assert abs(speed - (0.07 if main == "lazy" else 0.15)) < 1e-6, (main, hidden, speed)
+        return cub, main == gene and hidden == gene
+
+    # Of two weak ones and of two lazy ones: a gene of each - but one time in thirty-two each is drawn anew, so that of three young
+    # ones of either kind none is as its parents are one time in 5000.
+    cub, as_they = cub_of("weak")
+    _use_on(a, cub, I["kGoldenDandelion"])
+    assert cub.data[mc.AGEABLE_DATA["kAgeLocked"]] == (mc.SERIALIZER["kBoolean"], True), cub.data
+    for gene, had in (("weak", as_they), ("lazy", False)):
+        for _ in range(3):
+            if had:
+                break
+            run_command(a, "kill @e[type=!player]")
+            step_game(a, 22)
+            parents = [_mob(a, "kPanda", f"summon panda {x + 4} {y} {z + dz} {{{NO_SPEED},{_genes(gene)}}}") for dz in (-1, 1)]
+            step_game(a, 3)
+            for panda in parents:
+                if _panda(a, panda, "kIdFlags") & PANDA_LIES:       # (a hand has it get up, and no more)
+                    _use_on(a, panda, None)
+                _use_on(a, panda, I["kBamboo"])
+            had = cub_of(gene)[1]
+        assert had, gene
 
 
 @test()
 def test_panda_bites_once(srv: Server):
-    """Panda.PandaHurtByTargetGoal: whoever hurt one it bites once and lets be (didBite); an aggressive one goes on biting."""
+    """Panda.PandaHurtByTargetGoal: whoever hurt one it bites once and lets be (didBite); an aggressive one goes on biting - until it is
+    given bamboo (gotBamboo) - and is after whoever hurt another, as no other is (alertOther)."""
     a = monster_start(srv)
     x, y, z = SPAWN
     change_mode(a, "gamemode survival")
@@ -152,6 +179,31 @@ def test_panda_bites_once(srv: Server):
     more = bites("aggressive", 45)
     assert len(more) in (2, 3) and set(more) == {6.0}, more
 
+    run_command(a, "give Alice minecraft:bamboo 4")
+    hold(a, 0)
+    run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
+    step_game(a, 2)
+    heard = len(a.heard)
+    panda = _mob(a, "kPanda", f"summon panda {x + 1.6} {y} {z} {{{NO_SPEED},{_genes('aggressive')},{_hurt_by('Alice')}}}")
+    _panda_until(a, 30, lambda: _heard_since(a, heard, "kEntityPandaBite"))
+    _use_on(a, panda, None)
+    step_game(a, 60)
+    assert _heard_since(a, heard, "kEntityPandaBite") == 1 and "PandaAttackGoal" not in _running(a, panda)
+    run_command(a, "kill @e[type=panda]")
+    run_command(a, "clear Alice")
+    step_game(a, 22)
+
+    run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
+    called = {gene: _mob(a, "kPanda", f"summon panda {x + 6} {y} {z + dz} {{{NO_SPEED},{_genes(gene)}}}")
+              for gene, dz in (("aggressive", -3), ("playful", 3))}
+    step_game(a, 3)
+    _mob(a, "kPanda", f"summon panda {x + 5} {y} {z} {{{NO_SPEED},{_genes('normal')},{_hurt_by('Alice')}}}")
+    after = set()
+    for _ in range(60):     # (MeleeAttackGoal.canUse looks once in twenty ticks)
+        step_game(a, 1)
+        after |= {gene for gene, e in called.items() if "PandaAttackGoal" in _running(a, e)}
+    assert after == {"aggressive"}, after
+
 
 @test()
 def test_panda_rolls_lies_and_sneezes(srv: Server):
@@ -175,7 +227,8 @@ def test_panda_rolls_lies_and_sneezes(srv: Server):
     run_command(a, "kill @e[type=panda,nbt={MainGene:\"playful\"}]")
 
     # "nextInt(reducedTickDelay(400)) == 1": of eight, a draw each on every second tick, for six hundred: one time in 100000 none.
-    lazy = [_mob(a, "kPanda", f"summon panda {x + 3 + 2 * (i % 4)} {y} {z + 3 + 2 * (i // 4)} {{{NO_SPEED},{_genes('lazy')}}}") for i in range(8)]
+    # (Each within reach of her hand: five blocks from her eyes and three more.)
+    lazy = [_mob(a, "kPanda", f"summon panda {x + 3 + 2 * (i % 2)} {y} {z - 3 + 2 * (i // 2)} {{{NO_SPEED},{_genes('lazy')}}}") for i in range(8)]
     lies = lambda: [e for e in lazy if _panda(a, e, "kIdFlags") & PANDA_LIES]     # noqa: E731
     _panda_until(a, 600, lambda: (quiet(), lies())[1])
     down = lies()[0]
@@ -215,10 +268,11 @@ def test_panda_that_is_worried(srv: Server):
     change_mode(a, "gamemode creative")
     step_game(a, 4)
     run_command(a, "weather thunder 1000000")
-    # (The storm comes up by a hundredth a tick, and is one from nine tenths on.)
+    # (The storm and its rain come up by a hundredth a tick each, and it thunders where the one times the other is over nine tenths.)
     _panda_until(a, 130, lambda: _panda(a, worried, "kIdFlags") & PANDA_SITS)
     assert not _panda(a, normal, "kIdFlags") & PANDA_SITS
     _use_on(a, worried, I["kBamboo"])
+    step_game(a, 1)         # (what it was given would be shown now)
     assert worried.equipment.get(MAINHAND) is None and _entity_tag(a, _by_uuid(worried), "InLove") == "0"
     run_command(a, "weather clear 1000000")
     _panda_until(a, 130, lambda: not _panda(a, worried, "kIdFlags") & PANDA_SITS)

@@ -10686,22 +10686,22 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
 
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What rests - a panda that goes nowhere - is come by by no pass over the entities that move; one that rested in a chunk that ticks
-    no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
+    """What has no mind and rests - a parrot, for as long as it has none - is come by by no pass over the entities; one that rested in a
+    chunk that ticks no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
     very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
-    panda = "@e[type=panda,limit=1]"
+    parrot = "@e[type=parrot,limit=1]"
 
     def age() -> int:
-        return int(_entity_tag(a, panda, "Age"))
+        return int(_entity_tag(a, parrot, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000," + NO_SPEED + "}")
-    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
+    run_command(a, "summon parrot 88.5 -60 8.5 {Age:1000}")
+    until(a, lambda _: of_type(a, "kParrot"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
-    # She goes back, and a second later what is farther has left: the panda's chunk ticks no more.
+    # She goes back, and a second later what is farther has left: the parrot's chunk ticks no more.
     run_command(a, "tp @s 8.5 -60 8.5")
     for _ in range(200):
         was = age()
@@ -10715,7 +10715,7 @@ def an_age_waits_once_a_pass(srv: Server):
     assert age() == was, "...and what no pass comes by goes on ageing"
     # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
     a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
-    said = run_command(a, f"data get entity {panda} Age", ticks=6)["said"]
+    said = run_command(a, f"data get entity {parrot} Age", ticks=6)["said"]
     assert shown(said[-1]["with"][-1]) == str(was), (was, said)
 
 

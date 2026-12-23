@@ -3381,9 +3381,9 @@ class Game {
     void piercing_attack(u32 pi);
     void kinetic_tick(u32 row, const ItemStack& stack, u32 hand, i32 used);
     void post_piercing_attack(u32 pi);
-    bool can_smash(u32 pi) const;
-    float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
-    void mace_hurt_enemy(u32 pi, entity::Handle target);
+    bool can_smash(u32 row) const;
+    float mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who) const;
+    void mace_hurt_enemy(u32 holder, entity::Handle target);
     // LivingEntity.setIgnoreFallDamageFromCurrentImpulse(true, position), which is applyPostImpulseGraceTime(40) as well.
     void begin_impulse(u32 pi, double x, double y, double z) {
         Player& p = players_[pi];
