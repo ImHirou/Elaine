@@ -54,7 +54,7 @@ def _villager_counts_down(a: Client, e, mark: int) -> None:
 
 
 @test()
-def villager_has_the_trades_of_its_level(srv: Server):
+def test_villager_has_the_trades_of_its_level(srv: Server):
     """The first who asks a villager for its offers has them made (AbstractVillager.getOffers, Villager.updateTrades): two of the trade
     set its profession has for its level - of a farmer's first, of four crops and bread; of its second, and nothing of the first,
     where a tag says that it is there -, none twice, and it has the same ever after. Its client is told its level, its experience, that
@@ -85,7 +85,7 @@ def villager_has_the_trades_of_its_level(srv: Server):
 
 
 @test()
-def villager_rises_with_what_it_sells(srv: Server):
+def test_villager_rises_with_what_it_sells(srv: Server):
     """Villager.rewardTradeXp: a trade is worth to the villager what its offer says, and three to six points to who trades, in one orb.
     The trade that brings it to the next level's experience (ten, for the second) puts it there at once: with two more offers behind
     those it has, shown in the screen that is open, regeneration for ten seconds, and five points more in the orb. That is one level a
@@ -154,7 +154,7 @@ def villager_rises_with_what_it_sells(srv: Server):
 
 
 @test()
-def villager_shakes_its_head_at_who_asks_in_vain(srv: Server):
+def test_villager_shakes_its_head_at_who_asks_in_vain(srv: Server):
     """Villager.mobInteract: one with nothing to sell - without a trade, or a nitwit -, and a child whatever it has, says no and shakes
     its head for two seconds (DATA_UNHAPPY_COUNTER), and nothing opens. The other hand's click on one that sells nothing is taken, and
     nobody sees it do anything. One that is asked while it trades with somebody else does nothing, and trades on."""
@@ -182,7 +182,7 @@ def villager_shakes_its_head_at_who_asks_in_vain(srv: Server):
 
 
 @test()
-def villager_asks_less_of_whom_it_likes(srv: Server):
+def test_villager_asks_less_of_whom_it_likes(srv: Server):
     """Villager.updateSpecialPrices, as its screen opens: all that it has heard of who trades, each kind by what it weighs (GossipType: -5,
     -1, 1, 5, 1), times the offer's multiplier, is taken off the price or put onto it - floored -; and whoever is a hero of a village is let
     off three tenths, and a sixteenth more a level, of what the offer asks, one at the least. Of who it has heard nothing it asks
@@ -228,7 +228,7 @@ def villager_asks_less_of_whom_it_likes(srv: Server):
 
 
 @test()
-def villager_restocks_where_it_works(srv: Server):
+def test_villager_restocks_where_it_works(srv: Server):
     """Villager.shouldRestock and restock, which WorkAtPoi asks at every villager's workplace: one that sold something has all it sells again -
     the first time on a day, and a second time when two minutes have gone by since the first; not a third time -, and asks more for
     what was bought (MerchantOffer.updateDemand: what was, less what was left). Half a day behind the last time is another day: what
@@ -268,7 +268,7 @@ def villager_restocks_where_it_works(srv: Server):
 
 
 @test()
-def villager_forgets_a_little_every_day(srv: Server):
+def test_villager_forgets_a_little_every_day(srv: Server):
     """Villager.maybeDecayGossip: when a day has gone by since it last did, all that it has heard is worth less, each kind by what that loses in
     a day (GossipType.decayPerDay: 10, 20, 1, 0, 2), and what is worth less than two then is forgotten. Once: the next time is a day
     from there. One with no AI, too."""
@@ -297,7 +297,7 @@ def villager_forgets_a_little_every_day(srv: Server):
 
 
 @test()
-def villager_goes_to_work_when_it_is_grown(srv: Server):
+def test_villager_goes_to_work_when_it_is_grown(srv: Server):
     """Villager.ageBoundaryReached: its Brain is made anew with its age. A child's day has no work in it, whatever trade and workplace it
     has (`baby_villager_activity`); from the tick that it is grown in it is at work, as every farmer is at that time of the day, and as
     large as one."""
@@ -315,7 +315,7 @@ def villager_goes_to_work_when_it_is_grown(srv: Server):
 
 
 @test()
-def villager_tells_of_who_killed_another(srv: Server):
+def test_villager_tells_of_who_killed_another(srv: Server):
     """Villager.tellWitnessesThatIWasMurdered: whoever of the villagers one sees when it is killed thinks the worst of who did it
     (MAJOR_NEGATIVE, 25) - not one in a cell with no window, and nobody where nobody did it. That weighs five times as much, and is more
     than the hundred below nothing at which an iron golem is after a player: one beside the witness is, for this one killing
@@ -350,7 +350,7 @@ def villager_tells_of_who_killed_another(srv: Server):
 
 
 @test()
-def villager_takes_up_what_it_can_use(srv: Server):
+def test_villager_takes_up_what_it_can_use(srv: Server):
     """InventoryCarrier.pickUpItem: what feeds a villager, and what its trade asks for (Villager.wantsToPickUp: bone meal, of a farmer),
     goes from the ground into the eight stacks it carries, and whoever sees it sees it go; what it has no room for lies on, and so does what
     is of no use to it - a diamond, a nitwit's bone meal. One whose tag does not say `CanPickUpLoot` takes nothing (Mob: false, where
@@ -400,7 +400,7 @@ def villager_takes_up_what_it_can_use(srv: Server):
 
 
 @test()
-def villager_has_a_child_of_an_egg(srv: Server):
+def test_villager_has_a_child_of_an_egg(srv: Server):
     """The egg of a villager on a villager (Villager.getBreedOffspring): a child, a day from grown, without a trade, of the kind of the
     biome or of the one it is of - which it is for good -, and it takes things up as every new one does. Its parent is not asked for its
     trades, and shakes no head."""
@@ -428,7 +428,7 @@ def villager_has_a_child_of_an_egg(srv: Server):
 
 
 @test()
-def villager_leaves_its_bed_to_another(srv: Server):
+def test_villager_leaves_its_bed_to_another(srv: Server):
     """Villager.releaseAllPois: a bed is one villager's for as long as it is there, and the next one's when it is dead, or a witch by a bolt
     (thunderHit) - and when that was in another dimension too, whose game says so to this one's (Note::kPlaceFree; vanilla:
     "server.getLevel(memory.dimension())")."""
@@ -484,7 +484,7 @@ def villager_leaves_its_bed_to_another(srv: Server):
 
 
 @test()
-def villager_rides_and_sells(srv: Server):
+def test_villager_rides_and_sells(srv: Server):
     """A villager gets into a boat, and into a cart, that is put to it, stays in it, and sells from there."""
     a = wet_start(srv)
     x, y, z = SPAWN
@@ -504,7 +504,7 @@ def villager_rides_and_sells(srv: Server):
 
 
 @test()
-def villager_tells_a_debug_screen_what_it_knows(srv: Server):
+def test_villager_tells_a_debug_screen_what_it_knows(srv: Server):
     """DebugBrainDump.takeBrainDump, of a villager: beside what anybody's brain holds its trade, its experience, what it carries, whether it
     wants a golem - it has slept within a day -, what it has heard of whom, and its places: those it has, and the one it may come to
     have."""
