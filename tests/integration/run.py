@@ -40518,7 +40518,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
          # (NautilusAi.initMemories: how long a pufferfish is let be)
-         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain",
+         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"},
          # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
          "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
