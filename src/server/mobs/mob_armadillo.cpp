@@ -42,7 +42,7 @@ constexpr i32 kRollingTicks = 10, kUnrollingTicks = 30, kScaredTicks = 50;  // a
 void Game::mob_play_sound(u32 row, u32 sound, float volume, float pitch) {
     const entity::Cold* cold = ents_.cold(row);
     if (cold && (cold->bits & entity::cold::kSilent)) return;
-    play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch);
+    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch);
 }
 
 // Armadillo.switchToState: "entityData.set(ARMADILLO_STATE, state)" - and of a state that is another

@@ -152,6 +152,13 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     return UNLIKELY(of_class != nullptr) ? of_class(*this, row, source, death, sound) : sound;
 }
 
+// Entity.getSoundSource: among which sounds a client counts it - its type's, or its class's say (a killer rabbit's).
+u32 Game::sound_source(u32 row) const {
+    const u32 type = ents_.type[row];
+    const auto fn = hooks_of(type).sound_source;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row) : u32{gp::kEntity[type].sound_source};
+}
+
 // LivingEntity.makeSound: Entity.playSound(sound, getSoundVolume(), getVoicePitch()) - not of
 // what is silent, and a player does not hear its own (Player.playSound: its client makes it). `louder`, `higher`: what a
 // class that plays its sound itself multiplies the two by (ZombifiedPiglin.playAngerSound: "getSoundVolume() * 2,
@@ -174,8 +181,7 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     const bool player = row < players_.size();
     float volume = e.volume;
     if (const auto fn = hooks_of(type).volume; UNLIKELY(fn != nullptr)) volume = fn(*this, row, volume);
-    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch,
-               player ? row : kNone);
+    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch, player ? row : kNone);
 }
 
 // Entity.markHurt: its velocity goes to whoever sees it, and to itself, when the tracker next looks - as it is then. A mob
@@ -465,6 +471,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
         if (dead_or_dying(row)) return false;
+        if (UNLIKELY(p.shouldered)) empty_shoulders(row);  // (whatever comes of the hit; its row and `p` stay where they are)
         // "if (source.scalesWithDifficulty()) {...}", then "if (damage == 0.0f) return false": in peace it ends here -
         // it wakes nobody, wears no shield, is neither seen nor heard, and whoever dealt it is told that it hurt nobody.
         if (scales_with_difficulty(source)) damage = hit::by_difficulty(damage, difficulty_);
@@ -1008,7 +1015,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     const entity::Cold* cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) {
         const u32 but = row < players_.size() ? row : kNone;  // (Player.playSound: its own client makes its own)
-        const u32 source = gp::kEntity[kind].sound_source;
+        const u32 source = sound_source(row);
         play_sound(damage > 4 ? e.fall_big : e.fall_small, source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f, but);
         play_block_fall_sound(row, but);
     }
@@ -1022,8 +1029,8 @@ void Game::play_block_fall_sound(u32 row, u32 but) {
         world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
     if (world::is_air(under)) return;
     const world::BlockInfo& on = world::block_info_of(under);
-    play_sound(on.fall_sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row],
-               on.sound_volume * 0.5f, on.sound_pitch * 0.75f, but);
+    play_sound(on.fall_sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], on.sound_volume * 0.5f,
+               on.sound_pitch * 0.75f, but);
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
@@ -1066,8 +1073,8 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             const dmg::Entity& e = dmg::kEntity[ents_.type[row]];
             const entity::Cold* cold = ents_.cold(row);
             if (distance >= 4.0 && !(cold && (cold->bits & entity::cold::kSilent)))
-                play_sound(distance < 7.0 ? e.fall_small : e.fall_big, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row],
-                           ents_.y[row], ents_.z[row], 1.0f, 1.0f, row < players_.size() ? row : kNone);
+                play_sound(distance < 7.0 ? e.fall_small : e.fall_big, sound_source(row), ents_.x[row], ents_.y[row],
+                           ents_.z[row], 1.0f, 1.0f, row < players_.size() ? row : kNone);
             break;
         }
         default:  // Block.fallOn: "fallDistance * (double)(1.0f - getFallDistanceReduction())"
@@ -1246,8 +1253,8 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if (!was_hurt) continue;
         const entity::Cold* cold = ents_.cold(row);
         if (!(cold && (cold->bits & entity::cold::kSilent)))
-            play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
-                       ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
+            play_sound(gen::sound::kEntityGenericBurn, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.4f,
+                       2.0f + random_float() * 0.4f);
     }
     // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
     // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
@@ -1503,7 +1510,8 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
     if (show_death_messages_) broadcast_system(message);
-    stop_using(pi);                                      // LivingEntity.die
+    stop_using(pi);  // LivingEntity.die
+    if (UNLIKELY(players_[pi].shouldered)) empty_shoulders(pi);
     if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied
     if (!players_[pi].spectator()) {
         drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...

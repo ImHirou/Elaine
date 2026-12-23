@@ -3476,7 +3476,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     section("hives")
     if console and wanted():
         # A hive full of honey with a bee in it that stays in (a hundred thousand ticks). What comes out is compared as it
-        # appears - it flies off after that, and is put away before the next step. (What a bee does: mob_steps/bee.py.)
+        # appears: it does not think, or where it is off to would be compared too. (What a bee does: mob_steps/bee.py.)
         at = place(89)
         speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
         speed(0)
@@ -3485,7 +3485,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         b.give(38, "kStone", 64)
         idle(3)
         hive = at(0, 1, 3)
-        bee = '{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:100000}'
+        bee = '{entity_data:{id:"minecraft:bee",NoAI:1b},ticks_in_hive:0,min_ticks_in_hive:100000}'
         full = f"minecraft:beehive[facing=north,honey_level=5]{{bees:[{bee}]}}"
         put_away = lambda: (console("kill @e[type=minecraft:bee]"), console("kill @e[type=minecraft:item]"))  # noqa: E731
         step("a comparator behind a beehive full of honey, with a bee: five", ticks=6, shown=True,
@@ -3498,10 +3498,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              setblock(at(0, 0, 3), "minecraft:air"),
                              setblock(hive, full.replace("beehive", "bee_nest")), lock.sync(), b.select(1),
                              b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
-        step("...a stone between the campfire and the nest, honey again: the bottle, and the bee comes out", ticks=4,
-             shown=True,
+        # (CampfireBlock.isSmokeyPos: what stops smoke is asked what is under it, and that is the campfire.)
+        step("...a stone between the campfire and the nest, honey again: the smoke of one right under it goes through, the bee stays",
+             ticks=4, shown=True,
              action=lambda: (setblock(at(0, 0, 3), "minecraft:stone"), setblock(hive, full.replace("beehive", "bee_nest")),
                              lock.sync(), b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("...two stones between them: the bottle, and the bee comes out", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, -2, 3), "minecraft:campfire[lit=true]"), setblock(at(0, -1, 3), "minecraft:stone"),
+                             setblock(hive, full.replace("beehive", "bee_nest")), lock.sync(),
+                             b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
         step("a hive with a bee and some honey, broken by B (creative): the hive as an item, its bee and honey in it",
              ticks=6, shown=True,
              action=lambda: (put_away(), setblock(hive, f"minecraft:beehive[facing=east,honey_level=3]{{bees:[{bee}]}}"),
@@ -3513,7 +3518,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              setblock(hive, f"minecraft:beehive[facing=north]{{bees:[{bee}]}}"),
                              setblock(at(1, 1, 3), "minecraft:fire")))
         step("the console clears the place", ticks=6, loose=True,
-             action=lambda: (put_away(), fill(at(-1, -1, 2), at(1, 2, 4), "minecraft:air")))
+             action=lambda: (put_away(), setblock(at(0, -2, 3), "minecraft:dirt"), fill(at(-1, -1, 2), at(1, 2, 4), "minecraft:air")))
         speed(rest_speed)
 
     section("command_blocks")

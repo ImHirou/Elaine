@@ -248,7 +248,8 @@ bool Game::panicking(u32 row) const {
     for (u32 left = m->running[0]; left; left &= left - 1)
         if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
             kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic ||
-            kind == mobs::kGoalFoxPanic || kind == mobs::kGoalPandaPanic || kind == mobs::kGoalTurtlePanic)
+            kind == mobs::kGoalFoxPanic || kind == mobs::kGoalPandaPanic || kind == mobs::kGoalTurtlePanic ||
+            kind == mobs::kGoalRabbitPanic)
             return true;
     return false;
 }
