@@ -31095,7 +31095,8 @@ def a_warden_that_finds_no_room_is_heard_at_every_try(srv: Server):
     run_command(a, "kill @e[type=warden]")
     run_command(a, "fill 3 -58 15 13 -57 25 air")
     step_game(a, 21)
-    # Slabs: no block about has a whole top with nothing on it.
+    # Slabs: no block about has a whole top with nothing on it - nor the one under the shrieker, once that is broken.
+    run_command(a, f"setblock {at[0]} {at[1] - 1} {at[2]} smooth_stone_slab")
     run_command(a, "fill 3 -60 15 13 -60 25 smooth_stone_slab keep")
     heard = broken()
     assert [s[0] for s in heard] == [answer], heard
