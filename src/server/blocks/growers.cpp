@@ -719,9 +719,9 @@ bool Game::has_glow_berries(BlockState state) {
     return (info.kind == block_kind::kGrowHead || info.kind == block_kind::kGrowBody) && Growing(info).has_berries(state);
 }
 
-// SweetBerryBushBlock.useWithoutItem, of a bush that has berries, and CaveVines.use, of vines that do: `who` - a player's hand, and of
-// the vines a fox's mouth - picks them (the block's interact loot table, popped out of it), which is heard; the bush is at its second
-// stage again, the vine bare.
+// SweetBerryBushBlock.useWithoutItem, of a bush that has berries, and CaveVines.use, of vines that do: `who` - a player's hand,
+// and of the vines a fox's mouth - picks them (the block's interact loot table, popped out of it), which is heard; the bush is at
+// its second stage again, the vine bare.
 void Game::pick_berries(BlockPos pos, BlockState state, u32 who) {
     const BlockInfo& info = world::block_info_of(state);
     const bool bush = info.kind == block_kind::kBerryBush;

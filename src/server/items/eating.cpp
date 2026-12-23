@@ -350,24 +350,32 @@ void Game::teleport_randomly(u32 pi, float diameter) {
     }
 }
 
-// ItemStack.finishUsingItem(level, this) -> Consumable.onConsume, of what a mob has in a slot - a fox, what is in its mouth: heard as
-// a player's bite is, and what it gives given; one of it is gone. Where that was the last, what is left of it (UseRemainder: a bowl)
-// is put in its place, as its class does ("if (!remainingFood.isEmpty()) setItemSlot(slot, remainingFood)") - of more than one
-// nothing comes of that (LivingEntity.handleExtraItemsCreatedOnUse is a player's). A stack that is not consumed stays as it is.
+// ItemStack.finishUsingItem(level, this) -> Consumable.onConsume, of what a mob has in a slot - a fox, what is in its mouth:
+// heard as a player's bite is, and what it gives given; one of it is gone. Where that was the last, what is left of it
+// (UseRemainder: a bowl) is put in its place, as its class does ("if (!remainingFood.isEmpty()) setItemSlot(slot,
+// remainingFood)") - of more than one nothing comes of that (LivingEntity.handleExtraItemsCreatedOnUse is a player's). A stack
+// that is not consumed stays as it is.
 void Game::mob_consumes(u32 slot, u32 equip_slot) {
     u32 row = ents_.by_slot(slot);
     if (row == kNone) return;
     const ItemStack used = equipment(row, equip_slot);  // (the stack as it was: what its components say is read of this)
     const item::Edible e = item::edible_of(used);
     if (!e.consumed()) return;
-    // emitParticlesAndSounds: "user.playSound(consumeSound, volume, pitch)". (The crumbs are the clients' own.)
-    const float eat_volume = (random() >> 63) ? 0.5f : 1.0f;
-    const float eat_pitch = 1.0f + 0.2f * (random_float() - random_float());
-    const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;
-    mob_play_sound(row, e.sound, e.drink ? 0.5f : eat_volume, e.drink ? drink_pitch : eat_pitch);
+    use_sound(row, e, used);  // emitParticlesAndSounds
     // "stack.consume(1, user)": taken here, before what follows, as a player's is (finish_using).
     ents_.make_cold(row).worn[equip_slot].shrink(1);
     worn_pending_.push_back(ents_.handle(row));
+    mob_consumed(slot, used);
+    if (used.count() == 1 && e.remainder != item::kNoRemainder && (row = ents_.by_slot(slot)) != kNone)
+        equip_in_world(row, equip_slot, ItemStack(e.remainder, 1));
+}
+
+// Consumable.onConsume, of a mob that ate or drank `used` - which is one fewer already: the listeners (ConsumableListener) in the
+// order of its components, then the consumable's own effects, and what tells of it. The mob may be gone behind it.
+void Game::mob_consumed(u32 slot, const ItemStack& used) {
+    u32 row = ents_.by_slot(slot);
+    if (row == kNone) return;
+    const item::Edible e = item::edible_of(used);
     namespace component = gen::component;
     const auto others = [&](bool of_the_patch) {
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(row, used);
@@ -390,8 +398,6 @@ void Game::mob_consumes(u32 slot, u32 equip_slot) {
     if (e.teleport > 0.0f && ents_.by_slot(slot) != kNone) mob_teleports_randomly(slot, e.teleport);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     game_event_of(e.drink ? events::kDrink : events::kEat, row);
-    if (used.count() == 1 && e.remainder != item::kNoRemainder && (row = ents_.by_slot(slot)) != kNone)
-        equip_in_world(row, equip_slot, ItemStack(e.remainder, 1));
 }
 
 // TeleportRandomlyConsumeEffect.apply, of a mob: as teleport_randomly's of a player, by how large it is - it is simply there
@@ -422,7 +428,8 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter) {
         const bool fox = ents_.type[row] == gen::entity_type::kFox;
         play_sound(fox ? gen::sound::kEntityFoxTeleport : gen::sound::kItemChorusFruitTeleport,
                    fox ? cb::Sound::kSourceNeutral : cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
-        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)}, {floor_int(xx), floor_int(y), floor_int(zz)});
+        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
+                       {floor_int(xx), floor_int(y), floor_int(zz)});
         movers_[slot].body.fall_distance = 0;  // resetFallDistance (resetCurrentImpulseContext: a player's)
         return true;
     }

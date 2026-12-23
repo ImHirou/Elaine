@@ -202,8 +202,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
 // "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Fox "fox/variant", Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs.
+// not), Fox "fox/variant", Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and
+// ZombieVillager "villager/variant", and the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {

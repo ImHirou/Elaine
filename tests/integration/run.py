@@ -10684,7 +10684,7 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
 
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What has no mind and rests - a panda - is come by by no pass over the entities; one that rested in a chunk that ticks
+    """What rests - a panda that goes nowhere - is come by by no pass over the entities that move; one that rested in a chunk that ticks
     no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
     very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
@@ -10695,7 +10695,7 @@ def an_age_waits_once_a_pass(srv: Server):
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000}")
+    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000," + NO_SPEED + "}")
     until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
@@ -20638,7 +20638,7 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon panda 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
+        got = run_command(a, "summon parrot 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
         assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
@@ -21215,7 +21215,7 @@ def spawn_eggs(srv: Server):
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
     # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:fox",Age:-100}]'):
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]'):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -40447,12 +40447,14 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
-         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
+                 "fox": {"equipment"},
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
                  "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
@@ -40589,7 +40591,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
     sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
-    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young panda, makes
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young parrot, makes
     nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
@@ -40660,7 +40662,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kPanda", {"Age": -100}))):
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kParrot", {"Age": -100}))):
         assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
@@ -47279,6 +47281,8 @@ OWN_KEYS = {
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
+    "fox": {"Trusted": "[[I; 1, 2, 3, 4], [I; 5, 6, 7, 8]]", "Sleeping": "1b", "Type": '"snow"', "Sitting": "1b", "Crouching": "1b"},
+    "panda": {"MainGene": '"playful"', "HiddenGene": '"weak"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "polar_bear": ANGER,
     "iron_golem": {"PlayerCreated": "1b", **ANGER},

@@ -199,8 +199,9 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
 // (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be; what is tame is one of whose
 // it is), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther,
-// "!other.isBaby()" - a cub is not called; `only`: another class's alertOther (a panda's: "panda.isAggressive()"). Of what may be tame: only who is of the same owner ("tamableAnimal.getOwner() !=
-// ((TamableAnimal) other).getOwner()": HurtByTargetGoal's; ZombifiedPiglin's walk has no such test, and none is tame).
+// "!other.isBaby()" - a cub is not called; `only`: another class's alertOther (a panda's: "panda.isAggressive()"). Of what may be
+// tame: only who is of the same owner ("tamableAnimal.getOwner() != ((TamableAnimal) other).getOwner()": HurtByTargetGoal's;
+// ZombifiedPiglin's walk has no such test, and none is tame).
 void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only,
                         bool (*only)(const Game& g, u32 other)) {
     if (count_of_types(types) <= 1) return;

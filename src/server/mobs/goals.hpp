@@ -230,8 +230,8 @@ struct RaiderOwn {                  // Raider, and PatrollingMonster - of which 
 struct VindicatorOwn {  // Vindicator
     bool johnny;        // isJohnny
 };
-// The fields of the goals that a class has one of its own of, which is that and a question more - it begins with them: BreedGoal and
-// FollowParentGoal (goals_animals.cpp), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), MeleeAttackGoal, AvoidEntityGoal and
+// The fields of the goals that a class has one of its own of, which is that and a question more - it begins with them: BreedGoal
+// and FollowParentGoal (goals_animals.cpp), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), MeleeAttackGoal, AvoidEntityGoal and
 // FleeSunGoal (goals_attack.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -450,8 +450,8 @@ struct Goals {
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
     static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
-    // Mob.lookAt(entity, max, max), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by no more than that each
-    // way (goals_attack.cpp).
+    // Mob.lookAt(entity, max, max), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by no more than that
+    // each way (goals_attack.cpp).
     static void look_at(double xd, double yd, double zd, float max, float& its_yaw, float& its_pitch);
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);

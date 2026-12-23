@@ -414,7 +414,7 @@ struct Body {
     // (The game's to set, before the tick and behind the thought.) Drowned.wantsToSwim() of one that has its AI: under water it
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
-    bool crouches = false;            // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
+    bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
     bool swimming = false;            // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
@@ -715,8 +715,9 @@ void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float ya
 // mob.yya, mob.zza)); mob.move(MoverType.SELF, mob.getDeltaMovement())". The tick's own move goes on from where this ends, and
 // the blocks are asked about both ways.
 void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float speed, float yaw);
-// LivingEntity.jumpFromGround(), of a mob that is told to jump where it stands, and not by its own wish (a panda that hears another
-// sneeze): up it goes as with any jump - unless it rises faster already -, and whoever sees it is told (Body::needs_sync).
+// LivingEntity.jumpFromGround(), of a mob that is told to jump where it stands, and not by its own wish (a panda that hears
+// another sneeze): up it goes as with any jump - unless it rises faster already -, and whoever sees it is told
+// (Body::needs_sync).
 void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 // Entity.isUnderWater(): "wasEyeInWater && isInWater()".
 constexpr bool under_water(const Body& b) { return b.was_eyes_in_water && b.in_water; }

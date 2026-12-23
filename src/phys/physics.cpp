@@ -1016,7 +1016,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
     const BlockState on = block_at(w, at);
     // Entity.vibrationAndSoundEffectsFromBlock
     const auto walks_on = [&](BlockState s) {
-        return !world::is_air(s) && (b.on_ground || climbable(s) || (UNLIKELY(k.crouches || b.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
+        return !world::is_air(s) &&
+               (b.on_ground || climbable(s) || (UNLIKELY(k.crouches || b.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
                LIKELY(!k.swims && !b.swimming);
     };
     // Entity.waterSwimSound, in floats where vanilla is: how loud, by the velocity the move left it.

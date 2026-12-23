@@ -157,13 +157,15 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:
     // PolarBear.finalizeSpawn, "if (groupData == null) groupData = new AgeableMobGroupData(1.0f)" (the draw is made
     // all the same: "random.nextFloat() <= babySpawnChance"). Of a frog, which is never young, too: "setAge(getBabyStartAge())"
-    // asks nobody whether it can be - it is as large as any, and is not to be bred until it is loaded again (set_age).
+    // asks nobody whether it can be - it is as large as any, and is not to be bred until it is loaded again (set_age). Of a group
+    // that has none ("isShouldSpawnBaby()": SpawnGroup::baby_chance is nought) nothing is drawn.
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
     }
     if (group.kind == SpawnGroup::kAgeable) {
-        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
+        if (group.size > 0 && group.baby_chance > 0.0f && random_float() <= group.baby_chance)
+            set_age(row, baby_start_age(ents_.type[row]));
         if (group.size < 255) ++group.size;
     }
 }

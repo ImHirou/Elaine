@@ -153,7 +153,7 @@ struct ClassCode<Fox> {
             variant = group.coat;
             baby = group.size >= 2;
         } else {
-            group.kind = SpawnGroup::kAgeable, group.size = 0, group.baby_chance = 0.0f;  // "super(0.0f)"
+            group.kind = SpawnGroup::kAgeable, group.size = 0, group.baby_chance = 0.0f;  // "super(false)"
             group.coat = static_cast<i16>(variant);
         }
         g.ents_.set_shown(row, ed::fox::kType, variant);
@@ -764,7 +764,7 @@ struct ClassCode<Fox> {
         const world::BlockInfo& info = world::block_info_of(state);
         if (info.kind == gen::block_kind::kBerryBush) {
             const u32 age = state - info.first_state;
-            u32 count = 1 + t.next_int(2) + (age == 3 ? 1 : 0);
+            u32 count = 1 + g.random_int(2) + (age == 3 ? 1 : 0);
             if (g.equipment(t.row, eq::kMainhand).empty()) {
                 g.equip_in_world(t.row, eq::kMainhand, ItemStack(gen::item::kSweetBerries, 1));
                 --count;

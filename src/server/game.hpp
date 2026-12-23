@@ -3216,6 +3216,7 @@ class Game {
     void teleport_randomly(u32 pi, float diameter);
     // ItemStack.finishUsingItem(level, this), of what a mob has in a slot: eaten or drunk, and what is left of it in its place.
     void mob_consumes(u32 slot, u32 equip_slot);
+    void mob_consumed(u32 slot, const ItemStack& used);  // Consumable.onConsume, of a mob
     bool mob_teleports_randomly(u32 slot, float diameter);
     bool lands_at(double x, double& y, double z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
