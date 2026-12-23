@@ -504,13 +504,11 @@ void Game::passed_by(u32 slot, u32 row) {
     if (const auto fn = hooks_of(m->type).passed_by; UNLIKELY(fn != nullptr)) fn(*this, slot, row, *m);
 }
 
-// ...of what is kept with the entity and not with a mind: its age, and a camel husk's love.
+// ...of what is kept with the entity and not with a mind: its age.
 void Game::cold_waits(u32 row) {
     const entity::Cold* had = ents_.cold(row);
-    if (!had || (had->grows_at == entity::kNotGrowing && LIKELY(had->love_until <= entity_tick_))) return;
-    entity::Cold& c = ents_.make_cold(row);
-    if (c.grows_at != entity::kNotGrowing) ++c.grows_at;
-    if (c.love_until > entity_tick_) ++c.love_until;
+    if (LIKELY(!had || had->grows_at == entity::kNotGrowing)) return;
+    ++ents_.make_cold(row).grows_at;
 }
 
 // AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is
@@ -946,13 +944,6 @@ void Game::lock_age(u32 pi, u32 row, u32 hand) {
 }
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
-void Game::animal_hurt(u32 row) {
-    reset_love(row);
-    if (LIKELY(ents_.type[row] != entity_type::kCamelHusk)) return;
-    if (const entity::Cold* c = ents_.cold(row); c && (c->love_until || c->love_below)) {  // (it has no mind to keep it behind)
-        entity::Cold& now = ents_.make_cold(row);
-        now.love_until = 0, now.love_below = 0;
-    }
-}
+void Game::animal_hurt(u32 row) { reset_love(row); }
 
 }  // namespace server

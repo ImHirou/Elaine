@@ -10,17 +10,17 @@
 //   AbstractHorse.causeFallDamage                                           a horse of any kind is heard to land
 //   finalizeSpawn and the tag of both
 //
-// A camel husk (CamelHusk extends Camel) has no mind here: what is of the body - its pose's size, that it holds still,
-// that a blow and water have it stand, its fall, its tag -, a hand, its rider and its dash (mounts.cpp) are asked by type
-// (entity::is_camel) and are both's.
+// A camel husk (CamelHusk extends Camel) is one in all of it: its brain is the same rows, and what is of the body - its pose's
+// size, that it holds still, that a blow and water have it stand, its fall, its tag -, a hand, its rider and its dash
+// (mounts.cpp) are asked by type (entity::is_camel) and are both's. Its sounds, and that no panic takes it while a mob sits on
+// it, stand beside the camel's here; the rest of what it has otherwise is in mob_camel_husk.cpp, or said there.
 //
 // What is NOT here:
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother,
 //     and nobody follows it; the owner, whom a camel's class never asks for;
-//   * a camel husk's mind, and of a horse's step all of it - without a mind it neither mends nor grazes (horse_step keeps its
-//     count behind one) -, and who comes with it (Husk.finalizeSpawn);
+//   * who comes on a camel husk: Husk.finalizeSpawn (jockeys.cpp);
 //   * what is a client's: the tail, the mouth, the animations.
-#include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -179,8 +179,14 @@ bool Game::camel_tail(u32 row, const ai::Mind& m, ai::Self& self) {
 
 bool Behaviors::refuses_to_move(T& t) { return t.g.camel_holds_still(t.row); }
 
-// CamelAi.CamelPanic.start: "camel.standUpInstantly(); super.start(...)". (Its checkExtraStartConditions asks
-// "!isMobControlled()" too: which is a camel husk's to be, and that has no mind.)
+// CamelAi.CamelPanic.checkExtraStartConditions: "super.checkExtraStartConditions(level, body) && !body.isMobControlled()" - which
+// is a camel husk's to be ("getFirstPassenger() instanceof Mob"), and never a camel's (AbstractHorse: "return false").
+bool Behaviors::camel_panic_can_start(T& t, const Row& row, void* state) {
+    if (!panic_can_start(t, row, state)) return false;
+    return LIKELY(!husk(t.mind.type)) || !t.g.carries_mob(t.row);
+}
+
+// ...start: "camel.standUpInstantly(); super.start(...)".
 void Behaviors::camel_panic_start(T& t, const Row& row, void* state) {
     t.g.camel_stand_up_instantly(t.row);
     t.g.camel_size_changed(t);
@@ -224,15 +230,15 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
     const ItemStack& held = equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
     const bool is_husk = husk(ents_.type[row]);
     // isFood: #camel_food, #camel_husk_food
-    const bool food = !held.empty() && (is_husk ? listed(mobs::kCamelHuskFood, held.item())
-                                                : is_food(mobs::kMobs[mobs::kMobOf[entity_type::kCamel]], held.item()));
+    const bool food = !held.empty() && is_food(mobs::kMobs[mobs::kMobOf[ents_.type[row]]], held.item());
     if (food) {
         // handleEating: it mends by two points, falls in love if it may, grows by ten seconds if it is young - each on its
         // own - and is heard to eat if any of the three was to be had.
         const bool heals = health(row) < max_health(row);
         if (heals) heal(row, 2.0f);
-        // "isTamed() && getAge() == 0 && canFallInLove()" - CamelHusk's: "return false"
-        const bool loves = !is_husk && age_of(row) == 0 && love_time(row) <= 0;
+        // "isTamed() && getAge() == 0 && canFallInLove()" - CamelHusk's: "return false" (mob_camel_husk.cpp)
+        const auto may_love = hooks_of(ents_.type[row]).may_love;
+        const bool loves = age_of(row) == 0 && (!may_love || may_love(*this, row)) && love_time(row) <= 0;
         if (loves) set_in_love(row, pi);
         const bool grows = can_age_up(row);
         if (grows) age_up(row, 10, false);
@@ -287,8 +293,7 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
 // ---------------------------------------------------------------------------- its tag
 
 // AbstractHorse.addAdditionalSaveData: "EatingHaystack", "Bred", "Temper", "Tame" - "isTamed()", which a camel always says
-// yes to: one that was saved shows the flag from then on, and one that was not does not - and Camel's "LastPoseTick". Of a
-// camel husk, which has no mind, Animal's "InLove" too (what has one: write_cold_tag, save_entity).
+// yes to: one that was saved shows the flag from then on, and one that was not does not - and Camel's "LastPoseTick".
 // `all`: every key, as `/data get` shows them; else what a chunk's bytes need.
 void Game::write_camel_tag(u32 row, nbt::Writer& w, bool all) const {
     if (!entity::is_camel(ents_.type[row])) return;
@@ -301,11 +306,6 @@ void Game::write_camel_tag(u32 row, nbt::Writer& w, bool all) const {
     if (all || temper) w.put_int("Temper", temper);
     w.put_byte("Tame", 1);
     if (all || last) w.put_long("LastPoseTick", last);
-    if (ents_.type[row] == entity_type::kCamelHusk) {
-        const u64 until = c ? c->love_until : 0, next = next_pass();
-        const i32 love = until > next ? static_cast<i32>(until - next) : c ? c->love_below : 0;
-        if (all || love) w.put_int("InLove", love);
-    }
 }
 
 }  // namespace server

@@ -3,8 +3,8 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant) and of a camel husk. What the others save (a villager's trades) is not read;
-// of those a structure comes with it is kept as the tag said it (kUnread).
+// them of what thinks here (a pig's variant). What the others save (a villager's trades) is not read; of those a structure
+// comes with it is kept as the tag said it (kUnread).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -353,8 +353,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
     }
-    const bool husk = type == entity_type::kCamelHusk;
-    if (const u8 mob = mobs::kMobOf[type]; husk || (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal))) {
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal)) {
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
         // each that is one here - a frog and a camel husk too, which are never young and have no age read of them.
         out.in_love = number(tag, "InLove", 0);
@@ -661,7 +660,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
+                   c.horse || c.temper || c.last_pose_tick ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until || c.figure ||
@@ -857,13 +856,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (entity::is_camel(ents_.type[row])) {
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk) {
-            c.love_below = std::min(t.in_love, 0);
-            if (t.in_love > 0) {
-                c.love_until = next_pass() + static_cast<u64>(t.in_love);
-                count_apart(row);
-            }
-        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);

@@ -273,7 +273,7 @@ whole before an entity is made of it; what this server cannot make is refused in
 a young one of a type whose young have no size here (a panda: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
-has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
+has a mind (a pig's variant, a vindicator's `PatrolLeader`), and not of others
 (a villager's trades); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
 (`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
@@ -382,9 +382,8 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
-a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
-a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of the types a structure comes
+with (a villager, a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
 the coat of a cat, a zombie nautilus's variant.
 
@@ -2988,7 +2987,9 @@ touches every tick after its delay what its holder comes at, by the speed of tha
 (`KineticWeapon.damageEntities`) - once in ten ticks of the game for each thing it touches. The
 speed is the player's *known movement*: what its last packet moved it by, reset by the client's
 own `client_tick_end` when a tick of the client's moved nothing (`handleClientTickEnd`) - not by
-the server's tick, in which a packet may simply have been late.
+the server's tick, in which a packet may simply have been late. A mob holds one out by the same
+code (`mob_use_tick`): half as far, and at a fifth of the speeds; what it does with it is a goal's
+(`SpearUseGoal`: `docs/conventions/mob-ai.md`).
 
 ### Compared with vanilla
 

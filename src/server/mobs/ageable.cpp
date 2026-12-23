@@ -234,7 +234,7 @@ void Game::ages_apart_wait() {
         if (row == kNone) continue;
         const u32 slot = ents_.slot[row];
         const entity::Cold* c = ents_.cold(row);
-        if (!c || ((c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) && c->love_until <= entity_tick_)) {
+        if (!c || c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) {
             movers_[slot].ages_apart = false;  // (it is over)
             continue;
         }
