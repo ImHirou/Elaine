@@ -313,10 +313,10 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         using_ = nullptr;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
+        // (Whoever is none is told of: with the stack as it was before, "usedItemStack = itemStack.copy()".)
         if (p.spectator() && used != Used::kPass)
             used = Used::kConsume;
-        else if (consumes(
-                     used))  // ServerPlayerGameMode.useItemOn: of the stack as it was before ("usedItemStack = itemStack.copy()")
+        else if (consumes(used))
             item_took_ ? Criteria::item_used_on_block(*this, pi, pos, held) : Criteria::default_block_use(*this, pi, pos);
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
