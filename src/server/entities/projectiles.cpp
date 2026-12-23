@@ -903,8 +903,8 @@ bool Game::shot_deflected(u32 slot, u32 target) {
     if (wind_charge_kind(s.kind)) return false;
     const entity::Handle by = ents_.handle(target);
     if (s.deflected_by == by) return true;
-    play_sound(gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, ents_.x[target], ents_.y[target],
-               ents_.z[target], 1.0f, 1.0f);
+    entity_sound(ents_.slot[target], gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, 1.0f,
+                 1.0f);
     deflect_shot(slot, 1.0);
     shots_[slot].deflected_by = by;
     return true;

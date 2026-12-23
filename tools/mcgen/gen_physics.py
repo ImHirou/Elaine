@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 import zipfile
 
 import mcgen
@@ -253,6 +254,7 @@ LIVING_DECLARES = {
 #                  (kWaterGlide: no gravity, no fall)
 #   getWaterSlowDown: what a tick in water leaves of its horizontal speed (0.8 in LivingEntity)
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
+#                  (EYE_HIGH_JUMP_THRESHOLD: phys::Kind::shallow_to_eyes)
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
 # LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
 # Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
@@ -869,8 +871,9 @@ struct Shape {
             die(f"{name}: gamedata/entities.json has no eye_height / fire_immune for it - run: mcgen.py gamedata")
         water, push, sink = next((WATER_TRAVEL[c] for c in chain if c in WATER_TRAVEL), ("kWaterDefault", None, 0.0))
         slow = next((WATER_SLOW_DOWN[c] for c in chain if c in WATER_SLOW_DOWN), 0.8)
-        # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height
-        threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
+        # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height, a float made a double
+        eyes_high = bool(set(chain) & EYE_HIGH_JUMP_THRESHOLD)
+        threshold = struct.unpack("f", struct.pack("f", eye))[0] if eyes_high else (0.4 if float(eye) >= 0.4 else 0.0)
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
         kept = (next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0),
                 next((FALL_KEPT_FIRST[c] for c in chain if c in FALL_KEPT_FIRST), 1.0))
@@ -882,7 +885,8 @@ struct Shape {
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
-                                                   bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS))
+                                                   bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS),
+                                                   eyes_high)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -917,6 +921,7 @@ struct Shape {
     float water_push;      // of one that glides, or swims: what its travelInWater gives moveRelative; 0: its own speed
     double water_sink;     // ...and what it sinks by, a tick, unless something keeps it up (phys::Body::keeps_up)
     bool drifts;           // a Squid: its travel is a move by its velocity, and no more
+    bool shallow_to_eyes;  // a Breeze: its getFluidJumpThreshold is as high as its eyes are, whatever size it is
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -925,11 +930,11 @@ struct Shape {
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
         (name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow,
-         on_lava, push, sink, drifts) = rows[i]
+         on_lava, push, sink, drifts, eyes_high) = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, "
-                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {splash}, {source}}},  "
+                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
              "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"

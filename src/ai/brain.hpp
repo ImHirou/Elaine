@@ -449,11 +449,12 @@ inline u8 active_non_core(const Brain& b) {
 // Brain's constructor, behind its record: every sensor begins somewhere in its turn ("randomlyDelayStart":
 // "timeToTick = random.nextInt(scanRate)" - the mob's generator, in the provider's order), no memory has a value,
 // no behaviour runs, a gate's children are in the order they were given in, and the active activities are the
-// core ones and the default ("setCoreActivities(ImmutableSet.of(Activity.CORE)); useDefaultActivity()").
+// core ones and the default ("setCoreActivities(ImmutableSet.of(Activity.CORE)); useDefaultActivity()" - and once more of a
+// class that says another: "brain.setDefaultActivity(Activity.FIGHT); brain.useDefaultActivity()", which comes to the same).
 template <class Host>
 void brain_init(Brain& b, const BrainDef& d, u16 def, Host& host) {
     std::memset(static_cast<void*>(&b), 0, d.size);
-    b.def = static_cast<u8>(def), b.default_activity = mobs::kActivityIdle, b.next = mobs::kNoBrain;
+    b.def = static_cast<u8>(def), b.default_activity = d.type->default_activity, b.next = mobs::kNoBrain;
     b.schedule_at = -9999;
     i16* due = sensor_due(b, d);
     for (u32 i = 0; i < d.sensors.size(); ++i) due[i] = static_cast<i16>(host.next_int(d.sensors[i].rate));

@@ -302,12 +302,13 @@ ai::NavEnv Game::nav_env() {
             {this, [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); }}};
 }
 
-// phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
-// there is no mind.
+// phys::resize goes by Entity.getFluidJumpThreshold, as its class has it: Entity's own or - a Breeze's - as high as its eyes. No
+// type that thinks has a row that says another (a SulfurCube's class does).
 static_assert([] {
     for (u32 type = 0; type < entity_type::kCount; ++type)
         if (mobs::kMobOf[type] != mobs::kNoMob &&
-            gp::kEntity[type].jump_threshold != phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height))
+            gp::kEntity[type].jump_threshold !=
+                phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height, gp::kEntity[type].shallow_to_eyes))
             return false;
     return true;
 }());
@@ -876,6 +877,8 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
     bytes.clear();
     if (value && subscription == sub::kBrains) {
         brain_dump(row, mind, bytes);  // (DebugBrainDump.STREAM_CODEC: server/mobs/brains.cpp)
+    } else if (value && (kOwnDebug >> subscription & 1)) {
+        hooks_of(mind.type).debug(*this, row, mind, bytes);
     } else if (value && subscription == sub::kGoalSelectors) {
         const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[mind.type]];
         cb::DebugGoal goals[32];
@@ -930,7 +933,12 @@ void Game::tell_minds() {
     const auto whose_way = [&](const ai::Mind& m, u32 row) -> const ai::Mind& {
         return LIKELY(!ents_.mounted(row)) ? m : *mind_of(ents_.slot[walks_for(row)]);
     };
-    constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths | 1u << sub::kBrains;
+    constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths | 1u << sub::kBrains | kOwnDebug;
+    const auto hash_of = [](const base::ByteBuf& bytes) {
+        u64 hash = 0xcbf29ce484222325ull;  // (FNV-1a)
+        for (usize i = 0; i < bytes.len; ++i) hash = (hash ^ bytes.data[i]) * 0x100000001b3ull;
+        return hash;
+    };
     const u32 np = static_cast<u32>(players_.size());
     const bool awake = debug_enabled_ != 0;
     if (UNLIKELY(awake != debug_awake_)) {
@@ -968,6 +976,11 @@ void Game::tell_minds() {
                     (fresh >> sub::kEntityPaths & 1) && d.path != 0 && way.nav.path && way.nav.path->debug)
                     tell_mind(pi, row, way, sub::kEntityPaths, true);
                 if ((fresh >> sub::kBrains & 1) && d.brain_told) tell_mind(pi, row, *m, sub::kBrains, true);
+                if ((fresh & kOwnDebug) && d.own_told) {
+                    debug_scratch_.clear();
+                    const u32 its = hooks_of(m->type).debug(*this, row, *m, debug_scratch_);
+                    if (fresh >> its & 1) tell_mind(pi, row, *m, its, true);
+                }
             }
         }
         // pollAndSendUpdates: a value that is not the one last told is told. An entity is registered anew when a
@@ -1009,11 +1022,20 @@ void Game::tell_minds() {
             if ((subscribed >> sub::kBrains & 1) && (m->bits & ai::kHasBrain)) {
                 debug_scratch_.clear();
                 brain_dump(row, *m, debug_scratch_);
-                u64 hash = 0xcbf29ce484222325ull;  // (FNV-1a)
-                for (usize i = 0; i < debug_scratch_.len; ++i) hash = (hash ^ debug_scratch_.data[i]) * 0x100000001b3ull;
+                const u64 hash = hash_of(debug_scratch_);
                 if (!d.brain_told || hash != d.brain) {
                     d.brain = hash, d.brain_told = true;
                     changed |= 1u << sub::kBrains;
+                }
+            }
+            // ...and what its class registers by itself (Breeze.registerDebugValues).
+            if (const auto fn = hooks_of(m->type).debug; (subscribed & kOwnDebug) && fn != nullptr) {
+                debug_scratch_.clear();
+                const u32 its = fn(*this, row, *m, debug_scratch_);
+                const u64 hash = hash_of(debug_scratch_);
+                if ((subscribed >> its & 1) && (!d.own_told || hash != d.own)) {
+                    d.own = hash, d.own_told = true;
+                    changed |= 1u << its;
                 }
             }
             if (LIKELY(!changed)) continue;
@@ -1023,6 +1045,8 @@ void Game::tell_minds() {
                 if (told >> sub::kGoalSelectors & 1) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
                 if (told >> sub::kEntityPaths & 1) tell_mind(pi, row, way, sub::kEntityPaths, has_path);
                 if (told >> sub::kBrains & 1) tell_mind(pi, row, *m, sub::kBrains, true);
+                if (const u32 its = told & kOwnDebug; its != 0)  // (one: a class registers one)
+                    tell_mind(pi, row, *m, static_cast<u32>(std::countr_zero(its)), true);
             }
         }
     }

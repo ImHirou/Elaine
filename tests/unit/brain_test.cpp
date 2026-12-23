@@ -65,6 +65,7 @@ struct Fixture {
     alignas(8) u8 storage[1024]{};
     Fixture() {
         type.row_count = kRowCount, type.top = kTop, type.sensor_count = 2, type.activity_count = 3, type.memory_count = 4;
+        type.default_activity = mobs::kActivityIdle;
         type.update[0] = mobs::kActivityPanic, type.update[1] = mobs::kActivityIdle, type.update_count = 2;
         for (unsigned char& slot : type.slot_of) slot = mobs::kNoSlot;
         type.slot_of[kWalk] = 0, type.slot_of[kLook] = 1, type.slot_of[kFlag] = 2, type.slot_of[kCount] = 3;

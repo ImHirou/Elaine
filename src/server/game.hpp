@@ -1274,8 +1274,10 @@ class Game {
     Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
     void tick_wind_charge(u32 slot, u32 row);
     void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
-    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner);
-    u32 shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty);
+    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner,
+                         u32 type = proto::gen::entity_type::kWindCharge);
+    u32 shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty,
+                          u32 type = proto::gen::entity_type::kWindCharge, u32 owner = kNone);
     void wind_bursts(u32 slot, double x, double y, double z);
     // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
     // what that does where it hits.
@@ -3061,7 +3063,11 @@ class Game {
         bool registered = false;  // LevelDebugSynchronizers.registerEntity: it is polled
         bool goals_told = false;  // lastSyncedValue is there
         bool brain_told = false;
+        bool own_told = false;
+        u64 own = 0;  // what its class registers by itself (ClassHooks::debug), as last told: a hash
     };
+    // The subscriptions a mob's class registers by itself.
+    static constexpr u32 kOwnDebug = 1u << proto::gen::debug_subscription::kBreezes | 1u << proto::gen::debug_subscription::kBees;
     std::vector<MindDebug> mind_debug_;  // by slot, while somebody is subscribed
     u32 debug_enabled_ = 0;              // ServerDebugSubscribers.enabledSubscriptions: a bit a subscription
     bool debug_asked_ = false;           // a player has asked for something (an operator or not: counted every loop)

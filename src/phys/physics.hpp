@@ -80,7 +80,8 @@ struct Kind {
     bool drifts = false;
     // What it breathes with (gen::damage::kGills*): of what breathes water alone a tick says that it is out of it (kDry).
     u8 gills = 0;
-    double jump_threshold = 0.0;  // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    double jump_threshold = 0.0;   // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    bool shallow_to_eyes = false;  // ...as high as its eyes are (a Breeze)
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
@@ -305,14 +306,17 @@ Kind living_kind(u32 type, const AttributeValues& values);
 // ...and with its type's: made once, for every tick of every entity that is what its type is.
 const Kind& living_kind(u32 type);
 // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - to what has its eyes lower than that, no
-// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says, a SulfurCube's a
-// fifth of its height, which nobody asks. Neither is ever of another size than its type's here.)
-constexpr double fluid_jump_threshold(float eye_height) { return static_cast<double>(eye_height) < 0.4 ? 0.0 : 0.4; }
+// fluid is shallow. `to_eyes` (gen::physics::EntityPhysics::shallow_to_eyes): a Breeze's, "(double) getEyeHeight()". (A
+// SulfurCube's is a fifth of its height, which nobody asks: it is never of another size than its type's here.)
+constexpr double fluid_jump_threshold(float eye_height, bool to_eyes = false) {
+    const double eyes = static_cast<double>(eye_height);
+    return to_eyes ? eyes : eyes < 0.4 ? 0.0 : 0.4;
+}
 // The body of one that is of another size now than its type is - it is young, it lies, it is open (Entity.refreshDimensions):
 // its box, its eyes, and what goes by where those are.
 constexpr void resize(Kind& k, float width, float height, float eye_height) {
     k.width = width, k.height = height, k.eye_height = eye_height;
-    k.jump_threshold = fluid_jump_threshold(eye_height);
+    k.jump_threshold = fluid_jump_threshold(eye_height, k.shallow_to_eyes);
 }
 
 // Position and velocity: Entity.position and deltaMovement. Loaded from the entity table's

@@ -68,6 +68,8 @@ bool empty_for(world::BlockState s, const sp::Type& t) { return (sp::kState[s] &
 
 }  // namespace
 
+bool block_dangerous(world::BlockState s, u32 type) { return !not_dangerous(s, sp::kTypes[type]); }
+
 // SpawnPlacements.isSpawnPositionOk: the type's placement - on the ground (a block below that lets it spawn,
 // room for it in the two cells over it), in water, in lava, anywhere. (The world's border is not asked: there
 // is none short of where coordinates end.)
