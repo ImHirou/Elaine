@@ -95,6 +95,7 @@ void Goals::look_at(double xd, double yd, double zd, float& its_yaw, float& its_
 }
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
+static_assert(sizeof(MeleeState) == Goals::kMeleeBytes);
 const u16 Goals::kSwellState = sizeof(SwellState);
 const u16 Goals::kAvoidState = sizeof(AvoidState);
 const u16 Goals::kLeapState = sizeof(LeapState);
@@ -129,17 +130,22 @@ bool Goals::melee_can_continue(T& t, const Row& row, void*) {
     return t.self.within_home({floor_int(t.g.ents_.x[target]), floor_int(t.g.ents_.y[target]), floor_int(t.g.ents_.z[target])});
 }
 
-// Spider.SpiderAttackGoal.canUse: "super.canUse() && !mob.isVehicle()": one that carries somebody - whoever that is - goes
-// for nobody by itself. (super's looked for a way all the same, twenty ticks from the last time: which is nobody's now.)
-bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
-    if (!melee_can_use(t, row, state)) return false;
-    if (LIKELY(!t.g.is_vehicle(t.row))) return true;
+// Of a class whose canUse is "super.canUse() && ..." and that says no behind super's yes: super's looked for a way all the same,
+// twenty ticks from the last time, which is nobody's now. False: what canUse answers.
+bool Goals::melee_not_used(T& t, void* state) {
     MeleeState& s = *static_cast<MeleeState*>(state);
     ai::Nav& nav = t.way().nav;
     ai::nav_take(nav);
     if (s.path != nav.path) t.env.pool.drop(s.path);
     s.path = nullptr;
     return false;
+}
+
+// Spider.SpiderAttackGoal.canUse: "super.canUse() && !mob.isVehicle()": one that carries somebody - whoever that is - goes
+// for nobody by itself.
+bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
+    if (!melee_can_use(t, row, state)) return false;
+    return LIKELY(!t.g.is_vehicle(t.row)) || melee_not_used(t, state);
 }
 
 // Spider.SpiderAttackGoal.canContinueToUse: in the light, one time in a hundred it is asked, the target is let be.
@@ -253,7 +259,8 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     Game& g = t.g;
     // "getNearestEntity(getEntitiesOfClass(avoidClass, mob.getBoundingBox().inflate(maxDist, 3.0, maxDist), e -> true),
     // avoidEntityTargeting, mob, mob.getX(), mob.getY(), mob.getZ())": forCombat().range(maxDist), and of a player
-    // none who is a spectator or has everything (no class that is built is avoided as a player).
+    // none who is a spectator or has everything - which forCombat asks already (canAttack): a fish whose goal is given
+    // NO_SPECTATORS alone minds a creative player no more than another does, and nobody in peace.
     const double reach = static_cast<double>(row.f[0]);
     Game::Targeting how;
     how.combat = true;
@@ -263,10 +270,15 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
         area.max[2] += reach;
     // kSelectNotScared - Spider's "!armadillo.isScared()": one that hides scares no spider.
     const bool not_scared = (row.opts & mobs::kSelectNotScared) != 0;
-    const u32 found =
-        g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z, [&](u32 who) {
-            return (!not_scared || g.ents_.state(who) == 0) && (LIKELY(row.select == 0) || named_select(t, row.select, who));
-        });
+    const std::span<const unsigned short> types{mobs::kTypes + row.types, row.type_count};
+    const auto minded = [&](u32 who) {
+        return (!not_scared || g.ents_.state(who) == 0) && (LIKELY(row.select == 0) || named_select(t, row.select, who));
+    };
+    // (Of players there is a list, by the chunk they are near: most fish have none of them about, and ask every other tick.)
+    const u32 found = types.size() == 1 && types[0] == entity_type::kPlayer
+                          ? g.nearest_player(t, how, t.self.x, t.self.y, t.self.z,
+                                             [&](u32 pi) { return world::intersects(area, g.box_of(pi)) && minded(pi); })
+                          : g.nearest_of(t, types, area, how, t.self.x, t.self.y, t.self.z, minded);
     if (found == kNone) return false;
     s.to_avoid = g.ents_.handle(found);
     // "DefaultRandomPos.getPosAway(mob, 16, 7, toAvoid.position())" - and not a place nearer to it than the mob is.
@@ -403,7 +415,6 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
         ai::set_look_at(t.mind, tx, eyes, tz, 30.0f, 30.0f);
     }
     s.strafing_time1 = strafing + 1;
-    SkeletonOwn& own_state = own<SkeletonOwn>(t.mind, mobs::kClassAbstractSkeleton);
     if (g.mob_uses(t.row)) {
         if (!sees && s.see_time < -60) {
             g.mob_stop_using(t.row, t.mind);
@@ -417,7 +428,11 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
                 if (power > 1.0f) power = 1.0f;
                 g.perform_ranged_attack(t, target, power);
                 if (t.row == kNone) return;
-                s.attack_time1 = static_cast<i32>(own_state.attack_interval) + 1;  // attackTime = attackIntervalMin
+                // "attackTime = attackIntervalMin": as a skeleton's reassessWeaponGoal last set it, or as the goal was made
+                s.attack_time1 =
+                    1 + (is_a(t.mind, mobs::kClassAbstractSkeleton)
+                             ? static_cast<i32>(own<SkeletonOwn>(t.mind, mobs::kClassAbstractSkeleton).attack_interval)
+                             : i32{row.n});
             }
         }
     } else {

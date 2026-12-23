@@ -132,7 +132,7 @@ i32 blown_up(std::string_view state, Draws& draws, const float* radius) {
 // survives or does not (dirt), once for each of a stack (clay: four balls, and explosion_decay behind the count).
 TEST(ExplosionDecay, LetsOneInTheRadiusBe) {
     const float three = 3.0f;
-    for (const auto& [state, whole, draws_made] : {std::tuple{"dirt", 1, 1u}, std::tuple{"clay", 4, 4u}}) {
+    for (const auto& [state, whole, draws_made] : {std::tuple{"minecraft:dirt", 1, 1u}, std::tuple{"minecraft:clay", 4, 4u}}) {
         Draws draws{0.0f};
         EXPECT_EQ(blown_up(state, draws, nullptr), whole) << state;
         EXPECT_EQ(draws.made, 0u) << state;
