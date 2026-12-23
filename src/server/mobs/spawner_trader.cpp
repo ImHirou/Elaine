@@ -100,9 +100,7 @@ struct ClassCode<TraderVisitor> {
         const u32 row = g.ents_.by_slot(trader);
         if (row == kNone) return true;
         g.trader_sent(row, kStays, ref);
-        entity::Home& home = g.ents_.homes.make(trader);
-        home.at[0] = ref.x, home.at[1] = ref.y, home.at[2] = ref.z;
-        home.radius = kHomeRadius;
+        g.set_home(trader, ref, kHomeRadius);
         return true;
     }
 };

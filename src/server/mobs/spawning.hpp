@@ -15,6 +15,7 @@ namespace proto::gen::spawning {
 struct List;
 }
 namespace world {
+struct Chunk;
 class Dimension;
 struct StructureBox;
 }  // namespace world
@@ -61,6 +62,10 @@ i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 // around it all; of another category it is false.
 const proto::gen::spawning::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
                                                    bool on_nether_bricks);
+
+// The categories, a bit each, of which something may come in this chunk by itself: by the lists of its biomes and of the
+// structures in it, and of these what is made here at all (a mind, its rules).
+u32 natural_categories(const world::Chunk& c);
 
 // What a mob of a type that costs something in the biome it is in weighs on the others (PotentialCalculator.PointCharge).
 struct SpawnCharge {

@@ -64,6 +64,18 @@ def record(p) -> dict:
         lock.sync()
         read()
 
+    def wither(x1: float, y1: float, z1: float, more: str = "") -> tuple:
+        """One of an even id - and no other: what summon_even throws out of the world for its odd id lives on down there for a while, its
+        bar on the screen, and shoots blue skulls for all that hurts it. So the ids are counted first, by what does nothing."""
+        for _ in range(8):
+            known = len(a.added)
+            lock.console(f'summon minecraft:armor_stand {p.ox} -300 {p.oz} {{Tags:["mp"]}}')
+            lock.sync()
+            read()
+            if a.added[known:] and a.added[-1] % 2:
+                break
+        return p.summon_even("wither", x1, y1, z1, more)
+
     def heads(eid: int) -> list:
         return [a.data.get(eid, {}).get(DATA[key], 0) for key in ("kTargetA", "kTargetB", "kTargetC")]
 
@@ -76,7 +88,7 @@ def record(p) -> dict:
     # ---- it gathers its strength: tick by tick, in a box that keeps its blast in
     begin()
     lock.console(f"fill {at((0, -1, 0))} {at((15, 9, 15))} minecraft:obsidian hollow")
-    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL + ",Invul:23,Health:100f")
+    eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL + ",Invul:23,Health:100f")
     heard, rows, blasts = len(a.level_events), [], []
     for _ in range(26):
         lock.run(1)
@@ -96,7 +108,7 @@ def record(p) -> dict:
         cow, _ = p.summon_even("cow", px + 0.5, float(py), pz + 0.5, BUTT)
         p.summon_even("zombie", *map(float, w((5, 0, 3))), ",NoAI:1b")
         wx, wy, wz = w((3, 0, 6))
-        eid, tag = p.summon_even("wither", wx + 0.5, float(wy), wz + 0.5, more)
+        eid, tag = wither( wx + 0.5, float(wy), wz + 0.5, more)
         facts, middle, sides = {}, [], []
         for tick in range(1, 51):
             known, was = len(a.added), p.asked(tag)
@@ -124,7 +136,7 @@ def record(p) -> dict:
     # ---- nobody there: a blue skull of each of two heads, once it was hit often enough; and none on easy
     for difficulty in ("easy", "normal", "hard"):
         begin(difficulty)
-        eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)
+        eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL)
         for _ in range(6):
             lock.console(f"damage @e[tag={tag},limit=1] 1")
         lock.sync()
@@ -141,8 +153,8 @@ def record(p) -> dict:
     for name, more in (("whole", ""), ("with half its health", ",Health:140f")):
         begin("easy")
         _, zombie = p.summon_even("zombie", *map(float, w((1, 0, 1))), ",NoAI:1b")
-        _, other = p.summon_even("wither", *map(float, w((1, 0, 5))), ",NoAI:1b")
-        _, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL + more)
+        _, other = wither( *map(float, w((1, 0, 5))), ",NoAI:1b")
+        _, tag = wither( x + 0.5, float(y), z + 0.5, STILL + more)
         facts = {}
 
         def hit(what: str, how: str) -> None:
@@ -171,7 +183,7 @@ def record(p) -> dict:
 
     # ---- what it breaks about it, and when
     begin()
-    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL + ",Health:200f")
+    eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL + ",Health:200f")
     about = {(1, 0, 0): "obsidian", (-1, 0, 0): "bedrock", (0, 0, 1): "chest", (0, 0, -1): "end_portal_frame", (1, 1, 1): "reinforced_deepslate",
              (1, 2, -1): "crying_obsidian", (-1, 3, 1): "stone", (0, 4, 0): "stone", (2, 0, 0): "stone", (-1, 0, -1): "barrier", (1, 3, 0): "light",
              (0, 3, 1): "glass", (-1, 2, 0): "iron_bars"}
@@ -189,6 +201,48 @@ def record(p) -> dict:
             facts[f"tick {tick:02}"] = left
     facts["dropped"], facts["heard"], facts["health"] = p.items_of(known), events(heard), p.of_tag(tag, "Health")
     out.append(("what a wither breaks", facts))
+
+    # ---- ...as somebody who breaks it: the bees of a nest come out, and layers of snow leave their balls
+    begin()
+    _, tag = wither( x + 0.5, float(y), z + 0.5, STILL)
+    bee = '{entity_data:{id:"minecraft:bee",NoAI:1b},ticks_in_hive:0,min_ticks_in_hive:100000}'
+    lock.console(f"setblock {x + 1} {y} {z} minecraft:bee_nest[facing=east]{{bees:[{bee},{bee}]}}")
+    lock.console(f"setblock {x - 1} {y} {z} minecraft:snow[layers=3]")
+    lock.console(f"damage @e[tag={tag},limit=1] 1")
+    lock.sync()
+    read()
+    known = len(a.added)
+    lock.run(20)
+    read()
+    balls = sum(a.data[e][mc.ITEM_DATA["kItem"]][1] for e in p.new_of("kItem", known) if a.data[e][mc.ITEM_DATA["kItem"]][0] == mc.ITEM["kSnowball"])
+    out.append(("a wither breaks a nest and snow", {"bees": len(p.new_of("kBee", known)), "snowballs": balls, "dropped": p.items_of(known)}))
+
+    # ---- after B, in survival; and who dies of a skull of its mends it, who wears thorns hurts it
+    begin()
+    lock.console(f"effect give {p.name_b} minecraft:resistance 1000 4 true")
+    lock.console("tp %s %r %d %r" % (p.name_b, x + 6.5, y, z + 0.5))
+    lock.console(f"gamemode survival {p.name_b}")
+    eid, _ = wither( x - 3.5, float(y), z + 0.5, STILL)
+    lock.sync()
+    lock.run(1)
+    read()
+    after = heads(eid)
+    lock.console(f"gamemode creative {p.name_b}")
+    lock.sync()
+    lock.run(20)
+    read()
+    out.append(("a wither is after B", {"all three after one": len(set(after)) == 1 and after[0] != 0, "once B is in creative": heads(eid)}))
+    lock.console(f"effect clear {p.name_b}")
+    for kind, more in (("cow", "Health:8f"), ("cow", BUTT[1:])):
+        begin()
+        _, tag = wither( *map(float, w((1, 0, 1))), ",NoAI:1b,Health:200f")
+        owner = p.of_tag(tag, "UUID").replace(" ", "")
+        lock.console(f'summon minecraft:{kind} {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","hit"],NoAI:1b,{more}}}')
+        lock.console(f'summon minecraft:wither_skull {x - 1.5!r} {y + 0.7!r} {z + 0.5!r} {{Tags:["mp"],Motion:[0.5d,0d,0d],Owner:{owner}}}')
+        lock.sync()
+        lock.run(5)
+        read()
+        out.append((f"its skull hits a cow of {'eight' if more == 'Health:8f' else 'a thousand'}", {"the wither has": p.of_tag(tag, "Health")}))
 
     # ---- its skull: how it flies, through air and through water, a black one and a blue one
     for blue in (0, 1):
@@ -239,7 +293,7 @@ def record(p) -> dict:
     for floor, there in (("grass_block", "air"), ("stone", "air"), ("sand", "air"), ("soul_sand", "air"), ("netherrack", "air"), ("farmland", "air"),
                          ("grass_block", "short_grass"), ("grass_block", "water")):
         begin()
-        _, killer = p.summon_even("wither", *map(float, w((2, 0, 2))), ",NoAI:1b")
+        _, killer = wither( *map(float, w((2, 0, 2))), ",NoAI:1b")
         lock.console(f"setblock {x} {y - 1} {z} minecraft:{floor}")
         lock.console(f"setblock {x} {y} {z} minecraft:{there}")
         _, tag = p.summon_even("bat", x + 0.5, float(y), z + 0.5, ",NoAI:1b")
@@ -250,7 +304,7 @@ def record(p) -> dict:
         read()
         out.append((f"a wither kills on {floor}, in {there}", {"a rose stands": a.block(x, y, z) == mc.BLOCK["kWitherRose"], "about": p.items_of(known)}))
     begin()
-    _, killer = p.summon_even("wither", *map(float, w((2, 0, 2))), ",NoAI:1b")
+    _, killer = wither( *map(float, w((2, 0, 2))), ",NoAI:1b")
     _, tag = p.summon_even("bat", x + 0.5, float(y), z + 0.5, ",NoAI:1b")
     known = len(a.added)
     lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {p.name_b}")
@@ -264,7 +318,7 @@ def record(p) -> dict:
     begin()
     for rule in ("mob_griefing", "mob_drops"):
         lock.console(f"gamerule minecraft:{rule} false")
-    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)
+    eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL)
     lock.console(f"setblock {x + 1} {y} {z} minecraft:glass")
     _, bat = p.summon_even("bat", *map(float, w((3, 0, 3))), ",NoAI:1b")
     lock.console(f"damage @e[tag={tag},limit=1] 1")
@@ -287,7 +341,7 @@ def record(p) -> dict:
 
     # ---- it dies, and it is peaceful
     begin()
-    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)
+    eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL)
     known = len(a.added)
     lock.console(f"kill @e[tag={tag}]")
     lock.sync()
@@ -301,7 +355,7 @@ def record(p) -> dict:
     facts["after twenty"] = [eid in a.mobs, len(bars)]
     out.append(("a wither dies", facts))
     begin()
-    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)
+    eid, tag = wither( x + 0.5, float(y), z + 0.5, STILL)
     known = len(a.added)
     lock.console("difficulty peaceful")
     lock.sync()

@@ -1000,7 +1000,10 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
     # SensorType: the field a sensor is entered by names its class. MemoryModuleType: what a memory's value is.
     sensor_types = fields_of(version, SENSING + "SensorType")
     for name, sensor in SENSORS.items():
-        if not re.search(rf"public static final SensorType<{sensor['class']}[<>\w]*> {name};", sensor_types):
+        # (`typed`: the field is of a class above it, and only what it is made with - "register(.., &AdultSensorAnyType."<init>")" - says which.)
+        if not re.search(rf"public static final SensorType<{sensor.get('typed', sensor['class'])}[<>\w]*> {name};", sensor_types) or (
+                "typed" in sensor and f'&{sensor["class"]}."<init>");' not in next(
+                    (line for line in sensor_types.splitlines() if line.startswith(f"    {name} = ")), "")):
             die(f"SensorType.{name} is no SensorType<{sensor['class']}>: gen_brains.SENSORS")
     for name, kind in MEMORIES.items():
         wanted = FIELD_TYPES[kind]

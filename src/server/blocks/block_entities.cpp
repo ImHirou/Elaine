@@ -175,17 +175,31 @@ bool Game::copper_chest_may_weather(BlockState state, BlockPos pos) const {
     return be && ((be->data & kOpaqueBlockEntity) || chests_[be->data].open == 0);
 }
 
-// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut. (Or a cat that sits there.)
-bool Game::chest_blocked(BlockPos at) const {
-    return (world::flags_of(world_.block(at.x, at.y + 1, at.z)) & world::state::kRedstoneConductor) != 0;
-}
-
 // ChestBlock.getConnectedBlockPos, of a chest that is half of a pair: where the other half is.
 bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) const {
     const ChestState c = chest_state(state);
     if (c.type == kSingle) return false;
     other = step(pos, connected_direction(c));
     return true;
+}
+
+// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut (isBlockedChestByBlock), or a cat that sits there
+// (isCatSittingOnChest) - in the block above it, told to or not (isInSittingPose). (Of a chest alone: an ender chest asks for the
+// block only.)
+bool Game::chest_blocked(BlockPos pos) const {
+    if (world::flags_of(world_.block(pos.x, pos.y + 1, pos.z)) & world::state::kRedstoneConductor) return true;
+    if (LIKELY(type_count(entity_type::kCat) == 0)) return false;
+    const world::Aabb over{{static_cast<double>(pos.x), static_cast<double>(pos.y + 1), static_cast<double>(pos.z)},
+                           {static_cast<double>(pos.x + 1), static_cast<double>(pos.y + 2), static_cast<double>(pos.z + 1)}};
+    const double reach = static_cast<double>(push_half_width_);
+    bool sat_on = false;
+    push_grid_.for_each(push_cell_of(over.min[0] - reach), push_cell_of(over.min[2] - reach), push_cell_of(over.max[0] + reach),
+                        push_cell_of(over.max[2] + reach), [&](u32 slot) {
+                            const u32 row = ents_.by_slot(slot);
+                            if (row == kNone || ents_.type[row] != entity_type::kCat || !sits(row)) return;
+                            sat_on |= world::intersects(over, box_of(row));
+                        });
+    return sat_on;
 }
 
 // RandomizableContainer.getLootTable() != null: the chest is still to be filled.

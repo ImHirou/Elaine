@@ -237,12 +237,17 @@ i32 Game::ear_radius(const world::BlockInfo& info) {
 bool Game::vibration_audible(u8 flags, u32 who, BlockState state) const {
     if (who != kNone) {
         if (who < players_.size() && players_[who].spectator()) return false;
-        // Entity.isSteppingCarefully: isShiftKeyDown, a player's. (And of a cat and an ocelot that stalk, which nobody here
-        // does.)
-        if ((flags & events::kIgnoredSneaking) && who < players_.size() && players_[who].shift) return false;
+        if ((flags & events::kIgnoredSneaking) && steps_carefully(who)) return false;
         if (dampens_vibrations(who)) return false;
     }
     return state == world::Section::kNoState || !events::in(events::kDampens, world::block_of(state));
+}
+
+// Entity.isSteppingCarefully: isShiftKeyDown, a player's; and of a cat and an ocelot that stalk "isCrouching()".
+bool Game::steps_carefully(u32 row) const {
+    if (row < players_.size()) return players_[row].shift;
+    const u32 type = ents_.type[row];
+    return UNLIKELY(type == entity_type::kCat || type == entity_type::kOcelot) && ents_.pose[row] == gen::pose::kCrouching;
 }
 
 // Entity.dampensVibrations: a warden, and an item of wool that lies about (ItemEntity: "getItem().is(DAMPENS_VIBRATIONS)").

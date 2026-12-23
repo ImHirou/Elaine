@@ -556,8 +556,16 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (rides) own.steps = false;
         own.floats_ridden = floats;
     }
-    const phys::Kind& kind =
-        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
+    // Whether it stalks or sprints, of a class that does (class_hooks.hpp): as its last thought left it, and again behind this
+    // one's.
+    const auto goes = hooks_of(ents_.type[row]).goes;
+    if (UNLIKELY(goes != nullptr)) {
+        if (!mvp->own_physics && !small && !shulker && !camel && !rides && !floats) own = phys::living_kind(ents_.type[row]);
+        goes(*this, row, own);
+    }
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats || goes != nullptr)
+                                 ? own
+                                 : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
@@ -646,8 +654,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
             mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims || goes != nullptr)) {
+            if (goes != nullptr && rides) mvp->body.swimming = false;  // updateSwimming: "&& !isPassenger()"
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
+        }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
             if (!thought) ambient_sound(row, *mind);
             steered();
@@ -680,6 +690,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 wants |= std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
                 if (camel) as_it_lies();
+                if (UNLIKELY(goes != nullptr)) goes(*this, row, own);
             }
             if (UNLIKELY(kind.water_travel != gp::kWaterDefault)) swims_on(row, *mind, kind, mvp->body);  // (mobs/swimming.cpp)
             if (UNLIKELY(put)) {
@@ -973,6 +984,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
+        if (UNLIKELY(sized_by_class(ents_.type[other])) && !in_search(other, box)) continue;  // (as wide as a dragon, some)
         const auto its = hooks_of(ents_.type[other]).pushable;
         const Answer says = LIKELY(its == nullptr) ? Answer::kSuper : its(*this, other);
         if (UNLIKELY(says == Answer::kNo)) continue;
@@ -1157,9 +1169,9 @@ void Game::move_in_push_grid(u32 slot, double x, double z) {
 
 // ---------------------------------------------------------------------------- who is a wall
 
-// Who is a wall to whatever moves (Entity.canBeCollidedWith: a shulker, a boat - gen::entity_type::Info::solid) is in a grid
-// of its own beside the one it is found in for everything else, in the same cell of either: every move asks for these, and
-// for nobody else.
+// Who is a wall to whatever moves (Entity.canBeCollidedWith: a shulker, a boat - gen::entity_type::Info::solid -, and whoever is
+// one at times: be_wall) is in a grid of its own beside the one it is found in for everything else, in the same cell of either:
+// every move asks for these, and for nobody else.
 void Game::enter_wall_grid(u32 slot) {
     Mover& mv = movers_[slot];
     mv.wall = wall_grid_.add(mv.gx, mv.gz, slot);
@@ -1170,6 +1182,17 @@ void Game::leave_wall_grid(u32 slot) {
     const u32 filler = wall_grid_.remove(mv.gx, mv.gz, mv.wall);
     if (filler != ~0u) movers_[filler].wall = mv.wall;
     mv.wall = kNone;
+}
+
+// One that is a wall now and not then (ClassHooks::solid, which says to whom) may be one to somebody from now on, or is one to
+// nobody. Its class says so wherever that changes: whoever is among the walls costs every move about it.
+void Game::be_wall(u32 row, bool on) {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size() || !(movers_[slot].in_grid || movers_[slot].in_still_grid) || (movers_[slot].wall != kNone) == on)
+        return;
+    if (!on) return leave_wall_grid(slot);
+    enter_wall_grid(slot);
+    wake_at_wall(row);
 }
 
 // EntityGetter.getEntityCollisions(source, area): is anybody who is a wall in `area` - but the one in the slot `but` -, and
@@ -1204,9 +1227,10 @@ bool Game::collides_with_all(u32 slot) const {
 
 bool Game::wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const {
     if (LIKELY(wall_grid_.size() == 0)) return false;
-    // How far a box of theirs may reach from where its entity is (side_of): a shulker's, open at a wall.
-    constexpr double kReach = 1.5;
-    static_assert([] {
+    // How far a box of theirs may reach from where its entity is (side_of): a happy ghast's is four blocks wide. (A shulker's,
+    // open at a wall: a block and a half.)
+    constexpr double kReach = 2.0;
+    static_assert(static_cast<double>(entity_type::kInfo[entity_type::kHappyGhast].width / 2.0f) <= kReach && [] {
         for (const entity_type::Info& info : entity_type::kInfo)
             if (info.solid && static_cast<double>(info.width / 2.0f) > kReach) return false;
         return true;
@@ -1223,6 +1247,9 @@ bool Game::wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>
                             if (entity_type::kInfo[ents_.type[row]].living && !alive(row)) return;
                             const world::Aabb box = box_of(row);
                             if (!world::intersects(wide, box)) return;
+                            if (const auto fn = hooks_of(ents_.type[row]).solid;
+                                UNLIKELY(fn != nullptr) && !fn(*this, row, ents_.by_slot(but)))
+                                return;
                             found = true;
                             if (boxes) boxes->push_back(box);
                         });
@@ -1237,6 +1264,18 @@ bool Game::no_collision(const world::Aabb& box, u32 but, world::Who who) const {
 
 // Somebody who is a wall is where it was not: an item at rest that it is in now has its own tick again, and looks for a way out
 // (ItemEntity.tick: noPhysics). When it goes nobody has to be told: what it holds up or stops is never at rest.
-void Game::wake_at_wall(u32 row) { wake_near({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}); }
+void Game::wake_at_wall(u32 row) {
+    const PoseSize size = size_of(row);
+    if (LIKELY(size.width <= 3.0f)) return wake_near({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
+    // (One that is wider than what lies about a block: every item in its box - unless it is a wall to its own kind alone.)
+    if (LIKELY(asleep_ == asleep_living_)) return;
+    if (const auto fn = hooks_of(ents_.type[row]).solid; UNLIKELY(fn != nullptr) && !fn(*this, row, kNone)) return;
+    const world::Aabb box = box_of(row, size);
+    const double side = static_cast<double>(phys::kItem.width) / 2.0;
+    item_grid_.for_each(item_cell_of(box.min[0] - side), item_cell_of(box.min[2] - side), item_cell_of(box.max[0] + side),
+                        item_cell_of(box.max[2] + side), [&](u32 slot) {
+                            if (movers_[slot].asleep && world::intersects(box, box_of(ents_.by_slot(slot)))) wake(slot);
+                        });
+}
 
 }  // namespace server

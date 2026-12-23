@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, and a sulfur cube, which a bucket may hold young.
+// (gen::mobs: a `baby` size), and a sulfur cube, which a bucket may hold young.
 // Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
@@ -43,12 +43,11 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
 }  // namespace
 
-// The kinds whose young there are: whatever thinks and has any - its class says how large one is -, and what an egg hatches or a
-// bucket holds.
+// The kinds whose young there are: whatever thinks and has any - its class says how large one is -, and what a bucket may hold.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kHappyGhast || type == entity_type::kSulfurCube;
+    return type == entity_type::kSulfurCube;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -107,8 +106,6 @@ PoseSize Game::young_size(u32 type) {
     // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
-    if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
     if (type == entity_type::kSulfurCube) return {info.width, info.height, info.eye_height};
     return {info.width * 0.5f, info.height * 0.5f, info.eye_height * 0.5f};  // LivingEntity.getDimensions: getAgeScale, a half
@@ -204,9 +201,9 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
-// The ages that count and that no pass comes by: of what nothing moves (a happy ghast). Few, nearly always none:
-// whatever moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it
-// (passed_by) -, nor is anybody whose age is nought.
+// The ages that count and that no pass comes by: of what nothing moves (a sulfur cube). Few, nearly always none: whatever
+// moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it (passed_by) -, nor
+// is anybody whose age is nought.
 void Game::count_apart(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone || std::exchange(movers_[slot].ages_apart, true)) return;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ai/long_jump.hpp"
+#include "phys/mth.hpp"
 #include "proto/packets.hpp"
 #include "proto/wire.hpp"
 #include "server/mobs/spawning.hpp"
@@ -76,6 +77,22 @@ TEST(Breeze, WhatIsInItsWayItFindsOut) {
     const double east[3] = {5, 0, 0};
     EXPECT_FALSE(ai::jump_vector(kHere, east, 1.4f, 60, 1e-9, kWidth, kHeight, nothing_there, asks));
     EXPECT_TRUE(ai::jump_vector(kHere, east, 1.4f, 60, 1e-9, kWidth, kHeight, ai::Unchecked{}, jumps));
+}
+
+// Entity.lookAt: nought is south (z), a quarter turn to the right west; "Mth.wrapDegrees" has a half turn as -180. Down is more
+// than nothing. (Mth.atan2 is a table: near enough an angle, not to the bit.)
+TEST(Breeze, HowOneIsTurnedToAPlace) {
+    struct {
+        double x, y, z;
+        float yaw, pitch;
+    } const ways[] = {{0, 0, 3, 0, 0},           {-3, 0, 0, 90, 0},         {3, 0, 0, -90, 0},         {0, 0, -3, -180, 0},
+                      {-4, 0, 5, 38.6598f, 0},   {-4, 0, -5, 141.3402f, 0}, {4, 0, -5, -141.3402f, 0}, {0, 2, 2, 0, -45},
+                      {3, -5, 4, -36.8699f, 45}, {0, 7, 0, -90, -90},       {0, -7, 0, -90, 90}};
+    for (const auto& way : ways) {
+        const phys::Turned turned = phys::turned_along(way.x, way.y, way.z);
+        EXPECT_NEAR(turned.yaw, way.yaw, 1e-3) << way.x << ' ' << way.y << ' ' << way.z;
+        EXPECT_NEAR(turned.pitch, way.pitch, 1e-3) << way.x << ' ' << way.y << ' ' << way.z;
+    }
 }
 
 // EntityType.isBlockDangerous(state), which it asks of the block it would come down on: what burns

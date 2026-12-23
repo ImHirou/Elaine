@@ -382,9 +382,8 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose
-type has no mind here - of the types a structure comes with (a cat, a sulfur cube) it is not read and kept as it was said, for the
-day there is a mind to read it (`kUnread` in
-`server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: the coat of a cat.
+type has no mind here - of a sulfur cube it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+`server/save/entity_tags.cpp`, `entity::Cold::unread`).
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
@@ -2911,7 +2910,7 @@ told that somebody glides, and when it is over.
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
 `DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size, a rider, a
 pillager that is a raid's captain - which is as the mob is made; who lit a TNT; the world
-border, a wither's or a warden's own; statistics and advancements.
+border, a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -4917,7 +4916,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a cat, a sulfur cube - is a body that
+Whatever lives is made. What has no mind here - a sulfur cube - is a body that
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
