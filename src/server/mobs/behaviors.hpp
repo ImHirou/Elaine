@@ -77,7 +77,7 @@ struct PrepareRamState {   // PrepareRamNearestTarget
     proto::BlockPos at;    // ...and its targetPosition: the block the target was in when it was chosen
     bool has_candidate, has_reached;
 };
-struct FindLandState {  // TryFindLand, TryFindLandNearLiquid
+struct FindLandState {  // TryFindLand, TryFindLandNearLiquid, TryFindLiquid
     i64 next_ok;        // nextOkStartTime
 };
 struct CroakState {  // Croak
@@ -263,6 +263,7 @@ struct Behaviors {
     static bool find_land_trigger(T& t, const Row& row, void* state);
     static bool find_land_near_liquid_trigger(T& t, const Row& row, void* state);
     static bool lay_spawn_trigger(T& t, const Row& row, void* state);
+    static bool find_liquid_trigger(T& t, const Row& row, void* state);
     static void sense_in_water(T& t);
     // ---- mob_creaking.cpp
     static bool can_move(const T& t);  // "Creaking::canMove"

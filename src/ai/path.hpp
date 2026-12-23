@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The path search: net.minecraft.world.level.pathfinder of 26.3 - PathFinder, BinaryHeap, Node, Target,
-// Path - and the evaluator that says what the neighbours of a node are (walk_nodes.cpp:
-// WalkNodeEvaluator). docs/conventions/pathfinding.md is the rule of this file.
+// Path - and the evaluators that say what the neighbours of a node are (walk_nodes.cpp:
+// WalkNodeEvaluator; swim_nodes.cpp: SwimNodeEvaluator). docs/conventions/pathfinding.md is the rule of this file.
 //
 // A path is vanilla's, node for node: which way a mob takes round a fence is seen, and farms are built on
 // it. So the order is vanilla's and is not improved - the heap is BinaryHeap method for method (which of two
@@ -46,6 +46,9 @@ struct Walker {
     bool shallow = false;  // prefersShallowSwimming: water ten blocks and more below the sea's level costs one more
     bool frog = false;     // Frog.FrogNodeEvaluator: a cell over a lily pad or a big dripleaf is open
     i32 sea_level = 0;     // Level.getSeaLevel(), of what is `shallow`
+    // ---- of what only swims (SwimNodeEvaluator: swim_nodes.cpp), and of that what goes through the air over the water
+    bool swims = false;
+    bool breaches = false;  // allowBreaching: a dolphin's
     // ---- of a creaking that is bound to a heart (Creaking.HomeNodeEvaluator): the heart's block, and how far from it the mob
     // is ("homePos.distSqr(context.mobPosition())") - a cell further than thirty-two blocks from the one, and no nearer than the
     // mob itself is, is BLOCKED
@@ -228,6 +231,9 @@ struct Search {
 // one. `out`: room for 32, as PathFinder has.
 u32 walk_start(Search& q);
 u32 walk_neighbors(Search& q, u32 node, u32* out);
+// SwimNodeEvaluator.getStart, getNeighbors (swim_nodes.cpp), of a walker that `swims`.
+u32 swim_start(Search& q);
+u32 swim_neighbors(Search& q, u32 node, u32* out);
 
 }  // namespace detail
 

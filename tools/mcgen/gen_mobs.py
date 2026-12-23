@@ -76,6 +76,12 @@ PORTED = {
     "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
     "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
     "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
+    # ...of what only swims (swim_nodes.cpp, navigation.cpp, control.cpp), a turtle's class of what does both, a fish's control
+    "net.minecraft.world.level.pathfinder.SwimNodeEvaluator": "12e9ab7536cd",
+    "net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation": "84fa9f28178d",
+    "net.minecraft.world.entity.ai.control.SmoothSwimmingLookControl": "17a14c31c31d",
+    "net.minecraft.world.entity.animal.turtle.Turtle$TurtlePathNavigation": "63f750b1a7ee",
+    "net.minecraft.world.entity.animal.fish.AbstractFish$FishMoveControl": "7d13c128cd50",
     # ...and a strider's, to which lava is a place to stop at (navigation.cpp: nav_stable_destination, walker_of)
     "net.minecraft.world.entity.monster.Strider$StriderPathNavigation": "f93068ccc57f",
     # ...and a creaking's, each of which does nothing while it may not move (Game::creaking_frozen, server/mobs/mob_creaking.cpp),
@@ -337,6 +343,19 @@ GOALS = {
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
     "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim, and a fish's own class of it,
+    # which one that follows another does not begin; the way back into water of what lies by it; the way up of what has little
+    # air left, which nothing interrupts (`kept`: isInterruptable says no); a fish that swims behind another of its kind
+    "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                           "digest": {"RandomSwimmingGoal": "4b02ba0c17e8", "RandomStrollGoal": "b004d4c2b2a8"}},
+    "AbstractFish$FishSwimGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                  "digest": {ENTITY_ + "animal.fish.AbstractFish$FishSwimGoal": "e54b1df304d7",
+                                             "RandomSwimmingGoal": "4b02ba0c17e8", "RandomStrollGoal": "b004d4c2b2a8"}},
+    "TryFindLiquidGoal": {"flags": "", "declares": {"canUse", "start"}, "digest": {"TryFindLiquidGoal": "cd3af495f9b2"}},
+    "BreathAirGoal": {"flags": "MOVE LOOK", "kept": True, "declares": {"canUse", "canContinueToUse", "isInterruptable", "start", "tick"},
+                      "digest": {"BreathAirGoal": "1797761fda70"}},
+    "FollowFlockLeaderGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                              "digest": {"FollowFlockLeaderGoal": "0b89c9f38b19"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -419,7 +438,12 @@ PORTED_MIND = {
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
-#     nav         createNavigation: "wall_climber" (WallClimberNavigation), "frog", "strider" - else the ground's
+#     nav         createNavigation, by NAVIGATIONS: "wall_climber", "amphibious", "water_bound" ... - else the ground's
+#     smooth_swim the five numbers a SmoothSwimmingMoveControl is made with, of a class that makes one - or whose own control,
+#                 `move_control`, is a class of it (an axolotl's: "super(axolotl, 85, 10, 0.1f, 0.5f, 0)")
+#     smooth_look how far from its body a SmoothSwimmingLookControl lets the head be, likewise (`look_control`)
+#     move_control  the class of the move control its constructor makes, where that is another than those two: a fish's is
+#                 ai::fish_move_control, any other its class's own to tick, at the end of its step (docs/conventions/mob-ai.md)
 #     bow         (getHardAttackInterval, getAttackInterval): the least ticks between a skeleton's shots, on hard and else
 #     arrow       what its getArrow does to an arrow behind ProjectileUtil.getMobArrow: ("slowness", 600) - an effect of
 #                 so many ticks (Arrow.addEffect) - or ("fire", 100.0) - alight for so many seconds (igniteForSeconds)
@@ -494,6 +518,27 @@ PORTED_MOBS = {
             "ageBoundaryReached": "left out: riding (a boat that a grown one no longer fits)", "getBabyStartAge": "engine",
             "isBaby": "ported", "setBaby": "ported", "getSpeedUpSecondsWhenFeeding": "ported", "getForcedAge": "ported",
             "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
+        },
+    },
+    # ---- what lives in the water: a fish and a squid, and what does and has young. (What they are is all of it said by tables: the
+    # air they have out of it - gen_damage.GILLS, Game::gasp -, no current that carries them - gen_physics.NOT_PUSHED_BY_FLUID -,
+    # where they spawn - gen_spawning -, what they are worth, and that no lead holds them.)
+    "WaterAnimal": {
+        "class": ENTITY + "animal.fish.WaterAnimal",
+        "interval": 120,
+        "declares": {
+            "checkSpawnObstruction": "elsewhere", "getAmbientSoundInterval": "engine", "getBaseExperienceReward": "elsewhere",
+            "handleAirSupply": "elsewhere", "baseTick": "elsewhere", "isPushedByFluid": "elsewhere", "canBeLeashed": "elsewhere",
+            "checkSurfaceWaterAnimalSpawnRules": "elsewhere",
+        },
+    },
+    "AgeableWaterCreature": {
+        "class": ENTITY + "animal.AgeableWaterCreature",
+        "interval": 120,
+        "declares": {
+            "checkSpawnObstruction": "elsewhere", "getAmbientSoundInterval": "engine", "getBaseExperienceReward": "elsewhere",
+            "handleAirSupply": "elsewhere", "baseTick": "elsewhere", "isPushedByFluid": "elsewhere", "canBeLeashed": "elsewhere",
+            "checkSurfaceAgeableWaterCreatureSpawnRules": "elsewhere",
         },
     },
     "Animal": {         # server/mobs/mob_animals.cpp
@@ -1653,15 +1698,19 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
                 "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
                 "water_sensitive": False,
                 # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
-                # applyGravity), of a class that makes one; None: MoveControl.
-                "smooth_swim": None}
+                # applyGravity), of a class that makes one; None: MoveControl. SmoothSwimmingLookControl(mob, maxYRotFromCenter).
+                "smooth_swim": None, "smooth_look": None, "move_control": None}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin", "strider"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
                "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation",
-               "creaking": "Creaking$CreakingPathNavigation", "strider": "Strider$StriderPathNavigation"}
+               "creaking": "Creaking$CreakingPathNavigation", "strider": "Strider$StriderPathNavigation",
+               "water_bound": "WaterBoundPathNavigation", "turtle": "Turtle$TurtlePathNavigation"}
 # ...of which an inner class that is not static is handed the mob twice: it is within it.
 INNER_NAVIGATIONS = {"Creaking$CreakingPathNavigation"}
+# The controls of a class's own that Game::think runs in Mob's place, or that are Mob's and a question before it (server/mobs/mobs.cpp).
+OWN_CONTROLS = {"Shulker$ShulkerLookControl", "Camel$CamelMoveControl", "Camel$CamelLookControl", "Frog$FrogLookControl",
+                "Creaking$CreakingLookControl", "Creaking$CreakingMoveControl"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
@@ -1854,13 +1903,35 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}({handed});"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
     # The control its constructor makes in the place of Mob's.
-    smooth = re.search(r"^    this\.moveControl = new SmoothSwimmingMoveControl\((.*)\);$", text, re.M)
+    def control(field: str, smooth: str, own: str) -> str | None:
+        """The numbers the control in `field` is made with where it is a `smooth` one, or `own`, a class of that; else None."""
+        made = re.search(rf"^    this\.{field} = new ([\w$]+)\((.*)\);$", text, re.M)
+        if (own in entry) != bool(made and made.group(1) == entry.get(own)):
+            die(f"{where}.{own}: {entry['class']} makes a {made.group(1) if made else 'Mob'}'s")
+        if made and made.group(1) not in (smooth, entry.get(own), *OWN_CONTROLS):
+            die(f"{where}: {entry['class']} makes a {made.group(1)}: enter it as `{own}` - or in OWN_CONTROLS, where think() has a word for it")
+        if own in entry:
+            body = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"].rsplit(".", 1)[0] + "." + entry[own]]),
+                                 None, fields=False)
+            if not re.search(rf" extends {smooth}\b", body.splitlines()[0]):
+                return None
+            made = re.search(r"^    super(\()(.*)\);$", body, re.M)
+        elif not made or made.group(1) != smooth:
+            return None
+        return made.group(2).split(", ", 1)[1] if ", " in made.group(2) else ""
     said = None
     if "smooth_swim" in entry:
         turn_x, turn_y, wet, dry, gravity = entry["smooth_swim"]
-        said = f"this, {turn_x}, {turn_y}, {wet!r}f, {dry!r}f, {int(gravity)}"
-    if (smooth.group(1) if smooth else None) != said:
-        die(f"{where}.smooth_swim: {entry['class']} makes a SmoothSwimmingMoveControl({smooth.group(1) if smooth else None})")
+        number = lambda v: str(int(v)) if v in (0.0, 1.0, 2.0) else f"{v!r}f"     # noqa: E731 (as pseudo prints a float)
+        said = f"{turn_x}, {turn_y}, {number(wet)}, {number(dry)}, {int(gravity)}"
+    if (swims := control("moveControl", "SmoothSwimmingMoveControl", "move_control")) != said:
+        die(f"{where}.smooth_swim: {entry['class']} makes a SmoothSwimmingMoveControl({swims})")
+    # (Of the numbers of an inner class's super call only those of its own constructor are read: "super(axolotl, maxYRotFromCenter)".)
+    looks = control("lookControl", "SmoothSwimmingLookControl", "look_control")
+    if (looks is not None) != ("smooth_look" in entry) or (looks is not None and looks != str(entry["smooth_look"]) and not (
+            "look_control" in entry and looks == "maxYRotFromCenter"
+            and re.search(rf"^    this\.lookControl = new [\w$]+\(.*, {entry['smooth_look']}\);$", text, re.M))):
+        die(f"{where}.smooth_look: {entry['class']} makes a SmoothSwimmingLookControl({looks})")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
     shots = (first("getHardAttackInterval"), first("getAttackInterval"))
@@ -2286,6 +2357,10 @@ inline constexpr unsigned char kFloor[] = {
     if fluid_tags.get("minecraft:frog_tries_to_find_land_near") != [static_regs["minecraft:fluid"]["entries"]["minecraft:water"]["protocol_id"]]:
         die("the fluid tag #frog_tries_to_find_land_near is not minecraft:water alone: server/mobs/behaviors_water.cpp asks "
             "world::holds_water_source for it")
+    # ...and where TryFindLiquidGoal and TryFindLiquid are given a dolphin's and an axolotl's (goals_water.cpp, behaviors_water.cpp).
+    for tag in ("dolphin_tries_to_find", "axolotl_tries_to_find"):
+        if fluid_tags.get(f"minecraft:{tag}") != fluid_tags["minecraft:frog_tries_to_find_land_near"]:
+            die(f"the fluid tag #{tag} is not minecraft:water alone: TryFindLiquidGoal and TryFindLiquid ask world::holds_water_source for it")
     dye_mix = _dye_mix(data, colors)
     if "minecraft:edible_for_sheep" not in block_tags:
         die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
@@ -2459,7 +2534,7 @@ inline constexpr unsigned char kFloor[] = {
         if kind is None:
             die(f"{cls} is a goal of {t['name']} and no kind of gen_mobs.GOALS")
         flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in kind.get("flags", "").split())
-        bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0)
+        bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0) | (4 if kind.get("kept") else 0)
         f = [0.0, 0.0, 0.0]
         speed = speed2 = 0.0
         item_first = item_count = type_first = type_count = n = 0
@@ -2470,7 +2545,7 @@ inline constexpr unsigned char kFloor[] = {
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
                    "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal", "RunAroundLikeCrazyGoal",
-                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal") or melee:
+                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal", "RandomSwimmingGoal", "AbstractFish$FishSwimGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)
@@ -2488,6 +2563,8 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(of_class(params["of"], t["name"]))
         if cls == "RandomStrollGoal":
             n = params.get("interval", 120)     # RandomStrollGoal(mob, speedModifier, interval = DEFAULT_INTERVAL)
+        if cls in ("RandomSwimmingGoal", "AbstractFish$FishSwimGoal"):
+            n = params["interval"]      # RandomSwimmingGoal(mob, speedModifier, interval); a fish's: "super(fish, 1, 40)"
         if cls == "WaterAvoidingRandomStrollGoal":
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
@@ -2660,11 +2737,16 @@ inline constexpr unsigned char kFloor[] = {
             arrow_effect = effect_ids["minecraft:" + facts["arrow"][0]]["protocol_id"]
             arrow_ticks = facts["arrow"][1]
         turns = facts["smooth_swim"] or (0, 0, 0.0, 0.0, False)
+        nav = facts["nav"]
+        if nav == "water_bound" and short == "dolphin":     # WaterBoundPathNavigation: "allowBreaching = mob.is(EntityTypes.DOLPHIN)"
+            nav = "breaching"
+        control = ("kControlSmooth" if facts["smooth_swim"] else "kControlMove" if not facts["move_control"] else
+                   "kControlFish" if facts["move_control"] == "AbstractFish$FishMoveControl" else "kControlOwn")
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
             f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
-            f"kNav{''.join(p.capitalize() for p in facts['nav'].split('_'))}, kFall{facts['fall'].capitalize()}, "
+            f"kNav{''.join(p.capitalize() for p in nav.split('_'))}, kFall{facts['fall'].capitalize()}, "
             f"{'true' if short in burns else 'false'}, {'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
             f"{ambient_id if ambient_id is not None else 'kNoSound'}, {cfloat32(facts['volume'])}, "
@@ -2676,7 +2758,8 @@ inline constexpr unsigned char kFloor[] = {
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
             f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
-            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}}},  // {short}\n")
+            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}, "
+            f"{control}, {facts['smooth_look'] or 0}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -2685,6 +2768,7 @@ inline constexpr unsigned char kFloor[] = {
 inline constexpr unsigned char kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFlagTarget = 8;
 inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTick
 inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: the row is there, and never runs
+inline constexpr unsigned char kRowKept = 4;       // Goal.isInterruptable says no: nobody takes a flag from it
 // GoalRow::opts: what a goal's constructor was told, of the kinds that fight.
 inline constexpr unsigned short kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
 inline constexpr unsigned short kOptMustSee = 2;       // TargetGoal.mustSee
@@ -2727,10 +2811,18 @@ inline constexpr GoalRow kRows[] = {
 // ---- a mob type that thinks: its rows, and what the engine asks of its classes.
 inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
 inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
-inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation: it walks and swims
-inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
-inline constexpr unsigned char kNavCreaking = 4;     // Creaking.CreakingPathNavigation: the ground's, with Creaking.HomeNodeEvaluator
-inline constexpr unsigned char kNavStrider = 5;      // Strider.StriderPathNavigation: the ground's, to which lava is ground
+inline constexpr unsigned char kNavCreaking = 2;     // Creaking.CreakingPathNavigation: the ground's, with Creaking.HomeNodeEvaluator
+inline constexpr unsigned char kNavStrider = 3;      // Strider.StriderPathNavigation: the ground's, to which lava is ground
+// (...and from here on what goes in the water: ai::in_the_water)
+inline constexpr unsigned char kNavFirstOfWater = 16;
+inline constexpr unsigned char kNavAmphibious = 16;  // AmphibiousPathNavigation: it walks and swims
+inline constexpr unsigned char kNavFrog = 17;        // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
+inline constexpr unsigned char kNavTurtle = 18;      // ...Turtle.TurtlePathNavigation
+inline constexpr unsigned char kNavWaterBound = 19;  // WaterBoundPathNavigation: it swims, and that is all
+inline constexpr unsigned char kNavBreaching = 20;   // ...of a dolphin, which goes through the air as well
+// Mob::move_control: which MoveControl it has - Mob's, SmoothSwimmingMoveControl (Mob::smooth), AbstractFish.FishMoveControl,
+// or one of its class's own, which its class ticks at the end of its step.
+inline constexpr unsigned char kControlMove = 0, kControlSmooth = 1, kControlFish = 2, kControlOwn = 3;
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
@@ -2885,6 +2977,8 @@ struct Mob {
     float arrow_fire;
     unsigned char brain;                     // kBrains[brain]: the Brain its class makes (makeBrain); kNoBrain
     SmoothSwim smooth;                       // its MoveControl, of a class that makes a SmoothSwimmingMoveControl
+    unsigned char move_control;              // kControl*
+    unsigned char smooth_look;               // SmoothSwimmingLookControl.maxYRotFromCenter, of a class that makes one; 0: LookControl
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

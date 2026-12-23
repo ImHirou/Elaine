@@ -18,7 +18,7 @@
 //   Entity.updateFluidInteraction, EntityFluidInteraction.update, CurrentAccumulator.applyTo,
 //   FlowingFluid.getFlow (world/fluid.*); ItemEntity.setFluidMovement; LivingEntity.travelInFluid,
 //   travelInWater, travelInLava, getFluidFallingAdjustedMovement, jumpOutOfFluid, and
-//   travelInWater of the classes that have their own (Kind::water_travel)   ->  in a fluid
+//   travelInWater of the classes that have their own (Kind::water_travel), Squid.travel (Kind::drifts)   ->  in a fluid
 //   ThrowableProjectile.tick, AbstractArrow.tick (how they move), Projectile.shoot, shootFromRotation,
 //   updateRotation, onAboveBubbleColumn / onInsideBubbleColumn, ProjectileDeflection.REVERSE   ->  what flies
 //
@@ -38,7 +38,7 @@
 //
 // What is NOT here:
 //   * what a mob wants: the input a tick moves it by is handed in (Steer - src/ai and the game write it);
-//     swimming;
+//     and of what swims, whether it is after somebody (Body::keeps_up, wants_to_swim);
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
@@ -71,7 +71,15 @@ struct Kind {
     bool pushed_by_fluid = true;   // Entity.isPushedByFluid(): a current carries it
     u8 water_travel = 0;           // gen::physics::kWater*: LivingEntity.travelInWater, or its class's own
     float water_slow_down = 0.8f;  // LivingEntity.getWaterSlowDown()
-    double jump_threshold = 0.0;   // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    // Of one that glides (kWaterGlide), or swims (kWaterSwims: a drowned): what pushes it on by its input ("moveRelative(0.01f,
+    // input)"; 0: its own speed), and what it sinks by behind that while nothing keeps it up (Body::keeps_up).
+    float water_push = 0.0f;
+    double water_sink = 0.0;
+    // A Squid: "travel(input) { move(MoverType.SELF, getDeltaMovement()); }", in water and out of it.
+    bool drifts = false;
+    // What it breathes with (gen::damage::kGills*): of what breathes water alone a tick says that it is out of it (kDry).
+    u8 gills = 0;
+    double jump_threshold = 0.0;  // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
@@ -318,6 +326,8 @@ inline constexpr u8 kHurtCactus = 8;      // CactusBlock.entityInside
 inline constexpr u8 kHurtBerries = 16;    // SweetBerryBushBlock.entityInside: it moved in a bush that has grown
 inline constexpr u8 kInWitherRose = 64;   // (no hurt by itself) WitherRoseBlock.entityInside: its keeper gives it the effect
 inline constexpr u8 kEyesInWater = 32;  // (no hurt by itself) LivingEntity.baseTick found its eyes in water: it holds its breath
+inline constexpr u8 kDry =
+    128;  // (no hurt by itself) its base tick found one that breathes water in none (Kind::gills): it gasps
 
 // One leg of what an entity moved in a tick (Entity.Movement), kept for the blocks it passed through.
 struct Movement {
@@ -383,6 +393,18 @@ struct Body {
     // (The game's to set.) Spider.isClimbing: it ran into something as its last tick moved it; a player's: LivingEntity.
     // onClimbable, by the block it is in.
     bool climbs = false;
+    // (The game's to set, behind the thought.) Of one that sinks (Kind::water_sink): it is after somebody ("getTarget() !=
+    // null"), or its class says that it does not (Guardian.isMoving) - and of a turtle that goes home, that it does not within
+    // twenty blocks of there, which is asked where its move ends ("homePos.closerToCenterThan(position(), 20.0)").
+    bool keeps_up = false;
+    bool has_berth = false;
+    i32 berth[3] = {0, 0, 0};
+    // (The game's to set, before the tick and behind the thought.) Drowned.wantsToSwim() of one that has its AI: under water it
+    // swims then (kWaterSwims), and no current carries it.
+    bool wants_to_swim = false;
+    bool swimming = false;            // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
+    bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
+    bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
     bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
     bool discard_friction = false;    // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
@@ -674,6 +696,12 @@ float angular_friction(const World& w, const Motion& m, const Body& b);
 // ...and from aiStep's "jump" on: the jump (jumpFromGround, jumpInLiquid: Body::needs_sync),
 // travel(xxa, yya, zza) turned by `yaw` (Entity.yRot, degrees), applyEffectsFromBlocks.
 void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw);
+// A goal that moves its mob itself, in the middle of the thought (BreathAirGoal.tick): "mob.moveRelative(speed, new Vec3(mob.xxa,
+// mob.yya, mob.zza)); mob.move(MoverType.SELF, mob.getDeltaMovement())". The tick's own move goes on from where this ends, and
+// the blocks are asked about both ways.
+void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float speed, float yaw);
+// Entity.isUnderWater(): "wasEyeInWater && isInWater()".
+constexpr bool under_water(const Body& b) { return b.was_eyes_in_water && b.in_water; }
 // ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not
 // moved, and the blocks it is in still do to it what they do.
 void living_stay(World& w, const Kind& k, Motion& m, Body& b);

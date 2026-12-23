@@ -337,11 +337,12 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             // (Game::tick_living: what a tick hurt, what counts a hit down, what holds its breath or has lost some, does not
             // rest.)
             const bool hurting =
-                l.sc->lives && (l.b.burned || l.b.lava_hurts || l.b.fire_hurts || (l.b.hurts & ~phys::kEyesInWater) ||
-                                l.b.landed || !l.vitals.at_rest() || l.b.freezes || l.frozen > 0 ||
-                                l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
-                                ((l.b.hurts & phys::kEyesInWater) &&
-                                 !(proto::gen::damage::kEntity[l.sc->type].flags & proto::gen::damage::kBreathesWater)));
+                l.sc->lives &&
+                (l.b.burned || l.b.lava_hurts || l.b.fire_hurts || (l.b.hurts & ~(phys::kEyesInWater | phys::kDry)) ||
+                 l.b.landed || !l.vitals.at_rest() || l.b.freezes || l.frozen > 0 ||
+                 l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
+                 ((l.b.hurts & phys::kEyesInWater) &&
+                  !(proto::gen::damage::kEntity[l.sc->type].flags & proto::gen::damage::kBreathesWater)));
             if (l.sc->lives && fate == phys::Fate::kStays) {
                 // Game::tick_health, of the health alone: the tick's hurts in the order vanilla's tick
                 // deals them out - Entity.baseTick (the fire it is on, the void), LivingEntity's (a

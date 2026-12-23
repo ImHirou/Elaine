@@ -75,7 +75,8 @@ struct Layout {
     Layout() {
         for (usize i = 0; i < kRows; ++i) {
             const mobs::GoalRow& r = mobs::kRows[i];
-            rows[i] = {r.priority, r.flags, (r.bits & mobs::kRowEveryTick) != 0, true, (r.bits & mobs::kRowLeftOut) != 0};
+            rows[i] = {r.priority, r.flags, (r.bits & mobs::kRowEveryTick) != 0, (r.bits & mobs::kRowKept) == 0,
+                       (r.bits & mobs::kRowLeftOut) != 0};
         }
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
@@ -238,7 +239,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.follow_range = static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange));
     s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
     s.on_ground = mv.body.on_ground;
-    s.in_water = mv.body.in_water;
+    s.in_water = mv.body.in_water, s.eyes_in_water = mv.body.eyes_in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)
@@ -387,21 +388,29 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
     if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);   // Camel.CamelMoveControl
-    if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
+    const bool still =
+        UNLIKELY(m.bits & ai::kHoldsStill);  // (an axolotl that plays dead: neither its move nor its look control ticks)
+    if (UNLIKELY(t.type.move_control == mobs::kControlSmooth)) {
         // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
         // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
-        if (t.type.smooth.gravity && t.self.in_water) {
+        if (t.type.smooth.gravity && t.self.in_water && !still) {
             ents_.vx[t.row] = ents_.vx[t.row] + 0.0;
             ents_.vy[t.row] = ents_.vy[t.row] + gp::kEntity[m.type].control_in_water;
             ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
         }
-        ai::smooth_swim_control(m, t.self, t.type.smooth);
-    } else if (LIKELY(!frozen)) {
+        if (LIKELY(!still)) ai::smooth_swim_control(m, t.self, t.type.smooth);
+    } else if (UNLIKELY(t.type.move_control == mobs::kControlFish)) {
+        double vel[3] = {ents_.vx[t.row], ents_.vy[t.row], ents_.vz[t.row]};
+        ai::fish_move_control(m, t.self, vel);
+        ents_.vx[t.row] = vel[0], ents_.vy[t.row] = vel[1], ents_.vz[t.row] = vel[2];
+    } else if (LIKELY(!frozen && t.type.move_control == mobs::kControlMove)) {  // (kControlOwn: its class's step has ticked it)
         ai::move_control(m, t.self, world_);
     }
     if (UNLIKELY(frozen))
         ;
-    else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
+    else if (UNLIKELY(t.type.smooth_look != 0)) {  // SmoothSwimmingLookControl
+        if (LIKELY(!still)) ai::smooth_look_control(m, t.self, t.type.smooth_look, &t.way().nav);
+    } else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
     else if (LIKELY(!(t.type.classes & mobs::kClassCamel) || !ents_.mounted(t.row) || controlling_passenger(t.row) == kNone))
         // (Camel.CamelLookControl.tick: "if (!hasControllingPassenger()) super.tick()": a mob steers it - a player's has no
@@ -515,7 +524,7 @@ bool Game::think_at_rest(u32 slot) {
     // woke it while it thought - a blow that threw it back.)
     // (A creaking that may not move rests on its way: what its MoveControl still wants is for later.)
     bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 ||
-                 (!ai::move_control_idle(m, t.type.smooth) && !creaking_frozen(t.row)) ||
+                 (!ai::move_control_idle(m, t.type.move_control) && !creaking_frozen(t.row)) || movers_[slot].body.stroked ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)

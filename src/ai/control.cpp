@@ -14,8 +14,27 @@ constexpr double kDegrees = 57.2957763671875;  // (double) (180.0f / (float) Mat
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// MoveControl.rotlerp: `a` turned towards `b` by at most `max`, and kept between 0 and 360.
-ALWAYS_INLINE float rotlerp(float a, float b, float max) {
+// LookControl.getYRotD and getXRotD: which way what it looks at lies - false for what is this near in both.
+ALWAYS_INLINE bool yaw_to_look(const Mind& m, const Self& self, float& wanted) {
+    const double xd = m.look[0] - self.x, zd = m.look[2] - self.z;
+    if (!(std::fabs(zd) > 9.999999747378752E-6 || std::fabs(xd) > 9.999999747378752E-6)) return false;
+    wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+    return true;
+}
+ALWAYS_INLINE bool pitch_to_look(const Mind& m, const Self& self, float& wanted) {
+    const double xd = m.look[0] - self.x, yd = m.look[1] - self.eye_y(), zd = m.look[2] - self.z;
+    const double sd = std::sqrt(xd * xd + zd * zd);
+    if (!(std::fabs(yd) > 9.999999747378752E-6 || std::fabs(sd) > 9.999999747378752E-6)) return false;
+    wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * kDegrees));
+    return true;
+}
+ALWAYS_INLINE void set_pitch(Self& self, float pitch) {  // Entity.setXRot
+    if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);
+}
+
+}  // namespace
+
+float rotlerp(float a, float b, float max) {
     float result = a + clamp_f(wrap_degrees(b - a), -max, max);
     if (result < 0.0f)
         result += 360.0f;
@@ -24,7 +43,17 @@ ALWAYS_INLINE float rotlerp(float a, float b, float max) {
     return result;
 }
 
-}  // namespace
+void turn_to(Mind& m, Self& self, double xd, double zd) {
+    const float wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+    const float yaw = rotlerp(self.yaw, wanted, 90.0f);
+    if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+    m.body_yaw = self.yaw;
+}
+
+void ease_speed(Mind& m, const Self& self) {
+    const float wanted = static_cast<float>(m.speed_modifier * self.movement_speed);
+    set_speed(m, m.steer.speed + 0.125f * (wanted - m.steer.speed));  // Mth.lerp: "start + alpha * (end - start)"
+}
 
 void move_control(Mind& m, Self& self, const world::Dimension& blocks) {
     if (m.move_op == kMoveStrafe) {
@@ -129,24 +158,47 @@ void look_control(Mind& m, Self& self, bool keeps_pitch, const Nav* way) {
     if (LIKELY(!keeps_pitch)) self.pitch = 0.0f;  // resetXRotOnTick
     if (m.look_cooldown > 0) {
         --m.look_cooldown;
-        // getYRotD, getXRotD: none for what is this near in both.
-        const double xd = m.look[0] - self.x, yd = m.look[1] - self.eye_y(), zd = m.look[2] - self.z;
-        if (std::fabs(zd) > 9.999999747378752E-6 || std::fabs(xd) > 9.999999747378752E-6) {
-            const float wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
-            self.head_yaw = rotate_towards(self.head_yaw, wanted, m.look_yaw_speed);
-        }
-        const double sd = std::sqrt(xd * xd + zd * zd);
-        if (std::fabs(yd) > 9.999999747378752E-6 || std::fabs(sd) > 9.999999747378752E-6) {
-            const float wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * kDegrees));
-            const float pitch = rotate_towards(self.pitch, wanted, m.look_pitch_max);
-            if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
-        }
+        float wanted;
+        if (yaw_to_look(m, self, wanted)) self.head_yaw = rotate_towards(self.head_yaw, wanted, m.look_yaw_speed);
+        if (pitch_to_look(m, self, wanted)) set_pitch(self, rotate_towards(self.pitch, wanted, m.look_pitch_max));
     } else {
         self.head_yaw = rotate_towards(self.head_yaw, m.body_yaw, 10.0f);
     }
     // clampHeadRotationToBody
     if (!(way ? way : &m.nav)->done())
         self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, static_cast<float>(self.max_head_y));
+}
+
+void smooth_look_control(Mind& m, Self& self, u8 from_center, const Nav* way) {
+    if (m.look_cooldown > 0) {
+        --m.look_cooldown;
+        float wanted;
+        if (yaw_to_look(m, self, wanted)) self.head_yaw = rotate_towards(self.head_yaw, wanted + 20.0f, m.look_yaw_speed);
+        if (pitch_to_look(m, self, wanted)) set_pitch(self, rotate_towards(self.pitch, wanted + 10.0f, m.look_pitch_max));
+    } else {
+        if ((way ? way : &m.nav)->done()) set_pitch(self, rotate_towards(self.pitch, 0.0f, 5.0f));
+        self.head_yaw = rotate_towards(self.head_yaw, m.body_yaw, m.look_yaw_speed);
+    }
+    const float off = wrap_degrees(self.head_yaw - m.body_yaw);
+    if (off < -static_cast<float>(from_center))
+        m.body_yaw = m.body_yaw - 4.0f;
+    else if (off > static_cast<float>(from_center))
+        m.body_yaw = m.body_yaw + 4.0f;
+}
+
+void fish_move_control(Mind& m, Self& self, double vel[3]) {
+    if (self.eyes_in_water) vel[0] = vel[0] + 0.0, vel[1] = vel[1] + 0.005, vel[2] = vel[2] + 0.0;
+    if (m.move_op != kMoveTo || m.nav.done()) {
+        set_speed(m, 0.0f);
+        return;
+    }
+    ease_speed(m, self);
+    const double xd = m.wanted[0] - self.x, yd = m.wanted[1] - self.y, zd = m.wanted[2] - self.z;
+    if (yd != 0.0) {
+        const double dd = std::sqrt(xd * xd + yd * yd + zd * zd);
+        vel[0] = vel[0] + 0.0, vel[1] = vel[1] + static_cast<double>(m.steer.speed) * (yd / dd) * 0.1, vel[2] = vel[2] + 0.0;
+    }
+    if (xd != 0.0 || zd != 0.0) turn_to(m, self, xd, zd);
 }
 
 void look_control_on_face(Mind& m, Self& self, const float forward[3], const float right[3]) {

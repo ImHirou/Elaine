@@ -5,6 +5,7 @@
 //   TemptGoal                         it follows a player who holds what it likes
 //   WaterAvoidingRandomStrollGoal     now and then it walks somewhere (RandomStrollGoal), on land
 //   RandomStrollGoal                  ...wherever, water or land
+//   RandomSwimmingGoal                ...wherever it can swim
 //   LookAtPlayerGoal                  now and then it looks at a player who is near
 //   RandomLookAroundGoal              ...or just about
 //   ClimbOnTopOfPowderSnowGoal        what walks on powder snow and is in it jumps until it is on top
@@ -108,10 +109,8 @@ ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.r
 
 // ---------------------------------------------------------------------------- FloatGoal
 
-void Goals::float_made(ai::Mind& mind, const Row&) {
-    mind.nav.can_float = true;  // "mob.getNavigation().setCanFloat(true)"
-    mind.steer.floats = true;   // (what Mob.jumpInLiquid asks: phys::Steer)
-}
+// "mob.getNavigation().setCanFloat(true)" - and what Mob.jumpInLiquid asks (phys::Steer)
+void Goals::float_made(ai::Mind& mind, const Row&) { ai::nav_set_can_float(mind); }
 
 // "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()" - by where its eyes
 // are now: a chick, a polar bear's cub floats in water its mother stands in.
@@ -287,6 +286,12 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
+}
+
+// RandomSwimmingGoal: RandomStrollGoal's, with a getPosition of its own - "BehaviorUtils.getRandomSwimmablePos(mob, 10, 7)".
+bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    return random_stroll_draws(t, s, row.n, true, [&] { return ai::random_swimmable_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
 // MoveTowardsRestrictionGoal.canUse: it is not within its home, and goes to a place that lies towards the middle of that. (Of
@@ -669,6 +674,19 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
      Goals::kTargetState, nullptr},
     /* kGoalTraderLlamaDefendWanderingTrader */
     {},
+    // (goals_water.cpp: what swims)
+    /* kGoalRandomSwimming */
+    {Goals::random_swim_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
+     sizeof(StrollState), nullptr},
+    /* kGoalFishSwim */
+    {Goals::fish_swim_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(StrollState),
+     nullptr},
+    /* kGoalTryFindLiquid */ {Goals::find_liquid_can_use, nullptr, Goals::find_liquid_start, nullptr, nullptr, 0, nullptr},
+    /* kGoalBreathAir */
+    {Goals::breath_air_can_use, nullptr, Goals::breath_air_start, nullptr, Goals::breath_air_tick, 0, nullptr},
+    /* kGoalFollowFlockLeader */
+    {Goals::follow_flock_can_use, Goals::follow_flock_can_continue, Goals::follow_flock_start, Goals::follow_flock_stop,
+     Goals::follow_flock_tick, Goals::kFollowFlockState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -694,6 +712,8 @@ static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack ==
               mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
               mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
               mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
-              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67);
+static_assert(mobs::kGoalRandomSwimming == 68 && mobs::kGoalFishSwim == 69 && mobs::kGoalTryFindLiquid == 70 &&
+              mobs::kGoalBreathAir == 71 && mobs::kGoalFollowFlockLeader == 72 && mobs::kGoalKinds == 73);
 
 }  // namespace server

@@ -612,7 +612,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
         }
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
+            ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
             if (!thought) ambient_sound(row, *mind);
             steered();
@@ -630,9 +633,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 m.vel[0] = ents_.vx[row], m.vel[1] = ents_.vy[row], m.vel[2] = ents_.vz[row];
                 // (...and a thought that put it elsewhere - an enderman's - did so for good: it moves on from there,
                 // and there is where it was, too: Entity.snapTo, "setOldPosAndRot()".)
+                // (One that a goal moved - Game::stroke - only moves on: where its tick began stays where it was.)
                 if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
-                    m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
-                    m.pos[2] = before[2] = ents_.z[row];
+                    m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
+                    if (!mvp->body.stroked) std::copy_n(m.pos, 3, before);
                 }
                 if (resizes) {
                     const PoseSize size = size_of(row);
@@ -643,13 +647,15 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 yaw = t.self.yaw;
                 if (camel) as_it_lies();
             }
+            if (UNLIKELY(kind.water_travel != gp::kWaterDefault)) swims_on(row, *mind, kind, mvp->body);  // (mobs/swimming.cpp)
             if (UNLIKELY(put)) {
                 phys::living_stay(w, kind, m, mvp->body);
                 if (UNLIKELY(kind.never_moves)) m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
-                wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
-                         (!ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth) && !creaking_frozen(row));
+                wants |=
+                    mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
+                    (!ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].move_control) && !creaking_frozen(row));
             }
         }
     } else if (UNLIKELY(driver != kNone)) {
@@ -708,12 +714,17 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         const bool holds_breath =
             (mvp->body.hurts & phys::kEyesInWater) &&
             !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
-        hurting = burnt.any() || (mvp->body.hurts & ~phys::kEyesInWater) || mvp->body.landed || !mvp->vitals.at_rest() ||
-                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mvp->body.freezes ||
-                  mvp->body.melted || mvp->body.stepped || ents_.frozen(row) != 0 || ents_.effects.any(slot);
+        // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
+        const bool gasps = (mvp->body.hurts & phys::kDry) &&
+                           (kind.gills == gen::damage::kGillsWater || !(cold && (cold->bits & entity::cold::kNoAi)));
+        hurting = burnt.any() || (mvp->body.hurts & ~(phys::kEyesInWater | phys::kDry)) || mvp->body.landed ||
+                  !mvp->vitals.at_rest() || holds_breath || gasps || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) ||
+                  mvp->body.freezes || mvp->body.melted || mvp->body.stepped || ents_.frozen(row) != 0 || ents_.effects.any(slot);
         if (hurting && !tick_health(row, mvp->body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
         movers_[slot].body.hurts = 0;
     }
+    // (An axolotl out of water that the rain keeps wet: the rain wakes nobody as it ends, so it does not rest.)
+    if (UNLIKELY(kind.gills == gen::damage::kGillsRain) && !movers_[slot].body.in_water) wants = true;
     // The step that its move ended with, then its fire that went out in a block: behind what hurt it (tick_health plays
     // them in their places among that) - and here, where nothing did.
     if (!hurting) {

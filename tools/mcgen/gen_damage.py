@@ -17,10 +17,12 @@ is in neither place stops the generator.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
 import mcgen
+import pseudo
 from mcgen import die
 
 SOUND_EVENTS = "net.minecraft.sounds.SoundEvents"
@@ -99,6 +101,29 @@ ENTITY_FLAGS = [
     ("kUndead", "#undead"),
     ("kKeepsAir", "its decreaseAirSupply gives back what it is given: under water it never loses its breath (IronGolem)"),
 ]
+
+# What breathes in water and not out of it (`handleAirSupply`, behind LivingEntity.baseTick: Game::gasp): the class that declares
+# it - or increaseAirSupply -, what it is here, and the digest of its body as `pseudo` prints it. A type is by the nearest.
+GILLS = {
+    "WaterAnimal": ("kGillsWater", "eff06dc02278"),
+    "AgeableWaterCreature": ("kGillsWater", "8b8f5f672a22"),
+    "Axolotl": ("kGillsRain", "47b0d606c7a2"),
+    "Nautilus": ("kGillsNautilus", "e425f8e0cdf8"),
+    "Dolphin": ("kLungsAtOnce", "319fde187d19"),
+}
+GILL_KINDS = [
+    ("kGillsNone", "LivingEntity's breath: four points a tick come back"),
+    ("kGillsWater", "a fish, a squid: out of water it loses a point a tick, and twenty ticks after the last is hurt by two (drown)"),
+    ("kGillsRain", "an axolotl: out of water and of the rain, and what hurts it is that it is dry (dry_out) - not of one with NoAI"),
+    ("kGillsNautilus", "a nautilus: out of water, dry_out - not of one with NoAI"),
+    ("kLungsAtOnce", "a dolphin: it holds its breath under water as a cow does, and has all of it back at once"),
+]
+
+
+def _air_digest(version: str, full: str) -> str:
+    text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [full]), None, fields=False)
+    bodies = re.findall(r"^  protected (?:void handleAirSupply|int increaseAirSupply)\((?:[^\n]*;$|[^\n]*\{\n.*?^  \}$)", text, re.M | re.S)
+    return hashlib.sha256("\n".join(bodies).encode()).hexdigest()[:12]
 
 
 def _ident(name: str) -> str:
@@ -306,6 +331,13 @@ namespace proto::gen::damage {
         if method == "decreaseAirSupply" and c != "LivingEntity" and declared[(c, method)] != ["iload_1", "ireturn"]:
             die(f"{c}.decreaseAirSupply is its own and not 'return currentSupply': read it, then Game::breathe")
 
+    airs = {c for c in living if c != "LivingEntity" and re.search(
+        r"\b(?:handleAirSupply|increaseAirSupply)\(", mcgen.javap_text(version, ["-p"], [full[c]]))} if living else set()
+    if airs != set(GILLS):
+        die(f"gen_damage.GILLS: the classes that declare handleAirSupply or increaseAirSupply are {sorted(airs)}")
+    for c, (_, digest) in GILLS.items():
+        if (now := _air_digest(version, full[c])) != digest:
+            die(f"{c}'s handleAirSupply is not the one Game::gasp was written from ({now}, gen_damage.GILLS has {digest}): read it")
     flag = {name: 1 << i for i, (name, _) in enumerate(ENTITY_FLAGS)}
     fall_immune, breathes, undead = tagged("fall_damage_immune"), tagged("can_breathe_under_water"), tagged("undead")
     freeze_immune, freeze_extra = tagged("freeze_immune_entity_types"), tagged("freeze_hurts_extra_types")
@@ -331,7 +363,8 @@ namespace proto::gen::damage {
         f |= flag["kWaterSensitive"] if sensitive[0] == "iconst_1" else 0
         f |= flag["kWetByEyes"] if hurt[2] or death[2] else 0
         f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
-        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f))
+        gills = next((GILLS[c][0] for c in chain if c in GILLS), "kGillsNone")
+        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("\n// ---- what an entity type says of being hurt\n")
@@ -340,6 +373,9 @@ namespace proto::gen::damage {
     o.append("// LivingEntity.getVoicePitch, of the classes that have their own (gen_damage.PITCH)\n")
     for i, name in enumerate(PITCHES):
         o.append(f"inline constexpr unsigned char {name} = {i};\n")
+    o.append("// How it breathes (gen_damage.GILLS)\n")
+    for i, (name, why) in enumerate(GILL_KINDS):
+        o.append(f"inline constexpr unsigned char {name} = {i};  // {why}\n")
     o.append("""struct Entity {
     // getHurtSound and getDeathSound - while it is in water, and out of it (the same, for nearly all) -
     // and getFallSounds: sound_event ids
@@ -348,6 +384,7 @@ namespace proto::gen::damage {
     float volume;            // LivingEntity.getSoundVolume()
     unsigned char pitch;     // kPitch*
     unsigned char flags;
+    unsigned char gills;     // kGills*
 };
 """)
     o.append("inline constexpr Entity kEntity[entity_type::kCount] = {\n")
@@ -356,7 +393,7 @@ namespace proto::gen::damage {
         if r is None:
             o.append(f"    {{}},  // {name.split(':', 1)[1]}\n")
             continue
-        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}}},  "
+        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}, {r[10]}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n")
     # LivingEntity.canFreeze: what is worn of #freeze_immune_wearables keeps the frost off.

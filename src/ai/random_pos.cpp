@@ -120,6 +120,16 @@ bool on_land(const PosAsk& ask, bool restrict, proto::BlockPos& p) {
 
 }  // namespace
 
+bool random_swimmable_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {
+    bool found = default_random_pos(ask, horizontal, vertical, out);
+    // "while (targetPos != null && !level.getBlockState(BlockPos.containing(targetPos)).isPathfindable(WATER) && count++ < 10)"
+    for (i32 count = 0; found && count < 10; ++count) {
+        if (path::kState[ask.blocks.block(floor_i(out[0]), floor_i(out[1]), floor_i(out[2]))] & path::kByWater) break;
+        found = default_random_pos(ask, horizontal, vertical, out);
+    }
+    return found;
+}
+
 bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
     // "mob.position().subtract(avoidPos)", and a quarter turn either way
     return random_pos_in_direction(ask, horizontal, vertical, ask.self.x - from[0], ask.self.z - from[2], 1.5707963705062866,

@@ -1018,7 +1018,9 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
         if (UNLIKELY(eyes_in_water && breath && !gills)) return;
-        if (air < most) ents_.set_air(row, std::min(air + 4, most));
+        // increaseAirSupply - a dolphin's: "return getMaxAirSupply()".
+        const bool at_once = UNLIKELY(dmg::kEntity[ents_.type[row]].gills == dmg::kLungsAtOnce);
+        if (air < most) ents_.set_air(row, at_once ? most : std::min(air + 4, most));
         return;
     }
     // decreaseAirSupply - an iron golem's is "return currentSupply" (kKeepsAir), and asks no attribute.
@@ -1040,6 +1042,27 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     }
 }
 
+// handleAirSupply(level, preTickAirSupply), behind all of LivingEntity.baseTick, of what breathes water (gen_damage.GILLS): while
+// it lives and is out of it - an axolotl: of the rain too - it has a point less than `before` that tick, whatever that gave
+// back, and is hurt by two where that is twenty below nought; else it has all its air. (A fish's and a squid's is of one with
+// NoAI as well.) False: it is gone.
+bool Game::gasp(u32 row, i32 before, bool dry) {
+    const u8 gills = dmg::kEntity[ents_.type[row]].gills;
+    const bool by_drying = gills != dmg::kGillsWater;
+    if (UNLIKELY(by_drying && no_ai(row))) return true;
+    if (!dry || !alive(row)) {
+        ents_.set_air(row, ents_.max_air(row));  // ("setAirSupply(300)", of what has 300 at the most, or getMaxAirSupply())
+        return true;
+    }
+    const i32 air = java_sub(before, 1);
+    ents_.set_air(row, air);
+    if (LIKELY(air > -20)) return true;  // shouldTakeDrowningDamage
+    ents_.set_air(row, 0);
+    const entity::Handle self = ents_.handle(row);
+    hurt(row, entity::damage_of(by_drying ? dmg::kDryOut : dmg::kDrown), 2.0f);
+    return ents_.resolve(self) != kNone;
+}
+
 // What a tick of physics said of a living entity's health (phys::Body::hurts, landed; what the
 // fire and the lava took), taken - in the order vanilla's tick deals them out, which is the
 // order the cooldown counts them in. First Entity.baseTick (the fire it is on, the void), LivingEntity's
@@ -1052,6 +1075,7 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
         row = ents_.resolve(self);
         return row != kNone;
     };
+    const i32 air_before = ents_.air(row);  // (WaterAnimal.baseTick: "int airSupply = getAirSupply()", before super's)
     if (burned && !strike(dmg::kOnFire, 1.0f)) return false;
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
@@ -1061,7 +1085,10 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
     // ...and, last of LivingEntity.baseTick, its effects (tickEffects): what poisons it poisons it
     // after the fire, the wall and the water had their turn at the cooldown, and before the fall.
-    return LIKELY(!ents_.effects.any(ents_.slot[row])) || tick_effects(row);
+    if (UNLIKELY(ents_.effects.any(ents_.slot[row])) && !tick_effects(row)) return false;
+    if (const u8 gills = dmg::kEntity[ents_.type[row]].gills; LIKELY(gills == dmg::kGillsNone || gills == dmg::kLungsAtOnce))
+        return true;
+    return (row = ents_.resolve(self)) != kNone && gasp(row, air_before, (hurts & phys::kDry) != 0);
 }
 
 // ...and then aiStep's: the fall, the block it stands on, the blocks it is in, lava. `based`: the base tick's part has been

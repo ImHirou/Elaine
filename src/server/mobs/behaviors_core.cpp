@@ -578,6 +578,8 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
      Behaviors::preferred_jump_tick, nullptr, sizeof(PreferredJumpState)},
     /* kBehaviorCreakingSwim */
     {Behaviors::creaking_swim_can_start, nullptr, Behaviors::creaking_swim_can_start, Behaviors::swim_tick, nullptr, 0},
+    // (behaviors_water.cpp)
+    /* kBehaviorTryFindLiquid */ {Behaviors::find_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -604,6 +606,7 @@ static_assert(mobs::kBehaviorGateBehavior == 41 && mobs::kBehaviorTriggerIf == 4
               mobs::kBehaviorTryLaySpawnOnFluidNearLand == 46 && mobs::kBehaviorCroak == 47 && mobs::kBehaviorShootTongue == 48 &&
               mobs::kBehaviorLongJumpToPreferredBlock == 49);
 static_assert(mobs::kBehaviorCreakingSwim == 50);
-static_assert(mobs::kBehaviorKinds == 51);
+static_assert(mobs::kBehaviorTryFindLiquid == 51);
+static_assert(mobs::kBehaviorKinds == 52);
 
 }  // namespace server

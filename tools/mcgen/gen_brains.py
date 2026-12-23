@@ -319,6 +319,9 @@ BEHAVIORS = {
     # ---- a creaking's (mob_creaking.cpp): a Swim that jumps only while it may move
     "CreakingAi$1": {"id": "CreakingSwim", "shape": "behavior", "requires": [], "duration": (60, 60),
                      "digest": {ENTITY + "monster.creaking.CreakingAi$1": "e83063d92d9d", "Swim": "4ede7e56cb1a"}},
+    # ---- out of water, the way back into it (behaviors_water.cpp): an axolotl's. `n` how far it looks, `f` its speed
+    "TryFindLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
+                      "digest": {"TryFindLiquid": "6c0600cfd316"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
@@ -1091,7 +1094,7 @@ inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.c
 // A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim, CreakingSwim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
-//       TryFindLandNearLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
+//       TryFindLandNearLiquid, TryFindLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
 //       young one and to a grown one. SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch,
 //       maxPitch. (SnifferPanic, SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget:
 //       how far it looks.) LongJumpToRandomPos, LongJumpToPreferredBlock: maxJumpVelocityMultiplier, maxLongJumpHeight and

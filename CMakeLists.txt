@@ -320,6 +320,8 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_zombie_villager.cpp
   src/server/mobs/mob_polar_bear.cpp
   src/server/mobs/goals_doors.cpp
+  src/server/mobs/goals_water.cpp
+  src/server/mobs/swimming.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
   src/server/mobs/mob_strider.cpp
@@ -422,6 +424,7 @@ add_library(core STATIC
   src/phys/riding.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
+  src/ai/swim_nodes.cpp
   src/ai/walk_nodes.cpp
   src/ai/navigation.cpp
   src/ai/control.cpp
@@ -580,6 +583,7 @@ if(MC_TESTS)
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
+      tests/unit/swim_test.cpp
       tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp

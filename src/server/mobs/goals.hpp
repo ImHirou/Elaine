@@ -370,6 +370,7 @@ struct Goals {
     static void tempt_tick(T& t, const Row& row, void* state);
     static bool stroll_can_use(T& t, const Row& row, void* state);
     static bool random_stroll_can_use(T& t, const Row& row, void* state);
+    static bool random_swim_can_use(T& t, const Row& row, void* state);
     static bool towards_home_can_use(T& t, const Row& row, void* state);
     static bool towards_home_can_continue(T& t, const Row& row, void* state);
     static bool stroll_can_continue(T& t, const Row& row, void* state);
@@ -384,6 +385,19 @@ struct Goals {
     static bool look_around_can_continue(T& t, const Row& row, void* state);
     static void look_around_start(T& t, const Row& row, void* state);
     static void look_around_tick(T& t, const Row& row, void* state);
+    // ---- goals_water.cpp: what swims
+    static bool fish_swim_can_use(T& t, const Row& row, void* state);
+    static bool find_liquid_can_use(T& t, const Row& row, void* state);
+    static void find_liquid_start(T& t, const Row& row, void* state);
+    static bool breath_air_can_use(T& t, const Row& row, void* state);
+    static void breath_air_start(T& t, const Row& row, void* state);
+    static void breath_air_tick(T& t, const Row& row, void* state);
+    static bool follow_flock_can_use(T& t, const Row& row, void* state);
+    static bool follow_flock_can_continue(T& t, const Row& row, void* state);
+    static void follow_flock_start(T& t, const Row& row, void* state);
+    static void follow_flock_stop(T& t, const Row& row, void* state);
+    static void follow_flock_tick(T& t, const Row& row, void* state);
+    static const u16 kFollowFlockState;
     // ---- goals_animals.cpp: what an animal does for being one
     static bool breed_can_use(T& t, const Row& row, void* state);
     static bool breed_can_continue(T& t, const Row& row, void* state);

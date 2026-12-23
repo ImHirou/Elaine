@@ -5,6 +5,7 @@
 //   TryFindLand                  in water, it looks for a place to stand about it, and goes there
 //   TryFindLandNearLiquid        ...and out of it, for one at the edge of water
 //   TryLaySpawnOnFluidNearLand   beside water, what is pregnant lays its spawn on it
+//   TryFindLiquid                out of water, it looks for some about it, and goes there
 //   BehaviorBuilder.triggerIf    whether something is so, and nothing else
 // and IsInWaterSensor, by which its activities know which of them is theirs. Who else does any of this has the row
 // (gen_brains.BEHAVIORS): what is a frog's alone is server/mobs/mob_frog.cpp.
@@ -91,23 +92,6 @@ bool Behaviors::trigger_if(T&, const Row&, void*) { return true; }
 
 // ---------------------------------------------------------------------------- RandomStroll.swim
 
-namespace {
-
-// BehaviorUtils.getRandomSwimmablePos(body, horizontal, vertical): DefaultRandomPos - and ten times more at the most, for
-// as long as it finds a place and what is there is nothing to swim in ("!getBlockState(pos).isPathfindable(WATER) &&
-// count++ < 10").
-bool random_swimmable_pos(Game::MobTick& t, i32 horizontal, i32 vertical, double out[3]) {
-    const world::Dimension& w = t.env.blocks;
-    bool found = ai::default_random_pos(Goals::pos_ask(t), horizontal, vertical, out);
-    for (i32 count = 0; count < 10; ++count) {
-        if (!found || (path::kState[w.block(floor_int(out[0]), floor_int(out[1]), floor_int(out[2]))] & path::kByWater)) break;
-        found = ai::default_random_pos(Goals::pos_ask(t), horizontal, vertical, out);
-    }
-    return found;
-}
-
-}  // namespace
-
 // getTargetSwimPos: a place to swim a block away, then further that way, tier after tier, for as long as there is a
 // fluid there - and the last such place is where it goes. Without one it goes nowhere: it forgets its walk target, and
 // has had its turn all the same.
@@ -119,7 +103,7 @@ bool Behaviors::random_swim_trigger(T& t, const Row& row, void*) {
     for (const auto& tier : kTiers) {
         double next[3];
         if (!found) {
-            if (!random_swimmable_pos(t, tier[0], tier[1], next)) break;
+            if (!ai::random_swimmable_pos(Goals::pos_ask(t), tier[0], tier[1], next)) break;
         } else {
             // "position().add(position().vectorTo(fallback).normalize().multiply(distance[0], distance[1], distance[0]))"
             const double x = at[0] - t.self.x, y = at[1] - t.self.y, z = at[2] - t.self.z;
@@ -207,6 +191,47 @@ bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state)
     if (!found) return true;
     set_look_target(t, block_tracker(land));
     set_walk_target(t, block_tracker(land), row.f[0], 0);
+    return true;
+}
+
+// ---------------------------------------------------------------------------- TryFindLiquid
+
+// Its trigger, of what is in no water that stands (the tag it is given is that alone: #axolotl_tries_to_find): every forty
+// ticks it looks about it - not above and below itself - for a block of water that has air over it, the nearest; without one it
+// takes the nearest that is not within a block and a half of itself. While it waits to look again it has had its turn, and waits
+// twenty-two ticks from then: asked in every tick it never looks again, and it is not asked while it has somewhere to go.
+bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
+    FindLandState& s = *static_cast<FindLandState*>(state);
+    const BlockPos own = block_at(t.self);
+    if (world::holds_water_source(t.env.blocks.block(own.x, own.y, own.z))) return false;
+    const i64 now = t.env.game_time;
+    if (now < s.next_ok) {
+        s.next_ok = now + 20 + 2;
+        return true;
+    }
+    ai::Cells cells(t.env.blocks);
+    const u32 water = world::block_of(static_cast<world::BlockState>(gen::block::kWater));
+    BlockPos liquid{}, at;
+    bool found = false;
+    first_in_box(own, row.n[0], at, [&](BlockPos p) {
+        if (p.x == own.x && p.z == own.z) return false;  // BlockPos.differsHorizontally
+        // "state.getBlock() instanceof LiquidBlock && state.getFluidState().is(fluidTag)"
+        const world::BlockState there = cells.block(p.x, p.y, p.z);
+        if (world::block_of(there) != water || !world::holds_water_source(there)) return false;
+        if (world::is_air(cells.block(p.x, p.y + 1, p.z))) {
+            liquid = p, found = true;
+            return true;
+        }
+        const double dx = static_cast<double>(p.x) + 0.5 - t.self.x, dy = static_cast<double>(p.y) + 0.5 - t.self.y,
+                     dz = static_cast<double>(p.z) + 0.5 - t.self.z;
+        if (!found && !(dx * dx + dy * dy + dz * dz < 1.5 * 1.5)) liquid = p, found = true;
+        return false;
+    });
+    if (found) {
+        set_look_target(t, block_tracker(liquid));
+        set_walk_target(t, block_tracker(liquid), row.f[0], 0);
+    }
+    s.next_ok = now + 40;
     return true;
 }
 

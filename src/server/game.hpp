@@ -1782,6 +1782,10 @@ class Game {
     void ambient_sound(u32 row, ai::Mind& mind);
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
+    // ---- what swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")
+    void swims_on(u32 row, const ai::Mind& m, const phys::Kind& kind, phys::Body& b) const;
+    bool wants_to_swim(u32 row, const ai::Mind& m) const;
+    void stroke(MobTick& t, float speed);
     bool think_at_rest(u32 slot);
     // ---- what an animal is beside its goals (server/mobs/mob_animals.cpp): love, breeding, what a hand does to one,
     // what it is one of and sounds like, a sheep's wool, a chicken's eggs
@@ -2945,6 +2949,7 @@ class Game {
     bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
+    bool gasp(u32 row, i32 before, bool dry);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
