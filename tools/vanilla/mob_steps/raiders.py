@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The witch and the ravager by themselves: `compare.py mob_probe -k witch`, `-k ravager`.
+"""The witch, the ravager and the pillager by themselves: `compare.py mob_probe -k witch`, `-k ravager`, `-k pillager`.
 
-What is drawn is not compared: in which tick she drinks or he is stunned, and which way a throw is off. What is: what a witch drinks
+What is drawn is not compared: in which tick she drinks, whether a shield stuns, how long a pillager waits, which way a throw is off. What is: what a witch drinks
 first where one thing alone is wanted, how long that takes her and what she has of it; what she throws at whom from how far; what a
 ravager's blow takes and how it stands then, what a stun and a roar are tick by tick and whom it hurts and throws, what it breaks
-where it goes, who takes it its way, and that it jumps at a wall."""
+where it goes, who takes it its way, and that it jumps at a wall; how long a pillager loads, what it takes up, what it carries."""
 import struct
 
 import mcproto as mc
 
-PARTS = {"witch", "ravager"}
+PARTS = {"witch", "ravager", "pillager"}
 
 STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
 DRINKS = mc._constants("entities.hpp", "witch")["kUsingItem"]
+LOADS = mc._constants("entities.hpp", "pillager")["kIsChargingCrossbow"]
 GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 POTION = 'components."minecraft:potion_contents".potion'
 SPEED = 'attributes[{id:"minecraft:movement_speed"}].base'
@@ -23,7 +24,7 @@ def record(p) -> dict:
     lock, a, b, w, at = p.lock, p.a, p.b, p.w, p.at
     ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(p.name_b)))
     HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
-    rows: dict[str, list] = {"witch": [], "ravager": []}
+    rows: dict[str, list] = {"witch": [], "ravager": [], "pillager": []}
 
     def begin(mode: str = "creative", bx: int = 3) -> None:
         p.away()
@@ -211,6 +212,44 @@ def record(p) -> dict:
             eid, tag = summon("ravager", 4, HURT + f',Passengers:[{{id:"minecraft:{rider}",NoAI:1b,Tags:["mp"]}}]')
             step(14)
             out.append((f"a ravager with a {rider} on it", {"goes for B": "MeleeAttackGoal" in p.running(eid)}))
+
+    if not p.only & p.PARTS or "pillager" in p.only:
+        out = rows["pillager"]
+        facts = made("pillager", ("CanJoinRaid", "Patrolling", "Wave", "CanPickUpLoot", "Health", "Inventory", SPEED))
+        facts["holds"] = MAINHAND in facts["holds"]         # (...and one that leads has a banner on its head)
+        out.append(("a pillager is made", facts))
+
+        # ---- it loads, waits - twenty ticks and up to nineteen more -, shoots, and loads again
+        CROSSBOW = ',equipment:{mainhand:{id:"minecraft:crossbow"}}'
+        for off in (5, 7, 12):
+            begin("survival", 2)
+            eid, tag = summon("pillager", off - 6, HURT + CROSSBOW + (STILL if off < 8 else ""))
+            known = len(a.added)
+            facts = {"loads": wait(lambda: a.data.get(eid, {}).get(LOADS), 100) is not None}
+            facts["for"] = wait(lambda: not a.data[eid].get(LOADS), 60)
+            facts["it is loaded"] = p.of_tag(tag, 'equipment.mainhand.components."minecraft:charged_projectiles"')
+            waited = wait(lambda: p.new_of("kArrow", known), 60)
+            facts["shoots in good time"] = waited is not None and 20 <= waited <= 41
+            facts["its arrow"] = [p.query("@e[type=arrow,limit=1]", key) for key in ("pickup", "ShotFromCrossbow", "damage", "weapon.id")]
+            facts["loads again"] = wait(lambda: a.data[eid].get(LOADS), 60) is not None
+            out.append((f"a pillager {off} from B", facts))
+
+        # ---- what it carries, and what it takes up
+        begin()
+        stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 1), ("dirt", 1), ("sand", 1), ("clay", 1)))
+        eid, tag = summon("pillager", 0, STILL + f",CanPickUpLoot:0b,Inventory:[{stacks}]")
+        out.append(("a pillager with six stacks in its tag", {key: p.of_tag(tag, key) for key in ("Inventory", "CanPickUpLoot")}))
+        for held in ("", CROSSBOW):
+            facts = {}
+            for item in ("diamond_sword", "crossbow", "iron_helmet", "blue_banner"):
+                begin()
+                eid, tag = summon("pillager", 0, STILL + held)
+                x, y, z = w((8, 0, 8))
+                lock.console(f'summon minecraft:item {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","lies"],Item:{{id:"minecraft:{item}"}}}}')
+                lock.sync()
+                step(6)
+                facts[item] = (p.of_tag(tag, "equipment"), p.of_tag("lies", "Item.id"))
+            out.append((f"what a pillager with {'a crossbow' if held else 'nothing'} in its hand takes up", facts))
 
     begin()
     p.away()

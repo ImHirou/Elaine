@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The ravager (net.minecraft.world.entity.monster.Ravager, 26.3): what is its class's own beside its goals (tools/mcgen/mobs/
 // raiders.py), each function named for the method it follows:
-//   Ravager.aiStep              how fast it is; the leaves it breaks, or it jumps; its three counts
-//   Ravager.isImmobile, hasLineOfSight   while it has struck, is stunned or gathers its breath it stands - and in the last two
-//                               sees nobody
-//   Ravager.doHurtTarget, getAttackBoundingBox, blockedByItem   its blow, and a shield that stops one: it is stunned, or throws
-//   who
-//                               holds it
-//   Ravager.roar                whoever is within four blocks is hurt and thrown
-//   Ravager.updateControlFlags  a raider that rides it leaves it its own mind
+//   Ravager.aiStep                         how fast it is; the leaves it breaks, or it jumps; its three counts
+//   Ravager.isImmobile, hasLineOfSight     having struck, stunned, or gathering its breath it stands - and in the last two
+//                                          it sees nobody
+//   Ravager.doHurtTarget, getAttackBoundingBox    its blow
+//   Ravager.blockedByItem                  a shield that stopped one: it is stunned, or throws who holds it
+//   Ravager.roar                           whoever is within four blocks is hurt and thrown
+//   Ravager.updateControlFlags             a raider that rides it leaves it its own mind
 //   Ravager.add / readAdditionalSaveData
-//   CropBlock.entityInside, PitcherCropBlock.entityInside   what grows where it goes is broken
+//   CropBlock.entityInside, PitcherCropBlock.entityInside    what grows where it goes is broken
 // Elsewhere: that it walks through leaves as if none were there (its malus of PathType.LEAVES: gen_mobs.MALUS), who rides one of
 // a raid (Game::spawn_wave), that it stands in no liquid where it spawns (gen_spawning.OBSTRUCTION). A player is thrown by the
 // roar on its own client (entity event 69: applyRoarKnockbackClient), and the dizziness of one that is stunned is a client's
