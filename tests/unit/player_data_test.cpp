@@ -116,12 +116,12 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
-// ...and of the version that says at its end what it rode - behind how often a warden's coming was told it, which stands there
-// since version 15, who hurt it, since version 14, and whether it has seen the credits and how long no portal takes it, since
-// version 13.
-Bytes head16(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+// ...and of the version that says at its end who sits on its shoulders - behind what it rode, since version 16, how often a
+// warden's coming was told it, which stands there since version 15, who hurt it, since version 14, and whether it has seen the
+// credits and how long no portal takes it, since version 13.
+Bytes head17(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
-    head[0] = 16;
+    head[0] = 17;
     return head;
 }
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
@@ -140,6 +140,7 @@ Bytes vl(u64 v) {  // a VarLong
     out.push_back(static_cast<u8>(v));
     return out;
 }
+Bytes chars(std::string_view s) { return {s.begin(), s.end()}; }
 Bytes str(std::string_view s) { return vi(static_cast<u32>(s.size())) + Bytes(s.begin(), s.end()); }
 // Attributes as entity::Attributes keeps them (src/entity/attributes.cpp): no flags; gravity (18),
 // luck (21) and movement_speed (26) exist; of them luck is not what a player is made with - a
@@ -187,7 +188,7 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     PlayerData d;
     d.glides = true;
     Bytes file = written(d);
-    ASSERT_EQ(file[0], 16);
+    ASSERT_EQ(file[0], 17);
     EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
     PlayerData back;
     ASSERT_TRUE(read_player(file, back));
@@ -198,9 +199,9 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, and
-    // what it rode, nothing, another byte.
+    // what it rode, nothing, another byte, and nobody on either shoulder, two more.
     ASSERT_EQ(file.back(), 0);
-    file.resize(file.size() - 13);
+    file.resize(file.size() - 15);
     ASSERT_EQ(file.back(), 0);
     file.pop_back();
     file[0] = 13;
@@ -272,6 +273,9 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     // What it rode: bytes that nobody asks about here (a version, a uuid and records: Game::bring_vehicle reads them) - and
     // more of them than one byte of a VarInt counts.
     d.vehicle.assign(200, 0xA5);
+    // A parrot on its right shoulder, by all that its tag says here - {id:"minecraft:parrot"} -, and nobody on its left.
+    const Bytes parrot = Bytes{10, 8, 0, 2} + Bytes{'i', 'd'} + Bytes{0, 16} + chars("minecraft:parrot") + Bytes{0};
+    d.shoulders[1] = parrot;
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -281,13 +285,13 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                        f32(0.25f) + be32(200) + be32(260) + pearls + ender + be32(static_cast<u32>(-123456789)) + Bytes{1} +
                        be32(7) + Bytes{3} + be64(0x1112131415161718ull) + be64(0x191A1B1C1D1E1F20ull) + be32(60) +
                        be64(0x2122232425262728ull) + be64(0x292A2B2C2D2E2F30ull) + be32(9) + be32(1100) + be32(3) + be32(150) +
-                       Bytes{0xC8, 0x01} + Bytes(200, 0xA5);
+                       Bytes{0xC8, 0x01} + Bytes(200, 0xA5) + Bytes{0} + vi(static_cast<u32>(parrot.size())) + parrot;
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head16(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head17(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -353,16 +357,24 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.hurt_by_mob_ago, 9);
     EXPECT_TRUE(back.warnings.since == 1100 && back.warnings.level == 3 && back.warnings.cooldown == 150);
     EXPECT_EQ(back.vehicle, d.vehicle);
+    EXPECT_TRUE(back.shoulders[0].empty());
+    EXPECT_EQ(back.shoulders[1], parrot);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 15 says nothing of what it rode, one of the version before that nothing of a warden, one of before that
-    // that nobody hurt it, and one before that neither whether it has seen the credits nor of a portal: it has not, and any
-    // portal takes it.
+    // A file of version 16 says nothing of who sits on it, one of the version before that nothing of what it rode, one of the
+    // version before that nothing of a warden, one of before that that nobody hurt it, and one before that neither whether it has
+    // seen the credits nor of a portal: it has not, and any portal takes it.
     constexpr usize kRode = 2 + 200, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
+    const usize kSat = 1 + 1 + parrot.size();
     Bytes before = expected;
+    before[0] = 16;
+    before.resize(before.size() - kSat);
+    ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
+    EXPECT_TRUE(back.shoulders[0].empty() && back.shoulders[1].empty());
+    EXPECT_EQ(back.vehicle, d.vehicle);
     before[0] = 15;
     before.resize(before.size() - kRode);
-    ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
+    ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.vehicle.empty());
     EXPECT_EQ(back.warnings.since, 1100);
     before[0] = 14;
@@ -387,15 +399,20 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
         wrong[wrong.size() - from_the_end] = byte;
         return !read_player(wrong, back);
     };
-    EXPECT_TRUE(refused(kRode + kWarned + kHurt + kPortal, 2));
-    EXPECT_TRUE(refused(kRode + kWarned + kHurt + 4, 0x80));
-    EXPECT_TRUE(refused(kRode + kWarned + kHurt, 4));
-    EXPECT_TRUE(refused(kRode + kWarned + 20 + 4, 0x80));
-    EXPECT_FALSE(refused(kRode + kWarned + 4, 0x80)) << "how long ago is any int, as a tag's is";
-    for (const usize at : {12u, 8u, 4u}) EXPECT_TRUE(refused(kRode + at, 0x80)) << "NON_NEGATIVE_INT, " << at << " from there";
-    EXPECT_TRUE(refused(kRode, 0xC7)) << "a byte behind the last";
-    EXPECT_TRUE(refused(kRode, 0xC9)) << "more bytes than there are";
-    EXPECT_FALSE(refused(1, 0x5A)) << "whose those are finds out who makes the vehicle";
+    EXPECT_TRUE(refused(kSat + kRode + kWarned + kHurt + kPortal, 2));
+    EXPECT_TRUE(refused(kSat + kRode + kWarned + kHurt + 4, 0x80));
+    EXPECT_TRUE(refused(kSat + kRode + kWarned + kHurt, 4));
+    EXPECT_TRUE(refused(kSat + kRode + kWarned + 20 + 4, 0x80));
+    EXPECT_FALSE(refused(kSat + kRode + kWarned + 4, 0x80)) << "how long ago is any int, as a tag's is";
+    for (const usize at : {12u, 8u, 4u})
+        EXPECT_TRUE(refused(kSat + kRode + at, 0x80)) << "NON_NEGATIVE_INT, " << at << " from there";
+    EXPECT_TRUE(refused(kSat + kRode, 0xC7)) << "a byte more behind it";
+    EXPECT_TRUE(refused(kSat + kRode, 0xC9)) << "more bytes than there are";
+    EXPECT_FALSE(refused(kSat + 1, 0x5A)) << "whose those are finds out who makes the vehicle";
+    EXPECT_TRUE(refused(parrot.size(), 9)) << "whoever sits there is a compound";
+    EXPECT_TRUE(refused(1, 1)) << "...that ends";
+    EXPECT_TRUE(refused(parrot.size() + 1, static_cast<u8>(parrot.size() + 1))) << "more bytes than there are";
+    EXPECT_TRUE(refused(parrot.size() + 1, static_cast<u8>(parrot.size() - 1))) << "fewer than it is long";
     Bytes wrong = expected;
     wrong.pop_back();
     EXPECT_FALSE(read_player(wrong, back)) << "cut short";
@@ -438,7 +455,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{17, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{18, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 

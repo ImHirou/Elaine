@@ -40444,7 +40444,8 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
-         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         "parrot": {"Variant"}, "rabbit": {"RabbitType"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
@@ -47293,6 +47294,9 @@ OWN_KEYS = {
     # PatrollingMonster's, Raider's, Vindicator's
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    # Parrot's - and TamableAnimal's -; Rabbit's
+    "parrot": {"Variant": "3", "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b"},
+    "rabbit": {"RabbitType": "4", "MoreCarrotTicks": "30"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and

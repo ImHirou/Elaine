@@ -2287,6 +2287,33 @@ TEST(Tracker, AnOrbCarriesItsValueAndAPlayerItsScore) {
     EXPECT_EQ(w.view(c, b).data, (std::map<u32, double>{{kHealth, 20.0}, {ed::player::kScore, 100.0}}));
 }
 
+// Player.DATA_SHOULDER_PARROT_LEFT and _RIGHT (accessors 19 and 20), each an OPTIONAL_UNSIGNED_INT: the coat of the parrot that
+// sits there, "value.orElse(-1) + 1" - told to whoever sees the player and to the player, and to whoever comes to see them.
+TEST(Tracker, WhoSitsOnAPlayerIsShownByItsCoat) {
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10), b = w.add_player(2.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log), take(w.client(b).log);
+    const auto coat = [](double v) { return ed::serializer::kOptionalUnsignedInt * 100.0 + v; };
+    EXPECT_EQ(ed::player::kShoulderParrotLeft, 19u);
+    EXPECT_EQ(ed::player::kShoulderParrotRight, 20u);
+    w.store.set_shoulder_parrot(b, 1, 0);  // (nobody was there: nothing to tell)
+    w.tick();
+    EXPECT_TRUE(take(w.client(a).log).empty());
+    w.store.set_shoulder_parrot(b, 1, 1);  // the red one, whose id is nought
+    w.store.set_shoulder_parrot(b, 0, 5);
+    w.tick();
+    EXPECT_EQ(w.view(a, b).data.at(19), coat(4.0));
+    EXPECT_EQ(w.view(a, b).data.at(20), coat(0.0));
+    EXPECT_EQ(w.client(b).own_data.at(19), coat(4.0));
+    w.store.set_shoulder_parrot(b, 0, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, b).data.at(19), coat(-1.0));
+    const u32 c = w.add_player(1.5, 64, 0.5, 10);
+    w.tick();
+    EXPECT_EQ(w.view(c, b).data, (std::map<u32, double>{{kHealth, 20.0}, {20, coat(0.0)}}));
+}
+
 TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     // What a monster shows of itself - entity::Cold::monster, set through Store::set_monster - is the synchronized
     // value of its class: Mob's flags (4: its arms are up), Zombie.DATA_BABY_ID and DATA_DROWNED_CONVERSION_ID (a husk
