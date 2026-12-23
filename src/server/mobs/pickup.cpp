@@ -30,7 +30,6 @@
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
-#include "world/fluid.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ITEMS_HPP

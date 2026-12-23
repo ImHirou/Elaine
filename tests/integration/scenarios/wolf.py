@@ -94,6 +94,11 @@ def wolf_takes_to_who_gives_it_bones(srv: Server):
     for _ in range(8):
         _use_on(a, mad, None)
     assert server_menu(a)[36] == had and not _events_of(a, mad, mark), (a.slots[36], a.entity_log[mark:])
+    # ...and no lead (Wolf.canBeLeashed: "!isAngry()"), which one that is calm does, whoever has it in the hand.
+    for one, led in ((mad, False), (wolf, True)):
+        _use_on(b, one, I["kLead"])
+        step_game(a, 1)
+        assert bool(one.leash_holder) == led, (led, one.leash_holder)
 
 
 @test()
@@ -206,6 +211,19 @@ def wolf_armor_takes_the_hits(srv: Server):
     step_game(a, 1)
     assert not whole.equipment and _wolf_tag(a, "b", "Health") == "40.0f" and 65 in _events_of(a, whole, mark), a.entity_log[mark:]
 
+    # Whose armor wears else: what is on a horse's body, by a quarter of the hit, if it is made to (Horse.hurtArmor: what a horse
+    # puts on is not - this a tag put there); no cow's, and no helmet under an anvil but a player's (LivingEntity.hurtHelmet: nothing).
+    WORN = 'equipment:{body:{id:"minecraft:wolf_armor",count:1}}'
+    for kind, name, more, slot, hit_by, damage in (
+            ("kHorse", "horse", WORN, BODY, "mob_attack", 2), ("kCow", "cow", WORN, BODY, "mob_attack", 0),
+            ("kZombie", "zombie", 'equipment:{head:{id:"minecraft:iron_helmet",count:1}}', mc.EQUIPMENT_SLOT["kHead"], "falling_anvil", 0)):
+        one = _mob(a, kind, f'summon {name} {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2] + 3} {{{NO_SPEED},{more},Tags:["{name}"]}}')
+        step_game(a, 1)
+        run_command(a, f"damage @e[tag={name},limit=1] 8 minecraft:{hit_by}")
+        step_game(a, 1)
+        assert one.equipment[slot][2].get("kDamage", 0) == damage, (name, one.equipment)
+        run_command(a, f"kill @e[tag={name}]")
+
 
 @test()
 def wolf_hunts_what_it_hunts(srv: Server):
@@ -258,7 +276,12 @@ def wolf_fights_for_its_owner(srv: Server):
     step_game(a, 3)
     had = b.health
     run_command(a, "damage Alice 1 minecraft:player_attack by Bob")
-    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 60) is not None
+    # (Where players may not harm each other a wolf harms none for its owner: Wolf.wantsToAttack, "owner.canHarmPlayer(target)". What
+    # hurt her is minded for a hundred ticks: the first forty of them pass so.)
+    run_command(a, "gamerule minecraft:pvp false")
+    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 40) is None, _running(a, wolf)
+    run_command(a, "gamerule minecraft:pvp true")
+    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 50) is not None
     assert _until(a, lambda: settle(b) or b.health < had, 60) is not None, b.health
     # (Four points on normal, of which he has mended one at the most by the time he is asked.)
     assert 3.0 <= had - b.health <= 4.0 and "MeleeAttackGoal" not in _running(a, still), b.health
@@ -295,6 +318,13 @@ def wolf_fights_for_its_owner(srv: Server):
     settle(b)
     of_wolves = lambda c: [m for m in c.chat if m[0] == "system" and isinstance(m[1], dict) and m[1].get("translate", "").startswith("death.")]  # noqa: E731
     assert not of_wolves(b), b.chat
+    # ...and she neither, while the rule show_death_messages is off.
+    _wolf(a, 2, 1.2, f'{WOLF_HERS},Health:40f,Tags:["w"]')
+    step_game(a, 1)
+    run_command(a, "gamerule minecraft:show_death_messages false")
+    said = run_command(a, "kill @e[tag=w]")["said"]
+    assert [m["translate"] for m in said] == ["commands.kill.success.single"], said
+    run_command(a, "gamerule minecraft:show_death_messages true")
     _wolf(a, 2, 1.2, f'{WOLF_HERS},Health:40f,Tags:["far"],CustomName:"Rex"')
     run_command(a, "tick unfreeze")
     cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
@@ -306,43 +336,45 @@ def wolf_fights_for_its_owner(srv: Server):
 
 @test()
 def wolf_shakes_itself_dry(srv: Server):
-    """One that was in water shakes itself once it stands on land and goes nowhere (entity event 8; 56 where it gets wet again before
-    it is through), and is heard to."""
+    """One that was in water shakes itself in the first tick it stands on land and goes nowhere (entity event 8), and is heard to; in
+    water it says so in every tick and takes it back (56) in the same (aiStep begins it, tick ends it), as it does where it gets wet
+    again before it is through."""
     a = monster_start(srv)
     at = (math.floor(SPAWN[0]) + 2, math.floor(SPAWN[1]), math.floor(SPAWN[2]))
-    wolf = _wolf(a, 2, 0, f'{NO_SPEED},OnGround:1b,Tags:["w"]')
-    step_game(a, 2)
-    mark = len(a.entity_log)
-    assert _until(a, lambda: 8 in _events_of(a, wolf, mark), 60) is None        # (it is dry)
+    # (NoAI: it has no goal that could send it off, and does not swim up: it stands there.)
+    wolf = _wolf(a, 2, 0, "NoAI:1b,OnGround:1b")
 
-    def bathe() -> None:
-        run_command(a, f"tp @e[tag=w] {at[0] + 0.5} {at[1]} {at[2] + 0.5}")
+    def said(ticks: int) -> list:
+        """What it says in so many ticks."""
+        mark = len(a.entity_log)
+        step_game(a, ticks)
+        return _events_of(a, wolf, mark)
+
+    def bathe() -> list:
+        """Two ticks of water where it stands (which flows with its fifth), and none."""
         setblock(a, at, "water")
-        step_game(a, 2)
-        setblock(a, at, "air")          # (before it flows)
-    bathe()
-    mark = len(a.entity_log)
+        got = said(2)
+        setblock(a, at, "air")
+        return got
+
+    assert said(20) == []           # (it is dry)
+    assert bathe() == [8, 56]       # (in the first tick it gets wet, in the second it begins and stops)
     del a.sounds[:]
-    assert _until(a, lambda: 8 in _events_of(a, wolf, mark), 600) is not None
-    step_game(a, 1)
+    assert said(1) == [8]
     ((loud, high),) = _hears_of(a, "kEntityWolfShake")
     assert loud == 0.4 and 0.8 <= high <= 1.2, a.sounds
-    # ...and once is enough: two seconds of it, and it is dry.
-    mark = len(a.entity_log)
-    step_game(a, 120)
-    assert not _events_of(a, wolf, mark), a.entity_log[mark:]
-    bathe()
-    mark = len(a.entity_log)
-    assert _until(a, lambda: 8 in _events_of(a, wolf, mark), 600) is not None
-    bathe()
-    assert 56 in _events_of(a, wolf, mark), a.entity_log[mark:]
+    assert said(80) == [] and len(_hears_of(a, "kEntityWolfShake")) == 1        # (two seconds of it, and it is dry)
+    assert bathe() == [8, 56]
+    assert said(10) == [8]
+    assert bathe() == [56, 8, 56]   # (still shaking: it stops; and begins and stops)
 
 
 @test()
 def wolf_has_its_pups_and_its_kinds(srv: Server):
-    """Two of hers that are in love have a pup that is hers too, its collar of what theirs make together (blue and red: purple), and as healthy as they; a
-    wild one, and one that sits, is nobody's match (Wolf.canMate). An egg makes the wolf its components say; one that begs is shown
-    to (DATA_INTERESTED_ID) while she holds a bone. What it is goes with it into another dimension."""
+    """Two of hers that are in love have a pup that is hers too, its collar of what theirs make together (blue and red:
+    purple), and as healthy as they; a wild one, and one that sits, is nobody's match (Wolf.canMate). An egg makes the wolf its
+    components say; one that begs is shown to (DATA_INTERESTED_ID) while the player that is nearest to it holds a bone. What it is
+    goes with it into another dimension."""
     a, b = _wolf_start(srv)
     x, y, z = SPAWN
     LOVE = "InLove:600"
@@ -367,11 +399,19 @@ def wolf_has_its_pups_and_its_kinds(srv: Server):
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
 
-    # ---- begging
-    wild = _wolf(a, 3, 0, f'{NO_SPEED},OnGround:1b,Tags:["w"]')
+    # ---- begging: of the nearest player alone. (Bob, whose hand is empty, is a block from the first, and five from the second.)
+    give(a, 36, I["kBone"])
+    hold(a, 0)
+    settle(a)
+    his = _wolf(a, 3, 0, f"{NO_SPEED},OnGround:1b")
+    assert _until(a, lambda: _wolf_shows(his, "kInterested", False), 60) is None, his.data
+    run_command(a, "kill @e[type=wolf]")
+    step_game(a, 22)
+    hold(a, 8)
+    settle(a)
+    wild = _wolf(a, -3, 0, f'{NO_SPEED},OnGround:1b,Tags:["w"]')
     step_game(a, 20)
     assert not _wolf_shows(wild, "kInterested", False), wild.data
-    give(a, 36, I["kBone"])
     hold(a, 0)
     settle(a)
     # (Nothing but its LookAtPlayerGoal, its RandomLookAroundGoal and its stroll stands before it, of a lower rank or soon over.)
@@ -413,7 +453,7 @@ def wolf_has_its_pups_and_its_kinds(srv: Server):
     run_command(a, "tick unfreeze")
     cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
     run_command(a, "fill 4 69 4 12 69 12 stone")
-    srv.console("execute as @e[tag=k,limit=1] in minecraft:the_end run tp @s 10.5 70 8.5")
+    reaches(a, "execute in minecraft:the_end run tp @e[tag=k] 10.5 70 8.5", (b,))
     pass_ticks((a, b), lambda _: of_type(a, "kWolf"))
     run_command(a, "tick freeze")
     assert [_wolf_tag(a, "k", path) for path in paths] == was, was

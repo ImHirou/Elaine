@@ -47,8 +47,8 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   player's too; what hurt one that may be tame is kept in `fights_` (`record_fight`), of no other mob. An owner in another
   dimension is told by a note (`Note::kSays`: a system message for a player who is elsewhere).
 - **Its eating** is heard by `tame_eats`: the `eats` hook, or the eating sound of its variant at a pitch of one (a cat's). A wolf has none.
-- **What only a tame one may wear** is asked where slots are: `can_use_slot` (a nautilus's saddle and armor), and
-  `dispense_equipment` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is
+- **What only a tame one may wear** is asked where slots are: the hook `can_use_slot` (a nautilus's saddle and armor),
+  and `dispenser_slot` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is
   dressed by one only if it may pick things up.
 - **While it follows, water costs it nothing** (`FollowOwnerGoal` sets the malus): `TamableOwn::water_free`, which `self_of` asks by
   `malus_of`. A class that writes the malus of water at another time does it there too.

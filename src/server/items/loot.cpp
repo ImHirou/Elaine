@@ -847,6 +847,12 @@ bool repairs(u32 item, u32 with) {
     const u32 set = item < std::size(rows::kRepairable) ? rows::kRepairable[item] : rows::kNone;
     return set != rows::kNone && in_set(set, with);
 }
+bool mends(const ItemStack& stack, const ItemStack& with) {
+    using State = item::Patches::State;
+    if (stack.has_patch() && item::patches().find(stack.patch(), item::component::kRepairable).state == State::kRemoved)
+        return false;
+    return repairs(stack.item(), with.item());
+}
 
 bool never_drops(const ItemStack& stack) {
     bool never = false;
