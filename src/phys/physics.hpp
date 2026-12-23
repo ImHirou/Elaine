@@ -484,9 +484,12 @@ struct Body {
     // only ever holds what move() recorded this tick and is emptied into the second before
     // anything reads either, so one array does: `moves` says that last[0] is this tick's and
     // not yet final, `finals` how many of `last` are the final movements.
+    // (Four: a dolphin that goes up for air beside a boat and a nautilus that are both steered is moved by three goals, and then
+    // by its tick.)
+    static constexpr u32 kMaxMoves = 4;
     u8 moves = 0;
     u8 finals = 0;
-    Movement last[2];
+    Movement last[kMaxMoves];
 };
 
 struct Scratch {  // reused between calls: no allocation once it has grown

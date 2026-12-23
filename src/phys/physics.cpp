@@ -1168,9 +1168,9 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
                                   m.pos[2] + mv[2] / length * check};
             if (world::clip_hits_fall_resetting(w.blocks, m.pos, to)) b.fall_distance = 0;
         }
-        // (The second of a tick only where its thought moved it before: any other move is the tick's one.)
-        const bool second = UNLIKELY(b.stroked) && b.moves == 1;
-        Movement& rec = b.last[second ? 1 : 0];
+        // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one.)
+        const u32 place = UNLIKELY(b.stroked) ? std::min<u32>(b.moves, Body::kMaxMoves - 1) : 0;
+        Movement& rec = b.last[place];
         for (u32 a = 0; a < 3; ++a) {
             rec.from[a] = m.pos[a];
             m.pos[a] = m.pos[a] + mv[a];
@@ -1178,7 +1178,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
         }
         rec.ordered = true;
         rec.z_first = std::fabs(dx) < std::fabs(dz);
-        b.moves = second ? 2 : 1;
+        b.moves = static_cast<u8>(place + 1);
     }
     const bool x_hit = !mth_equal(dx, mv[0]), z_hit = !mth_equal(dz, mv[2]);
     b.horizontal_collision = x_hit || z_hit;
@@ -1250,7 +1250,7 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
         for (u32 a = 0; a < 3; ++a) f.from[a] = old_pos[a], f.to[a] = m.pos[a];
         f.ordered = false;
         b.finals = 1;
-    } else if (LIKELY(b.finals == 1)) {  // (of two it ends where it is: nothing takes it further between a move and this)
+    } else if (LIKELY(b.finals == 1)) {  // (of more it ends where it is: nothing takes it further between a move and this)
         const double* to = b.last[0].to;
         const double dx = to[0] - m.pos[0], dy = to[1] - m.pos[1], dz = to[2] - m.pos[2];
         if (dx * dx + dy * dy + dz * dz > 9.999999439624929e-11) {
