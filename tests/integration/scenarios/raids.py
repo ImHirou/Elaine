@@ -605,8 +605,9 @@ def test_raids_one_that_is_over_is_over_after_a_restart():
 @test()
 def test_raids_a_raider_in_another_dimension_is_of_none():
     """The number of a raid is its own dimension's: a raider that is sent to the end is of no raid there (Raider.readAdditionalSaveData:
-    "getRaids().get(raidId)" is null), and keeps its wave. The raid it left counts it until it looks again, once a second (updateRaiders); then it has
-    nobody, and the next wave is waited for."""
+    "getRaids().get(raidId)" is null), and keeps its wave. The raid it left counts it until it looks again, once a second (updateRaiders). Then it has
+    nobody - and the next wave comes in that same tick: the three hundred ticks between two begin where one finds nobody ahead of the look, as it
+    does when they are killed."""
     with _raid_village([_raid()]) as v:
         a = monster_start(v.srv)
         (b,) = _joined_by(v.srv, a, "Bob")
@@ -626,9 +627,15 @@ def test_raids_a_raider_in_another_dimension_is_of_none():
         assert not raid.get("translate", "").endswith("query") and wave["translate"].endswith("query") and shown(wave["with"][-1]) == "1", (raid, wave)
         step_game(a, 19)
         assert bars_of(a)[0]["name"] == _raid_name(1), bars_of(a)
-        step_game(a, 3)     # (it looks in the first; in the second it finds nobody; and counts)
+        here = "#minecraft:raiders,distance=..300"      # (without which a selector looks in every dimension)
+        assert _many(a, here, "{}") == 0
+        step_game(a, 1)
+        came = _many(a, here, "{RaidId:4,Wave:2}")
         (bar,) = bars_of(a)
-        assert bar["name"] == RAID_NAME and _is_about(bar["progress"], 1 / 300), bar
+        # (The name was made of who there was ahead of the look.)
+        assert came > 2 and _many(a, here, "{}") == came and bar["name"] == _raid_name(1) and bar["progress"] == 1.0, (came, bar)
+        step_game(a, 20)
+        assert bars_of(a)[0]["name"] == RAID_NAME, bars_of(a)
 
 
 @test()
@@ -847,7 +854,8 @@ def test_raids_a_patrol_goes_its_way(srv):
 
     run_command(a, "kill @e[type=vindicator]")
     step_game(a, 21)
-    _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z} {{Patrolling:1b,PatrolLeader:1b,patrol_target:[I;{int(x) + 5},{ground},{int(z)}],{NO_SPEED},Tags:["lead"]}}')
+    _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z} {{Patrolling:1b,PatrolLeader:1b,patrol_target:[I;{int(x) + 5},{ground},{int(z)}],'
+                           f'{NO_SPEED},Tags:["lead"]}}')
     _mob(a, "kVindicator", f"summon vindicator {x + 2} {y} {z + 4} {{Patrolling:1b,{NO_SPEED}}}")
     step_game(a, 6)
     drawn = [int(v) for v in _entity_tag(a, "@e[tag=lead,limit=1]", "patrol_target").strip("[]I; ").split(",")]
@@ -995,28 +1003,94 @@ def test_raids_each_bell_knows_whom_it_found(srv):
     assert hum() == [1, 2, 0], hum()
 
 
-@test(slow=True, spawn_mobs="true")
-def test_raids_a_patrol_comes_over_the_land(srv):
-    """PatrolSpawner: every ten or eleven minutes, by day, from the clock's fifth day on, one time in five, as many pillagers as the place is
-    hard and one - three of them here - come 24 to 47 blocks off somebody on either axis, the first with the banner; all of them patrol.
-    (Sixty goes, of which none is one once in seven hundred thousand. They are looked for every two hundred ticks: they walk a tenth of a
-    block a tick, and are gone where they are 128 from her.)"""
-    a = srv.client()
-    join(a, "Alice", view=5)        # (a place whose chunks within ten blocks are not there is none)
+@_raid_manager
+def _patrol_world():
+    """A world with one village, each start of which has one go at a patrol, in a tick that is known: the count to the next one
+    (PatrolSpawner.nextTick) is not kept, so it is over as a server begins - and it waits for the rule spawn_patrols, which is, and is off."""
+    with _raid_village(spawn_mobs="true", advance_time="false") as v:
+        a = wet_start(v.srv)
+        _patrols_may_come(a, False)
+        v.stop()
+        yield v
+
+
+def _patrols_may_come(a: Client, may: bool) -> None:
+    said = run_command(a, f"gamerule minecraft:spawn_patrols {str(may).lower()}")["said"]
+    assert said == [tr("commands.gamerule.set", "spawn_patrols", str(may).lower())], said
+
+
+def _patrol_is_due(v: RaidVillage, x: float) -> Client:
+    """Starts it: an operator at `x` with all her chunks about her - a place whose chunks within ten blocks are not there is none -, by day, when
+    the clock's first five days are just over."""
+    v.start()
+    a = v.srv.client()
+    join(a, "Alice", view=5)
     a.send("player_loaded")
     settle(a)
-    make_op(srv, a, "Alice")
-    run_command(a, "tick freeze")
-    run_command(a, "gamerule minecraft:advance_time false")
-    run_command(a, "time set 126000")
-    a.ignore |= {"sound"}
-    for _ in range(60 * 66):
-        mark = len(srv.read_log())
-        srv.console("tick sprint 200")
-        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
-        collect(a, ticks=2)     # (an operator is told of the sprint)
-        if came := _many(a, "pillager", "{}"):
-            break
-    assert came == 3
-    assert _many(a, "pillager", '{PatrolLeader:1b,Patrolling:1b,equipment:{head:{id:"minecraft:white_banner"}}}') == 1
-    assert _many(a, "pillager", "{PatrolLeader:0b,Patrolling:1b}") == 2
+    make_op(v.srv, a, "Alice")
+    for line in ("tick freeze", "difficulty normal", "time set 120000", f"tp @s {x} -60 8.5"):
+        run_command(a, line)
+    a.sync_chunks(5, (int(x) >> 4, 0))
+    return a
+
+
+def _patrol_is_thought_of(a: Client) -> int:
+    """The tick in which one comes, or none: how many pillagers there are. (And the next start waits again.)"""
+    _patrols_may_come(a, True)
+    step_game(a, 1)
+    _patrols_may_come(a, False)
+    return _many(a, "pillager", "{}")
+
+
+@test()
+def test_raids_a_patrol_comes_over_the_land():
+    """PatrolSpawner: every ten or eleven minutes, by day, from the clock's fifth day on, one time in five, as many pillagers as the place is
+    hard and one - three of them here - come 24 to 47 blocks off somebody on either axis, the first with the banner; all of them patrol. Three
+    sections from a village's is far enough. While the rule says no it does not count. (Sixty goes, of which none is one once in seven hundred
+    thousand.)"""
+    x = RAID_BED[0] + 48
+    with _patrol_world() as v:
+        for _ in range(60):
+            a = _patrol_is_due(v, x + 0.5)
+            step_game(a, 3)
+            assert _many(a, "pillager", "{}") == 0
+            if came := _patrol_is_thought_of(a):
+                break
+            v.stop()
+        assert came == 3, came
+        assert _many(a, "pillager", '{PatrolLeader:1b,Patrolling:1b,equipment:{head:{id:"minecraft:white_banner"}}}') == 1
+        assert _many(a, "pillager", "{PatrolLeader:0b,Patrolling:1b}") == 2
+        # (Each comes up to four blocks from the last on either axis; in the tick it comes in it may take a step.)
+        first, *others = [e.spawned[0] for _, e in sorted(of_type(a, "kPillager").items())]
+        assert all(23 <= abs(off) <= 48 for off in (first[0] - x, first[2] - 8)), first
+        assert all(abs(at[axis] - first[axis]) <= 9 for at in others for axis in (0, 2)), (first, others)
+
+
+@test(slow=True)
+def test_raids_where_no_patrol_comes():
+    """...and none comes by night, in the clock's first five days, to a spectator, in peace, where a village is two sections off, where it is lit,
+    or on the mushrooms' fields. (Eight goes of each: were it not for its reason one of them would be a patrol, five times in six.)"""
+    LAMPS = "fill 552 -58 -40 648 -58 56 light"
+    far, near = RAID_BED[0] + 48.5, RAID_BED[0] + 32.5
+    fields = RaidVillage(flat_world_of("mushroom_fields"), {"spawn_mobs": "true", "advance_time": "false"})
+    try:
+        fields.start()
+        _patrols_may_come(wet_start(fields.srv), False)
+        fields.stop()
+        with _patrol_world() as v:
+            for world, x, line in ((v, far, "time set 138000"), (v, far, "time set 119999"), (v, far, "difficulty peaceful"), (v, near, None),
+                                   (v, 600.5, LAMPS), (v, far, "gamemode spectator"), (fields, far, None)):
+                for go in range(8):
+                    a = _patrol_is_due(world, x)
+                    if line == LAMPS:       # (which are still there the next time - and she is a spectator still)
+                        assert go or run_command(a, line)["said"][0]["translate"] == "commands.fill.success"
+                    elif line == "gamemode spectator":
+                        go or change_mode(a, line)
+                    elif line:
+                        run_command(a, line)
+                    assert _patrol_is_thought_of(a) == 0, (x, line)
+                    world.stop()
+    finally:
+        if fields.srv:
+            fields.srv.stop()
+        shutil.rmtree(fields.world, ignore_errors=True)
