@@ -4,7 +4,8 @@
 RULE_MADE = {"mob_griefing": "true", "universal_anger": "false", "forgive_dead_players": "true", "max_entity_cramming": "24", "mob_drops": "true",
              "block_drops": "true", "entity_drops": "true", "block_explosion_drop_decay": "true", "mob_explosion_drop_decay": "true",
              "tnt_explosion_drop_decay": "false", "tnt_explodes": "true", "projectiles_can_break_blocks": "true", "show_death_messages": "true",
-             "raids": "true", "spawn_patrols": "true", "spawn_phantoms": "true", "spawn_wandering_traders": "true", "pvp": "true"}
+             "raids": "true", "spawn_patrols": "true", "spawn_phantoms": "true", "spawn_wandering_traders": "true", "pvp": "true",
+             "show_advancement_messages": "true"}
 
 
 def _rule(a: Client, name: str, value: str) -> None:

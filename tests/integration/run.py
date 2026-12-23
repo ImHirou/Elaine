@@ -88,8 +88,10 @@ class Server:
         """`world`: the directory of a world to run (and to leave behind); without one the server
         gets a new world of its own, which goes when it stops."""
         self.port = free_port()
-        # The operators' file: none to begin with, and nothing of a test left in the working directory.
-        self.ops_file = os.path.join(tempfile.gettempdir(), f"ops-{os.getpid()}-{self.port}.json")
+        # The operators' file and, beside it, the other lists of who may come in, the names it knows: none to begin with, and nothing
+        # of a test left in the working directory. (`ops_file`: a scenario's own, whose directory it takes away itself.)
+        self.own_lists = None if args.get("ops_file") else tempfile.mkdtemp(prefix="lists-")
+        self.ops_file = args.get("ops_file") or os.path.join(self.own_lists, "ops.json")
         self.own_world = None if world else tempfile.mkdtemp(prefix="world-")
         self.world = world or self.own_world
         # No random ticks unless a scenario asks for them: grass under a stone that was placed dies
@@ -105,7 +107,8 @@ class Server:
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
-                "natural-health-regeneration": "false", "spawn-mobs": "false"}
+                "natural-health-regeneration": "false", "spawn-mobs": "false",
+                "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
@@ -199,8 +202,8 @@ class Server:
                 self.proc.wait()
         if self.proc.stdin:
             self.proc.stdin.close()
-        if os.path.exists(self.ops_file):
-            os.unlink(self.ops_file)
+        if self.own_lists:
+            shutil.rmtree(self.own_lists, ignore_errors=True)
         if self.own_world:
             shutil.rmtree(self.own_world, ignore_errors=True)
         self.log.close()  # (the file stays, for whoever reads the log of a server that stopped)
@@ -10809,6 +10812,21 @@ def admin(who, message) -> dict:
     return {"translate": "chat.type.admin", "with": [who, message], "color": "gray", "italic": mc.Byte(1)}
 
 
+def list_says(path: str, ready, timeout: float = 10.0):
+    """What a file of who may come in holds once ready(it) says so: a worker writes it, behind the answer of the command."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                now = json.load(f)
+        except FileNotFoundError:
+            now = None
+        if ready(now):
+            return now
+        assert time.time() < deadline, f"{path} never said so: {now}"
+        time.sleep(0.01)
+
+
 def make_op(srv: Server, c: Client, name: str) -> None:
     """`op` on the console; the client is told its new level and sent the tree that goes with it."""
     srv.console(f"op {name}")
@@ -10848,11 +10866,11 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "op", "pardon", "pardon-ip", "playsound", "recipe", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
-                            "weather", "xp"], sorted(tree)
+                            "weather", "whitelist", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -10936,7 +10954,7 @@ def command_tree_and_operators(srv: Server):
     assert tree["tp"]["redirect"] == "teleport" and not tree["tp"]["children"] and tree["tp"]["restricted"]
     assert list(tree["teleport"]["children"]) == ["location", "destination", "targets"]
     assert tree["teleport"]["children"]["destination"]["properties"] == {"amount": "single", "type": "entities"}
-    ops = json.load(open(srv.ops_file))
+    ops = list_says(srv.ops_file, bool)
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
@@ -10962,7 +10980,7 @@ def command_tree_and_operators(srv: Server):
     settle(b)
     assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
-    assert [o["name"] for o in json.load(open(srv.ops_file))] == ["Alice"]
+    list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).
     assert run_command(a, "op Carol")["said"] == [tr("commands.op.success", "Carol")]
     c = srv.client()
@@ -22518,6 +22536,20 @@ CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_
             "container_set_content", "set_held_slot", "system_chat"]
 
 
+def announcing(order: list) -> list:
+    """A crossing that is a player's first way into the nether or the end, by the crossing it is else: the advancement of it (story/
+    enter_the_nether, story/enter_the_end) is announced to everyone, the player among them, where ServerPlayer.teleport asks for it -
+    triggerDimensionChangeTriggers, behind addDuringTeleport and before the abilities."""
+    at = order.index("player_abilities")
+    return order[:at] + ["system_chat"] + order[at:]
+
+
+def unannounced(order: list) -> list:
+    """A burst's packets without what the chat was told on the way, but for its end: where two cross at once, which of the two hears the
+    other's advancement while it arrives is not said."""
+    return [name for i, name in enumerate(order) if name != "system_chat" or i == len(order) - 1]
+
+
 def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
     """A command whose answer may come some loops later - it reached into another dimension (server/commands/errands.cpp):
     what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
@@ -24397,7 +24429,7 @@ def a_player_crosses(srv: Server):
     # ---- into the nether.
     mark_b = len(b.chat)
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 100.5 80 -20.5 90 10")
-    assert got["order"] == CROSSING, got["order"]
+    assert got["order"] == announcing(CROSSING), got["order"]
     types = ja["config"]["registries"]["minecraft:dimension_type"]
     info = got["respawn"]
     assert (info["dimension"], types[info["dimension_type"]], info["game_mode"], info["kept"]) == \
@@ -24413,7 +24445,8 @@ def a_player_crosses(srv: Server):
     # Who saw it sees it no more - and has it in the tab list, as everyone on the server: nobody left.
     settle(a, b, ticks=4)
     assert ida not in b.entities
-    assert b.chat[mark_b:] == [], b.chat[mark_b:]
+    # ...but that it went there for the first time, everybody reads.
+    assert [m[1]["translate"] for m in b.chat[mark_b:]] == ["chat.type.advancement.task"], b.chat[mark_b:]
     both = tr("commands.list.players", 2, 500, {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, player_name("Bob")]})
     assert run_command(a, "list")["said"] == [both]
     # A command in the overworld reaches it (a_command_reaches_into_another_dimension); in the nether it is a
@@ -24448,7 +24481,7 @@ def a_player_crosses(srv: Server):
 
     # ---- the end is a third game: from one to the other with nothing in between.
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 70 0.5")
-    assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_end", got
+    assert got["order"] == announcing(CROSSING) and got["respawn"]["dimension"] == "minecraft:the_end", got
     got = cross_over(a, "execute in minecraft:the_nether run tp Alice 1.5 70 1.5")
     assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_nether", got
     assert got["teleport"]["pos"] == (1.5, 70.0, 1.5)
@@ -24527,7 +24560,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     settle(a, b)
     assert a.cursor == plain("kDiamond", 2) and a.slots[1] == plain("kDiamond", 1) and a.slots[36] is None, (a.cursor, a.slots[1])
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 0.5 80 0.5")
-    assert got["order"] == CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[1] is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[1], a.slots[36])
     assert a.held_slot == 2
     assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
@@ -24550,7 +24583,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 80 0.5")
     # (The sound of the lid is told to it too, in the level it has arrived in by then: vanilla's player is out of
     # the old level's list and in the server's still when the chest is closed - PlayerList.broadcast finds it.)
-    assert got["order"] == CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[36])
     settle(a, b, ticks=4)
     assert [e[1:3] for e in b.block_events if e[0] == (8, -60, 10)][-1] == (1, 0), b.block_events
@@ -24603,8 +24636,8 @@ def two_cross_at_once(srv: Server):
     # as his view becomes his (behind set_chunk_cache_center) - and the command says what it did when both are
     # there: Alice her answer, Bob, an operator, what Alice did.
     paired = ["bundle_delimiter", "add_entity", "set_entity_data", "update_attributes", "bundle_delimiter"]
-    assert ga["order"] == CROSSING[:-1] + paired + CROSSING[-1:], ga["order"]
-    assert gb["order"] == CROSSING[:6] + paired + CROSSING[6:], gb["order"]
+    assert unannounced(ga["order"]) == CROSSING[:-1] + paired + CROSSING[-1:], ga["order"]
+    assert unannounced(gb["order"]) == CROSSING[:6] + paired + CROSSING[6:], gb["order"]
     assert (ga["removed"], gb["removed"]) == (1, 0), "Alice saw Bob as she left; Bob saw nobody when he did"
     assert ga["said"] == [tr("commands.teleport.success.location.multiple", 2, "20.500000", "80.000000", "20.500000")], ga["said"]
     assert gb["said"] == [admin(player_name("Alice"), ga["said"][0])], gb["said"]
@@ -24634,7 +24667,7 @@ def two_cross_at_once(srv: Server):
     a.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 8.5 -60 8.5"))
     b.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 0.5 80 0.5"))
     ga, gb = crossed(a), crossed(b)
-    assert ga["order"] == CROSSING and gb["order"] == CROSSING, (ga["order"], gb["order"])
+    assert unannounced(ga["order"]) == CROSSING and unannounced(gb["order"]) == CROSSING, (ga["order"], gb["order"])
     assert (ga["respawn"]["dimension"], gb["respawn"]["dimension"]) == ("minecraft:overworld", "minecraft:the_end")
     settle(a, b, ticks=4)
     assert not of_type(a, "kPlayer") and not of_type(b, "kPlayer")
@@ -24716,7 +24749,7 @@ def a_frozen_server_lets_a_player_cross(srv: Server):
     settle(a, b)
     assert a.tick_frozen and b.tick_frozen
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 3.5 80 3.5")
-    assert got["order"] == CROSSING and got["teleport"]["pos"] == (3.5, 80.0, 3.5), got
+    assert got["order"] == announcing(CROSSING) and got["teleport"]["pos"] == (3.5, 80.0, 3.5), got
     assert a.tick_frozen, "the level it arrives in says how it ticks: it does not"
     settle(a, b, ticks=4)
     assert ida not in b.entities
@@ -24826,7 +24859,7 @@ def leaving_and_stopping_on_the_way():
                         ("ping_request", struct.pack(">q", 0x1EB2)))
         mark = len(a.chat)
         got = crossed(a, pongs=[0x1EB1, 0x1EB2])
-        assert got["order"] == CROSSING and got["respawn"]["dimension"] == there, got
+        assert unannounced(got["order"]) == CROSSING and got["respawn"]["dimension"] == there, got
         pass_ticks((a, b), lambda got: by_player("Alice", "on my way") in spoken(b))
         assert by_player("Alice", "on my way") in spoken(a, mark)
 

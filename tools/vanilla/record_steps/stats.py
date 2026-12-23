@@ -9,17 +9,11 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"stat_ways", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
+PARTS = {"stat_ways", "stat_answers", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
 
 TIMES = {"custom/minecraft:" + name for name in ("play_time", "total_world_time", "time_since_death", "time_since_rest", "sneak_time")}
 SHIFT = 0x20        # player_input: the sneak key
 SADDLE = 'equipment:{saddle:{id:"minecraft:saddle",count:1}}'
-
-
-def told(c) -> dict:
-    """What the client is told as it asks."""
-    before = dict(c.stats)
-    return {name: ("nought" if n == 0 else "counted") if name in TIMES else n - before.get(name, 0) for name, n in c.ask_stats().items()}
 
 
 def record(p) -> dict:
@@ -27,6 +21,15 @@ def record(p) -> dict:
     x, y, z = p.at(0, 0, 0)
     x, y, z = x + 0.5, float(y), z + 0.5
     me = mc.varint(a.entity_id)
+
+    def told(c) -> dict:
+        """What the client is told as it asks. (Whole loops have run by then: a vanilla server answers pings beside its own thread,
+        any number of them before it reads a question.)"""
+        before, mark = dict(c.stats), len(c.stat_packets)
+        c.send("client_command", mc.varint(1))
+        p.sync()
+        (packet,) = c.stat_packets[mark:]
+        return {name: ("nought" if n == 0 else "counted") if name in TIMES else n - before.get(name, 0) for name, n in packet.items()}
 
     def wanted(part: str) -> bool:
         return not p.only or part in p.only
@@ -61,29 +64,45 @@ def record(p) -> dict:
     def cost(before: float) -> float:
         return round((tired() - before) % 4.0, 3) % 4.0     # (four of them are taken off it as one point of food)
 
-    def answers(dx: float, dy: float, dz: float) -> list:
-        """The next time A is put somewhere, its client answers from so far beside that. The list: where it was put from now on, as far as
-        that is from the first. (Until `del a._put`.)"""
+    def answers(dx: float, dy: float, dz: float) -> tuple:
+        """The next time A is put somewhere, its client does not answer; the second of what this gives has it answer, from so far beside that.
+        In between the server has ticks, as over any line: one that is answered at once a vanilla server hears before its next, for it
+        carries out a command ahead of that and sends what comes of it there and then, and this one does not. The first: where A was put
+        from now on, as they came."""
         put: list = []
+        held: list = []
 
-        def answer(r) -> None:
+        def hold(r) -> None:
             number = r.varint()
             r.i -= len(mc.varint(number))
-            if put:
+            if put:                             # (somewhere else before it has answered: that it answers as always)
                 type(a)._put(a, r)
-            else:
-                a.send = lambda *_: None        # (what it is told is taken in as always, and the answer is this one)
-                try:
-                    type(a)._put(a, r)
-                finally:
-                    del a.send
+                return put.append(list(a.pos))
+            a.send = lambda *_: None            # (what it is told is taken in as always, but for the answer)
+            try:
+                type(a)._put(a, r)
+            finally:
+                del a.send
             put.append(list(a.pos))
-            if len(put) == 1:
-                a.pos = [v + d for v, d in zip(a.pos, (dx, dy, dz))]
-                a.send("accept_teleportation", mc.varint(number) + struct.pack(">dddff", *a.pos, *a.rot))
+            held.append(number)
 
-        a._put = answer
-        return put
+        def answer() -> None:
+            del a._put
+            (number,) = held
+            a.pos = [v + d for v, d in zip(a.pos, (dx, dy, dz))]
+            inner = type(a)._put
+
+            def again(r) -> None:
+                inner(a, r)
+                put.append(list(a.pos))
+
+            a._put = again
+            a.send("accept_teleportation", mc.varint(number) + struct.pack(">dddff", *a.pos, *a.rot))
+            rest(3)
+            del a._put
+
+        a._put = hold
+        return put, answer
 
     def beside(put: list) -> list:
         return [[round(v - w, 4) for v, w in zip(at, put[0])] for at in put]
@@ -213,19 +232,47 @@ def record(p) -> dict:
             go(x + 6, y + 4, z - 8, False)
             steps.append((f"{name}: out of it, into the air", told(a)))
         mode("survival")
-        put(x + 1, y, z + 1)
-        told(a)
-        before, where = tired(), answers(0.5, 0.0, 0.0)
-        p.console(f"execute as {a.name} at @s run tp @s ~ ~ ~-4")
-        rest(3)
-        del a._put
-        steps.append(("half a block into shallow water as it answers", told(a) | {"what that cost": cost(before), "put": beside(where)}))
         put(x + 4, y + 10, z - 8)
         told(a)
         go(x + 4, y + 1, z - 8, False)
         steps.append(("a fall that ends in it", told(a)))
         put(x, y, z)
         p.console(f"fill {p.w(2, 0, -9)} {p.w(6, 2, -2)} minecraft:air")
+
+    # ---------------------------------------------------------------- who is put somewhere by an offset, and has gone on by the time it answers
+    if wanted("stat_answers"):
+        steps = part("stat_answers")
+        p.console(f"fill {p.w(2, 0, -4)} {p.w(6, 0, -2)} minecraft:water")
+        p.console(f"fill {p.w(2, 0, -9)} {p.w(6, 2, -7)} minecraft:water")
+        p.console(f"fill {p.w(6, 0, 8)} {p.w(6, 3, 8)} minecraft:stone")
+        p.console(f"fill {p.w(5, 0, 8)} {p.w(5, 3, 8)} minecraft:ladder[facing=west]")
+        for what, stands, line, on in (("on the ground", (0.0, 0.0), "~ ~ ~1", (0.5, 0.0, 0.0)),
+                                       ("a jump", (0.0, 0.0), "~ ~ ~1", (0.0, 0.5, 0.0)),
+                                       ("up in the air", (0.0, 0.0), "~ ~8 ~", (0.0, 0.5, 0.0)),
+                                       ("down in the air", (0.0, 0.0), "~ ~8 ~", (0.0, -3.0, 0.0)),
+                                       ("into shallow water", (1.0, 1.0), "~ ~ ~-4", (0.5, 0.0, 0.0)),
+                                       ("up out of a leap into shallow water", (1.0, 1.0), "~ ~ ~-4", (0.5, 0.5, 0.0)),
+                                       ("into deep water", (1.0, -4.0), "~ ~ ~-4", (0.5, 0.0, 0.0)),
+                                       ("out of shallow water", (1.0, 1.0), "~1 ~ ~-4", (-0.9, 0.0, 0.0)),
+                                       ("out of deep water", (1.0, -4.0), "~1 ~ ~-4", (-0.9, 0.0, 0.0)),
+                                       ("from water to the ground, and on", (3.0, -3.0), "~-3 ~ ~", (-0.5, 0.0, 0.0)),
+                                       ("on to a ladder", (4.0, 8.0), "~ ~ ~", (1.0, 0.0, 0.0)),
+                                       ("up a ladder", (5.0, 8.0), "~ ~ ~", (0.0, 1.5, 0.0)),
+                                       ("down a ladder", (5.0, 8.0), "~ ~2 ~", (0.0, -0.5, 0.0))):
+            put(x + stands[0], y, z + stands[1])
+            told(a)
+            before = tired()
+            where, answer = answers(*on)
+            p.said(a, "tp @s " + line)          # (she herself: the server this is held against has no more of /execute than `in`)
+            answer()
+            steps.append((what, told(a) | {"what that cost": cost(before), "put": beside(where)}))
+            go(a.pos[0], y, a.pos[2])
+            steps.append((f"{what}: and down on the ground", told(a)))
+            rest()
+            whole()
+        put(x, y, z)
+        for of in ((2, 0, -9), (6, 2, -2)), ((5, 0, 8), (6, 3, 8)):
+            p.console(f"fill {p.w(*of[0])} {p.w(*of[1])} minecraft:air")
 
     # ---------------------------------------------------------------- wings
     if wanted("stat_wings"):
@@ -282,10 +329,10 @@ def record(p) -> dict:
         p.console(f"setblock {bx} {by} {bz} minecraft:red_bed[facing=south]")
         p.console(f"setblock {bx} {by} {bz + 1} minecraft:red_bed[facing=south,part=head]")
         p.sync()
-        where = answers(9.0, 0.0, 0.0)
+        where, answer = answers(9.0, 0.0, 0.0)
         a.send("use_item_on", mc.varint(0) + mc.pack_block_pos(bx, by, bz) + mc.varint(1) + struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(1))
-        rest(4)
-        del a._put
+        rest(2)
+        answer()
         steps.append(("lies down, and says that it is nine blocks off", told(a) | {"put": beside(where)}))
         rest(2)
         steps.append(("sleeps on", told(a)))

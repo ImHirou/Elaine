@@ -359,6 +359,9 @@ inline constexpr u8 kHeardNothing = 4;                        // ...and a step t
 inline constexpr u8 kHitGround = 1;  // GameEvent.HIT_GROUND: it had fallen, and came down (on fell_on)
 inline constexpr u8 kBounced = 2;    // GameEvent.BOUNCE
 inline constexpr u8 kFlapped = 4;    // GameEvent.FLAP
+// Body::fall_over: a fall ended with no landing - where the body is as the call returns, or, of a player's way (player_moved),
+// where that began: a fast fall looks ahead for what breaks it, before it goes there.
+inline constexpr u8 kFallOver = 1, kFallOverAhead = 2;
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -409,6 +412,8 @@ struct Body {
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
     u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
+    u8 fall_over = 0;  // Entity.resetFallDistance ran (kFallOver, kFallOverAhead) - set here, but for a fall that `landed` ends:
+                       // the keeper of a player takes it (ServerPlayer.resetFallDistance), nobody else asks
     float splash_volume = 0;
     double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
     double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
@@ -692,6 +697,11 @@ inline constexpr u32 kPlayerLegs = 4;
 // hear of (Body::needs_sync), if it is not too weak for one.
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg);
+
+// ...and of the answer to a teleport, "in the air" (handleAcceptTeleportPacket: handlePlayerPositionChange(..., false, false)),
+// from a client that is at m.pos by then and not at `from`, where it was put: the jump, and doCheckFallDamage - what falls falls
+// on, and whoever was in no water looks whether it is now. (Not here: a step, the leg.) True: it was a jump.
+bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw);
 
 // ServerPlayer.doTick -> LivingEntity.tick: Entity.baseTick and LivingEntity's (Body::hurts, burned), and of
 // aiStep its own travel - which leaves it where it is, and may take a step (Body::heard) - and applyEffectsFromBlocks

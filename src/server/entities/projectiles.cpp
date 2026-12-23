@@ -27,6 +27,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -1046,7 +1047,7 @@ void Game::pearl_takes_other(u32 owner, const double to[3]) {
 // dimension for it (Game::arrive): "newOwner.resetFallDistance(); newOwner.resetCurrentImpulseContext();
 // newOwner.hurtServer(player.level(), this.damageSources().enderPearl(), 5.0F)", and the sound of it.
 void Game::pearl_lands_with(u32 pi, const double at[3]) {
-    movers_[ents_.slot[pi]].body.fall_distance = 0;
+    Tracks::reset_fall_distance(*this, pi);
     reset_impulse(pi);
     hurt(pi, entity::damage_of(dmg::kEnderPearl), 5.0f);
     play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, at[0], at[1], at[2], 1.0f, 1.0f);
@@ -1295,6 +1296,8 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     if (owner != kNone && living(owner)) hurt_somebody(owner, s.met_part == kNone ? victim : kNone);
     // What burns sets what it hits alight for five seconds - which is taken back if the hit does nothing.
     const u32 part = s.met_part;  // (what it does to a part of a dragon but hurt it, nobody sees: that is set alight)
+    const u32 victim_type = ents_.type[victim];
+    const bool victim_lives = part == kNone && living(victim);
     const i32 fire_before = fire_of(victim);
     const bool burning =
         !movers_[slot].body.fire_immune && movers_[slot].body.fire_ticks > 0 && LIKELY(part == kNone);  // Entity.isOnFire
@@ -1310,6 +1313,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         // (The hit may have made entities: rows are asked for again. And "entity instanceof LivingEntity": a part is none, no
         // arrow sticks in it, and it takes no potion.)
         if (LIKELY(part == kNone)) arrow_hurt(slot, target);
+        if (victim_lives) arrow_killed(slot, owner, target, victim_type);
         if (!silent) play_sound(sound, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (!pierces && is_shot(slot)) remove_shot(slot);
         return;
@@ -1381,6 +1385,28 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
         const entity::Cold* cold = arrow == kNone ? nullptr : ents_.cold(arrow);
         if (!(cold && (cold->bits & entity::cold::kSilent))) send(owner, cb::GameEvent{6, 0.0f});  // PLAY_ARROW_HIT_SOUND
     }
+}
+
+// ...and the last of it: "if (!entity.isAlive() && piercedAndKilledEntities != null) piercedAndKilledEntities.add(mob)", whoever
+// shot it, then "if (currentOwner instanceof ServerPlayer player)" KILLED_BY_ARROW - of one that pierces with all it has killed
+// so far, whatever came of this hit, of any other with the one it killed. `type`: what it hit was, which may be gone.
+void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
+    if (!is_shot(slot)) return;
+    const Shot& s = shots_[slot];
+    const u32 victim = ents_.resolve(target);
+    const bool killed = victim == kNone || !alive(victim);
+    const bool pierces = UNLIKELY(s.pierced != kNone);
+    if (killed && pierces) pierced_[s.pierced].killed = type;  // (this one: the last that was entered)
+    if (!(killed || pierces) || owner >= players_.size() || !Criteria::heard(*this, owner, trigger::kKilledByArrow)) return;
+    std::vector<u32> victims;
+    if (pierces) {
+        for (u32 i = s.pierced; i != kNone; i = pierced_[i].next)
+            if (pierced_[i].killed != kNone) victims.push_back(pierced_[i].killed);
+    } else {
+        victims.push_back(type);
+    }
+    const ItemStack weapon = s.weapon;
+    Criteria::killed_by_arrow(*this, owner, victims, weapon.empty() ? nullptr : &weapon);
 }
 
 // AbstractArrow.doKnockback: whom the arrow - or the trident - hit is thrown the way that flew, as the weapon it was shot with

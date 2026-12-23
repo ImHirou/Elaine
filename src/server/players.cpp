@@ -24,6 +24,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/tracks.hpp"
 
 namespace server {
 
@@ -133,10 +134,9 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     }
     p.own.stands = false;
     movers_[ents_.slot[pi]].body.has_support = false;
-    // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
+    // Vanilla takes the player off the ground with that (isOnGround is false: on_move) and its own simulation
     // of the player has it land again in the tick. So does its body's own travel here; to the rest of
     // the game the ground a teleport put it on stays under it.
-    p.own.on_ground = false;
     const u16 on_ground = ents_.flags[pi] & flag::kOnGround;
     on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true, false);
     ents_.flags[pi] |= on_ground;
@@ -217,8 +217,28 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
         p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
         p.moved_this_tick = true;
-        moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1,
-                     false);
+        const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
+        // ...but of a client that has gone on since, by an offset ("~ ~ ~5") from where it is by now: into water, up with a jump.
+        if (UNLIKELY(p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) && !p.spectator()) {
+            phys::Body& b = movers_[ents_.slot[pi]].body;
+            phys::World w = phys_world();
+            phys::Motion goes = motion_of(pi);
+            const bool jumped = phys::player_answered(w, player_kind(pi), goes, b, p.own, from, yaw_before);
+            keep_velocity(pi, goes);
+            Tracks::moved(*this, pi, from);
+            if (jumped) {
+                award_stat(pi, stat::gen::kJump);
+                cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
+            }
+            if (b.needs_sync) ents_.flags[pi] |= flag::kNeedsSync;
+            b.needs_sync = false;
+            if (b.splashed) {
+                splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
+                b.splashed = 0, b.splash_volume = 0;
+            }
+        }
+        p.own.on_ground = false;
+        moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, sprinting);
         return;
     }
 
@@ -237,6 +257,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         phys::Motion goes = motion_of(pi);
         const bool jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
         keep_velocity(pi, goes);
+        Tracks::moved(*this, pi, from);
         // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
         // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
         if (UNLIKELY(jumped)) {
@@ -276,11 +297,11 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         // behind it: ice may make something of what grew in the water.)
         if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
         fall_on(pi, on, at, fell, p.shift);
-        movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
+        Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
-    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting, true);
+    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
 }
 
 // handlePlayerPositionChange, from "if (level.tickRateManager().runsNormally())" to "moved too quickly!": does a packet say that
@@ -350,12 +371,11 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
 // it went through, the first of these that is so, and costs what that costs: swimming and wading a hundredth of a point a block,
 // sprinting on the ground a tenth, by the hundredths of a block that are counted. The water is what its last look at it found
 // (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
-// (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now. `body`: it was its body that went, and that has
-// looked (phys::player_moved) - not so the answer to a teleport.
-void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body) {
+// (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now.
+void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
     if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
     const Player& p = players_[pi];
-    const phys::Body& found = movers_[ents_.slot[pi]].body;
+    const phys::Body& body = movers_[ents_.slot[pi]].body;
     const u32 flags = ents_.shared_flags[pi];
     const auto whole = [&] { return stat::centimetres(dx * dx + dy * dy + dz * dz); };
     const auto across = [&] { return stat::centimetres(dx * dx + dz * dz); };
@@ -364,8 +384,8 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         award_stat(pi, which, distance);
         if (costs != 0.0f) cause_exhaustion(pi, costs * static_cast<float>(distance) * 0.01f);
     };
-    bool in_water = found.in_water, eyes_in_water = found.eyes_in_water;
-    if (UNLIKELY(p.spectator() || !body) && !in_water) {  // (a spectator's moves look at nothing here: phys::player_moved)
+    bool in_water = body.in_water, eyes_in_water = body.eyes_in_water;
+    if (UNLIKELY(p.spectator()) && !in_water) {  // (whose moves look at nothing here: phys::player_moved)
         const PoseSize size = pose_size(ents_.pose[pi]);
         const world::InWater now =
             world::water_around(world_, box_of(pi), ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);

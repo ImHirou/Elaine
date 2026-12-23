@@ -62,7 +62,7 @@ Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_th
 `Player` in a `Crossing`; what the file that travels beside it says of it is not read). It holds **no stack, no row, no handle and no tick of
 a game** - whatever is a number of one of those is what a traveller may not carry (`dimensions.md`, "What crosses").
 
-On disk it is three runs of bytes at the end of the player's file (version 18), each written and read by its own class and begun with a
+On disk it is three runs of bytes near the end of the player's file (version 18; behind them stand the places of `Deeds`), each written and read by its own class and begun with a
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
@@ -99,9 +99,9 @@ recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 | What | Where | As |
 |---|---|---|
 | `play_time`, `total_world_time`, `time_since_death`, `sneak_time`, `time_since_rest` | `Game::tick_stats`, behind `tick_food` and ahead of what its client is told of its health, in a game that stands too | `ServerPlayer.doTick`: the first two of everybody - who is dead or sees the credits as well -, but not of a spectator beside a chunk that is not there. A death within the tick has set the last to nought before it goes up: of what comes behind `tick_stats` here and ahead of it in vanilla - what a player touches, a crowd it stands in - the end of `tick_players` counts it |
-| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, of nought as a rule; who sleeps goes none. Water counts, and costs, from the move on that ends in it |
+| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, in the air - of nought, unless its client has gone on since (an offset, `tp @s ~ ~ ~5`: `phys::player_answered`); who sleeps goes none. Water counts, and costs, from the move on that ends in it |
 | `minecart_`, `boat_`, `pig_`, `horse_`, `strider_`, `happy_ghast_`, `nautilus_one_cm` | `Game::rode_so_far`, from `ride_tick` | `checkRidingStatistics`: how far the rider itself came, by what it sits on (`stat::ridden`), whatever carries that |
-| `jump` | `Game::on_move` | `jumpFromGround` |
+| `jump` | `Game::on_move`: of a move, and of the answer to a teleport that says a place higher than that was | `jumpFromGround` |
 | `fall_one_cm` | `Game::cause_fall_damage`, of a player | `Player.causeFallDamage`: from two blocks on, whatever it does to it; not of who may fly |
 | `leave_game` | `Game::remove_player`, ahead of the save | `PlayerList.remove` |
 
@@ -109,6 +109,53 @@ recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
 Rounding is `stat::centimetres` (`Math.round` of a float: ends where an int does) and `stat::hundredths` (`(int) Math.round` of a double: the low half
 of a long). Tests: `tests/unit/records/stats_test.cpp` (the store against a map), `scenarios/stats.py`; against vanilla `records_probe.py -k stats`.
+
+## Advancements
+
+`PlayerAdvancements` is `Advancements` (`server/records/advancements.*`), a player's `Records::advancements`; what an advancement and a criterion
+are, the namespace `advancement` beside it says, by their numbers.
+
+- **The tables are the pack, worked out while generating** (`tools/mcgen/gen_advancements.py`): who is above and below whom, what is asked for (a mask
+  over the advancement's own criteria for each of its lists: one of every list has to be met), what it gives, and each one's bytes as
+  `update_advancements` carries them - title, description, the icon with its components, the place in its tree -, which are the same for everybody.
+  The generator stops at what no advancement of the pack has: loot or a function for a reward, two recipes, more than 64 criteria, an icon's
+  component whose layout it does not know. A version that brings one is looked at, not guessed.
+- **Two ways in**: `Game::award_criterion` and `Game::revoke_criterion` (`PlayerAdvancements.award`, `revoke`). Nothing else but the file's reader writes any of it: they keep who
+  listens and `Player::listens` true, and put the player on the list below. A criterion **listens** while it is not met and its advancement is not
+  done; `listens` has the bit of a trigger as long as any criterion of that trigger does, counted. A trigger asks for the bit, then
+  `advancements.listening(criterion)` of each of its candidates: two loads and a shift.
+- **An award may award.** What an advancement gives comes at once, in the middle of whatever led to it, and a recipe that is learnt is a trigger too
+  (`recipe_unlocked`). All of the first one is written by then. So who calls a trigger holds nothing across it that experience, a recipe
+  or another award may move (see "Saying that something happened").
+- **What a client is told** (`flushDirty`) is told once a loop, by `Game::tell_advancements`, of those alone of whom something changed: each stands on
+  `advancements_changed_` once (`Advancements::noted`), and a loop in which that is empty has cost a test. Its place is where `ServerPlayer.tick` has
+  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** - with one of them behind it, a newcomer's first packet
+  would come a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
+  Only `/advancement grant ... everything` tells by itself, before and after, so that nothing of it slides in.
+- **Which it is shown** is `evaluate_visibility` (`AdvancementVisibilityEvaluator`): a done one and everything above it, whatever its display; and what is
+  one or two below a done one, if all of them have a display and none that is not done is hidden. So **a recipe's advancement that is made is told of
+  as any other, and the root of them with it** (a client draws nothing of either).
+- **The first packet begins anew** (`reset`), if there is anything in it, and that is whoever comes to the server. Neither a death nor another
+  dimension tells anything again, and the open tab stays open: `Advancements` goes along. Who has been dead for twenty ticks is in no
+  level and has no ticks: what it makes meanwhile it hears of when it is back.
+- **The order is a HashSet's** where a client sees it: it lays out its tabs in the order in which it was sent the roots
+  (`in_the_order_of_a_set`: by buckets, in a bucket as they came). `everything` goes by id, and so do the announcements of it.
+- **In the file** (version 1): each criterion that is met by a key made of both its names - its number moves when a version puts an advancement in
+  between, the key does not; the generator sees that no two have one -, and when, in seconds, as vanilla's file has it. A key that is
+  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there.
+- **Announced** is what has a display that says so - all but the roots -, to every dimension (`broadcast_system`), unless the rule
+  `show_advancement_messages` is off. A scenario or a probe that lists what was said meets those lines: `mcproto.is_announcement` passes over them.
+- **`/advancement`** is `Commands::advancements`; the selector's `advancements={...}` is read in `command_args.cpp` into numbers and asked in `Game::select`. A new
+  command that names an advancement takes the argument type `advancement` and looks it up itself (`advancement::find`): that there is none is
+  the command's error, not the parser's.
+
+**Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
+`from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
+as rewards, for no advancement has them as long as there is no data pack but vanilla's.
+
+Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model),
+`scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
+field, `advancement_shown` which are shown with each of the 126 made by itself.
 
 ## The scoreboard: one for the server
 
@@ -190,6 +237,38 @@ Shared places first; a class says it itself where vanilla's class does.
 - Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest
   holds is `player_generates_container_loot`. The entity `interaction` answers no hand and no blow here, so what it says of one
   (`player_hurt_entity`) is not said.
+
+## What a body, a fight and a death say
+
+What `ServerPlayer`, `Player` and `LivingEntity` say of a player's body, where it is said here:
+
+- **A hit** (`entities/damage.cpp`): `after_magic` and `actually_hurt` count what resistance and golden hearts took and what got through, each
+  in tenths (`server::tenths`: `Math.round(x * 10.0F)`), of a player its own and of anything else its attacker's; `tell_of_hit` is the end of
+  `LivingEntity.hurtServer`, which every hit reaches that its cooldown let through - kept off whole or not, the end of its victim or not. What
+  an attack by hand dealt is another count (`damage_stats_and_hearts`: `Player.attack` and `stabAttack` alone): a `/damage`, an arrow and
+  thorns are in none of it.
+- **A death has two players behind it that need not be one.** Whoever is *credited* with it (`Tracks::kill_credit`: `getKillCredit`) has its
+  `mob_kills` / `player_kills` and `PLAYER_KILLED_ENTITY` by `Tracks::award_kill_score`, from `Game::die` and from `player_dies`; whoever *dealt the
+  last blow* has `killed` by `Game::killed_entity`, which no player's death comes to. A mob whose class ends some other way than by `Game::die` is
+  credited to nobody: give it that one.
+- **Who is credited may be dying**: `kill_credit` asks for nobody's health, and is not `last_hurt_by_mob`, which answers a goal. The wither's rose is
+  by the same one.
+- **Whoever lit a TNT** (`tnt_owner`: `PrimedTnt.owner`) is behind its blast and behind the TNT that sets off; `prime_tnt` is told who.
+- **How far a player has gone** is asked of the places in `Player::deeds` (`records/deeds.hpp`), and those are `Game::Tracks`' alone
+  (`records/tracks.hpp`). `Tracks::tick` is what of `ServerPlayer.tick` looks at them. Whatever is added there must do nothing to a player
+  who stands: it runs for everybody in every tick.
+- **A player's fall ends by one function**: `Tracks::reset_fall_distance(g, row)`, never `body.fall_distance = 0` - `ServerPlayer.resetFallDistance`
+  asks how far that one was (`FALL_FROM_HEIGHT`), of whoever is alive. The physics cannot call it, so it says so: `phys::Body::fall_over`, which
+  `Tracks::moved` takes behind every call that moves a player's body. A new `resetFallDistance` in `src/phys` that a player can come to is
+  `end_fall(b)`. A landing is no such: the fall is over behind `Block.fallOn`, and whoever that killed has none to tell of - so whoever takes
+  `Body::landed` ends it.
+- **An effect's source** is the third argument of `add_effect`: `EFFECTS_CHANGED` has it. What goes together is one change (`remove_all_effects`).
+- **What is gone and vanilla still holds** goes by its type: a wind charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed
+  (`Pierced::killed`), whom a bolt struck.
+- `entered_nether_pos`, `last_explosion_impact_pos` and `current_explosion_impact_pos` with its grace are in the player's file, behind the three
+  runs of version 18. The rest of `Deeds` vanilla keeps nowhere either.
+
+Tried by `tests/integration/scenarios/sites_body.py`, against vanilla by `record_steps/sites_body.py` (parts `hits`, `deaths`, `changes`, `ways`).
 
 ## The test client and the probe
 
@@ -277,3 +356,7 @@ either: with enough for it it throws (`recipeMatches` casts it to what it is not
   (`EntityReference.getEntity`: `Level.getEntityInAnyDimension`), and counts it theirs. Here they are nobody's: a target or a bell that an
   arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", a pearl that flies into a
   gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.
+- **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
+  Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+- **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
+  has not. No advancement of the jar asks for a player there.

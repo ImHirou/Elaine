@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/tracks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -77,11 +78,19 @@ bool Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
     ents_.fuse[row] = kFuse;  // what the synchronized value starts at: only another fuse is sent
     ents_.set_fuse(row, fuse);
     tnt_.push_back(ents_.slot[row]);
+    if (by != kNone && living(by)) tnt_lit_.make(ents_.slot[row]) = refer_to(by);  // "this.owner = EntityReference.of(owner)"
     start_ticking(ents_.slot[row], proto::gen::physics::kMoverTnt);
     if (!sound) return true;
     play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     game_event(event, pos, by);
     return true;
+}
+
+// PrimedTnt.getOwner: "EntityReference.getLivingEntity(owner, level())".
+u32 Game::tnt_owner(u32 slot) {
+    entity::Ref* const lit = tnt_lit_.find(slot);
+    const u32 row = lit == nullptr ? kNone : referred(*lit);
+    return row != kNone && living(row) ? row : kNone;
 }
 
 // ---------------------------------------------------------------------------- the entity
@@ -195,8 +204,19 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         float exposure = 0;
         float damage = 0;  // ExplosionDamageCalculator.getEntityDamageAmount
     };
-    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and a TNT has
-    // none here (who lit it is not kept), so its is never a player_explosion.
+    // Explosion.getIndirectSourceEntity, of what blew up and not of its damage: a TNT's owner, itself of what lives, a shot's
+    // owner; of an end crystal and a cart of TNT nobody, whoever set it off.
+    const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
+    const bool is_tnt = blew_up != kNone && ents_.type[blew_up] == entity_type::kTnt;
+    const u32 culprit = blew_up == kNone  ? kNone
+                        : is_tnt          ? tnt_owner(source)
+                        : living(blew_up) ? blew_up
+                        : is_shot(source) ? shot_owner(source)
+                                          : kNone;
+    const entity::Handle whose = culprit == kNone ? 0 : ents_.handle(culprit);
+    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, getIndirectSourceEntity(source)) - a player_explosion
+    // where there is one. (Of all but a TNT whoever makes the blast says so: by_source, cause.)
+    if (is_tnt && culprit != kNone) kind.cause = ents_.slot[culprit];
     entity::DamageSource blast = entity::damage_of(kind.damage_type == kNone ? gen::damage::kExplosion : kind.damage_type);
     blast.direct = source == kNone ? entity::kNoEntity : source;
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
@@ -206,7 +226,6 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // of all else - a mace's burst of wind and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only
     // with the game rule mob_griefing off: "shouldAffectBlocklikeEntities" of DESTROY and DESTROY_WITH_DECAY alone. Where it is
     // false, armor stands and items are passed by (their ignoreExplosion).
-    const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
     const entity::Cold* const its = blew_up == kNone ? nullptr : ents_.cold(blew_up);
     const bool silent = its && (its->bits & entity::cold::kSilent);
     const bool players_charge = blew_up != kNone && ents_.type[blew_up] == entity_type::kWindCharge;
@@ -214,12 +233,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool blocklike = !breezes && !players_charge && (mob_griefing_ || (kind.breaks && !kind.keeps_blocks));
     // ServerExplosion.canTriggerBlocks: of a breeze's charge, the rule's to say.
     const bool triggers = mob_griefing_ || !breezes;
-    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)" -
-    // which is of what blew up, and not of its damage (Explosion.getIndirectSourceEntity): itself, if it lives; a shot's owner;
-    // of an end crystal and a cart of TNT nobody, whoever set it off. (Of a TNT who lit it, which is not kept here.)
-    const bool spares_hulls = blew_up != kNone && spared_by_rule(living(blew_up)   ? blew_up
-                                                                 : is_shot(source) ? shot_owner(source)
-                                                                                   : kNone);
+    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
+    const bool spares_hulls = spared_by_rule(culprit);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -265,6 +280,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             begin_impulse(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
         else
             players_[pi].impulse_grace = 0;
+        Tracks::thrown(*this, pi, source);
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
         // knockback)"
@@ -484,8 +500,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         }
         set_block(pos, world::kAir);  // setBlockAndUpdate: a chest spills, the neighbours hear of it
         if (UNLIKELY(info.kind == block_kind::kBeehive)) anger_bees_near(pos);  // BeehiveBlock.onExplosionHit, behind Block's
-        if (info.kind == block_kind::kTnt)  // TntBlock.wasExploded: a short fuse, 10 to 29 ticks
-            prime_tnt(pos, static_cast<i32>(random_int(static_cast<u32>(std::max(1, kFuse / 4)))) + kFuse / 8, false);
+        // TntBlock.wasExploded: a short fuse, 10 to 29 ticks, and whoever is behind this blast is behind its own.
+        if (info.kind == block_kind::kTnt)
+            prime_tnt(pos, static_cast<i32>(random_int(static_cast<u32>(std::max(1, kFuse / 4)))) + kFuse / 8, false,
+                      whose == 0 ? kNone : ents_.resolve(whose));
     }
     for (Collected& c : collected_) {  // Block.popResource: near the middle of the block
         const double px = c.pos.x + 0.5 + (random_double() * 0.5 - 0.25);

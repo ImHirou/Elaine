@@ -19,14 +19,15 @@
 // Where this differs from vanilla: whoever looks for what is in a box - a plate, a piston, a blast - does not find a bolt, and
 // what a bolt's tag says of its fire is not counted down. Whom a storm strikes of several is drawn, and the order they are
 // numbered in is that of a grid's cells.
-//
-// What is NOT here: the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE).
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <utility>
 
 #include "entity/variants.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/redstone/redstone.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -116,13 +117,14 @@ u32 Game::strike_lightning(double x, double y, double z, u32 cause, bool visual)
 // next, and so on -, and each time it lights its place and hits twice more.
 void Game::tick_lightning(u32 slot, u32 row) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    // (By value: what it does may make entities, and one of them may be a bolt.)
-    Bolt bolt = *bolt_of(slot);
+    // (By value: what it does may make entities, and one of them may be a bolt. The list of whom it has hit goes along.)
+    Bolt bolt = std::move(*bolt_of(slot));
     const BlockPos pos{floor_int(x), floor_int(y), floor_int(z)};
     // Entity.checkBelowWorld, in its base tick: gone - and what its own tick does it does all the same.
     bool over = y < static_cast<double>(world_.min_y() - 64);
     if (bolt.life == 2) {
-        if (!bolt.visual && (difficulty_ == Difficulty::kNormal || difficulty_ == Difficulty::kHard)) bolt_lights(pos, 4);
+        if (!bolt.visual && (difficulty_ == Difficulty::kNormal || difficulty_ == Difficulty::kHard))
+            bolt.fires += bolt_lights(pos, 4);
         // getStrikePosition: "BlockPos.containing(position.x, position.y - 1.0E-6, position.z)"
         const BlockPos struck{pos.x, floor_int(y - 1.0E-6), pos.z};
         bolt_powers_rod(struck);
@@ -132,31 +134,58 @@ void Game::tick_lightning(u32 slot, u32 row) {
     --bolt.life;
     if (bolt.life < 0) {
         if (bolt.flashes == 0) {
+            bolt_seen(bolt, x, y, z);
             over = true;
         } else if (bolt.life < -static_cast<i32>(random_int(10))) {
             --bolt.flashes;
             bolt.life = 1;
-            if (!bolt.visual) bolt_lights(pos, 0);  // (whatever the difficulty)
+            if (!bolt.visual) bolt.fires += bolt_lights(pos, 0);  // (whatever the difficulty)
         }
     }
-    if (bolt.life >= 0 && !bolt.visual) bolt_hits(slot, x, y, z);
-    if (Bolt* now = bolt_of(slot); now != nullptr) *now = bolt;
+    if (bolt.life >= 0 && !bolt.visual) bolt_hits(bolt, x, y, z);
+    if (Bolt* now = bolt_of(slot); now != nullptr) *now = std::move(bolt);
     if (over && ents_.by_slot(slot) != kNone && bolt_of(slot) != nullptr) remove_entity(slot);
 }
 
 // LightningBolt.spawnFire(additionalSources): where fires may be lit (canSpreadFireAround), one at `pos`, and one at each of
 // `more` places drawn about it - where there is air, and the fire would stay.
-void Game::bolt_lights(BlockPos pos, u32 more) {
-    if (!can_spread_fire_around(pos)) return;
+i32 Game::bolt_lights(BlockPos pos, u32 more) {
+    if (!can_spread_fire_around(pos)) return 0;
+    i32 lit = 0;
     const auto light = [&](BlockPos at) {
         if (!world::is_air(state_for_client(at))) return;
         const BlockState fire = fire_state(at);
-        if (fire_survives(fire, at)) set_block(at, fire);
+        if (fire_survives(fire, at)) set_block(at, fire), ++lit;
     };
     light(pos);
     for (u32 i = 0; i < more; ++i) {
         const i32 dx = static_cast<i32>(random_int(3)) - 1, dy = static_cast<i32>(random_int(3)) - 1;
         light({pos.x + dx, pos.y + dy, pos.z + static_cast<i32>(random_int(3)) - 1});
+    }
+    return lit;
+}
+
+// The end of a bolt, before it is gone: "List<Entity> viewers = level().getEntities(this, <the box fifteen blocks about it, and
+// to twenty-one over it>, entity -> entity.isAlive() && !hitEntities.contains(entity)); for (ServerPlayer player :
+// level().getPlayers(player -> player.distanceTo(this) < 256.0f)) CriteriaTriggers.LIGHTNING_STRIKE.trigger(player, this,
+// viewers)". (A spectator is in no such list here: no criterion of the jar's asks for a player there.)
+void Game::bolt_seen(const Bolt& bolt, double x, double y, double z) {
+    constexpr double kViewerRadius = 15.0;
+    bool looked = false;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (LIKELY(!Criteria::heard(*this, pi, trigger::kLightningStrike)) || (ents_.flags[pi] & entity::flag::kGone)) continue;
+        const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
+        if (!(static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz)) < 256.0f)) continue;
+        if (!std::exchange(looked, true)) {
+            const world::Aabb about{{x - kViewerRadius, y - kViewerRadius, z - kViewerRadius},
+                                    {x + kViewerRadius, y + 6.0 + kViewerRadius, z + kViewerRadius}};
+            entities_in(about, bolt_near_);
+            std::erase_if(bolt_near_, [&](u32 row) {
+                return !alive(row) || (ents_.flags[row] & entity::flag::kGone) || ents_.slot[row] == bolt.slot ||
+                       std::find(bolt.hit.begin(), bolt.hit.end(), ents_.handle(row)) != bolt.hit.end();
+            });
+        }
+        Criteria::lightning_strike(*this, pi, ents_.by_slot(bolt.slot), bolt_near_);
     }
 }
 
@@ -204,8 +233,11 @@ void Game::bolt_cleans_copper(BlockPos struck) {
 }
 
 // "for (Entity entity : level.getEntities(this, box, Entity::isAlive)) entity.thunderHit(level, this)": the box is three blocks
-// about it, and to nine over it. (Who watches is left out: nothing hurts them.)
-void Game::bolt_hits(u32 slot, double x, double y, double z) {
+// about it, and to nine over it. (Who watches is left out: nothing hurts them.) Then "hitEntities.addAll(entities); if (cause !=
+// null) CriteriaTriggers.CHANNELED_LIGHTNING.trigger(cause, entities)", of all of them as they were: a villager that is a witch
+// by now is a villager.
+void Game::bolt_hits(Bolt& bolt, double x, double y, double z) {
+    const u32 slot = bolt.slot;
     const world::Aabb box{{x - kDamageRadius, y - kDamageRadius, z - kDamageRadius},
                           {x + kDamageRadius, y + 6.0 + kDamageRadius, z + kDamageRadius}};
     entities_in(box, bolt_near_);
@@ -220,11 +252,21 @@ void Game::bolt_hits(u32 slot, double x, double y, double z) {
     };
     std::vector<Part> parts;  // (none but where a dragon is: no allocation)
     parts_in(box, [&](u32 row, u32 part) { parts.push_back({ents_.handle(row), part}); });
+    const u32 whose = bolt.cause == 0 ? kNone : ents_.resolve(bolt.cause);
+    const bool told = whose < players_.size() && Criteria::heard(*this, whose, trigger::kChanneledLightning);
+    std::vector<u32> victims;
+    if (UNLIKELY(told)) {
+        for (const entity::Handle who : bolt_hits_) victims.push_back(ents_.type[ents_.resolve(who)]);
+        victims.insert(victims.end(), parts.size(), entity_type::kEnderDragon);
+    }
     for (const entity::Handle who : bolt_hits_)
         if (const u32 row = ents_.resolve(who); row != kNone) struck_by_lightning(row, slot);
     for (const Part& p : parts)  // (EnderDragonPart has no thunderHit of its own; its fire is nobody's)
         if (const u32 row = ents_.resolve(p.dragon); row != kNone)
             hurt_part(row, p.part, entity::damage_of(dmg::kLightningBolt), 5.0f);
+    for (const entity::Handle who : bolt_hits_)
+        if (std::find(bolt.hit.begin(), bolt.hit.end(), who) == bolt.hit.end()) bolt.hit.push_back(who);
+    if (UNLIKELY(told)) Criteria::channeled_lightning(*this, whose, victims);
 }
 
 // ---------------------------------------------------------------------------- whom it hits

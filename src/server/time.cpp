@@ -15,6 +15,7 @@
 // when a command changes it, and every twentieth tick the game time alone, which is what the
 // clocks of a client that fell behind catch up by.
 #include "base/java_number.hpp"
+#include "server/commands/access.hpp"
 #include "server/game.hpp"
 
 namespace server {
@@ -271,6 +272,7 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    if (!asked.list.empty()) return Gate::suggest(*static_cast<const AskContext*>(ctx)->game, asked.list, out);
     if (asked.type == cmd::Type::kStructure) {
         // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
@@ -289,6 +291,25 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
                     out.push_back(named("#", worldgen::structure_tag_name(tag)));
         for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
+        return;
+    }
+    if (asked.type == cmd::Type::kAdvancement) {  // suggestRegistryElements(ELEMENTS)
+        for (const u16 a : advancement::all())
+            if (cmd::suggests_resource(asked.typed, advancement::id(a))) out.emplace_back(advancement::id(a));
+        return;
+    }
+    if (asked.type == cmd::Type::kCriterion) {
+        // AdvancementCommands: "SharedSuggestionProvider.suggest(ResourceKeyArgument.getAdvancement(c, "advancement").value()
+        // .criteria().keySet(), p)" - which throws for one that there is not: nothing is suggested.
+        for (const cmd::Parsed::Step& s : asked.steps) {
+            const u32 a =
+                s.has_value && s.value.type == cmd::Type::kAdvancement ? advancement::find(s.value.text) : advancement::kNone;
+            if (a == advancement::kNone) continue;
+            const advancement::Range r = advancement::criteria(a);
+            for (u32 c = r.first; c < r.first + r.count; ++c)
+                if (cmd::suggests_word(asked.typed, advancement::criterion_name(c)))
+                    out.emplace_back(advancement::criterion_name(c));
+        }
         return;
     }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
