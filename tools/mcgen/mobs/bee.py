@@ -60,8 +60,7 @@ CLASSES = {
         "nav": "bee", "nav_says": {"path_length": 48.0}, "fly_control": (20, True),
         "reads": {"getWalkTargetValue": ["if (!level.getBlockState(pos).isAir()) goto L16;", "return 10.0f;"]},
         "saves": ["hive_pos", "flower_pos", "HasNectar", "HasStung", "TicksSincePollination", "CannotEnterHiveTicks",
-                  "CropsGrownSincePollination", "anger_end_time", "AngerTime", "angry_at"],
-        "times": ["anger_end_time"],
+                  "CropsGrownSincePollination"],
         "goals": [
             ("goal", 0, "Bee$BeeAttackGoal", "this, 1.399999976158142d, 1", {"speed": 1.399999976158142, "follow_unseen": True}),
             ("goal", 1, "Bee$BeeEnterHiveGoal", "", {}),

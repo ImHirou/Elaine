@@ -668,8 +668,6 @@ struct ClassCode<Bee> {
             at.x = g.ents_.x[row], at.y = g.ents_.y[row], at.z = g.ents_.z[row];
             if (hive_of(g, at, o) == kNoHive) o.has_hive = false;
         }
-        // setPersistentAngerEndTime sets what is shown: whatever of this tick changed it.
-        g.ents_.set_shown(row, ed::bee::kAngerEndTime, o.anger.anger_end);
         return false;
     }
 
@@ -703,7 +701,7 @@ struct ClassCode<Bee> {
 
     // hurtServer: "if (isInvulnerableTo(level, source)) return false; beePollinateGoal.stopPollinating(); return super..."
     static bool hurt(Game& g, u32 row, const entity::DamageSource& source, float damage) {
-        if (g.invulnerable_to_base(row, source) || g.immune_to(row, source)) return false;
+        if (g.invulnerable_to(row, source)) return false;
         if (ai::Mind* m = g.mind_of(g.ents_.slot[row])) {
             if (own_of(*m).in_hive) return false;  // isInvulnerableToBase: "isRemoved() || ..."
             set_pollinating(*m, false);
@@ -732,6 +730,8 @@ struct ClassCode<Bee> {
     }
 
     static NeutralOwn* neutral(ai::Mind& m) { return &own_of(m).anger; }
+    // setPersistentAngerEndTime: DATA_ANGER_END_TIME (its keys, and what it is by them, are every neutral mob's)
+    static void anger_ends(Game& g, u32 row, i64 end) { g.ents_.set_shown(row, ed::bee::kAngerEndTime, end); }
 
     static void removed(Game& g, u32 slot, bool) {
         ai::Mind* const m = g.mind_of(slot);
@@ -758,15 +758,6 @@ struct ClassCode<Bee> {
         o.crops_grown = int_or(tag, "CropsGrownSincePollination", 0);
         o.has_hive = place("hive_pos", o.hive);
         o.has_flower = place("flower_pos", o.flower);
-        // NeutralMob.readPersistentAngerSaveData
-        Game::MonsterTag anger;
-        if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
-            anger.anger_end = end.long_value(), anger.has_anger_end = true;
-        else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
-            anger.anger_time = time.int_value(), anger.has_anger_time = true;
-        anger.has_angry_at = uuid_of(tag.get("angry_at"), anger.angry_at);
-        g.anger_loaded(row, m, anger);
-        g.ents_.set_shown(row, ed::bee::kAngerEndTime, o.anger.anger_end);
     }
     static void write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) {
         const BeeOwn& o = own_of(m);
@@ -787,7 +778,6 @@ struct ClassCode<Bee> {
         number("TicksSincePollination", o.without_nectar);
         number("CannotEnterHiveTicks", o.stay_out);
         number("CropsGrownSincePollination", o.crops_grown);
-        g.write_anger_tag(m, w, all);
     }
 
     // registerDebugValues: DebugBeeInfo, of the subscription `bees`
@@ -810,6 +800,7 @@ constinit const ClassHooks kHooksBee = {
     .after = BeeCode::after,
     .attack = BeeCode::attack,
     .neutral = BeeCode::neutral,
+    .anger_ends = BeeCode::anger_ends,
     .hurt = BeeCode::hurt,
     .removed = BeeCode::removed,
     .walk_value = BeeCode::walk_value,

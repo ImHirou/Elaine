@@ -72,7 +72,7 @@ void Game::watch_games() {
 }
 
 bool Game::game_stands(u32 dimension) {
-    const u32 owner = owner_of(dimension);
+    const u32 owner = owner_of_dimension(dimension);
     if (owner >= box_.owners() || owner >= kOwners) return true;  // (there is none)
     return tick_ms_ - seen_[owner].moved_ms > kStandsMs;
 }
@@ -87,7 +87,7 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     remove_vehicle(pi);
     Departure& d = departures_.emplace_back();
     d.who = ents_.handle(pi);
-    d.to = owner_of(dimension);
+    d.to = owner_of_dimension(dimension);
     d.arrival = arrival;
     if (UNLIKELY(!shown_bars_.empty())) {
         leave_bars(pi);

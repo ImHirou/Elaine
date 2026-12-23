@@ -603,10 +603,10 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
 
 // ---------------------------------------------------------------------------- broken
 
-// BeehiveBlock.playerWillDestroy: who gets no drop - a creative player, where blocks drop at all - is left the hive
+// BeehiveBlock.playerWillDestroy: who gets no drop - a creative player, where blocks drop at all (block_drops) - is left the hive
 // as an item all the same, if it holds bees or honey: with its components, its bees and its honey, at its corner.
 void Game::hive_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
-    if (!players_[pi].instabuild()) return;
+    if (!players_[pi].instabuild() || !block_drops_) return;
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const Hive* h = hive_of(ref->data);

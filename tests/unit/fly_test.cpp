@@ -416,7 +416,7 @@ TEST(Fly, ABeeFallsSlower) {
 TEST(Fly, ABatHangs) {
     Sky sky;
     const phys::Kind bat = phys::living_kind(entity_type::kBat);
-    phys::Motion m{{0.5, kHigh + 0.3, 0.5}, {0, 0.5, 0}};
+    phys::Motion m{{0.5, kHigh + 0.1, 0.5}, {0, 0.5, 0}};  // (two ticks up from there it is in the same block still)
     phys::Body b;
     tick(sky, bat, m, b);
     EXPECT_EQ(m.vel[1], (0.5 - 0.08) * static_cast<double>(0.98f) * 0.6);

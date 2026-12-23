@@ -8,7 +8,7 @@
 namespace server {
 
 struct BeeOwn {
-    NeutralOwn anger;        // (its end is shown as well: ClassCode<Bee>::after)
+    NeutralOwn anger;        // (its end is shown as well: ClassCode<Bee>::anger_ends)
     i32 time_since_sting;    // timeSinceSting
     i32 without_nectar;      // ticksWithoutNectarSinceExitingHive: any int of a tag
     i32 stay_out;            // stayOutOfHiveCountdown: likewise

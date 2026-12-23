@@ -1014,8 +1014,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         idle(4)
 
     # ---- golems out of blocks. A golem has a mind of its own, and a snow golem leaves snow where it stands from
-    # its first tick (the game rule mob_griefing, which vanilla asks first, is on: ours has no such rule, and lays
-    # it always): what is compared is the tick that makes one - the blocks that go, each seen to break, the snow
+    # its first tick (the game rule mob_griefing, which is asked first, is on): what is compared is the tick that makes one - the blocks that go, each seen to break, the snow
     # under it, and the golem that is there - and then it is taken away again.
     section("golems")
     if console and wanted():

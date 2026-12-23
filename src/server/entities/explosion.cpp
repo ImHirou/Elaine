@@ -60,8 +60,10 @@ Aabb tnt_box(const entity::Store& e, u32 row) {
 
 // TntBlock.prime / wasExploded: the block becomes an entity, hopping up in a random direction.
 // (The caller takes the block away.)
-void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
-    if (ents_.full()) return;
+// False: TNT does not go off (the game rule tnt_explodes), and nothing is done to the block.
+bool Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
+    if (!tnt_explodes_) return false;
+    if (ents_.full()) return true;
     const double x = pos.x + 0.5, y = pos.y, z = pos.z + 0.5;
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const double rot = random_double() * kTwoPi;
@@ -75,9 +77,10 @@ void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
     ents_.set_fuse(row, fuse);
     tnt_.push_back(ents_.slot[row]);
     start_ticking(ents_.slot[row], proto::gen::physics::kMoverTnt);
-    if (!sound) return;
+    if (!sound) return true;
     play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     game_event(event, pos, by);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- the entity
@@ -108,7 +111,7 @@ void Game::tick_tnt(u32 slot, u32 row) {
     const double y = m.pos[1] + static_cast<double>(entity_type::kInfo[entity_type::kTnt].height) * 0.0625;
     // (Here the other way round: what it hurts is told what blew up, which is this entity still.
     // It is no part of its own explosion either way - Level.getEntities(source, ...).)
-    explode(x, y, z, kPower, slot);
+    if (tnt_explodes_) explode(x, y, z, kPower, slot);
     remove_entity(slot);
 }
 
@@ -159,8 +162,12 @@ Game::Blast Game::tnt_blast() {
 
 void Game::explode(double x, double y, double z, float radius, u32 source, const Blast* how) {
     const u64 began = base::now_ns();
-    const Blast tnt = tnt_blast();
-    const Blast& kind = how ? *how : tnt;
+    Blast kind = how ? *how : tnt_blast();
+    // ServerLevel.explode: "case MOB -> getGameRules().get(MOB_GRIEFING) ? getDestroyType(MOB_EXPLOSION_DROP_DECAY) : KEEP"
+    if (kind.interaction == Blast::kMob && !mob_griefing_) kind.keeps_blocks = true;
+    const bool decays = kind.interaction == Blast::kBlock ? block_explosion_drop_decay_
+                        : kind.interaction == Blast::kMob ? mob_explosion_drop_decay_
+                                                          : tnt_explosion_drop_decay_;
     game_event(events::kExplode, x, y, z, source == kNone ? kNone : ents_.by_slot(source));
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
@@ -192,16 +199,20 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
     if (kind.cause != kNone && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = kind.cause;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
-    // ServerExplosion.shouldAffectBlocklikeEntities, with the game rule mob_griefing as it is made, on: false of a wind
-    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE), true of all else - a mace's burst of wind and a dying mob's too: it
-    // is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is false, armor stands and items
-    // are passed by (their ignoreExplosion).
+    // ServerExplosion.shouldAffectBlocklikeEntities: false of a wind charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE), true
+    // of all else - a mace's burst of wind and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only
+    // with the game rule mob_griefing off: "shouldAffectBlocklikeEntities" of DESTROY and DESTROY_WITH_DECAY alone. Where it is
+    // false, armor stands and items are passed by (their ignoreExplosion).
     const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
     const entity::Cold* const its = blew_up == kNone ? nullptr : ents_.cold(blew_up);
     const bool silent = its && (its->bits & entity::cold::kSilent);
     const bool players_charge = blew_up != kNone && ents_.type[blew_up] == entity_type::kWindCharge;
-    const bool blocklike = blew_up == kNone || (ents_.type[blew_up] != entity_type::kBreezeWindCharge &&
-                                                ents_.type[blew_up] != entity_type::kWindCharge);
+    const bool breezes = blew_up != kNone && ents_.type[blew_up] == entity_type::kBreezeWindCharge;
+    const bool blocklike = !breezes && !players_charge && (mob_griefing_ || (kind.breaks && !kind.keeps_blocks));
+    // ServerExplosion.canTriggerBlocks: of a breeze's charge, the rule's to say.
+    const bool triggers = mob_griefing_ || !breezes;
+    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
+    const bool spares_hulls = spared_by_rule(blast);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -371,9 +382,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                     struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
-            // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !MOB_GRIEFING" - a rule that
-            // is on, here: none ignores one.
             if (UNLIKELY(entity::is_hull(ents_.type[row]))) {
+                if (UNLIKELY(spares_hulls)) continue;
                 const PoseSize size = size_of(row);
                 const Hit h = hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row],
                                   ents_.y[row] + static_cast<double>(size.eyes));
@@ -429,7 +439,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
-            explosion_hit(state, pos);
+            if (LIKELY(triggers)) explosion_hit(state, pos);
             continue;
         }
         if (state == world::kAir || world::is_air(state)) continue;
@@ -443,7 +453,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (info.kind == block_kind::kBeehive)
                 hive_exploded(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
             drops_.clear();
-            block_drops(state, pos, ItemStack(), true, drops_);
+            block_drops(state, pos, ItemStack(), true, drops_, 0, decays ? &radius : nullptr);
             for (ItemStack& stack : drops_) {
                 // addOrAppendStack: ItemEntity.areMergable / merge(.., 16) against every stack so far.
                 for (Collected& c : collected_) {
@@ -468,7 +478,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const double px = c.pos.x + 0.5 + (random_double() * 0.5 - 0.25);
         const double py = c.pos.y + 0.5 + (random_double() * 0.5 - 0.25) - 0.125;
         const double pz = c.pos.z + 0.5 + (random_double() * 0.5 - 0.25);
-        spawn_item(std::move(c.stack), px, py, pz, kPopPickupDelay);
+        if (block_drops_) spawn_item(std::move(c.stack), px, py, pz, kPopPickupDelay);
     }
     collected_.clear();
     if (kind.fire) explosion_fire();  // createFire (server/blocks/fire.cpp)
