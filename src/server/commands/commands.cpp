@@ -42,6 +42,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "text/nbt_text.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -1086,6 +1087,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot, bool leaves) {
+    if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
     unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
         // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),

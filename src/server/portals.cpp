@@ -27,9 +27,11 @@
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
 #include "world/collide.hpp"
 
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
@@ -442,6 +444,8 @@ void rebase_unread(std::vector<u8>& unread, i64 ahead) {
         if (at.numeric() && at.as_long() > 0) w.put_long(key, rebased(at.as_long(), ahead, 1));
     };
     for (const std::string_view key : {"LastRestock", "LastGossipDecay"}) moved(doc.root().get(key), key);
+    for (const std::string_view key : proto::gen::mobs::kSavedTimes)
+        moved(doc.root().get(key), key);  // (of the hooked classes: "times")
     if (const nbt::Tag memories = doc.root().get("Brain").get("memories")) {
         w.begin_compound("Brain");
         w.begin_compound("memories");
@@ -469,6 +473,7 @@ void rebase_unread(std::vector<u8>& unread, i64 ahead) {
 // long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood.)
 void Game::rebase(EntityTag& tag, i64 ahead) {
     rebase_unread(tag.cold.unread, ahead);
+    rebase_unread(tag.own_keys, ahead);
     // Camel's "LastPoseTick": since when it stands or - below nought - lies. Nought is one that has stood since the world
     // began, and it has here too; one that has lain for longer than this game has run lies since its first tick.
     if (const i64 last = tag.cold.last_pose_tick; last > 0)

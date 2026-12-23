@@ -31,13 +31,47 @@ struct BehaviorOps {
 };
 // By kind (gen::mobs::kBehavior*).
 extern const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds];
+// ...and by name, which is how one is entered: `constinit const BehaviorOps kBehaviorOpsSwim = {.can_start = ..., };` in the file
+// that has its functions (constinit: the table above is made of them as the program starts). A kind that no file has does not
+// link.
+#define MOBS_DECLARE_BEHAVIOR(id) extern const BehaviorOps kBehaviorOps##id;
+#define MOBS_NO_BEHAVIOR(id)
+MOBS_BEHAVIORS(MOBS_DECLARE_BEHAVIOR, MOBS_NO_BEHAVIOR)
+#undef MOBS_DECLARE_BEHAVIOR
+#undef MOBS_NO_BEHAVIOR
+// What a family of mobs enters beside its behaviours (tools/mcgen/mobs/<family>.py), each a function by name in one of its files:
+//   SENSORS     void kSensorFn<id>(t)          what the sensor's doTick does of its mob (behind the range that Behaviors::sense
+//   keeps) PREDICATES  bool kPreFn<word>(t)           what a BehaviorBuilder.triggerIf asks FINDERS     u32  kFinderFn<word>(t)
+//   whom a StartAttacking takes: a row, kNone for nobody STOPS       bool kStopFn<word>(t, target)  whether a
+//   StopAttackingIfTargetInvalid lets one be that it may attack FORGETS     bool kForgetFn<word>(t)        whether an
+//   EraseMemoryIf forgets
+#define MOBS_DECLARE_SENSOR(id) void kSensorFn##id(Game::MobTick& t);
+#define MOBS_DECLARE_PRE(word) bool kPreFn##word(Game::MobTick& t);
+#define MOBS_DECLARE_FINDER(word) u32 kFinderFn##word(Game::MobTick& t);
+#define MOBS_DECLARE_STOP(word) bool kStopFn##word(Game::MobTick& t, u32 target);
+#define MOBS_DECLARE_FORGET(word) bool kForgetFn##word(Game::MobTick& t);
+MOBS_SENSORS(MOBS_DECLARE_SENSOR)
+MOBS_PREDICATES(MOBS_DECLARE_PRE)
+MOBS_FINDERS(MOBS_DECLARE_FINDER)
+MOBS_STOPS(MOBS_DECLARE_STOP)
+MOBS_FORGETS(MOBS_DECLARE_FORGET)
+#undef MOBS_DECLARE_SENSOR
+#undef MOBS_DECLARE_PRE
+#undef MOBS_DECLARE_FINDER
+#undef MOBS_DECLARE_STOP
+#undef MOBS_DECLARE_FORGET
+// ...and by their number, behind the ones that are cases of a switch in the shared files.
+bool named_pre(Game::MobTick& t, u32 pre);
+u32 named_finder(Game::MobTick& t, i32 finder);
+bool named_stop(Game::MobTick& t, i32 stop, u32 target);
+bool named_forget(Game::MobTick& t, i32 forget);
 
 // The brain of a mob class, laid out (server/mobs/brains.cpp): which of gen::mobs::kBrains.
 const ai::BrainDef& brain_def(u32 brain);
 // Where a mind's Brain is: behind what its classes keep. Null: its class makes none.
 ALWAYS_INLINE ai::Brain* brain_of(ai::Mind& mind) {
     if (LIKELY(!(mind.bits & ai::kHasBrain))) return nullptr;
-    return reinterpret_cast<ai::Brain*>(mind.state() + own_offset(mobs::kMobs[mobs::kMobOf[mind.type]].classes));
+    return reinterpret_cast<ai::Brain*>(mind.state() + own_end(mobs::kMobOf[mind.type]));
 }
 ALWAYS_INLINE const ai::Brain* brain_of(const ai::Mind& mind) { return brain_of(const_cast<ai::Mind&>(mind)); }
 

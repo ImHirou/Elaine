@@ -239,6 +239,7 @@ class Tracker {
     static u8* put_hull(u8* p, u32 type, const Hull& h, u32 mask);
     // (`plain`: a stack among it without its components; and the slots of those that are.)
     u8* put_data(u8* p, u32 e, u32 mask, bool plain) const;
+    u8* put_shown(u8* p, u32 e, u32 mask) const;
     void write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain = false);
     void sync_attributes(u32 e);
     bool watched(u32 e) const;

@@ -43,6 +43,7 @@
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_EXPERIENCE_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -489,6 +490,11 @@ void Game::drop_block_experience(world::BlockState state, BlockPos pos, const It
 
 // LivingEntity.getBaseExperienceReward, of the classes that have one (gen_experience.REWARD_METHOD).
 i32 Game::experience_reward(u32 row) {
+    const i32 points = experience_of_type(row);
+    const auto fn = hooks_of(ents_.type[row]).experience;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row, points) : points;
+}
+i32 Game::experience_of_type(u32 row) {
     const gx::Reward reward = gx::kReward[ents_.type[row]];
     switch (reward.kind) {
         case gx::kFixed: {

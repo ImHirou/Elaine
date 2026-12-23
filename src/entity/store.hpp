@@ -364,6 +364,9 @@ struct Cold {
     // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
+    // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
+    // (Store::set_shown). Empty: every one is what it was made as.
+    std::vector<i64> shown;
 
     // setVillagerData, of a villager or a zombie villager (`type`): from now on it is this. (Of a villager that is what a client
     // makes one as nobody is told; of a zombie villager that was given a trade everybody is.)
@@ -628,6 +631,61 @@ class Store {
         Cold& c = make_cold(ei);
         c.monster = static_cast<u16>(on ? c.monster | bit : c.monster & ~bit);
         dirty[ei] |= 1u << data;
+    }
+    // A synchronized value of its classes that no field of Cold is for (gen::shown: a wolf's collar, whether a ghast is about to
+    // shoot), by its accessor (gen::entity_data): what it is, and SynchedEntityData.set - whoever sees it is told, where it is
+    // another. A value that is a reference to an entity is its UUID, or nobody.
+    static const proto::gen::shown::Value& shown_value(u32 of_type, u32 data) {
+        const proto::gen::shown::Of& of = proto::gen::shown::kOf[of_type];
+        const proto::gen::shown::Value* v = proto::gen::shown::kValues + of.first;
+        for (u32 i = 1; i < of.count && v->accessor != data; ++i) ++v;
+        DCHECK(of.count != 0 && v->accessor == data);
+        return *v;
+    }
+    i64 shown(u32 ei, u32 data) const {
+        const auto& v = shown_value(type[ei], data);
+        const Cold* c = cold(ei);
+        return c && !c->shown.empty() ? c->shown[v.at] : v.standard;
+    }
+    std::vector<i64>& make_shown(u32 ei) {
+        std::vector<i64>& words = make_cold(ei).shown;
+        if (words.empty()) {
+            const proto::gen::shown::Of& of = proto::gen::shown::kOf[type[ei]];
+            words.assign(of.words, 0);
+            for (u32 i = 0; i < of.count; ++i) {
+                const auto& v = proto::gen::shown::kValues[of.first + i];
+                words[v.at] = v.standard;
+            }
+        }
+        return words;
+    }
+    // True: it is another than it was.
+    bool set_shown(u32 ei, u32 data, i64 now) {
+        if (shown(ei, data) == now) return false;
+        make_shown(ei)[shown_value(type[ei], data).at] = now;
+        dirty[ei] |= 1u << data;
+        return true;
+    }
+    bool shown_flag(u32 ei, u32 data, u32 flag_bit) const { return (shown(ei, data) & flag_bit) != 0; }
+    bool set_shown_flag(u32 ei, u32 data, u32 flag_bit, bool on) {
+        const i64 was = shown(ei, data);
+        return set_shown(ei, data, on ? was | flag_bit : was & ~static_cast<i64>(flag_bit));
+    }
+    bool shown_uuid(u32 ei, u32 data, Uuid& who) const {
+        const auto& v = shown_value(type[ei], data);
+        const Cold* c = cold(ei);
+        if (!c || c->shown.empty() || !c->shown[v.at]) return false;
+        who = {static_cast<u64>(c->shown[v.at + 1u]), static_cast<u64>(c->shown[v.at + 2u])};
+        return true;
+    }
+    bool set_shown_uuid(u32 ei, u32 data, const Uuid* who) {
+        Uuid had{};
+        const bool some = shown_uuid(ei, data, had);
+        if (who ? some && had == *who : !some) return false;
+        i64* const at = make_shown(ei).data() + shown_value(type[ei], data).at;
+        at[0] = who != nullptr, at[1] = who ? static_cast<i64>(who->hi) : 0, at[2] = who ? static_cast<i64>(who->lo) : 0;
+        dirty[ei] |= 1u << data;
+        return true;
     }
     // A state its class shows as one synchronized value (an armadillo's ARMADILLO_STATE), and the accessor it is told with.
     u8 state(u32 ei) const {

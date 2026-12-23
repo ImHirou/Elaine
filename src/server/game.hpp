@@ -81,7 +81,8 @@
 
 namespace proto::gen::mobs {
 struct SoundSet;
-}
+struct ClassMask;
+}  // namespace proto::gen::mobs
 namespace worldgen {
 class Decorator;  // (worldgen/feature.hpp, which is large)
 }
@@ -1038,6 +1039,7 @@ class Game {
     void pop_experience(proto::BlockPos pos, i32 amount);
     void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     i32 experience_reward(u32 row);
+    i32 experience_of_type(u32 row);
     void drop_experience(u32 row);
     void furnace_used_recipe(Furnace& f, u32 recipe);
     void pop_furnace_experience(Furnace& f, double x, double y, double z);
@@ -1660,6 +1662,10 @@ class Game {
     // its entity and gone with it. One whose tag says NoAI is not asked what it wants, and is not moved at all.
     friend struct Goals;
     friend struct Behaviors;
+    // ---- what a class of mobs does of its own (server/mobs/class_hooks.hpp): the code of one family is a ClassCode of its own
+    friend struct ClassHooks;
+    template <class Family>
+    friend struct ClassCode;
     // ---- a mob's Brain (server/mobs/brains.cpp, behaviors_*.cpp; docs/conventions/mob-ai.md, "The Brain"): made and
     // ended with its mind, ticked between its navigation and its controls (Game::think).
     void make_brain(ai::Mind& mind);
@@ -1803,7 +1809,9 @@ class Game {
         i32 coat = 0;
         double traits[3] = {0, 0, 0};
         bool has_traits = false;
-        u8 strength = 0;  // ...a llama's (Llama.getBreedOffspring)
+        u8 strength = 0;       // ...a llama's (Llama.getBreedOffspring)
+        u32 type = ~0u;        // what it is, where that is not what the row of its parent says (gen::mobs::Mob::offspring)
+        i64 of_class[4] = {};  // what its class's hooks hand on to it (ClassHooks::offspring, born)
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1926,6 +1934,8 @@ class Game {
     bool sees(MobTick& t, u32 target);
     bool within_melee_range(const MobTick& t, u32 target) const;
     bool mob_attack(MobTick& t, u32 target);
+    bool hurt_target(MobTick& t, u32 target);
+    bool allied(u32 row, u32 other) const;
     void set_aggressive(u32 row, bool on);
     void mob_swing(u32 row);
     void remove_goal(MobTick& t, u32 goal);
@@ -1946,8 +1956,8 @@ class Game {
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
     // have a skeleton reassess its weapon); false: the mob is gone.
     // `classes`: those of its type (Mob::classes) - of a zombie without a mind kClassZombie.
-    bool populate_equipment(u32 slot, u64 classes, float special);
-    bool enchant_spawn_equipment(u32 slot, u64 classes, float special);
+    bool populate_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
+    bool enchant_spawn_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool halloween_head(u32 slot);
     void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
@@ -1970,8 +1980,12 @@ class Game {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]);
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]) ||
+               sized_by_class(ents_.type[row]);
     }
+    static bool sized_by_class(u32 type);                     // ClassHooks::size
+    static std::span<const unsigned short> touching_types();  // ...and those that have ClassHooks::touched
+    void touch_mobs(u32 pi);
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
     PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now
@@ -1990,6 +2004,7 @@ class Game {
     void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
+    void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
     // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
     struct Curing {
@@ -2131,6 +2146,7 @@ class Game {
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
     bool pick_up_loot(u32 slot);
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
+    bool may_hold(u32 row, const ItemStack& stack) const;
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void equip_heard(u32 row, u32 slot, const ItemStack& stack);
@@ -3066,6 +3082,7 @@ class Game {
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();
     void finalize_spawn(u32 slot, SpawnGroup* group = nullptr, SpawnReason reason = SpawnReason::kOther);
+    void finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason);
     void set_sprinting(u32 pi, bool on);
     void update_player_attributes(u32 pi);
     float max_health(u32 row) const;
@@ -3327,6 +3344,7 @@ class Game {
     struct EntityTag {
         HungTag hung;
         entity::Cold cold;
+        std::vector<u8> own_keys;  // what the hooks of its classes read of it (ClassHooks::loaded): a compound, type and payload
         bool has_beam = false, show_bottom = true;  // EndCrystal's `beam_target` and `ShowBottom`
         i32 beam[3] = {0, 0, 0};
         bool has_cold = false;

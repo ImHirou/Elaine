@@ -28,6 +28,7 @@
 
 #include "entity/variants.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/redstone/redstone.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -251,6 +252,10 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
     const u32 type = ents_.type[row], slot = ents_.slot[row];
     const entity::Handle who = ents_.handle(row);
     const DamageSource source = entity::damage_of(dmg::kLightningBolt);  // (nobody's: the bolt is not named, nor whose it is)
+    if (const auto fn = hooks_of(type).struck; UNLIKELY(fn != nullptr)) {
+        if (fn(*this, row, bolt)) return;
+        if ((row = ents_.resolve(who)) == kNone) return;
+    }
     switch (type) {
         case entity_type::kArmorStand:  // ArmorStand.thunderHit, BlockAttachedEntity.thunderHit: nothing
         case entity_type::kPainting:

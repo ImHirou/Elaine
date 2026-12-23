@@ -9,6 +9,7 @@
 // first it gives is taken where vanilla takes the first of its entity sections.
 #include <cmath>
 
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "ai/control.hpp"
@@ -75,6 +76,8 @@ bool Goals::breed_can_use(T& t, const Row&, void* state) {
                               if (!world::intersects(box, g.box_of(other)) || !g.can_target(t, other, how)) return;
                               if (!g.in_love(other) || g.panicking(other)) return;
                               if (UNLIKELY(entity::is_horse(t.mind.type)) && !(g.can_parent(t.row) && g.can_parent(other)))
+                                  return;
+                              if (const auto fn = hooks_of(t.mind.type).may_mate; UNLIKELY(fn != nullptr) && !fn(g, t.row, other))
                                   return;
                               const double d = distance_sqr(t.self, g.ents_.x[other], g.ents_.y[other], g.ents_.z[other]);
                               if (d < best) best = d, found = other;

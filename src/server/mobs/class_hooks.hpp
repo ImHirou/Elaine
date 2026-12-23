@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a mob class does of its own beside its goals and its Brain: a function for each place where vanilla calls a method the
+// class overrides. docs/conventions/mob-ai.md, "A class's hooks", is the rule of this file.
+//
+// A class has its code in a file of its family's (server/mobs/mob_<family>.cpp), as static functions of a
+// `template <> struct ClassCode<...>`, which reaches what is the game's own, and hands them over in one constant:
+//
+//   constinit const ClassHooks kHooksWolf = {.after = ClassCode<Wolf>::after, .attack = ...};
+//
+// and `"hooks": True` in its entry of tools/mcgen/mobs/<family>.py. A type's hook is that of the class nearest to it that has
+// one - as Java finds a method. "super.x()" in one of them is the shared function that is named with each hook below or, where a
+// class above has a hook of it too, `above<&ClassHooks::x>(type, mobs::kClassWolf)`. The classes that were ported before there
+// were hooks are asked for by their bits in the shared functions themselves; a class has one or the other for a place.
+//
+// A hook that is missing here is added: a line in its group, a line where vanilla calls the method. A function pointer a mob a
+// tick is what a goal costs too (kGoalOps); one that a class has not is a test of a word that every mob of its type shares.
+#pragma once
+
+#include <span>
+
+#include "server/mobs/behaviors.hpp"
+#include "server/mobs/goals.hpp"
+#include "server/mobs/spawning.hpp"
+
+namespace nbt {
+struct Tag;
+class Writer;
+}  // namespace nbt
+
+namespace server {
+
+// An answer that a class may leave to its super.
+enum class Answer : u8 { kSuper, kNo, kYes };
+constexpr Answer answer(bool yes) { return yes ? Answer::kYes : Answer::kNo; }
+
+struct ClassHooks {
+    // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
+    // What its tick() and aiStep() do ahead of "super.". `row` is where the mob is afterwards; false: it is gone. (Of one that
+    // rests, too.)
+    bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
+    // isImmobile: in the place of LivingEntity's, "isDeadOrDying()".
+    bool (*immobile)(const Game& g, u32 row) = nullptr;
+    // What its goals and controls read of it, where its class has it otherwise this tick (a head that turns further, another
+    // malus).
+    void (*self)(const Game& g, u32 row, const ai::Mind& m, ai::Self& s) = nullptr;
+    // customServerAiStep, behind its navigation, and behind "getBrain().tick(...)" and its updateActivity where it has a Brain.
+    void (*step)(Game::MobTick& t) = nullptr;
+    // A MoveControl, a LookControl, a JumpControl of its own: tick(). "super." is ai::move_control, ai::look_control,
+    // ai::jump_control (ai/control.hpp).
+    void (*move_control)(Game::MobTick& t) = nullptr;
+    void (*look_control)(Game::MobTick& t) = nullptr;
+    void (*jump_control)(Game::MobTick& t) = nullptr;
+    // A BodyRotationControl of its own: clientTick(). `x0`, `z0`: where its tick began. True: done, and nothing of Mob's.
+    bool (*turn_body)(Game& g, u32 row, ai::Mind& m, ai::Self& self, double x0, double z0) = nullptr;
+    // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
+    // rest. (Of one that rests, too: what it counts down is counted here.) It may remove the mob.
+    bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+    // Where its chunk does not tick nothing of it counts: what it keeps as a pass over the entities goes along (Game::passed_by).
+    void (*passed_by)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+
+    // ---- what is heard of it
+    // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
+    u32 (*ambient)(Game& g, u32 row, const ai::Mind& m, u32 sound) = nullptr;
+    // getHurtSound (`death` false), getDeathSound: `sound` is what the tables say.
+    u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
+    // getVoicePitch: `pitch` is LivingEntity's, drawn.
+    float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
+
+    // ---- a fight
+    // canAttack. "super." is asked behind kSuper.
+    Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
+    // considersEntityAsAlly, beside its team's (Game::allied).
+    bool (*ally)(const Game& g, u32 row, u32 other) = nullptr;
+    // setTarget, before Mob's - which may be given another, or none (kNone) - and behind it, with whom it was given.
+    void (*set_target)(Game& g, u32 row, ai::Mind& m, u32& target) = nullptr;
+    void (*target_set)(Game& g, u32 row, ai::Mind& m, u32 target) = nullptr;
+    // doHurtTarget, in the place of Mob's: Game::hurt_target is "super.". True: the hit came through.
+    bool (*attack)(Game::MobTick& t, u32 target) = nullptr;
+    // performRangedAttack
+    void (*ranged)(Game::MobTick& t, u32 target, float power) = nullptr;
+    // NeutralMob: its anger, which its own state begins with or holds.
+    NeutralOwn* (*neutral)(ai::Mind& m) = nullptr;
+    // isInvulnerableTo, beside LivingEntity's: true, nothing of this source hurts it.
+    bool (*invulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super.". True: it was hurt.
+    bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
+    // actuallyHurt, in the place of LivingEntity's: Game::actually_hurt is "super.".
+    void (*actually_hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
+    // getDamageAfterMagicAbsorb, behind LivingEntity's
+    float (*after_magic)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
+    // setLastHurtByMob, behind LivingEntity's: `by` is who hurt it.
+    void (*hurt_by)(Game& g, u32 row, u32 by) = nullptr;
+    // knockback, before LivingEntity's: false, it is thrown nowhere.
+    bool (*knockback)(Game& g, u32 row, double& power, double& xd, double& zd) = nullptr;
+    // causeFallDamage, ahead of LivingEntity's. False: nothing of that.
+    bool (*fell)(Game& g, u32 row, double distance) = nullptr;
+    // die, ahead of LivingEntity's
+    void (*die)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // killedEntity, of whom it killed. False: nothing more of that one's death happens (it is somebody else now).
+    bool (*killed)(Game& g, u32 row, u32 dead, const entity::DamageSource& source) = nullptr;
+    // dropCustomDeathLoot, dropEquipment, behind what its table gave and what it wore
+    void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // getBaseExperienceReward: `points` is what the tables say.
+    i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
+    // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
+    // unloaded).
+    void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;
+    // thunderHit. True: that is all - nothing of Entity's.
+    bool (*struck)(Game& g, u32 row, u32 bolt) = nullptr;
+
+    // ---- where it is, and who is about it
+    // getWalkTargetValue(pos)
+    float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
+    // getLightLevelDependentMagicValue
+    float (*brightness)(const Game& g, u32 row) = nullptr;
+    // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence.
+    bool (*stays)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
+    bool (*persists)(const Game& g, u32 row) = nullptr;
+    // checkDespawn, in the place of Mob's. False: it is gone.
+    bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+    // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
+    void (*touched)(Game& g, u32 row, u32 pi) = nullptr;
+    // isPushable; doPush(entity) - true: and as Entity's pushes.
+    Answer (*pushable)(const Game& g, u32 row) = nullptr;
+    bool (*push)(Game& g, u32 row, u32 other) = nullptr;
+
+    // ---- how it is made, how large it is, its young
+    // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
+    void (*made)(Game& g, ai::Mind& m) = nullptr;
+    // finalizeSpawn, in the place of all that is shared: Game::finalize_shared is "super." - of whichever class: AgeableMob's of
+    // an animal, Mob's, Zombie's.
+    void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;
+    // populateDefaultEquipmentSlots. False: the mob is gone. (Game::populate_equipment asks.)
+    bool (*equip)(Game& g, u32 slot, float special) = nullptr;
+    // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
+    // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
+    PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ageBoundaryReached: it is grown now, or young again.
+    void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
+    // canFallInLove; canMate(partner), of two of a type that are both in love
+    bool (*may_love)(const Game& g, u32 row) = nullptr;
+    bool (*may_mate)(const Game& g, u32 row, u32 partner) = nullptr;
+    // getBreedOffspring: what the young one of the two is one of. False: there is none. And the young one, once it is made -
+    // before anybody is shown it.
+    bool (*offspring)(Game& g, u32 row, u32 partner, Game::Offspring& young) = nullptr;
+    void (*born)(Game& g, u32 row, const Game::Offspring& young) = nullptr;
+    // readAdditionalSaveData, of the keys its class entered (`"saves"`): once the entity is all else its tag says. The tag is
+    // there whatever it says: a key that is missing is what getIntOr's default is.
+    void (*loaded)(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) = nullptr;
+    // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what is not as it is
+    // made.
+    void (*write)(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) = nullptr;
+
+    // ---- a hand on it, and what it takes up
+    // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked (Game::mob_interact goes on).
+    bool (*interact)(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) = nullptr;
+    // playEatingSound
+    void (*eats)(Game& g, u32 row) = nullptr;
+    // ate: what an EatBlockGoal ends in, behind Mob's
+    void (*ate)(Game& g, u32 row) = nullptr;
+    // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
+    void (*named)(Game& g, u32 row) = nullptr;
+    // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
+    Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+};
+
+// `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).
+#define MOBS_DECLARE_HOOKS(Class) extern const ClassHooks kHooks##Class;
+MOBS_HOOKED_CLASSES(MOBS_DECLARE_HOOKS)
+#undef MOBS_DECLARE_HOOKS
+
+// By gen::mobs::kMobOf[type], each hook the nearest class's; and one row more, of nothing, for a type that has no mind.
+struct TypeHooks {
+    ClassHooks of[std::size(mobs::kMobs) + 1];
+    TypeHooks();
+};
+extern const TypeHooks kTypeHooks;
+ALWAYS_INLINE const ClassHooks& hooks_of(u32 type) {
+    const u32 mob = mobs::kMobOf[type];
+    return kTypeHooks.of[LIKELY(mob != mobs::kNoMob) ? mob : std::size(mobs::kMobs)];
+}
+// The hooks of one class; those of none, for a class that has none.
+const ClassHooks& class_hooks(u32 cls);
+// "super.x()" from a class that has the hook to the next class above it that has it too: null where none has - then it is the
+// shared function's.
+template <auto kHook>
+auto above(u32 type, mobs::Class cls) {
+    const unsigned char* const chain = mobs::kChain[mobs::kMobOf[type]];
+    bool past = false;
+    for (u32 i = 0; i < mobs::kMaxChain && chain[i] != mobs::kNoClass; ++i) {
+        if (past)
+            if (const auto fn = class_hooks(chain[i]).*kHook) return fn;
+        past |= chain[i] == cls.number;
+    }
+    return decltype(class_hooks(0).*kHook){};
+}
+
+}  // namespace server

@@ -62,7 +62,9 @@ bool Behaviors::start_attacking_trigger(T& t, const Row& row, void*) {
             if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleAttackablePlayer))
                 target = g.ents_.resolve(m->v.entity);
             break;
-        default: break;
+        default:
+            if (row.n[0] >= mobs::kFirstNamedFinder) target = named_finder(t, row.n[0]);
+            break;
     }
     if (target == kNone || !g.can_attack(t.row, target)) return false;
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryAttackTarget, g.ents_.handle(target));
@@ -123,7 +125,8 @@ bool Behaviors::stop_attacking_trigger(T& t, const Row& row, void*) {
         return std::find(items, items + seen->v.list.count, g.ents_.handle(target)) == items + seen->v.list.count;
     };
     if (target == kNone || !g.can_attack(t.row, target) || tired || !(g.health(target) > 0.0f) ||
-        (UNLIKELY(row.n[0] == mobs::kStopCreaking) && out_of_reach()))
+        (UNLIKELY(row.n[0] == mobs::kStopCreaking) && out_of_reach()) ||
+        (UNLIKELY(row.n[0] >= mobs::kFirstNamedStop) && named_stop(t, row.n[0], target)))
         ai::erase_memory(b, d, mobs::kMemoryAttackTarget);
     return true;
 }

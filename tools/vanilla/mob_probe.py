@@ -218,6 +218,7 @@ import math
 import re
 import struct
 import sys
+import types
 import uuid
 from pathlib import Path
 
@@ -229,6 +230,7 @@ plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from pace import Lockstep, console_of  # noqa: E402
 from inventory_probe import Actor  # noqa: E402
+import mob_steps  # noqa: E402
 
 LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_update", "level_chunk_with_light", "debug/entity_value",
           "system_chat", "sound", "disconnect", "set_health",
@@ -292,6 +294,7 @@ ASKERS = {
 START, GOAL = (2, 0, 8), (11, 0, 8)
 PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors", "vindicator", "pickup",
          "camel", "sniffer", "goat", "frog"}
+PARTS |= {part for module in mob_steps.modules() for part in module.PARTS}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 PARTS |= {"steps"}
@@ -9811,10 +9814,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                        f"{got['asker']} in tick {got['ticks']}" if path else "no path"))
         lock.console("tp @e[tag=mp] %d -300 %d" % (ox, oz))
         lock.console("difficulty peaceful")
+    # ...and what the families of mobs have in files of their own (tools/vanilla/mob_steps/)
+    families: dict[str, list] = {}
+    for module in mob_steps.modules():
+        if not only & PARTS or only & module.PARTS:
+            found = module.record(types.SimpleNamespace(**locals()))
+            families.update(found)
+            print(f"{', '.join(sorted(module.PARTS))}: {sum(len(rows) for rows in found.values())} steps")
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"leash": leads, "jockeys": of_jockeys, "sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
+    json.dump({"families": families, "leash": leads, "jockeys": of_jockeys, "sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -9848,6 +9858,9 @@ def _normalise(rec: dict) -> dict[str, list]:
             rows += [("closed", row) for row in sorted(_node(n) for n in path["closed"])]
             rows += [("targets", str(sorted(tuple(n["pos"]) for n in path["targets"])))]
         out[sc["name"]] = rows
+    for part, rows in rec.get("families", {}).items():
+        for name, facts in rows:
+            out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("steps", []):
         out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("jockeys", []):

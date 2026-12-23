@@ -104,6 +104,7 @@ struct BrainHost {
             case mobs::kPreCanMove: return Behaviors::can_move(t);
             default: break;
         }
+        if (UNLIKELY(row(r).pre >= mobs::kFirstNamedPre)) return named_pre(t, row(r).pre);
         const bool baby = Behaviors::is_baby(t.g, t.row);
         return row(r).pre == mobs::kPreBaby ? baby : !baby;
     }
@@ -367,8 +368,49 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorFrogAttackables: return sense_frog_attackables(t);
         case mobs::kSensorFrogTemptations: return sense_tempting(t);  // (#frog_food: what its Animal says is its food)
         case mobs::kSensorIsInWater: return sense_in_water(t);
-        default: return;
+        default: break;
     }
+    static constexpr void (*kNamed[])(T&) = {
+#define MOBS_SENSOR(id) kSensorFn##id,
+        MOBS_SENSORS(MOBS_SENSOR)
+#undef MOBS_SENSOR
+            nullptr};
+    DCHECK(kind >= mobs::kFirstNamedSensor);
+    kNamed[kind - mobs::kFirstNamedSensor](t);
+}
+
+// What families enter by name (behaviors.hpp), by its number.
+bool named_pre(Game::MobTick& t, u32 pre) {
+    static constexpr bool (*kNamed[])(Game::MobTick&) = {
+#define MOBS_PRE(word) kPreFn##word,
+        MOBS_PREDICATES(MOBS_PRE)
+#undef MOBS_PRE
+            nullptr};
+    return kNamed[pre - mobs::kFirstNamedPre](t);
+}
+u32 named_finder(Game::MobTick& t, i32 finder) {
+    static constexpr u32 (*kNamed[])(Game::MobTick&) = {
+#define MOBS_FINDER(word) kFinderFn##word,
+        MOBS_FINDERS(MOBS_FINDER)
+#undef MOBS_FINDER
+            nullptr};
+    return kNamed[finder - mobs::kFirstNamedFinder](t);
+}
+bool named_stop(Game::MobTick& t, i32 stop, u32 target) {
+    static constexpr bool (*kNamed[])(Game::MobTick&, u32) = {
+#define MOBS_STOP(word) kStopFn##word,
+        MOBS_STOPS(MOBS_STOP)
+#undef MOBS_STOP
+            nullptr};
+    return kNamed[stop - mobs::kFirstNamedStop](t, target);
+}
+bool named_forget(Game::MobTick& t, i32 forget) {
+    static constexpr bool (*kNamed[])(Game::MobTick&) = {
+#define MOBS_FORGET(word) kForgetFn##word,
+        MOBS_FORGETS(MOBS_FORGET)
+#undef MOBS_FORGET
+            nullptr};
+    return kNamed[forget - mobs::kFirstNamedForget](t);
 }
 
 // NearestLivingEntitySensor.doTick: whatever lives - but itself - and touches its box made wider all round by

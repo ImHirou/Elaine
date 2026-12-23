@@ -24,6 +24,7 @@
 //     is kept, and nothing is done about it;
 //   * the raid it joins, its waves, its horn, its celebration (IS_CELEBRATING is never set), applyRaidBuffs' enchanted axe,
 //     the banner it picks up (Raider.pickUpItem), "RaidId".
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "base/log.hpp"
@@ -108,6 +109,7 @@ void Game::vindicator_step(MobTick& t) { t.way().nav.can_open_doors = false; }
 // tag names is what "Johnny" says there: Entity.load sets the name before readAdditionalSaveData sets the flag over it.)
 void Game::mob_named(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);
+    if (const auto fn = hooks_of(ents_.type[row]).named; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (!m || !is_a(*m, mobs::kClassVindicator)) return;
     const entity::Cold* c = ents_.cold(row);
     if (c && !c->name.empty() && text::Text::encoded(c->name).plain() == "Johnny")

@@ -3514,8 +3514,60 @@ ENTITY_DATA_CLASSES = [
     ("item_frame", "net.minecraft.world.entity.decoration.ItemFrame", "hanging_entity"),
     ("painting", "net.minecraft.world.entity.decoration.painting.Painting", "hanging_entity"),
     ("cushion", "net.minecraft.world.entity.decoration.Cushion", "entity"),
+    # The rest of the mobs: what each shows of itself is kept and told the one way (gen::shown, entity::Store::set_shown).
+    ("raider", "net.minecraft.world.entity.raid.Raider", "mob"),
+    ("spellcaster_illager", "net.minecraft.world.entity.monster.illager.SpellcasterIllager", "raider"),
+    ("pillager", "net.minecraft.world.entity.monster.illager.Pillager", "raider"),
+    ("witch", "net.minecraft.world.entity.monster.Witch", "raider"),
+    ("vex", "net.minecraft.world.entity.monster.Vex", "mob"),
+    ("guardian", "net.minecraft.world.entity.monster.Guardian", "mob"),
+    ("ghast", "net.minecraft.world.entity.monster.Ghast", "mob"),
+    ("phantom", "net.minecraft.world.entity.monster.Phantom", "mob"),
+    ("abstract_piglin", "net.minecraft.world.entity.monster.piglin.AbstractPiglin", "mob"),
+    ("piglin", "net.minecraft.world.entity.monster.piglin.Piglin", "abstract_piglin"),
+    ("warden", "net.minecraft.world.entity.monster.warden.Warden", "mob"),
+    ("wither_boss", "net.minecraft.world.entity.boss.wither.WitherBoss", "mob"),
+    ("allay", "net.minecraft.world.entity.animal.allay.Allay", "mob"),
+    ("bat", "net.minecraft.world.entity.ambient.Bat", "mob"),
+    ("copper_golem", "net.minecraft.world.entity.animal.golem.CopperGolem", "mob"),
+    ("bee", "net.minecraft.world.entity.animal.bee.Bee", "ageable_mob"),
+    ("fox", "net.minecraft.world.entity.animal.fox.Fox", "ageable_mob"),
+    ("happy_ghast", "net.minecraft.world.entity.animal.happyghast.HappyGhast", "ageable_mob"),
+    ("ocelot", "net.minecraft.world.entity.animal.feline.Ocelot", "ageable_mob"),
+    ("panda", "net.minecraft.world.entity.animal.panda.Panda", "ageable_mob"),
+    ("rabbit", "net.minecraft.world.entity.animal.rabbit.Rabbit", "ageable_mob"),
+    ("turtle", "net.minecraft.world.entity.animal.turtle.Turtle", "ageable_mob"),
+    ("dolphin", "net.minecraft.world.entity.animal.dolphin.Dolphin", "ageable_mob"),
+    ("glow_squid", "net.minecraft.world.entity.animal.squid.GlowSquid", "ageable_mob"),
+    ("parrot", "net.minecraft.world.entity.animal.parrot.Parrot", "tamable_animal"),
+    ("wolf", "net.minecraft.world.entity.animal.wolf.Wolf", "tamable_animal"),
 ]
-ENTITY_DATA_NONE = ["net.minecraft.world.entity.animal.fish.WaterAnimal", "net.minecraft.world.entity.animal.fish.AbstractSchoolingFish",
+# Of the classes below Mob: whose values the tracker writes by a field of their own (entity/tracker.cpp) - all of a class's, or
+# those named. Every other value is one of gen::shown: kept by its number, and told as its serializer has it.
+SHOWN_BY_HAND = {
+    **dict.fromkeys(["chicken", "cow", "mushroom_cow", "pig", "sheep", "polar_bear", "creeper", "spider", "skeleton", "bogged", "enderman", "shulker",
+                     "blaze", "snow_golem", "iron_golem", "armadillo", "zoglin", "abstract_horse", "camel", "hoglin", "sniffer", "goat", "ender_dragon",
+                     "frog", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
+                     "salmon", "tropical_fish", "tadpole"], "all"),
+    "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kConverting", "kVillagerData"], "villager": ["kVillagerData"],
+    "cat": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
+}
+# How a serializer's value is written, of those a mob has; and what a default is that is no number in the text of defineSynchedData.
+SHOWN_AS = {"BYTE": "kByte", "BOOLEAN": "kBool", "INT": "kVarint", "LONG": "kLong", "OPTIONAL_LIVING_ENTITY_REFERENCE": "kUuid",
+            "WOLF_VARIANT": "kVarint", "WOLF_SOUND_VARIANT": "kVarint", "COPPER_GOLEM_STATE": "kVarint", "WEATHERING_COPPER_STATE": "kVarint"}
+SHOWN_DEFAULT = {
+    # (a registry's id, by its name) VariantUtils.getDefaultOrAny(registryAccess(), WolfVariants.DEFAULT): PALE; the classic sounds
+    "VariantUtils.getDefaultOrAny(this.registryAccess(), WolfVariants.DEFAULT)": ("wolf_variant", "pale"),
+    "wolfSoundVariants.get(WolfSoundVariants.CLASSIC).or(&Registry.getAny[wolfSoundVariants]).orElseThrow()": ("wolf_sound_variant", "classic"),
+    # (constants of the enums, by id) Wolf's collar: DyeColor.RED; Cat's too
+    "Integer.valueOf(DEFAULT_COLLAR_COLOR.getId())": 14,
+    "Integer.valueOf(Fox$Variant.DEFAULT.getId())": 0, "Integer.valueOf(Parrot$Variant.DEFAULT.id)": 0, "Integer.valueOf(Rabbit$Variant.DEFAULT.id)": 0,
+    "WeatheringCopper$WeatherState.UNAFFECTED": 0, "CopperGolemState.IDLE": 0, "Optional.empty()": 0,
+}
+ENTITY_DATA_NONE = ["net.minecraft.world.entity.animal.parrot.ShoulderRidingEntity", "net.minecraft.world.entity.animal.AgeableWaterCreature",
+                    "net.minecraft.world.entity.animal.squid.Squid", "net.minecraft.world.entity.monster.PatrollingMonster",
+                    "net.minecraft.world.entity.monster.illager.AbstractIllager", "net.minecraft.world.entity.ambient.AmbientCreature",
+                    "net.minecraft.world.entity.animal.fish.WaterAnimal", "net.minecraft.world.entity.animal.fish.AbstractSchoolingFish",
                     "net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
@@ -3785,6 +3837,8 @@ namespace serializer {
         out.append(f"inline constexpr unsigned {ident(name.lower())} = {i};\n")
     out.append("}  // namespace serializer\n")
     counts: dict[str, int] = {}
+    shown: dict[str, list[tuple]] = {}      # simple class name -> its values of gen::shown: (accessor, serializer, how, default, who)
+    below_mob = {"mob"}
     for cls in ENTITY_DATA_NONE:
         if "SynchedEntityData.defineId" in pseudo_of(version, [cls], None):
             die(f"{cls} defines synchronized data now: enter it in ENTITY_DATA_CLASSES, above the classes below it")
@@ -3800,7 +3854,57 @@ namespace serializer {
             out.append(f"inline constexpr unsigned {ident(short.lower())} = {first + i};  // {ser}\n")
         out.append(f"}}  // namespace {ns}\n")
         counts[ns] = first + len(defs)
+        if parent not in below_mob:
+            continue
+        below_mob.add(ns)
+        by_hand = SHOWN_BY_HAND.get(ns, [])
+        named = {ident(re.sub(r"^DATA_|_ID$", "", field).lower()): (field, first + i, ser) for i, (field, _, ser) in enumerate(defs)}
+        if by_hand != "all" and set(by_hand) - set(named):
+            die(f"SHOWN_BY_HAND[{ns!r}]: {cls} defines no {sorted(set(by_hand) - set(named))}")
+        text = pseudo_of(version, [cls], None)
+        rest = []
+        for const, (field, accessor, ser) in named.items():
+            if ns == "ageable_mob" or by_hand == "all" or const in by_hand:
+                continue
+            said = re.search(rf"^\s+entityData\.define\({field}, (.+)\);$", text, re.M)
+            if not said or ser not in SHOWN_AS:
+                die(f"{cls}.{field}: a value of a serializer or a default nobody entered (SHOWN_AS): {ser}, {said and said.group(1)}")
+            standard = re.fullmatch(r"(?:Boolean|Byte|Integer|Long)\.valueOf\((-?\d+)l?\)", said.group(1))
+            if not standard and said.group(1) not in SHOWN_DEFAULT:
+                die(f"{cls}.{field}: gen.SHOWN_DEFAULT has no {said.group(1)!r}")
+            value = int(standard.group(1)) if standard else SHOWN_DEFAULT[said.group(1)]
+            if isinstance(value, tuple):
+                value = [n.split(":", 1)[-1] for n in VanillaData(version).entries(value[0])].index(value[1])
+            rest.append((accessor, ident(ser.lower()), SHOWN_AS[ser], value, f"{ns}::{const}"))
+        shown[cls.rsplit(".", 1)[1]] = rest
     out.append("\n}  // namespace proto::gen::entity_data\n")
+    out.append("""
+// What a mob's classes show of themselves and no field of entity::Cold is for: kept by number and told one way for all of
+// them (entity::Store::shown, set_shown). By entity type: kValues[first .. first + count), a value's words from `at` on of the
+// `words` it keeps (a UUID has three: whether there is one, and its halves).
+namespace proto::gen::shown {
+inline constexpr unsigned char kByte = 0, kBool = 1, kVarint = 2, kLong = 3, kUuid = 4;
+struct Value {
+    unsigned char accessor, serializer, how, at;
+    long long standard;  // what it is made as: nobody is told
+};
+struct Of {
+    unsigned short first;
+    unsigned char count, words;
+};
+inline constexpr Value kValues[] = {
+""")
+    rows_of, at_row = [], 0
+    for i in range(len(rows)):
+        values = [v for cls in reversed(chain(rows[i][8])) for v in shown.get(cls.rsplit(".", 1)[-1], [])]
+        word = 0
+        for accessor, ser, how, standard, who in values:
+            out.append(f"    {{{accessor}, entity_data::serializer::{ser}, {how}, {word}, {standard}}},  // {rows[i][0]}: {who}\n")
+            word += 3 if how == "kUuid" else 1
+        rows_of.append((at_row, len(values), word))
+        at_row += len(values)
+    out.append("};\ninline constexpr Of kOf[entity_type::kCount] = {\n" + "".join(
+        "    " + " ".join(f"{{{a}, {b}, {c}}}," for a, b, c in rows_of[i:i + 12]) + "\n" for i in range(0, len(rows_of), 12)) + "};\n}  // namespace proto::gen::shown\n")
 
     # EquipmentSlot: NAME = new EquipmentSlot("NAME", ordinal, type, index, [count limit,] id, "name")
     slots = re.findall(r"^\s+\w+ = new EquipmentSlot\(\"\w+\", (\d+), EquipmentSlot\$Type\.(\w+), .*\"(\w+)\"\);$",

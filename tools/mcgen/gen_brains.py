@@ -332,6 +332,19 @@ FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.fin
 STOPS = {"": "kStopNever", "not CreakingAi.isAttackTargetStillReachable": "kStopCreaking"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
+# How many of each stand here: what a family enters behind them (tools/mcgen/mobs/) has its function by name (_named).
+HERE = {"PREDICATES": len(PREDICATES), "FINDERS": len(FINDERS), "STOPS": len(STOPS), "FORGETS": len(FORGETS), "SENSORS": len(SENSORS)}
+
+
+def _named(table: dict, what: str, prefix: str) -> list[str]:
+    """The words of a table that families entered, without the prefix all of them have: X(Piglin) of kFinderPiglin."""
+    out = []
+    for word in list(table.values())[HERE[what]:]:
+        if not word.startswith(prefix) or not word[len(prefix):].isidentifier():
+            die(f"gen_brains.{what}: the word of a family's entry begins with {prefix}: {word}")
+        if word[len(prefix):] not in out:
+            out.append(word[len(prefix):])
+    return out
 
 
 def kind_id(cls: str) -> str:
@@ -1065,10 +1078,14 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
              "// A sensor (SensorType): server/mobs/brains.cpp has its function. A row: the kind, and Sensor.scanRate.\n")
     o += [f"inline constexpr unsigned char kSensor{camel(name.lower())} = {i};\n" for i, name in enumerate(sensor_kinds)]
     o.append(f"inline constexpr unsigned kSensorKinds = {len(sensor_kinds)};\n"
+             f"inline constexpr unsigned kFirstNamedSensor = {HERE['SENSORS']};  // (from here on a function by name)\n"
+             f"#define MOBS_SENSORS(X) {' '.join(f'X({camel(name.lower())})' for name in sensor_kinds[HERE['SENSORS']:])}\n"
              "struct SensorRow {\n    unsigned char kind, rate;\n};\ninline constexpr SensorRow kSensorRows[] = {\n" + "".join(sensors_out) + "};\n\n"
              "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/mobs/behaviors_*.cpp has its functions).\n")
     o += [f"inline constexpr unsigned char kBehavior{kind_id(name)} = {i};\n" for i, name in enumerate(kinds)]
-    o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n" + """// What a behaviour is to Brain.tick.
+    o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n"
+             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of a gate and of DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
+             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
 inline constexpr unsigned char kShapeBehavior = 0;  // a class of Behavior: it runs until it times out or cannot go on
 inline constexpr unsigned char kShapeOneshot = 1;   // BehaviorBuilder.create: memory conditions, then a trigger - over in the tick
 inline constexpr unsigned char kShapeNothing = 2;   // DoNothing: it runs for a time that is drawn, and does nothing
@@ -1084,11 +1101,17 @@ inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
 inline constexpr unsigned char kPreOnGround = 4, kPreInWater = 5;  // Entity.onGround, Entity.isInWater
 inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.canMove: MeleeAttack's own canAttackPredicate
-// Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """// When a StopAttackingIfTargetInvalid lets one be that it may attack (BehaviorRow::n[0]): its StopAttackCondition.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(STOPS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
-// A behaviour of a brain, with what it was made with, by kind:
+""" + f"inline constexpr unsigned char kFirstNamedPre = {HERE['PREDICATES']};  // (from here on a function by name: MOBS_PREDICATES)\n"
+             + "".join(f"inline constexpr unsigned char kPre{word} = {HERE['PREDICATES'] + i};\n" for i, word in enumerate(_named(PREDICATES, "PREDICATES", "kPre"))) + """// Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(FINDERS.values()))) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(FORGETS.values()))) + """// When a StopAttackingIfTargetInvalid lets one be that it may attack (BehaviorRow::n[0]): its StopAttackCondition.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(STOPS.values()))) + """inline constexpr unsigned short kAnyType = 0xFFFF;
+""" + "".join(f"inline constexpr int kFirstNamed{one} = {HERE[what]};\n" for one, what in (("Finder", "FINDERS"), ("Forget", "FORGETS"), ("Stop", "STOPS")))
+             + "// What families entered (tools/mcgen/mobs/), in the order of their ids: a function each, by name (server/mobs/behaviors.hpp).\n"
+             + f"#define MOBS_PREDICATES(X) {' '.join(f'X({w})' for w in _named(PREDICATES, 'PREDICATES', 'kPre'))}\n"
+             + f"#define MOBS_FINDERS(X) {' '.join(f'X({w})' for w in _named(FINDERS, 'FINDERS', 'kFinder'))}\n"
+             + f"#define MOBS_FORGETS(X) {' '.join(f'X({w})' for w in _named(FORGETS, 'FORGETS', 'kForget'))}\n"
+             + f"#define MOBS_STOPS(X) {' '.join(f'X({w})' for w in _named(STOPS, 'STOPS', 'kStop'))}\n" + """// A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim, CreakingSwim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
 //       TryFindLandNearLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a

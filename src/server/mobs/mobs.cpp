@@ -32,6 +32,7 @@
 #include <cstring>
 
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/jockeys.hpp"
 
@@ -79,7 +80,7 @@ struct Layout {
         }
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
-            usize at = own_offset(m.classes);  // (behind what its classes keep of their own: goals.hpp)
+            usize at = own_end(static_cast<u32>(t));  // (behind what its classes keep of their own: goals.hpp)
             if (m.brain != mobs::kNoBrain) at += brain_def(m.brain).size;  // (...and its Brain: behaviors.hpp)
             const auto lay = [&](u32 first, u32 count) {
                 for (u32 i = first; i < first + count; ++i) {
@@ -177,6 +178,7 @@ void Game::make_mind(u32 slot) {
     mind_of_slot_[slot] = m;
     make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
     mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
+    if (const auto fn = hooks_of(m->type).made) fn(*this, *m);
     wake(slot);
 }
 
@@ -273,6 +275,8 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
         if (const u32 on = controlled_vehicle(row); on != kNone && ents_.type[on] == entity_type::kStrider)
             s.malus = mobs::kMalus[mobs::kMalusRow[entity_type::kStrider]];
     }
+    if (const auto fn = hooks_of(type).self; UNLIKELY(fn != nullptr))
+        if (const ai::Mind* m = mind_of(slot)) fn(*this, row, *m, s);
     return s;
 }
 
@@ -334,13 +338,16 @@ void Game::store_self(u32 row, const ai::Self& self) {
 // what moves the body by what it leaves in the mind's Steer, is tick_living's.
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
+    const ClassHooks& own_code = hooks_of(m.type);
     const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
     // isImmobile: what dies wants nothing. A horse has its own answer to it (AbstractHorse.isImmobile: "super.isImmobile()
     // && isVehicle() && isSaddled() || isEating() || isStanding()"): one that grazes wants nothing - and one that dies with
     // nobody on it goes on wanting what it did, for its twenty ticks.
-    if (UNLIKELY(t.type.classes & mobs::kClassAbstractHorse ? horse_immobile(t.row) : dead_or_dying(t.row))) {
+    if (UNLIKELY(t.type.classes & mobs::kClassAbstractHorse ? horse_immobile(t.row)
+                 : own_code.immobile                        ? own_code.immobile(*this, t.row)
+                                                            : dead_or_dying(t.row))) {
         m.steer.jumping = false;
         m.steer.xxa = 0.0f, m.steer.zza = 0.0f;
         return;
@@ -386,8 +393,15 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
-    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);   // Camel.CamelMoveControl
-    if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
+    if (UNLIKELY(own_code.step != nullptr)) {                                   // (class_hooks.hpp)
+        own_code.step(t);
+        if (UNLIKELY(t.row == kNone)) return;
+    }
+    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
+    if (UNLIKELY(own_code.move_control != nullptr)) {
+        own_code.move_control(t);
+        if (UNLIKELY(t.row == kNone)) return;
+    } else if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
         // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
         // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
         if (t.type.smooth.gravity && t.self.in_water) {
@@ -401,6 +415,8 @@ void Game::think(MobTick& t) {
     }
     if (UNLIKELY(frozen))
         ;
+    else if (UNLIKELY(own_code.look_control != nullptr))
+        own_code.look_control(t);
     else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
     else if (LIKELY(!(t.type.classes & mobs::kClassCamel) || !ents_.mounted(t.row) || controlling_passenger(t.row) == kNone))
@@ -412,6 +428,8 @@ void Game::think(MobTick& t) {
                          &t.way().nav);
     if (UNLIKELY(frozen))
         m.steer.jumping = false;
+    else if (UNLIKELY(own_code.jump_control != nullptr))
+        own_code.jump_control(t);
     else
         ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
@@ -496,11 +514,13 @@ bool Game::think_at_rest(u32 slot) {
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
     // stands in, a creeper's fuse, the sun (mob_before, mob_after) - a sniffer's: it digs where it stands -, and a strider's.
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
-    const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) != 0;
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) != 0 || own_code.before;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it; a strider's: lava bears it)
-    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
-                                            mobs::kClassAbstractHorse | mobs::kClassStrider)) != 0;
+    const bool after = picks || own_code.after || mobs::kMobs[mobs::kMobOf[ents_.type[row]]].burns ||
+                       (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
+                                   mobs::kClassAbstractHorse | mobs::kClassStrider)) != 0;
     u32 at = row;
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -518,7 +538,8 @@ bool Game::think_at_rest(u32 slot) {
                  (!ai::move_control_idle(m, t.type.smooth) && !creaking_frozen(t.row)) ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
-    if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
+    if (!wakes && !(UNLIKELY(own_code.turn_body != nullptr) && own_code.turn_body(*this, t.row, m, t.self, t.self.x, t.self.z)) &&
+        !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
         ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(t.row, t.self);
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
@@ -529,7 +550,9 @@ bool Game::think_at_rest(u32 slot) {
         return false;
     }
     // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
-    if (UNLIKELY(after) && !wakes) mob_after(slot, t.row, m, picks);
+    // (...and what a class's own code counts down behind its tick and is not through with.)
+    if (UNLIKELY(after) && !wakes && mob_after(slot, t.row, m, picks) && own_code.after && ents_.by_slot(slot) != kNone)
+        wake(slot);
     return wakes;
 }
 
@@ -564,6 +587,7 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
     if (UNLIKELY(type.classes & mobs::kClassPolarBear) && age_of(row) < 0) sound = gen::sound::kEntityPolarBearAmbientBaby;
     if (UNLIKELY(type.classes & mobs::kClassStrider) && strider_quiet(row, m)) return;
     if (UNLIKELY(type.classes & mobs::kClassAbstractHorse)) sound = horse_voice(row, sound);  // (mob_horse.cpp)
+    if (const auto fn = hooks_of(m.type).ambient) sound = fn(*this, row, m, sound);
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -632,6 +656,8 @@ void Game::take_monsters() {
 // tick after 600 ticks beyond the distance it is safe within.
 bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    const ClassHooks& own_code = hooks_of(m.type);
+    if (UNLIKELY(own_code.despawn != nullptr)) return own_code.despawn(*this, slot, row, m);
     if (UNLIKELY(difficulty_ == Difficulty::kPeaceful && !type.peaceful)) {
         remove_entity(slot);
         return false;
@@ -651,7 +677,9 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
     };
     for (const u32 pi : near.players) look(pi);
-    const bool stays = type.stays && LIKELY(!chicken_jockey(row));  // "!removeWhenFarAway(distSqr)"
+    // "!removeWhenFarAway(distSqr)"
+    const bool stays =
+        UNLIKELY(own_code.stays != nullptr) ? own_code.stays(*this, row, m) : type.stays && LIKELY(!chicken_jockey(row));
     const bool may_go = !persistent && !stays;
     const double safe = static_cast<double>(type.no_despawn_distance * type.no_despawn_distance);
     if (UNLIKELY(may_go) && !(nearest < safe) && near.within8) {
@@ -722,11 +750,8 @@ bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
         const entity::Cold* c = ents_.cold(target);
         if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
     }
-    // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams; an illager is another's
-    // ally without one: AbstractIllager.considersEntityAsAlly).
-    if (how.combat && !can_attack(t.row, target)) return false;
-    if (UNLIKELY(t.type.classes & mobs::kClassAbstractIllager) && how.combat && listed(mobs::kIllagers, ents_.type[target]))
-        return false;
+    // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)".
+    if (how.combat && (!can_attack(t.row, target) || UNLIKELY(allied(t.row, target)))) return false;
     if (how.range > 0.0) {
         const double seen = how.test_invisible ? visibility_percent(target, t.mind.type) : 1.0;
         const double reach = std::max(how.range * seen, 2.0);
@@ -734,6 +759,18 @@ bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
         if (dx * dx + dy * dy + dz * dz > reach * reach) return false;
     }
     return !how.line_of_sight || has_line_of_sight(t, target);
+}
+
+// Entity.isAlliedTo(other): "other != null && (this == other || considersEntityAsAlly(other) ||
+// other.considersEntityAsAlly(this))" - there are no teams here; an illager is another's ally without one
+// (AbstractIllager.considersEntityAsAlly: #illager_friends).
+bool Game::allied(u32 row, u32 other) const {
+    if (row == other) return true;
+    const u32 a = ents_.type[row], b = ents_.type[other];
+    if (UNLIKELY(listed(mobs::kIllagers, a)) && listed(mobs::kIllagers, b)) return true;
+    if (const auto fn = hooks_of(a).ally; UNLIKELY(fn != nullptr) && fn(*this, row, other)) return true;
+    const auto fn = hooks_of(b).ally;
+    return UNLIKELY(fn != nullptr) && fn(*this, other, row);
 }
 
 // PathfinderMob.getWalkTargetValue(pos): what a place is worth to a mob that looks for one. An Animal's: grass
@@ -1008,6 +1045,8 @@ void Game::tell_minds() {
 // made invulnerable, no spectator, nothing dead. IronGolem.canAttack, before it: "if (isPlayerCreated() &&
 // target.is(EntityType.PLAYER)) return false; if (target.is(EntityType.CREEPER)) return false".
 bool Game::can_attack(u32 row, u32 target) const {
+    if (const auto fn = hooks_of(ents_.type[row]).can_attack; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row, target); says != Answer::kSuper) return says == Answer::kYes;
     if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem) &&
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
         return false;
@@ -1044,6 +1083,8 @@ u32 Game::target_of(u32 row, const ai::Mind& m) const {
 // Mob.setTarget(target): one it may attack, or none (kNone). (Creeper.setTarget: it is never after a goat.)
 void Game::set_target(u32 row, ai::Mind& m, u32 target) {
     if (target != kNone && ents_.type[target] == entity_type::kGoat && is_a(m, mobs::kClassCreeper)) return;
+    const ClassHooks& own_code = hooks_of(m.type);
+    if (UNLIKELY(own_code.set_target != nullptr)) own_code.set_target(*this, row, m, target);
     // ZombifiedPiglin.setTarget, before Mob's: by whom it was after until now.
     if (UNLIKELY(is_a(m, mobs::kClassZombifiedPiglin))) zombified_piglin_set_target(row, m, target);
     m.target = 0;
@@ -1051,6 +1092,7 @@ void Game::set_target(u32 row, ai::Mind& m, u32 target) {
         m.target = ents_.handle(target);
     // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
+    if (UNLIKELY(own_code.target_set != nullptr)) own_code.target_set(*this, row, m, target);
 }
 
 // LivingEntity.resolveMobResponsibleForDamage: what lives and hurt it is remembered - "setLastHurtByMob" - unless
@@ -1067,6 +1109,7 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);
+    if (const auto fn = hooks_of(ents_.type[row]).hurt_by; UNLIKELY(fn != nullptr)) fn(*this, row, by);
 }
 
 // LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
@@ -1137,8 +1180,10 @@ void Game::mob_swing(u32 row) {
 }
 
 // RangedAttackMob.performRangedAttack(target, power), the class's own - what a RangedAttackGoal and a
-// RangedBowAttackGoal end in. (gen_mobs.RANGED_ATTACKERS: a mob with one of those goals is of one of these classes.)
+// RangedBowAttackGoal end in. (gen_mobs.RANGED_ATTACKERS: a mob with one of those goals is of one of these classes - or of one
+// whose hooks have it.)
 void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
+    if (const auto fn = hooks_of(t.mind.type).ranged) return fn(t, target, power);
     if (t.type.classes & mobs::kClassSnowGolem) return snow_golem_throw(t, target);  // (server/mobs/mob_snow_golem.cpp)
     if (t.type.classes & mobs::kClassAbstractSkeleton) return ranged_attack(t, target, power);  // (mob_monsters.cpp)
     if (t.type.classes & mobs::kClassLlama) return llama_spit(t, target);                       // (mob_llama.cpp)
@@ -1151,6 +1196,12 @@ void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
 // its class's: a zombie that burns may set alight what it hits with an empty hand. True: the hit came through.
 // (What it holds does not wear: ItemStack.postHurtEnemy is a player's.)
 bool Game::mob_attack(MobTick& t, u32 target) {
+    const auto fn = hooks_of(t.mind.type).attack;
+    return UNLIKELY(fn != nullptr) ? fn(t, target) : hurt_target(t, target);
+}
+
+// ...of the classes that have no hook for it: Mob.doHurtTarget, with what is a class's own by its bit.
+bool Game::hurt_target(MobTick& t, u32 target) {
     if (t.type.classes & mobs::kClassCreeper) return true;  // Creeper.doHurtTarget: "return true" - its blow is its blast
     if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);         // (its own: server/mobs/mob_hoglins.cpp)
     if (t.type.classes & mobs::kClassHoglin) return hoglin_attack(t, target);         // (likewise)
@@ -1239,6 +1290,7 @@ void Game::remove_goal(MobTick& t, u32 goal) {
 // Entity.getLightLevelDependentMagicValue: of the block its eyes are in (nought where its chunk is not there). A
 // blaze's is its own: "return 1.0f".
 float Game::brightness_of(u32 row) const {
+    if (const auto fn = hooks_of(ents_.type[row]).brightness; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (UNLIKELY(ents_.type[row] == entity_type::kBlaze)) return 1.0f;
     const PoseSize size = size_of(row);
     const BlockPos eyes{floor_i(ents_.x[row]), floor_i(ents_.y[row] + static_cast<double>(size.eyes)), floor_i(ents_.z[row])};

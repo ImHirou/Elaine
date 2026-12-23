@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "ai/control.hpp"
@@ -107,6 +108,7 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp). (The jar's others - Bee, Wolf - are a line each
 // here when they think, and one in forgive_dead_player's list.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
+    if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
     if (is_a(m, mobs::kClassZombifiedPiglin)) return &own<ZombifiedPiglinOwn>(m, mobs::kClassZombifiedPiglin).anger;
     if (is_a(m, mobs::kClassPolarBear)) return &own<PolarBearOwn>(m, mobs::kClassPolarBear).anger;
@@ -222,7 +224,9 @@ void Game::forgive_dead_player(u32 pi) {
 bool Game::persistent(u32 row) const {
     if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) return true;
     const entity::Cold* c = ents_.cold(row);
-    return (c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row);
+    if ((c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row)) return true;
+    const auto fn = hooks_of(ents_.type[row]).persists;
+    return UNLIKELY(fn != nullptr) && fn(*this, row);
 }
 
 // Entity.teleportTo(x, y, z), of a mob: "snapTo(x, y, z, getYRot(), getXRot())" - there at once, turned and moving as

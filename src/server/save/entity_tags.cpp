@@ -24,6 +24,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
@@ -179,7 +180,29 @@ void keep_unread(u32 type, nbt::Tag tag, std::vector<u8>& out) {
     }
 }
 
+// ...and of a type with a mind, what the hooks of its classes read of it (ClassHooks::loaded), kept until its entity is made:
+// the keys their entries name (tools/mcgen/mobs/<family>.py: "saves").
+void keep_saved(u32 type, nbt::Tag tag, std::vector<u8>& out) {
+    const u8 mob = mobs::kMobOf[type];
+    if (mob == mobs::kNoMob || mobs::kSavedKeysOf[mob].count == 0) return;
+    base::ByteBuf kept;
+    nbt::Writer w(kept);
+    w.root(nbt::kCompound);
+    const mobs::SavedKeys& of = mobs::kSavedKeysOf[mob];
+    for (u32 i = of.first; i < of.first + of.count; ++i)
+        if (const nbt::Tag t = tag.get(mobs::kSavedKey[i])) w.put_raw(mobs::kSavedKey[i], t.type, t.bytes());
+    w.end_compound();
+    out.assign(kept.data, kept.data + kept.len);
+}
+
 }  // namespace
+
+// ClassHooks::write, of a mob whose classes have it.
+void Game::write_own_tag(u32 row, nbt::Writer& w, bool all) const {
+    const auto fn = hooks_of(ents_.type[row]).write;
+    if (LIKELY(fn == nullptr)) return;
+    if (const ai::Mind* m = mind_of(ents_.slot[row])) fn(*this, row, *m, w, all);
+}
 
 // Everything a tag can say of an entity of `type`, read: false and `why` where it asks for what
 // this server cannot do.
@@ -187,6 +210,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     const entity_type::Info& info = entity_type::kInfo[type];
     if (tag.type != nbt::kCompound) return true;
     entity::Cold& c = out.cold;
+    keep_saved(type, tag, out.own_keys);
     // ---- Entity.load
     double v[3];
     // (More than ten blocks a tick is none; and "setDeltaMovement" takes nothing of three one of which is no number.)
@@ -728,6 +752,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 scute_time = t.scute_time;
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
+    const std::vector<u8> own_keys = std::move(t.own_keys);
     // Who hurt it (LivingEntity.lastHurtByMob, lastHurtByPlayer): looked for by the UUID when it is asked for, not now - its
     // chunk may be the next to come. And since when, in its own ticks: of which it has had none (Entity.tickCount is nought
     // as it is read).
@@ -765,6 +790,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
+        if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) {
+            nbt::Doc doc;  // (what was kept of the tag for it: keep_saved)
+            const bool some = !own_keys.empty() && doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+            fn(*this, ents_.by_slot(slot), *mind_of(slot), some ? doc.root() : nbt::Tag{});
+        }
     };
     // "activeEffects.clear()", then each of them put.
     const bool affected = !effects.empty() || ents_.effects.any(slot);
@@ -1158,6 +1188,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (entity::is_horse(ents_.type[row])) write_horse_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
+    write_own_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
     write_bucketed_tag(row, w, false);

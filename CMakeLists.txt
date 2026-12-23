@@ -346,6 +346,12 @@ set(MC_GAME_SOURCES
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
 )
+# The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
+# is not entered here.
+file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp)
+list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp)
+list(APPEND MC_GAME_SOURCES ${mc_mob_sources})
+list(REMOVE_DUPLICATES MC_GAME_SOURCES)
 add_library(core STATIC
   ${MC_GAME_SOURCES}
   src/base/log.cpp
@@ -551,6 +557,8 @@ if(MC_TESTS)
   endif()
   if(GTest_FOUND)
     enable_testing()
+    # (The unit tests of a family of mobs: whatever is there - docs/testing.md, "Where a scenario goes".)
+    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp)
     add_executable(unit_tests
       tests/unit/varint_test.cpp
       tests/unit/wire_test.cpp
@@ -633,6 +641,7 @@ if(MC_TESTS)
       tests/unit/structure_mobs_test.cpp
       tests/unit/spawn_boxes_test.cpp
       tests/unit/thread_patches.cpp
+      ${mc_mob_tests}
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)
     mc_executable(unit_tests)

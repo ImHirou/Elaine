@@ -10,6 +10,10 @@
 // (mob-ai.md, "What a goal may do"), and after what may make or remove an entity asks for its row again.
 #pragma once
 
+#include <array>
+#include <type_traits>
+#include <utility>
+
 #include "ai/brain.hpp"
 #include "ai/navigation.hpp"
 #include "ai/random_pos.hpp"
@@ -119,7 +123,7 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
 }
 
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
-// before the states of its rows, in the order of kOwnStates for the ported classes of its type's chain. Zeroed
+// before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
 struct AgeableOwn {       // AgeableMob
     u8 forced_age_timer;  // forcedAgeTimer: the forty ticks a baby that was fed sparkles for
@@ -255,51 +259,79 @@ struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
     bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
 };
-struct OwnState {
-    mobs::ClassMask cls;  // gen::mobs::kClass*
-    u16 size;
+// Which class keeps which of them: by the class's number, the struct above - or one of a family's own (server/mobs/own/).
+template <u32 kNumber>
+struct OwnOf {
+    using type = void;  // (it keeps nothing)
 };
-inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
-                                          {mobs::kClassAnimal, sizeof(AnimalOwn)},
-                                          {mobs::kClassChicken, sizeof(ChickenOwn)},
-                                          {mobs::kClassZombie, sizeof(ConversionOwn)},
-                                          {mobs::kClassCreeper, sizeof(CreeperOwn)},
-                                          {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
-                                          {mobs::kClassSkeleton, sizeof(ConversionOwn)},
-                                          {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
-                                          {mobs::kClassEnderman, sizeof(EndermanOwn)},
-                                          {mobs::kClassEndermite, sizeof(EndermiteOwn)},
-                                          {mobs::kClassShulker, sizeof(ShulkerOwn)},
-                                          {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
-                                          {mobs::kClassBlaze, sizeof(BlazeOwn)},
-                                          {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-                                          {mobs::kClassPolarBear, sizeof(PolarBearOwn)},
-                                          {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
-                                          {mobs::kClassRaider, sizeof(RaiderOwn)},
-                                          {mobs::kClassVindicator, sizeof(VindicatorOwn)},
-                                          {mobs::kClassAbstractHorse, sizeof(HorseOwn)},
-                                          {mobs::kClassHoglin, sizeof(HoglinOwn)},
-                                          {mobs::kClassCreaking, sizeof(CreakingOwn)},
-                                          // (server/mobs/mob_horse.cpp, mob_llama.cpp)
-                                          {mobs::kClassSkeletonHorse, sizeof(SkeletonHorseOwn)},
-                                          {mobs::kClassLlama, sizeof(LlamaOwn)},
-                                          {mobs::kClassTraderLlama, sizeof(TraderLlamaOwn)}};
-// Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
-// class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
-constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
-    u32 at = 0;
-    for (const OwnState& s : kOwnStates) {
-        if (s.cls == cls) return at;
-        if (classes & s.cls) at += (s.size + 7u) & ~7u;
+#define MOBS_OWN(Class, Struct)                            \
+    template <>                                            \
+    struct OwnOf<proto::gen::mobs::kClass##Class.number> { \
+        using type = Struct;                               \
+    };
+MOBS_OWN(AgeableMob, AgeableOwn)
+MOBS_OWN(Animal, AnimalOwn)
+MOBS_OWN(Chicken, ChickenOwn)
+MOBS_OWN(Zombie, ConversionOwn)
+MOBS_OWN(Creeper, CreeperOwn)
+MOBS_OWN(AbstractSkeleton, SkeletonOwn)
+MOBS_OWN(Skeleton, ConversionOwn)
+MOBS_OWN(Armadillo, ArmadilloOwn)
+MOBS_OWN(Enderman, EndermanOwn)
+MOBS_OWN(Endermite, EndermiteOwn)
+MOBS_OWN(Shulker, ShulkerOwn)
+MOBS_OWN(Silverfish, SilverfishOwn)
+MOBS_OWN(Blaze, BlazeOwn)
+MOBS_OWN(ZombifiedPiglin, ZombifiedPiglinOwn)
+MOBS_OWN(PolarBear, PolarBearOwn)
+MOBS_OWN(IronGolem, IronGolemOwn)
+MOBS_OWN(Raider, RaiderOwn)
+MOBS_OWN(Vindicator, VindicatorOwn)
+MOBS_OWN(AbstractHorse, HorseOwn)
+MOBS_OWN(Hoglin, HoglinOwn)
+MOBS_OWN(Creaking, CreakingOwn)
+MOBS_OWN(SkeletonHorse, SkeletonHorseOwn)
+MOBS_OWN(Llama, LlamaOwn)
+MOBS_OWN(TraderLlama, TraderLlamaOwn)
+
+}  // namespace server
+
+#include "server/mobs/own_states.hpp"
+
+namespace server {
+
+// Where a class's state is behind a mind: kOwnAt[the type's row of mobs::kMobs][the class's number], and under kClassCount where
+// they all end - where its Brain is, if its class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
+template <usize... kNumbers>
+constexpr auto own_places(std::index_sequence<kNumbers...>) {
+    constexpr auto size = []<class T>(std::type_identity<T>) -> u16 {
+        if constexpr (std::is_void_v<T>)
+            return 0;
+        else
+            return static_cast<u16>((sizeof(T) + 7u) & ~7u);
+    };
+    constexpr u16 sizes[] = {size(std::type_identity<typename OwnOf<kNumbers>::type>{})...};
+    std::array<std::array<u16, mobs::kClassCount + 1>, std::size(mobs::kMobs)> at{};
+    for (usize mob = 0; mob < std::size(mobs::kMobs); ++mob) {
+        u16 end = 0;
+        for (u32 place = mobs::kMaxChain; place-- > 0;) {  // (the outermost class's first)
+            const u32 cls = mobs::kChain[mob][place];
+            if (cls == mobs::kNoClass) continue;
+            at[mob][cls] = end;
+            end = static_cast<u16>(end + sizes[cls]);
+        }
+        at[mob][mobs::kClassCount] = end;
     }
     return at;
 }
+inline constexpr auto kOwnAt = own_places(std::make_index_sequence<mobs::kClassCount>{});
+constexpr u32 own_end(u32 mob) { return kOwnAt[mob][mobs::kClassCount]; }
 template <class T>
-ALWAYS_INLINE T& own(ai::Mind& mind, mobs::ClassMask cls) {
-    return *reinterpret_cast<T*>(mind.state() + own_offset(mobs::kMobs[mobs::kMobOf[mind.type]].classes, cls));
+ALWAYS_INLINE T& own(ai::Mind& mind, mobs::Class cls) {
+    return *reinterpret_cast<T*>(mind.state() + kOwnAt[mobs::kMobOf[mind.type]][cls.number]);
 }
 template <class T>
-ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::ClassMask cls) {
+ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
 // Whether a mind is one of a type that has this class in its chain.
@@ -334,6 +366,13 @@ struct GoalOps {
 };
 // By kind (gen::mobs::kGoal*). A kind that is left out has no functions, and its rows never run.
 extern const GoalOps kGoalOps[mobs::kGoalKinds];
+// ...and by name, which is how one is entered: `constinit const GoalOps kGoalOpsFloat = {.can_use = ..., };` in the file that has
+// its functions (constinit: the table above is made of them as the program starts). A kind that no file has does not link.
+#define MOBS_DECLARE_GOAL(id) extern const GoalOps kGoalOps##id;
+#define MOBS_NO_GOAL(id)
+MOBS_GOALS(MOBS_DECLARE_GOAL, MOBS_NO_GOAL)
+#undef MOBS_DECLARE_GOAL
+#undef MOBS_NO_GOAL
 
 // What a class of MoveToBlockGoal says of itself (goals_blocks.cpp). isValidTarget is two questions: `wanted`, of the
 // block alone - it is asked of the palettes of whole sections before a block is looked at -, and `fits`, of what is

@@ -29,6 +29,7 @@
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/jockeys.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -169,8 +170,18 @@ void Game::refresh_pending_attributes() {
 // `group`: what the mobs that spawn together share (SpawnGroupData) - null for one that is made alone; `reason`:
 // why it is made (EntitySpawnReason), where a class asks.
 void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
-    u32 row = ents_.by_slot(slot);
+    const u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
+    SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
+    if (!group) group = &alone;
+    if (const auto fn = hooks_of(ents_.type[row]).finalize; UNLIKELY(fn != nullptr)) return fn(*this, slot, *group, reason);
+    finalize_shared(slot, *group, reason);
+}
+
+// ...what is not behind a hook of its class (mobs/class_hooks.hpp): Mob's, and what of a class is by its bit.
+void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
+    u32 row = ents_.by_slot(slot);
+    if (row == kNone) return;
     // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
     if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
         return;
@@ -183,12 +194,10 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
         carry_zombie(slot);  // ZombieHorse.finalizeSpawn, ahead of AbstractHorse's (server/mobs/jockeys.cpp)
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
-    SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
-    if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
     if (UNLIKELY(entity::villager_data_of(ents_.type[row]) != entity::kNoData)) finalize_villager_kind(row);
-    if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, *group);  // (server/mobs/mob_horse.cpp)
-    finalize_animal(row, *group);
+    if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, group);  // (server/mobs/mob_horse.cpp)
+    finalize_animal(row, group);
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
     finalize_bucketed(row, false);                     // (an axolotl's variant, a salmon's size: server/items/mob_buckets.cpp)
     finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
@@ -199,7 +208,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     }
     finalize_bucketed(row, true);  // (...and what a tropical fish is, behind Mob's)
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
-    if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, *group, reason);
+    if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, group, reason);
 }
 
 // LivingEntity.setSprinting: the flag, and "speed.removeModifier(SPRINTING_MODIFIER_ID); if
