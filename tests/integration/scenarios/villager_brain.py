@@ -610,11 +610,12 @@ def villager_brain_talks_of_a_golem(srv: Server):
     assert all(_memories(a, e)["golem_detected_recently"].startswith("true") for e in crowd), [_memories(a, e) for e in crowd]
 
 
-def _vbrain_pen(a: Client, dx: int, dz: int, wide: int, deep: int) -> None:
-    """A fence about so many blocks by so many: the first of them, in the north-west, is so far from Alice."""
+def _vbrain_pen(a: Client, dx: int, dz: int, wide: int, deep: int, high: int = 1) -> None:
+    """A fence about so many blocks by so many: the first of them, in the north-west, is so far from Alice. (Off a bed beside it one gets over a
+    single fence, here as in vanilla: 1.5 is no more than a jump above 0.5625.)"""
     x, y, z = VBRAIN[0] + dx, VBRAIN[1], VBRAIN[2] + dz
-    run_command(a, f"fill {x - 1} {y} {z - 1} {x + wide} {y} {z + deep} oak_fence")
-    run_command(a, f"fill {x} {y} {z} {x + wide - 1} {y} {z + deep - 1} air")
+    run_command(a, f"fill {x - 1} {y} {z - 1} {x + wide} {y + high - 1} {z + deep} oak_fence")
+    run_command(a, f"fill {x} {y} {z} {x + wide - 1} {y + high - 1} {z + deep - 1} air")
 
 
 @test()
@@ -694,7 +695,7 @@ def villager_brain_has_a_child_where_there_is_a_bed_for_it(srv: Server):
     run_command(a, "time set 1000")
     x, y, z = VBRAIN
     # Three beds for two in the one pen, none in the other, whose fence nobody gets over.
-    _vbrain_pen(a, 7, -2, 7, 5)
+    _vbrain_pen(a, 7, -2, 7, 5, high=2)
     heads = {_vbrain_bed(a, dx, -2)[1] for dx in (8, 10, 12)}
     _vbrain_pen(a, -13, -2, 5, 5)
     fed = _vbrain_carries(bread=3)                  # (four each: twelve are what a child takes)
