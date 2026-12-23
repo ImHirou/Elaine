@@ -85,10 +85,12 @@ void Game::lower_cauldron(BlockState state, BlockPos pos) {
 
 // What burns in a block that minds: powder snow is gone (PowderSnowBlock.entityInside: "level.destroyBlock(pos,
 // false)"), a cauldron of water loses a level, and one of snow is one of water a level lower
-// (LayeredCauldronBlock.handleEntityOnFireInside).
-void Game::melt(BlockPos pos) {
+// (LayeredCauldronBlock.handleEntityOnFireInside). `by`: what burns, by its row - the snow is gone "if (getGameRules().get(
+// MOB_GRIEFING) || e instanceof Player)".
+void Game::melt(BlockPos pos, u32 by) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::block_info_of(state).kind != block_kind::kCauldron) {
+        if (!mob_griefing_ && by >= players_.size()) return;
         break_block(pos, false);
         return;
     }

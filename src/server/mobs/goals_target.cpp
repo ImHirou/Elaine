@@ -16,8 +16,7 @@
 // What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - only TargetGoal.canAttack
 // asks it, which of the goals ported here only HurtByTargetGoal.canUse calls (OwnerHurtByTargetGoal.canUse and
 // OwnerHurtTargetGoal.canUse do too), and no HurtByTargetGoal is made with it (a polar bear's two
-// NearestAttackableTargetGoals are: they never ask); the game rule universal_anger (HurtByTargetGoal: as it is made,
-// off); teams.
+// NearestAttackableTargetGoals are: they never ask); teams.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -169,7 +168,9 @@ bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     if (timestamp == s.timestamp) return false;                  // (asked first: whoever it is, it has been answered)
     const u32 by = g.last_hurt_by_mob(t.row);
     if (by == kNone) return false;
-    // (A player's hit while the rule universal_anger is on: not here.) toIgnoreDamage: "if (ignore.isAssignableFrom(
+    // "lastHurtByMob.is(EntityTypes.PLAYER) && getGameRules().get(UNIVERSAL_ANGER)": ResetUniversalAngerTargetGoal's to answer.
+    if (UNLIKELY(g.universal_anger_) && by < g.players_.size()) return false;
+    // toIgnoreDamage: "if (ignore.isAssignableFrom(
     // lastHurtByMob.getClass())) return false" - a shulker's is its own class (the row's first float).
     if (UNLIKELY(row.f[0] != 0.0f) && g.ents_.type[by] == g.ents_.type[t.row]) return false;
     // ...and a vindicator's is Raider's: whoever is of that class (kOptIgnoreRaiders).

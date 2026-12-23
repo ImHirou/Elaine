@@ -71,7 +71,8 @@ struct Settings {
     // max-chained-neighbor-updates: how many neighbour updates one block change may set off
     // before the rest are skipped (CollectingNeighborUpdater); negative: any number.
     i32 max_chained_neighbor_updates = 1000000;
-    u32 random_tick_speed = 3;  // random-tick-speed: the game rule randomTickSpeed, until there are game rules
+    // What follows is a game rule each, until /gamerule says otherwise: that is the world's to keep (server/game_rules.hpp).
+    u32 random_tick_speed = 3;  // random-tick-speed: the game rule random_tick_speed
     bool advance_time = true;   // advance-time: the game rule advance_time - do the world's clocks run?
     // advance-weather: the game rule advance_weather - does the weather go through its cycle (and
     // clear when a night is slept through)? What /weather sets stands for good without it.
