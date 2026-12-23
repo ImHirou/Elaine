@@ -68,10 +68,6 @@ CLASSES = {
     },
 }
 
-# Its brain is the family villager_brain's, which enters this key again: until it does a villager is a class with no mind
-# (gen_brains: a brain that is `left_out` is no brain yet, and a type of such a class does not think).
-BRAINS = {"Villager": {"left_out": "tools/mcgen/mobs/villager_brain.py has it"}}
-
 HELD = {
     # (Villager itself too: its methods are read one by one, and one that reads otherwise is to be read again.)
     NPC + "villager.Villager": "86c8b70c3fa6",

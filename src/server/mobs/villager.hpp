@@ -20,16 +20,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/gossips.hpp"
 #include "server/mobs/merchants.hpp"
-
-// u32 villager_brain(u32 profession, bool baby): which brain of its class's (mobs::kBrainVillager and those behind it) one of
-// this trade and age has - what Villager.registerBrainGoals and the packages it is made of go by. Its Brain's file.
-#if __has_include("server/mobs/villager_brain.hpp")
 #include "server/mobs/villager_brain.hpp"
-#else
-namespace server {
-inline u32 villager_brain(u32, bool) { return proto::gen::mobs::kNoBrain; }  // (no brain yet: no villager has a mind)
-}  // namespace server
-#endif
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
