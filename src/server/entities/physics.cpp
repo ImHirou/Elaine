@@ -496,6 +496,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         tick_boots(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
+    if (UNLIKELY(speeds_until_ != 0)) {  // Entity.computeSpeed: a spear is held out somewhere, or was of late
+        if (speeds_until_ >= entity_tick_)
+            note_known_speed(slot, row);
+        else
+            speeds_until_ = 0;
+    }
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
@@ -505,11 +511,15 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Kind own;
     if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
-    const bool picks = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot);  // Mob.canPickUpLoot
-    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer and a goat that of
-    // what they do: its thought may have the one lie down to dig, or get up, the other begin a long jump or end one, and the
-    // rest of this tick is that body's (Entity.refreshDimensions), below.
-    const bool resizes = UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    // Mob.canPickUpLoot: the flag - or its class says, when it is asked (pick_up_loot).
+    const bool picks =
+        UNLIKELY(own_code.picks_up != nullptr) || (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot));
+    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer, a goat and whoever's
+    // class says how large it is that of what they do: its thought may have the first lie down to dig, or get up, the second
+    // begin a long jump or end one, and the rest of this tick is that body's (Entity.refreshDimensions), below.
+    const bool resizes =
+        UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat || own_code.size != nullptr);
     const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
@@ -555,6 +565,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
     if (UNLIKELY(flight.flies)) before_flight(slot, row);  // (server/mobs/flying.cpp)
+    const auto acts = own_code.acts;
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
@@ -567,10 +578,14 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::World w = phys_world(slot);
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
-    const bool still = (mvp->body.on_ground || put || UNLIKELY(mvp->body.hangs)) && m.vel[0] == 0 && m.vel[2] == 0;
+    bool still = false;
     phys::Motion motion_before;
     phys::Body body_before;
-    if (still) motion_before = m, body_before = mvp->body;
+    const auto as_it_was = [&] {
+        still = (mvp->body.on_ground || put || UNLIKELY(mvp->body.hangs)) && m.vel[0] == 0 && m.vel[2] == 0;
+        if (still) motion_before = m, body_before = mvp->body;
+    };
+    as_it_was();
     const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
     // Its mind steers it, or is about to, or it is on a lead: it does not rest.
     const bool led = UNLIKELY(!ents_.leads.none()) && ents_.leads.find(slot) != nullptr;
@@ -580,7 +595,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.) And of a class whose aiStep moves
     // it before super's has its turn (a wither's), that, in the same place.
     const auto begin = [&] {
-        if (LIKELY(!led && !flight.acts_first)) return phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(!led && !flight.acts_first && !acts)) return phys::living_begin(w, kind, m, mvp->body);
         if (UNLIKELY(phys::living_base(w, kind, m, mvp->body) == phys::Fate::kGone)) return phys::Fate::kGone;
         if (led) {
             tick_leash(slot, w, kind, m);
@@ -593,6 +608,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             if (camel) as_it_lies();
         }
         if (UNLIKELY(flight.acts_first)) acts_first(row, m);
+        if (UNLIKELY(acts != nullptr)) acts(*this, row, m, mvp->body);  // (a fish that lies on land flops)
         phys::living_settle(w, kind, m, mvp->body);
         return phys::Fate::kStays;
     };
@@ -616,9 +632,19 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
         if (!thought && UNLIKELY((mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
                                   (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) ||
-                                 hooks_of(ents_.type[row]).before)) {
+                                 own_code.before)) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
+            // (What a class of its own did there - it moves another way, it is of another size - is so from here on.)
+            if (UNLIKELY(own_code.before != nullptr)) {
+                m = motion_of(row);
+                std::copy_n(m.pos, 3, before);
+                as_it_was();
+                if (resizes) {
+                    const PoseSize size = size_of(row);
+                    phys::resize(own, size.width, size.height, size.eyes);
+                }
+            }
         }
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
@@ -634,6 +660,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 // What a thought does to its mob's velocity - a leap, a blow that throws it back - it does to the
                 // entity's: which is, for the length of the thought, what its base tick left of it.
                 ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+                // LivingEntity.updatingUsingItem, behind baseTick and before aiStep: what it uses in a hand has a tick of it.
+                if (UNLIKELY(mob_uses(row)) && !mob_use_tick(row, *mind)) return;
                 MobTick t = tick_of(slot, row, *mind, kind);
                 think(t);
                 if (UNLIKELY((row = t.row) == kNone)) return;
@@ -691,7 +719,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
         // (Shulker.ShulkerBodyRotationControl.clientTick: nothing - its body is turned as it was made.)
-        const auto turns = hooks_of(ents_.type[row]).turn_body;
+        const auto turns = own_code.turn_body;
         if (!(UNLIKELY(turns != nullptr) && turns(*this, row, *mind, self, before[0], before[2])) &&
             !(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
             ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
@@ -725,8 +753,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             (mvp->body.hurts & phys::kEyesInWater) &&
             !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
         // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
-        const bool gasps = (mvp->body.hurts & phys::kDry) &&
-                           (kind.gills == gen::damage::kGillsWater || !(cold && (cold->bits & entity::cold::kNoAi)));
+        const bool gasps = (mvp->body.hurts & phys::kDry) && (kind.gills == gen::damage::kGillsWater || !no_ai(row));
         hurting = burnt.any() || (mvp->body.hurts & ~(phys::kEyesInWater | phys::kDry)) || mvp->body.landed ||
                   !mvp->vitals.at_rest() || holds_breath || gasps || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) ||
                   mvp->body.freezes || mvp->body.melted || mvp->body.stepped || ents_.frozen(row) != 0 || ents_.effects.any(slot);
@@ -757,11 +784,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out; a camel mends and grazes; lava
     // bears a strider).
     // And of any mob that may: it takes up what lies by it.
-    if (UNLIKELY(mind != nullptr) &&
-        UNLIKELY(picks || hooks_of(mind->type).after || mobs::kMobs[mobs::kMobOf[mind->type]].burns ||
-                 (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
-                  (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse |
-                   mobs::kClassStrider)))) {
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(picks || own_code.after || mobs::kMobs[mobs::kMobOf[mind->type]].burns ||
+                                              (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                                               (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
+                                                mobs::kClassAbstractHorse | mobs::kClassStrider)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
@@ -958,17 +984,19 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
-        if (UNLIKELY(dead_or_dying(other)) && !anyhow(other)) continue;  // isPushable: "isAlive() && ..."
-        if (UNLIKELY(creaking_frozen(other))) continue;                  // Creaking.isPushable: "super.isPushable() && canMove()"
-        if (const auto fn = hooks_of(ents_.type[other]).pushable; UNLIKELY(fn != nullptr) && fn(*this, other) == Answer::kNo)
-            continue;
+        const auto its = hooks_of(ents_.type[other]).pushable;
+        const Answer says = LIKELY(its == nullptr) ? Answer::kSuper : its(*this, other);
+        if (UNLIKELY(says == Answer::kNo)) continue;
+        // isPushable: "isAlive() && ..."
+        if (UNLIKELY(dead_or_dying(other)) && says == Answer::kSuper && !anyhow(other)) continue;
+        if (UNLIKELY(creaking_frozen(other))) continue;  // Creaking.isPushable: "super.isPushable() && canMove()"
         if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         push_scratch_[touching++] = slot;
     }
     if (touching == 0) return false;
-    // Cramming: with twenty-four of them or more (the rule max_entity_cramming as it is made), one
-    // time in four, it is hurt.
-    constexpr usize kMaxCramming = 24;
+    // Cramming: with as many of them as the rule max_entity_cramming says or more - 0: never -, one time in four, it is hurt.
+    const bool crams = max_entity_cramming_ > 0;
+    const usize most = static_cast<usize>(max_entity_cramming_) - 1;
     // ("int count = 0; for (Entity entity : pushableEntities) if (!entity.isPassenger()) ++count": who rides crams nobody.)
     const auto on_foot = [&] {
         if (LIKELY(ents_.riding.none())) return touching;
@@ -976,7 +1004,7 @@ bool Game::push_entities(u32 row, float width, float height) {
                                                 push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching),
                                                 [&](u32 slot) { return !is_passenger(ents_.by_slot(slot)); }));
     };
-    if (UNLIKELY(touching > kMaxCramming - 1) && random_int(4) == 0 && on_foot() > kMaxCramming - 1) {
+    if (UNLIKELY(crams && touching > most) && random_int(4) == 0 && on_foot() > most) {
         cram_scratch_.assign(push_scratch_.begin(), push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching));
         hurt(row, entity::damage_of(gen::damage::kCramming), 6.0f);  // (which may drop things, and tick nothing)
         if ((row = ents_.by_slot(self)) == kNone) return true;
@@ -984,30 +1012,45 @@ bool Game::push_entities(u32 row, float width, float height) {
     }
     bool pushed = false;
     // (Its own tick may have taken it over the border.)
-    const auto own_push = hooks_of(ents_.type[row]).push;
-    const auto may_push = hooks_of(ents_.type[row]).pushable;
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    const Answer moves = LIKELY(own_code.pushable == nullptr) ? Answer::kSuper : own_code.pushable(*this, row);
     const bool pushable =
-        ((!dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)))) || anyhow(row)) &&
-        (LIKELY(!may_push) || may_push(*this, row) != Answer::kNo);
+        moves == Answer::kSuper
+            ? (!dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)))) || anyhow(row)
+            : moves == Answer::kYes;
+    // ...and behind each push, what its class does of whom it pushed. False: it is gone.
+    const auto was_pushed = [&](u32 slot) {
+        const u32 other = ents_.by_slot(slot);
+        if (const auto fn = other == kNone ? nullptr : hooks_of(ents_.type[other]).pushed; UNLIKELY(fn != nullptr)) {
+            fn(*this, other, row);
+            if ((row = ents_.by_slot(self)) == kNone) return false;
+        }
+        if (UNLIKELY(own_code.pushes != nullptr) && ents_.by_slot(slot) != kNone) {
+            own_code.pushes(*this, row, ents_.by_slot(slot));
+            if ((row = ents_.by_slot(self)) == kNone) return false;
+        }
+        return true;
+    };
     for (usize i = 0; i < touching; ++i) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
         if (other == kNone) continue;
         if (UNLIKELY(pushes != gp::kPushesEverybody) && (pushes == gp::kPushesNothing || other < np)) continue;
+        if (UNLIKELY(own_code.push != nullptr)) {
+            const bool on = own_code.push(*this, row, other);
+            if ((row = ents_.by_slot(self)) == kNone) return true;
+            if (!on || ents_.by_slot(slot) != other) continue;
+        }
         // AbstractBoat.push, AbstractMinecart.push: in ways of their own.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverBoat || movers_[slot].kind == gp::kMoverMinecart)) {
             push_by(other, row);
             pushed = true;
+            if (!was_pushed(slot)) return true;
             continue;
         }
         // IronGolem.doPush, before Entity's: it may take what it pushes for its target (mob_iron_golem.cpp).
         // (Setting a target makes and removes nothing: the rows stay.)
         if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem)) iron_golem_pushes(row, other);
-        if (UNLIKELY(own_push != nullptr)) {
-            const bool on = own_push(*this, row, other);
-            if ((row = ents_.by_slot(self)) == kNone) return true;
-            if (!on || ents_.by_slot(slot) == kNone) continue;
-        }
         // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing, nor is LivingEntity's of who
         // sleeps: neither is pushed. A shulker pushes who is in it in its own tick, though, and has one every tick: one that
         // rests has it again, whoever came in by itself. (Not for another shulker: between two there is nothing to push, and
@@ -1027,6 +1070,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
         if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
         pushed = true;
+        if (!was_pushed(slot)) return true;
     }
     return pushed;
 }

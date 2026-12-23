@@ -9,8 +9,7 @@
 //   Silverfish$SilverfishWakeUpFriendsGoal    ...a second later, what is infested about it breaks, and lets them out
 //   Silverfish$SilverfishMergeWithStoneGoal   with nothing to do, it goes into a stone beside it - or strolls
 //   InfestedBlock.infestedStateByHost, hostStateByInfested
-// What is NOT here: the particles of the portal about an endermite (a client's); the game rule mob_griefing, which is
-// as it is made - on: what wakes breaks, where it would else be its host again, and a silverfish may go into stone.
+// What is NOT here: the particles of the portal about an endermite (a client's).
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -121,10 +120,14 @@ void Game::wake_friends(MobTick& t) {
         for (i32 dx = 0; dx <= 10 && dx >= -10; dx = next(dx)) {
             for (i32 dz = 0; dz <= 10 && dz >= -10; dz = next(dz)) {
                 const BlockPos pos{base.x + dx, base.y + dy, base.z + dz};
-                if (host_by_infested(world_.block(pos.x, pos.y, pos.z)) == world::kAir) continue;  // instanceof InfestedBlock
-                // "level.destroyBlock(testPos, true, silverfish)" (mob_griefing: on) - and what comes out of it is
-                // an entity: rows move.
-                break_block(pos, true, kUpdateLimit, t.row);
+                const world::BlockState host = host_by_infested(world_.block(pos.x, pos.y, pos.z));
+                if (host == world::kAir) continue;  // instanceof InfestedBlock
+                // "if (getGameRules().get(MOB_GRIEFING)) level.destroyBlock(testPos, true, silverfish); else
+                // level.setBlockAndUpdate(testPos, hostStateByInfested(...))" - and what comes out of it is an entity: rows move.
+                if (LIKELY(mob_griefing_))
+                    break_block(pos, true, kUpdateLimit, t.row);
+                else
+                    set_block(pos, host);
                 t.row = ents_.by_slot(t.slot);
                 if (random() >> 63) return;  // random.nextBoolean()
             }
@@ -133,14 +136,14 @@ void Game::wake_friends(MobTick& t) {
 }
 
 // SilverfishMergeWithStoneGoal.canUse: not of one that is after somebody or on its way. One time in five of its
-// selector's ("nextInt(reducedTickDelay(10)) == 0", mob_griefing: on) it looks at a side of itself it draws
+// selector's ("getGameRules().get(MOB_GRIEFING) && nextInt(reducedTickDelay(10)) == 0") it looks at a side of itself it draws
 // (Direction.getRandom: "VALUES[nextInt(6)]") - a host there is where it goes. Else it is a RandomStrollGoal of speed
 // one and an interval of ten ("super(silverfish, 1, 10)").
 bool Goals::merge_can_use(T& t, const Row&, void* state) {
     MergeState& s = *static_cast<MergeState*>(state);
     if (t.g.target_of(t.row, t.mind) != entity::kNone) return false;
     if (!t.way().nav.done()) return false;
-    if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(10))) == 0) {
+    if (t.g.mob_griefing_ && t.next_int(static_cast<u32>(ai::reduced_tick_delay(10))) == 0) {
         s.direction = static_cast<u8>(t.next_int(6));
         const BlockPos pos = merge_place(t.self, s.direction);
         if (Game::infested_by_host(t.g.world_.block(pos.x, pos.y, pos.z)) != world::kAir) {
