@@ -35,8 +35,8 @@ def record(p) -> dict:
         a.absorb()
 
     def says(tag: str, *keys: str) -> list:
-        """What its tag has under each of these, out of one answer; it is asked again where a server did not answer."""
-        whole = next((got for got in (p.of_tag(tag, "") for _ in range(3)) if got), "")
+        """What its tag has under each of these, out of one answer."""
+        whole = p.of_tag(tag, "") or ""
         found = (re.search(rf"\b{key}: (\[[^]]*\]|[^,}}]+)", whole) for key in keys)
         return [m and m.group(1) for m in found]
 

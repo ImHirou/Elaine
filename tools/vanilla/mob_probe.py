@@ -2015,12 +2015,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         """`/data get entity <selector> <path>` as an operator is answered: the tag, printed."""
         mark = len(a.log)
         a.c.send("chat_command", mc.mc_str(f"data get entity {selector} {path}".rstrip()))
-        lock.sync()
-        for kind, data in a.log[mark:]:
-            if kind == "system_chat":
-                said = mc.Reader(bytes.fromhex(data)).nbt()
-                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
-                    return _plain(said["with"][-1])
+        # (On a machine with much to do a vanilla server has answered later than that, once in some thousand times - and what was
+        # asked next then read this answer for its own.)
+        for _ in range(5):
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                        return _plain(said["with"][-1])
+                    if isinstance(said, dict) and said.get("color") == "red":       # (CommandSourceStack.sendFailure: nobody, or nothing there)
+                        return None
         return None
 
     def of_tag(tag: str, path: str) -> str | None:
