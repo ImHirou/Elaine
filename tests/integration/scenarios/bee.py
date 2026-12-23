@@ -155,9 +155,9 @@ def bee_comes_out_by_day_and_dry(srv: Server):
 
 @test()
 def bee_stings_once(srv: Server):
-    """A bee that a survivor has hurt is angry at her, and so is another that can see her (BeeHurtByOtherGoal) - not one behind a
-    wall's back that nobody told. Each stings her: two points of its own damage type, a sting that stays in her, and ten seconds of
-    poison on normal. Then it has stung, is angry no more, and goes for nobody; and it dies of it within a minute."""
+    """A bee that a survivor has hurt is angry at her, and so is another beside it, once the first can see her (BeeHurtByOtherGoal).
+    They are out of reach; as she comes near they roll, and each stings her: two points of its own damage type, a sting that stays in
+    her, and ten seconds of poison on normal. Then it has stung, is angry no more, and goes for nobody."""
     a, (x, y, z) = _bee_start(srv)
     b = srv.client()
     join(b, "Bob")
@@ -169,15 +169,19 @@ def bee_stings_once(srv: Server):
     step_game(a, 24)
     change_mode(a, "gamemode survival")
     STINGERS, STING = mc.DATA["kStingerCount"], mc.DAMAGE_TYPE["minecraft:sting"]
-    calm = _mob(a, "kBee", f"summon bee {x + 0.5} {y + 0.6} {z - 0.6} {{{BEE_STILL}}}")
+    calm = _mob(a, "kBee", f"summon bee {x + 6.5} {y + 0.6} {z - 0.6} {{{BEE_STILL}}}")
     step_game(a, 22)
     assert _bee_anger_end(calm) == -1 and _bee_tag(a, calm, "angry_at") is None
     hits = len(a.damage_events)
-    hurt = _mob(a, "kBee", f'summon bee {x + 1.6} {y + 0.6} {z + 0.5} {{{BEE_STILL},{_hurt_by("Alice")}}}')
+    hurt = _mob(a, "kBee", f'summon bee {x + 7.6} {y + 0.6} {z + 0.5} {{{BEE_STILL},{_hurt_by("Alice")}}}')
     step_game(a, 4)
     assert _bee_anger_end(hurt) > 0 and _bee_anger_end(calm) > 0, (hurt.data, calm.data)
+    assert _bee_flags(hurt) == _bee_flags(calm) == 0, "she is not near"
     assert _bee_tag(a, hurt, "anger_end_time") == f"{_bee_anger_end(hurt)}L"
-    assert all((_bee_flags(e) & BEE_ROLLS) or (_bee_flags(e) & BEE_STUNG) for e in (hurt, calm)), "they roll, so near to her"
+    # A block from both. (The second finds her hurt already, and has to try again: a second later.)
+    run_command(a, f"tp Alice {x + 6.5} {y} {z + 0.5}")
+    step_game(a, 2)
+    assert all(_bee_flags(e) & (BEE_ROLLS | BEE_STUNG) for e in (hurt, calm)), (hurt.data, calm.data)
     for _ in range(12):
         step_game(a, 5)
         if all(_bee_flags(e) & BEE_STUNG for e in (hurt, calm)):
@@ -237,7 +241,8 @@ def bee_is_angry_at_who_takes_its_honey(srv: Server):
     inside = '{entity_data:{id:"minecraft:bee",%s},ticks_in_hive:0,min_ticks_in_hive:100000}' % STILL
     ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
     alice = "[I; %d, %d, %d, %d]" % ints
-    after_her = lambda: sorted(_bee_tag(a, e, "angry_at") == alice for e in of_type(a, "kBee").values())
+    # (One that comes out beside her may have stung her by the time it is asked, and is angry no more.)
+    after_her = lambda: sorted(_bee_tag(a, e, "angry_at") == alice or bool(_bee_flags(e) & BEE_STUNG) for e in of_type(a, "kBee").values())
 
     def full(under: str) -> None:
         run_command(a, "kill @e[type=!player]")
@@ -282,6 +287,22 @@ def bee_is_angry_at_who_takes_its_honey(srv: Server):
     got = step_game(a, 4)
     assert at not in got, "it breaks nothing"
     assert after_her() == [True]
+
+
+@test()
+def bee_hive_is_left_by_the_rule(srv: Server):
+    """BeehiveBlock.playerWillDestroy: a hive with a bee in it that a creative player breaks is left as an item - while blocks drop
+    (block_drops)."""
+    a, (x, y, z) = _bee_start(srv)
+    at = (x + 2, y, z)
+    for seq, (drops, left) in enumerate((("false", 0), ("true", 1)), 1):
+        run_command(a, f"gamerule minecraft:block_drops {drops}")
+        setblock(a, at, f"beehive{{bees:[{_bee_inside(least=100000)}]}}")
+        dig(a, at, seq)
+        collect(a)
+        step_game(a, 2)
+        assert len(items_of(a, "kBeehive")) == left, drops
+        assert not of_type(a, "kBee")
 
 
 @test()

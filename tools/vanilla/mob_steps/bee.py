@@ -57,6 +57,9 @@ def record(p) -> dict:
     def place(local: tuple) -> str:
         return "[I;%d,%d,%d]" % w(local)
 
+    # (No crop grows by itself, and no farmland dries under one.)
+    lock.console("gamerule minecraft:random_tick_speed 0")
+
     # ---- what a tag says
     for name, said in (("nothing", ""), ("all of it", f",HasNectar:1b,HasStung:1b,TicksSincePollination:7,CannotEnterHiveTicks:9,"
                                                       f"CropsGrownSincePollination:3,hive_pos:{place((1, 0, 1))},flower_pos:{place((2, 0, 2))}"),
@@ -92,6 +95,8 @@ def record(p) -> dict:
     hive()
     lock.run(12)
     out.append(("a bee whose time is up in the rain", {"out": outside()["out"]}))
+    lock.console("weather clear")
+    lock.run(40)        # (it goes on raining for as long as it has rained: the level falls as it rose)
     for before in ("stone", "oak_slab", "short_grass", "water", "white_carpet"):
         begin()
         put((8, 1, 7), before)
@@ -170,4 +175,5 @@ def record(p) -> dict:
         out.append((f"a bee over {block}", {"grown": grown, f"is {then}": said}))
 
     begin()
+    lock.console("gamerule minecraft:random_tick_speed 3")
     return {"bee": out}
