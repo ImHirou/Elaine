@@ -2224,8 +2224,9 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     const bool jumping = s && s->jumping;
     move_relative(m, s, speed, yaw);
     // handleOnClimbable, of what climbs (a spider at what it ran into, a player and what flies in what it can climb:
-    // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of any other mob): its fall is none, it moves
-    // no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in scaffolding.
+    // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of a mob that goes on foot): its fall is none,
+    // it moves no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in
+    // scaffolding.
     const bool climber = k.wall_climber || k.player || k.grips;
     if (UNLIKELY(b.climbs) && climber) {
         b.fall_distance = 0;
