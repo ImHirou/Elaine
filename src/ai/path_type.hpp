@@ -20,9 +20,10 @@ namespace ai {
 namespace path = proto::gen::path;
 using PathType = u8;  // net.minecraft.world.level.pathfinder.PathType by id: path::kWalkable...
 
-// WalkNodeEvaluator.getPathTypeFromState, and BlockState.isPathfindable(PathComputationType.LAND).
+// WalkNodeEvaluator.getPathTypeFromState, and BlockState.isPathfindable(PathComputationType.LAND), (WATER).
 ALWAYS_INLINE PathType state_type(world::BlockState s) { return path::kState[s] & path::kTypeMask; }
 ALWAYS_INLINE bool pathfindable_land(world::BlockState s) { return (path::kState[s] & path::kByLand) != 0; }
+ALWAYS_INLINE bool pathfindable_water(world::BlockState s) { return (path::kState[s] & path::kByWater) != 0; }
 
 // The blocks a search reads: the world as it is, air where no chunk is and outside its height
 // (PathNavigationRegion). It remembers the chunk it read last - a search reads thousands of cells of a

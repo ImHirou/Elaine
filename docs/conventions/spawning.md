@@ -50,7 +50,7 @@ what a group is to be, and whether the list where the walk has come to has that 
 it weighs there). Six structures say themselves what spawns in them (`Structure.spawnOverrides`: `spawning::kOverrides`, by
 category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
 nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
-axolotls and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
+axolotls, and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
 one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
 by night, where it was full of the plain's zombies.
 
@@ -238,8 +238,8 @@ axis, and one more of its type at the first that passes. A place is asked, in th
 
 - whether its chunk ticks (vanilla asks no such thing: "Left out");
 - `spawn_position_ok`, and `check_spawn_rules(type, kReinforcement)`, which is the type's own rule: a zombie's place is judged
-  by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all (a drowned's, once it has
-  a mind, by that light and its water, and not by the draw and the depth a natural one is let by);
+  by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all, a drowned's by that light and
+  its water, and not by the draw and the depth a natural one is let by;
 - for a player who lives and is no spectator within seven blocks (`alive_player_within`): there is none;
 - for room: no block in the box it would have, no shulker and no boat (`spawn_box_free`), nobody and no liquid
   (`mob_may_spawn(..., rules = false)`). It is made at the block's corner, not in its middle: the box is in the three
@@ -257,10 +257,8 @@ is young or not, all of it; spiders on hard share an effect). Of a herd each beh
 before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
 (`/summon`, an egg).
 
-**A body without a mind is finished too**, where its class has something to say of it: a zombie villager and a drowned as any zombie
-is (`finalize_zombie_body`: `finalize_monster`'s draws, one for one - young, armed, a leader -; what only a mind would do is kept for
-it, `CanBreakDoors` in `Cold::unread`). What a villager and a zombie villager are is settled before that (`finalize_villager_kind`,
-`VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
+**What a villager and a zombie villager are** is settled ahead of the rest - a villager, which has no mind yet, is finished too -
+(`finalize_villager_kind`, `VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
 said it, or they were ever saved (`Cold::villager_settled`). Until then one is what its class makes it: of the plains, a zombie
 villager with a trade of its own drawing, and nobody is told. Whoever changes what one is does it by `Cold::be_villager`, which knows
 what a client is not told.
@@ -313,7 +311,7 @@ what a client is not told.
 - `who_cannot_walk_out_of_a_block_is_put_beside_it`: a villager under a ceiling and over the edge of a slab, made and come back; and
   who is left to it - one with `NoAI`, one that a command put there, one walled in on all sides.
 - `a_villager_is_of_its_biomes_kind`, in a flat desert: a villager and a zombie villager of an egg, of a bare `/summon`, of a tag that
-  says nothing of it, killed and cured. `a_zombie_without_a_mind_is_made_as_any_other`: two hundred and forty of each body by eggs, on
+  says nothing of it, killed and cured. `a_zombie_villager_and_a_drowned_are_made_as_any_zombie`: two hundred and forty of each by eggs, on
   hard in an old world - what is drawn of them, and what the egg's tag says over it.
 - `a_zombified_piglin_comes_out_of_a_nether_portal`: when one does, when none does, and that it does not go back in.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k
