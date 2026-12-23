@@ -157,19 +157,21 @@ def phantom_is_scared_of_a_cat(srv: Server):
     a phantom that is higher up by then as to one that is on its way down.)"""
     a = _phantom_player(srv)
     x, y, z = SPAWN
-    cat = _mob(a, "kCat", f'summon cat {x + 2} {y + 14} {z} {{NoAI:1b,sound_variant:"minecraft:royal"}}')
-    mark = len(a.sounds)
-    _mob(a, "kPhantom", f"summon phantom {x} {y + 10} {z}")
-    assert _until(a, lambda: _phantom_heard(a, mark, "kEntityPhantomSwoop"), 100), "it never swooped"
-    step_game(a, 6)         # (a goal is asked in every other tick)
-    hisses = _phantom_heard(a, mark, "kEntityCatRoyalHiss")
-    assert hisses and all(math.dist(at, cat.pos) < 0.2 for at in hisses), (hisses, cat.pos)
-    assert not _phantom_heard(a, mark, "kEntityCatHiss"), "of its own sound variant"
-    step_game(a, 20)
-    assert a.health == 20.0 and not [v for v in a.level_events if v[0] == PHANTOM_BITE]
-    run_command(a, "kill @e[type=phantom]")
-    run_command(a, "kill @e[type=cat]")
-    step_game(a, 21)
+    KINDS = ("kEntityCatHiss", "kEntityCatRoyalHiss", "kEntityBabyCatHiss")
+    for more, hiss in (("", KINDS[1]), (",Age:-20000", KINDS[2])):       # (of its own sound variant; a kitten's is every kitten's)
+        cat = _mob(a, "kCat", f'summon cat {x + 2} {y + 14} {z} {{NoAI:1b,sound_variant:"minecraft:royal"{more}}}')
+        mark = len(a.sounds)
+        _mob(a, "kPhantom", f"summon phantom {x} {y + 10} {z}")
+        assert _until(a, lambda: _phantom_heard(a, mark, "kEntityPhantomSwoop"), 100), "it never swooped"
+        step_game(a, 6)         # (a goal is asked in every other tick)
+        heard_of = {kind: _phantom_heard(a, mark, kind) for kind in KINDS}
+        assert [kind for kind in KINDS if heard_of[kind]] == [hiss], heard_of
+        assert all(math.dist(at, cat.pos) < 0.2 for at in heard_of[hiss]), (heard_of, cat.pos)
+        step_game(a, 20)
+        assert a.health == 20.0 and not [v for v in a.level_events if v[0] == PHANTOM_BITE]
+        run_command(a, "kill @e[type=phantom]")
+        run_command(a, "kill @e[type=cat]")
+        step_game(a, 21)
     _mob(a, "kPhantom", f"summon phantom {x} {y + 10} {z}")
     assert _until(a, lambda: a.health < 20.0, 400), "...and nor did it bite where there is no cat"
 
