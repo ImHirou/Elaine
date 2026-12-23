@@ -249,7 +249,7 @@ so that whatever becomes of the one - it waits for chunks, bounces, the server s
 sent to where *it* goes: their `Arrival` is the vehicle's (`rides`), and where they are is worked out behind that (`Seat`, `behind`:
 `Entity.calculatePassengerTransition`). Of several players the first has it with it (`carries`); another that comes a loop ahead of
 that one waits for it, twenty loops at the most (`mount_is_coming`). They get on when everybody of the loop is here
-(`arrive_mounted`, between `arrive` and `settle`). A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
+(`arrive_mounted`, between `arrive` and `settle`), in the order they sat (`Arrival::place`): who sits in front steers. A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
 clock of the game that wrote them, and is moved to this game's as they are read (`Crossers::One::time`, `Game::rebase`
 of an `EntityTag`): what it says is how long ago, or how long yet. A key of a tag that is a game time is entered there.
 

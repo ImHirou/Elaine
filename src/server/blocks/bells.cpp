@@ -105,6 +105,7 @@ BlockState Game::bell_update(BlockState state, const BlockInfo& info, BlockPos p
 bool Game::ring_bell(BlockPos pos, u32 dir, u32 by) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
+    const u32 gadget = ref->data;
     if (dir == kNone) {
         const BlockState s = world_.block(pos.x, pos.y, pos.z);
         dir = facing(s, world::block_info_of(s));
@@ -112,7 +113,7 @@ bool Game::ring_bell(BlockPos pos, u32 dir, u32 by) {
     block_event(pos.x, pos.y, pos.z, kEventRing, static_cast<u8>(dir));  // (Direction.get3DDataValue is its ordinal)
     play_sound(gen::sound::kBlockBellUse, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 2.0f, 1.0f);
     game_event(events::kBlockChange, pos, by);
-    RingingBell& ring = ringing_bell(pos);  // BellBlockEntity.onHit: "if (shaking) ticks = 0; else shaking = true"
+    RingingBell& ring = ringing_bell(gadget);  // BellBlockEntity.onHit: "if (shaking) ticks = 0; else shaking = true"
     if (ring.shaking)
         ring.ticks = 0;
     else
@@ -130,28 +131,39 @@ constexpr double kSearch = 48.0, kHear = 32.0;  // SEARCH_RADIUS and HIGHLIGHT_R
 constexpr i32 kGlowFor = 60;                    // GLOW_DURATION
 }  // namespace
 
-// The record of a bell that is rung: made where it has none, as a block entity that nobody rang yet is.
-Game::RingingBell& Game::ringing_bell(BlockPos pos) {
-    for (RingingBell& b : bells_)
-        if (b.pos == pos) return b;
-    RingingBell& b = bells_.emplace_back();
-    b.pos = pos;
-    return b;
+// The record of a bell that is rung: made where it has none, as a block entity that nobody rang yet is. (By its gadget's number:
+// a field of bells on one signal asks for each twice.)
+Game::RingingBell& Game::ringing_bell(u32 gadget) {
+    i32& entry = gadgets_[gadget].value;
+    if (entry == 0) {
+        bells_.emplace_back().gadget = gadget;
+        entry = static_cast<i32>(bells_.size());
+    }
+    return bells_[static_cast<u32>(entry) - 1];
+}
+
+// ...and of one whose block entity is gone, broken or with its chunk: the pass that walks the list takes it out.
+void Game::bell_freed(u32 gadget) {
+    if (const i32 entry = gadgets_[gadget].value; entry != 0) bells_[static_cast<u32>(entry) - 1].gadget = kNone;
 }
 
 // "entity.isAlive() && !entity.isRemoved() && pos.closerToCenterThan(entity.position(), distance)": its row, or kNone.
 u32 Game::hears_bell(const RingingBell& bell, entity::Handle who, double distance) const {
     const u32 row = ents_.resolve(who);
     if (row == kNone || !alive(row)) return kNone;
-    const double dx = bell.pos.x + 0.5 - ents_.x[row], dy = bell.pos.y + 0.5 - ents_.y[row], dz = bell.pos.z + 0.5 - ents_.z[row];
+    const Gadget& at = gadgets_[bell.gadget];
+    const double dx = at.x + 0.5 - ents_.x[row], dy = at.y + 0.5 - ents_.y[row], dz = at.z + 0.5 - ents_.z[row];
     return dx * dx + dy * dy + dz * dz < distance * distance ? row : kNone;
 }
 
-// triggerEvent, of a ring: it looks who is about it - at most once in three seconds -, everybody near enough remembers the ring
-// (HEARD_BELL_TIME, in a brain that has that), and it begins anew. (Of all that lives about it only those are kept of whom
-// anything is asked: who has such a brain, and #raiders - the types of a Raider's class, gen_raids holds the tag to that.)
-void Game::bell_rings(BlockPos pos) {
-    RingingBell& b = ringing_bell(pos);
+// triggerEvent, of a ring - false where there is no block entity: it looks who is about it - at most once in three seconds -,
+// everybody near enough remembers the ring (HEARD_BELL_TIME, in a brain that has that), and it begins anew. (Of all that lives
+// about it only those are kept of whom anything is asked: who has such a brain, and #raiders - the types of a Raider's class,
+// gen_raids holds the tag to that.)
+bool Game::bell_rings(BlockPos pos) {
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
+    RingingBell& b = ringing_bell(ref->data);
     const auto ears = [&](u32 row, auto&& f) {
         ai::Mind* m = mind_of(ents_.slot[row]);
         ai::Brain* brain = m ? brain_of(*m) : nullptr;
@@ -178,6 +190,7 @@ void Game::bell_rings(BlockPos pos) {
             });
     b.resonation_ticks = b.ticks = 0;
     b.shaking = true;
+    return true;
 }
 
 // serverTick, of those that were rung: a bell that has swung for five ticks hums if a raider is near, and when it has hummed for
@@ -189,20 +202,20 @@ void Game::tick_bells() {
     };
     for (usize i = 0; i < bells_.size();) {
         RingingBell& b = bells_[i];
-        const world::Chunk* chunk = world_.find(b.pos.x >> 4, b.pos.z >> 4);
-        const bool there = chunk && world::block_info_of(world_.block(b.pos.x, b.pos.y, b.pos.z)).kind == block_kind::kBell;
-        if (there && !chunk->ticking) {  // (Level.shouldTickBlocksAt: it waits)
-            ++i;
-            continue;
-        }
-        if (there) {
+        if (LIKELY(b.gadget != kNone)) {
+            const BlockPos pos{gadgets_[b.gadget].x, gadgets_[b.gadget].y, gadgets_[b.gadget].z};
+            const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+            if (UNLIKELY(!chunk || !chunk->ticking)) {  // Level.shouldTickBlocksAt: it waits
+                ++i;
+                continue;
+            }
             if (b.shaking) ++b.ticks;
             if (b.ticks >= kSwings) b.shaking = false, b.ticks = 0;
             if (b.ticks >= kBeforeHum && b.resonation_ticks == 0 &&
                 std::any_of(b.near.begin(), b.near.end(), [&](entity::Handle who) { return raider(b, who, kHear) != kNone; })) {
                 b.resonating = true;
-                play_sound(gen::sound::kBlockBellResonate, cb::Sound::kSourceBlocks, b.pos.x + 0.5, b.pos.y + 0.5, b.pos.z + 0.5,
-                           1.0f, 1.0f);
+                play_sound(gen::sound::kBlockBellResonate, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+                           1.0f);
             }
             if (b.resonating && b.resonation_ticks < kHumsFor) {
                 ++b.resonation_ticks;
@@ -217,8 +230,12 @@ void Game::tick_bells() {
                 ++i;
                 continue;
             }
+            gadgets_[b.gadget].value = 0;
         }
-        if (i + 1 != bells_.size()) b = std::move(bells_.back());
+        if (i + 1 != bells_.size()) {
+            b = std::move(bells_.back());
+            if (b.gadget != kNone) gadgets_[b.gadget].value = static_cast<i32>(i + 1);
+        }
         bells_.pop_back();
     }
 }

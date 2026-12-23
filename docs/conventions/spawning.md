@@ -298,7 +298,7 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **Of the custom spawners** those whose file is empty ("The custom spawners").
+- **Of the custom spawners** the patrols': `spawner_patrols.cpp` is empty.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).

@@ -11,8 +11,8 @@
 // what becomes of it there: shoulders.cpp.
 //
 // What is NOT here:
-//   * its dance (partyParrot, setRecordPlayingNearby): a client's alone - LevelRenderer tells it of a jukebox, and nothing on a
-//     server does.
+//   * its dance (partyParrot, setRecordPlayingNearby): a client's alone - its LevelEventHandler tells it of a jukebox, and
+//     nothing on a server does.
 #include "server/mobs/class_hooks.hpp"
 
 #include "ai/control.hpp"
@@ -40,8 +40,6 @@ constexpr float kPrefersNoTree = 0.001f;               // WaterAvoidingRandomStr
 constexpr double kSlowToSit = 100;                     // ShoulderRidingEntity.RIDE_COOLDOWN
 constexpr i32 kPoisoned = 900;                         // of a cookie: "new MobEffectInstance(MobEffects.POISON, 900)"
 constexpr float kMostDamage = 3.4028234663852886e38f;  // Float.MAX_VALUE
-
-ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 struct FollowMobState {
     u64 following;       // followingMob: an entity handle, 0: none
@@ -71,16 +69,9 @@ bool Game::imitate_nearby(u32 row) {
     const world::Aabb area = world::inflated(box_of(row), 20.0, 20.0, 20.0);
     std::vector<u32>& about = imitated_;
     about.clear();
-    const auto look = [&](u32 slot) {
-        const u32 other = ents_.by_slot(slot);
-        if (other == kNone || mobs::parrot::kImitates[ents_.type[other]] == mobs::parrot::kNoImitation) return;
-        if (world::intersects(area, box_of(other)) && in_search(other, area)) about.push_back(other);
-    };
-    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
-    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
-    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
-    push_grid_.for_each(x0, z0, x1, z1, look);
-    still_grid_.for_each(x0, z0, x1, z1, look);
+    each_near(area, [&](u32 other) {
+        if (mobs::parrot::kImitates[ents_.type[other]] != mobs::parrot::kNoImitation) about.push_back(other);
+    });
     if (about.empty()) return false;
     const u32 mob = about[random_int(static_cast<u32>(about.size()))];
     if (const entity::Cold* its = ents_.cold(mob); its && (its->bits & entity::cold::kSilent)) return false;
@@ -217,9 +208,9 @@ struct ClassCode<Parrot> {
     // or a log, with nothing in it nor over it; not the one it is in.
     static bool tree(T& t, double out[3]) {
         const world::Dimension& w = t.g.world_;
-        const i32 x0 = floor_i(t.self.x - 3.0), y0 = floor_i(t.self.y - 6.0), z0 = floor_i(t.self.z - 3.0);
-        const i32 x1 = floor_i(t.self.x + 3.0), y1 = floor_i(t.self.y + 6.0), z1 = floor_i(t.self.z + 3.0);
-        const BlockPos mob{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
+        const i32 x0 = floor_int(t.self.x - 3.0), y0 = floor_int(t.self.y - 6.0), z0 = floor_int(t.self.z - 3.0);
+        const i32 x1 = floor_int(t.self.x + 3.0), y1 = floor_int(t.self.y + 6.0), z1 = floor_int(t.self.z + 3.0);
+        const BlockPos mob{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};
         for (i32 z = z0; z <= z1; ++z)
             for (i32 y = y0; y <= y1; ++y)
                 for (i32 x = x0; x <= x1; ++x) {
@@ -274,19 +265,11 @@ struct ClassCode<Parrot> {
         const world::Aabb area =
             world::inflated(world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height), reach, reach, reach);
         u32 found = kNone;
-        const auto look = [&](u32 slot) {
-            const u32 other = g.ents_.by_slot(slot);
-            if (found != kNone || other == kNone) return;
+        g.each_near(area, [&](u32 other) {  // (the first of them in the order of our grids: vanilla's is that of its sections)
             const u32 type = g.ents_.type[other];
-            if (type == t.mind.type || !entity_type::kInfo[type].mob) return;
-            if (g.ents_.shared_flags[other] >> entity::shared_flag::kInvisible & 1) return;
-            if (world::intersects(area, g.box_of(other)) && g.in_search(other, area)) found = other;
-        };
-        const double wide = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));
-        const i32 x0 = g.push_cell_of(area.min[0] - wide), z0 = g.push_cell_of(area.min[2] - wide);
-        const i32 x1 = g.push_cell_of(area.max[0] + wide), z1 = g.push_cell_of(area.max[2] + wide);
-        g.push_grid_.for_each(x0, z0, x1, z1, look);
-        g.still_grid_.for_each(x0, z0, x1, z1, look);
+            if (found != kNone || type == t.mind.type || !entity_type::kInfo[type].mob) return;
+            if (!(g.ents_.shared_flags[other] >> entity::shared_flag::kInvisible & 1)) found = other;
+        });
         if (found == kNone) return false;
         FollowMobState& s = *static_cast<FollowMobState*>(state);
         s.following = g.ents_.handle(found);
@@ -322,7 +305,8 @@ struct ClassCode<Parrot> {
         s.time_to_recalc = ai::adjusted_tick_delay(10, (row.bits & mobs::kRowEveryTick) != 0);
         const double away = distance_sqr(t.self, s.at);
         if (away > static_cast<double>(row.f[0] * row.f[0])) {
-            ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(s.at[0]), floor_i(s.at[1]), floor_i(s.at[2])}, row.speed);
+            ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_int(s.at[0]), floor_int(s.at[1]), floor_int(s.at[2])},
+                                   row.speed);
             return;
         }
         // It is there - and too near, or looked at: as far off again, the other way. ("distSqr <= (double) stopDistance": of the

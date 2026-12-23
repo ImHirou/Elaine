@@ -583,7 +583,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
                 die(row, source);
         }
     } else if (full) {
-        make_sound(row, hurt_sound(row, source, false));  // playHurtSound
+        // playHurtSound: Mob's, "resetAmbientSoundTime()", and LivingEntity's behind it
+        if (ai::Mind* const mind = mind_of(slot)) reset_ambient_sound(row, *mind);
+        make_sound(row, hurt_sound(row, source, false));
     }
     // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
     if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)

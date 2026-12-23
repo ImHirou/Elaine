@@ -235,8 +235,8 @@ void Game::tick_spawning() {
     count_inhabited();
     if (!spawn_mobs_) return;
     // NaturalSpawner.createState: what there is of each category - of everything but a mob that is to stay
-    // (isPersistenceRequired; requiresCustomPersistence: one that rides, one on a lead, an enderman that carries a block).
-    // Counted, not kept: a tag makes a mob persistent, and takes it back, wherever it likes.
+    // (isPersistenceRequired; requiresCustomPersistence: one that rides, one on a lead, an enderman that carries a block, a
+    // raider of a raid). Counted, not kept: a tag makes a mob persistent, and takes it back, wherever it likes.
     u32 counts[sp::kCategories] = {};
     const u32 np = static_cast<u32>(players_.size()), n = static_cast<u32>(ents_.size());
     const auto category_of = [&](u32 row) -> u32 {
