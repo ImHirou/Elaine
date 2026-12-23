@@ -6,6 +6,7 @@
 
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/mobs/piglins.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -58,6 +59,7 @@ bool Game::hurt_vehicle(u32 row, const entity::DamageSource& source, float damag
 // AbstractChestBoat.remove do that, before chestVehicleDestroyed asks.)
 void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     const u32 type = ents_.type[row];
+    const bool holds = holds_.find(ents_.slot[row]) != nullptr;
     if (entity::is_cart(type) && cart_destroyed(row, source)) return;  // MinecartTNT.destroy
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     item::PatchBuilder named;
@@ -68,6 +70,11 @@ void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     remove_entity(ents_.slot[row]);
     if (!entity_drops_) return;
     if (const u32 item = vehicle_item(type); item != world::kNoId) spawn_item(ItemStack(item, 1, patch), x, y, z, 10);
+    // ContainerEntity.chestVehicleDestroyed, behind the same rule: "if (source.getDirectEntity() instanceof Player player)
+    // PiglinAi.angerNearbyPiglins(level, player, true)" - of a hopper's too.
+    if (UNLIKELY(holds) && source.direct != entity::kNoEntity)
+        if (const u32 by = ents_.by_slot(source.direct); by != kNone && by < players_.size())
+            piglins::anger_nearby(*this, by, true);
 }
 
 // The item it was put down as, which has its entity's name - but of a cart with a command block or a spawner in it, the cart
@@ -124,8 +131,7 @@ bool Game::open_hold(u32 pi, u32 row) {
     p.open_counted = false;  // (it has no lid; stopOpen: hold_closed)
     p.open_entity = ents_.handle(row);
     send_menu(pi);
-    // (gameEvent(CONTAINER_OPEN, player) is its caller's: of a spectator there is none. PiglinAi.angerNearbyPiglins is asked by
-    // no chest here either: no piglin has a mind yet.)
+    // (gameEvent(CONTAINER_OPEN, player) and PiglinAi.angerNearbyPiglins are its caller's: of a spectator there are none.)
     return true;
 }
 

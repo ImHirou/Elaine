@@ -775,7 +775,8 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         const u32 worn = head.item();
         if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
             (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper))
+            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
+            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
             percent = percent * 0.5;
     }
     return std::clamp(percent, 0.0, 10.0);

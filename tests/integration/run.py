@@ -40518,7 +40518,9 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
          # (NautilusAi.initMemories: how long a pufferfish is let be)
-         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"}}
+         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain",
+         # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
+         "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
 NO_ANGER_AS_MADE = {"bee"}
@@ -40529,7 +40531,8 @@ DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment"
                  "fox": {"equipment"},
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
+                 "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"}}      # (a sword or a crossbow; one piece in ten of its armour)
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -47366,6 +47369,11 @@ OWN_KEYS = {
     "llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "2", "Strength": "4"},
     "trader_llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "3", "Strength": "5", "DespawnDelay": "1234"},
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    # AbstractPiglin's - who picks things up unless its tag says that it does not -, Piglin's
+    "piglin": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b",
+               "Inventory": '[{count: 3, id: "minecraft:gold_nugget"}]', "Brain": '{memories: {"minecraft:hunted_recently": {value: 1b, ttl: 900L}}}'},
+    "piglin_brute": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123",
+                     "Brain": '{memories: {"minecraft:home": {value: {pos: [I; 1, 70, 3], dimension: "minecraft:the_nether"}}}}'},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
@@ -47416,8 +47424,7 @@ OWN_KEYS = {
     "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                  "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
-    # TamableAnimal's and Cat's; AbstractPiglin's and Piglin's.
+    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; TamableAnimal's and Cat's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47429,10 +47436,6 @@ OWN_KEYS = {
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
-    "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
-               "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
-    "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
-                     "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
     "wither": {"Invul": "200"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in

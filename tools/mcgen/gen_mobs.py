@@ -1480,7 +1480,7 @@ PORTED_MOBS = {
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "setImmuneToZombification": "ported", "isImmuneToZombification": "ported", "isConverting": "ported",
             "setCannotBeHunted": "ported",
-            "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
+            "canBeHunted": "ported",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "engine",

@@ -607,8 +607,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **`can_break`** is not read, so an adventurer mines nothing.
 - The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
   been shown the silverfish when it would go.
-- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) and the
-  piglins that guard a block: neither is there.
+- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) is not there.
 - A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
   throws.
 
@@ -4919,7 +4918,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, a piglin - is a body that
+Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker - is a body that
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
