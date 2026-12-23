@@ -204,7 +204,7 @@ void Game::armadillo_step(MobTick& t) {
     ai::set_active_to_first_valid(*t.brain, *t.def, {t.def->type->update, t.def->type->update_count});
     ArmadilloOwn& a = own<ArmadilloOwn>(t.mind, mobs::kClassArmadillo);
     if ((a.scute_time = java_sub(a.scute_time, 1)) > 0) return;
-    if (Behaviors::is_baby(*this, t.row)) return;  // shouldDropLoot: "!isBaby() && mob_drops" (the rule as it is made)
+    if (!mob_drops_ || Behaviors::is_baby(*this, t.row)) return;  // shouldDropLoot: "!isBaby() && mob_drops"
     const u32 slot = t.slot;
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     loot::Drop drops[loot::kMaxDrops];

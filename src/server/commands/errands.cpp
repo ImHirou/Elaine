@@ -104,7 +104,7 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
         return where & others;
     }
     for (u32 d = 0; d < kDimensionCount; ++d)
-        if ((others & bit(d)) && box_.held_by(owner_of(d)) > 0) where |= bit(d);
+        if ((others & bit(d)) && box_.held_by(owner_of_dimension(d)) > 0) where |= bit(d);
     return where;
 }
 

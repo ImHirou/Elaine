@@ -192,9 +192,9 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         dispensed(how != Dispensed::kFailed);
     } else if (item == it::kTnt) {  // a primed TNT at the foot of the block before it
         // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
-        prime_tnt(front, 80, true, kNone, events::kEntityPlace);
-        take_one();
-        dispensed(true);
+        const bool lit = prime_tnt(front, 80, true, kNone, events::kEntityPlace);
+        if (lit) take_one();  // ("if (!getGameRules().get(TNT_EXPLODES)) { setSuccess(false); return dispensed; }")
+        dispensed(lit);
     } else if (const gen::dispenser::Shot* const shot = dispenser_shot(item)) {
         // ProjectileDispenseBehavior.execute: ProjectileItem.asProjectile - an arrow that anybody may pick up, a
         // snowball, an egg, a bottle; nobody's - made seven tenths of a block from the middle along the face and a tenth up
@@ -259,9 +259,9 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     } else if (item == it::kFlintAndSteel) {
         // FlintAndSteelDispenseItemBehavior: a fire in the block before it, where one can be; else what stands
         // there is lit - a candle, a cake's - or goes off (TNT). It wears by one whatever came of it: with
-        // nothing to light it has still "succeeded" (its one failure is a TNT that may not go off, a game rule
-        // that is as it is made here).
+        // nothing to light it has still "succeeded": its one failure is a TNT that may not go off (tnt_explodes).
         const BlockState target = state_for_client(front);
+        bool lit = true;
         if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
             game_event(events::kBlockPlace, front);
@@ -272,11 +272,11 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             set_block(front, static_cast<BlockState>(target - props::campfire::kLitStride));
             game_event(events::kBlockChange, front);
         } else if (kind == block_kind::kTnt) {
-            prime_tnt(front, 80, true);
-            remove_block(front);
+            lit = prime_tnt(front, 80, true);
+            if (lit) remove_block(front);
         }
-        wear_stack(chests_[id].items[slot], 1);
-        dispensed(true);
+        if (lit) wear_stack(chests_[id].items[slot], 1);
+        dispensed(lit);
     } else if (item == it::kArmorStand) {
         const ItemStack held = chests_[id].items[slot];
         if (dispense_armor_stand(front, facing, held)) take_one();
