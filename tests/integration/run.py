@@ -13884,13 +13884,20 @@ def orbs_at(c: Client, pos: tuple, since: int = 0) -> list:
     return sorted(v for v in orbs.values() if v is not None)
 
 
+def orbs_come(c: Client, waited: int) -> None:
+    """An orb hops as it appears - up to five blocks off - and from six blocks it is drawn in at a crawl, from more than eight not at
+    all: once in a great while one lies there for good. Whoever has waited for a thousand ticks has them all put to her feet."""
+    if waited == 1000 and (c.permission_level or 0) >= 2:
+        c.send("chat_command", mc.mc_str("tp @e[type=experience_orb] @s"))
+
+
 def xp_total(c: Client, at_least: int, limit: int = 3000) -> int:
     """Hold on until this client has been told it has `at_least` points of experience in all; how many it has then.
-    (An orb hops as it appears - up to five blocks off - and from six blocks it is drawn in at a crawl: the limit
-    is of the slowest. Most are there within a second.)"""
-    for _ in range(limit):
+    (Most orbs are there within a second; the limit is of the slowest: orbs_come.)"""
+    for waited in range(limit):
         if c.xp and c.xp[1] >= at_least:
             return c.xp[1]
+        orbs_come(c, waited)
         settle(c, ticks=1)
     raise AssertionError(f"{c.xp}: {at_least} points of experience were to come")
 
@@ -13898,11 +13905,12 @@ def xp_total(c: Client, at_least: int, limit: int = 3000) -> int:
 def gather(c: Client, limit: int = 3000) -> int:
     """Hold on until every orb this client sees is gone - taken, where somebody stands near: what it has of
     experience then."""
-    for _ in range(limit):
+    for waited in range(limit):
         if not of_type(c, "kExperienceOrb"):
             settle(c, ticks=2)
             if not of_type(c, "kExperienceOrb"):
                 return c.xp[1]
+        orbs_come(c, waited)
         settle(c, ticks=1)
     raise AssertionError(f"{len(of_type(c, 'kExperienceOrb'))} orbs lie about still")
 
