@@ -97,6 +97,9 @@ struct Nav {
     // (kNavTurtle: the turtle's to set.) "turtle.travelPos != null": it is off for a place far away, and stops nowhere but in a
     // block of water (Turtle.TurtlePathNavigation.isStableDestination).
     bool only_water = false;
+    // It does not tick: nothing is recomputed, no node is passed and nobody is told where to go (Bee's anonymous navigation:
+    // "if (!beePollinateGoal.isPollinating()) super.tick()"). The bee's to set.
+    bool held = false;
     // ---- following one
     double speed_modifier = 0;
     i32 last_stuck_check = 0;              // lastStuckCheck

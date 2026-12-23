@@ -127,10 +127,10 @@ By event; the methods are `gen_events.POSTS`'s.
 | `bounce` | entities/steps.cpp | - |
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
-| `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
+| `drink` | items/eating.cpp; mobs/mob_witch.cpp | - |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp | it has no mind here (Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (AbstractNautilus.handleStartJump, Wolf.tick, Ravager.roar) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_ravager.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (AbstractNautilus.handleStartJump, Wolf.tick) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
@@ -139,7 +139,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
-| `flap` | entities/steps.cpp: a chicken's, a parrot's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex): none has a mind here |
+| `flap` | entities/steps.cpp: a chicken's, a parrot's, and by the count of their ticks a bat's and a phantom's; end/dragon.cpp | an allay's, a bee's, a vex's: none has a mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |

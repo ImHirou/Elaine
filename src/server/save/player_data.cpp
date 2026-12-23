@@ -98,6 +98,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (!who.empty()) p = proto::put_bytes(p, who.data(), who.size());
         out.commit(p);
     }
+    out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.since_rest)));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -312,6 +313,11 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 return false;
             who.assign(tag.begin(), tag.end());
         }
+    }
+    out.since_rest = 0;
+    if (version >= 17) {
+        out.since_rest = static_cast<i32>(r.be32());
+        if (!r.ok || out.since_rest < 0) return false;
     }
     return r.done();
 }

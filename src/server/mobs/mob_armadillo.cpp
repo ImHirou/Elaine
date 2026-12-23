@@ -9,9 +9,7 @@
 //   Armadillo.customServerAiStep                                            updateActivity, and the scute it sheds
 //   Armadillo.hurtServer, actuallyHurt, mobInteract (a brush), tick's tail, and its tag
 //
-// What is NOT here:
-//   * anything that rides: canStayRolledUp does not ask;
-//   * Armadillo.shouldHideInShell: a client's (its model's).
+// What is NOT here: Armadillo.shouldHideInShell, a client's (its model's).
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"

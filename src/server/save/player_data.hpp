@@ -56,6 +56,7 @@
 //             rides it as a chunk's bytes have them (server/save/persist.cpp)                         not before version 16
 //     2 x     who sits on its left and on its right shoulder (ShoulderEntityLeft, ShoulderEntityRight):  - not before version 17
 //             VarInt n + n bytes, the entity as vanilla's tag has it, `id` and all; n = 0: nobody
+//     i32     for how many ticks it has not slept (Stats.TIME_SINCE_REST), not negative            - not before version 17
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -137,6 +138,9 @@ struct PlayerData {
     // Who sits on its shoulders, left and right: the whole of each as a compound (Player::Shoulder::tag). Nobody, where the file
     // says nothing of it (of a version before 17).
     std::vector<u8> shoulders[2];
+    // For how many ticks it has not slept, nor died: Player::since_rest. 0 where the file says nothing of it (of a version
+    // before 17).
+    i32 since_rest = 0;
 };
 
 namespace record {

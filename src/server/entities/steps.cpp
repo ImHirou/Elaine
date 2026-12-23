@@ -21,9 +21,6 @@
 //
 // Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
-//
-// Left out:
-//   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
 
@@ -265,9 +262,9 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
     play_sound(sound, sound_source(row), x, y, z, volume, 1.0f + (random_float() - random_float()) * 0.4f, player ? row : kNone);
 }
 
-// Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished) - played and
-// taken. It does not ask whether it is silent, and whoever burned hears it too: it is "level().playSound(null, ...)", and
-// nothing on a client.
+// Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished), or - of what lives
+// - a fire ended its frost (tick_health). Played and taken. It does not ask whether it is silent, and whoever burned hears it
+// too: it is "level().playSound(null, ...)", and nothing on a client.
 void Game::hiss(u32 row, phys::Body& b) {
     b.extinguished = false;
     play_sound(gen::sound::kEntityGenericExtinguishFire, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.7f,

@@ -30,7 +30,8 @@ holds still on the ground whatever pushes it (`Body::holds_still`), a horse and 
 (`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`), and so is a rabbit, up as well (`pushes_up`) and by a
 jump that is as high as it wants to go (`jump_tenths`: `Rabbit.getJumpPower`). A body of another
 size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
-(`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in). How a type
+(`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in; to a breeze it is shallow up to its eyes,
+`Kind::shallow_to_eyes`). What a mob's thought asks of it is `MobTick::jump_threshold`, the same function. How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
 (`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;
@@ -67,13 +68,14 @@ nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule
 - **`NoGravity`** goes through `Game::set_no_gravity(row, on)`: a vex's, at the end of each tick. (`FlyingMoveControl`'s is the engine's.)
 - **a bat's rest** is `movers_[slot].body.hangs`, set before its tick and cleared as it lets go; the physics does the rest of `Bat.tick`,
   and one that hangs may come to rest.
-- **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` hands it nobody, until its mind has a head that
-  looks at somebody. The call stands between `living_base` and `living_settle`, where a lead's pull does.
+- **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` (`server/mobs/mob_wither.cpp`) hands it whom its
+  middle head was shown to be after as its last tick ended (`WitherOwn::goes_for`): this tick's is found behind it. The call stands between `living_base` and `living_settle`, where a lead's pull does.
 - **a velocity that a move control writes** - a ghast's drift, a vex's charge, a phantom's circles - is that mob's: it writes
   `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`.
 
 `Game::before_flight` tells the body, ahead of every tick, what physics cannot know: whether it holds on to a ladder or a vine
-(`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`), and whether its wings are told of in this tick
+(`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`; the physics asks it again where its move ended -
+`World::climbs_at` -, as vanilla does before it lifts it by 0.2 and before anybody pushes it), and whether its wings are told of in this tick
 (`Body::flap_due`: `isFlapping` by `tickCount`; an allay's is told of whenever it is off the ground).
 
 Held by `tests/unit/fly_test.cpp`. **None of it is recorded**: a class's first walks (`mob-ai.md`, "Tests and probes") are what holds its
@@ -255,9 +257,11 @@ tick left it, and then its stroke says what it has for the next - the arithmetic
 on, and its clients are told of each. A dolphin's leap, its flop on land, its moistness, and that one with `NoAI` has all its air, are its
 class's too (`server/mobs/mob_dolphin.cpp`).
 
-What is still a class's own, and no row: a fish's flop, and a guardian's on land (`mob_guardians.cpp`: the head of its `aiStep`, the
-hook `acts`). None of all this is recorded: it is held by `tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the probe's steps of
-each of these mobs (`mob_probe.py`, parts `guardians`, `squids`, `dolphin`).
+**What a class does to its body ahead of `super.aiStep()`** is the hook `acts`: behind the base tick, ahead of the thought and the move,
+on the `Motion` and the `Body` the rest of the tick goes by - a fish that lies on land and jumps (`mob_fish.cpp`), a guardian there
+(`mob_guardians.cpp`). A row at rest has no such tick: what `acts` waits for has to keep one from resting, as the fish's fall to the
+ground and its collision do. None of all this is recorded: it is held by `tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the
+probe's steps of each of these mobs (`mob_probe.py`, parts `fish`, `guardians`, `squids`, `dolphin`).
 
 ## A player's velocity
 

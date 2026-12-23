@@ -100,6 +100,7 @@ phys::World Game::phys_world(u32 mover) {
             if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
+    w.climbs_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->climbable({x, y, z}); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
     if (UNLIKELY(raining()))
         w.rains_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->raining_at({x, y, z}); };
@@ -203,6 +204,7 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
         case gp::kMoverItemSpawner: return tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
         case gp::kMoverBolt: return tick_lightning(slot, row);            // server/lightning.cpp
         case kMoverCrystal: return tick_crystal(slot, row);               // server/end/crystals.cpp
+        case kMoverFangs: return tick_fangs(slot, row);                   // server/mobs/evoker_fangs.cpp
         case kMoverEmptyItem: return remove_entity(slot);                 // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
         default: DCHECK(!"a kind of entity that nothing ticks");
     }
@@ -432,11 +434,11 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
 
 // Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
 // good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
-// given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
+// given none, whatever throws it. Nor is a crystal of the end, or an evoker's fangs, whose tick takes them nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
-    return row >= players_.size() &&
-           (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone || movers_[slot].kind == kMoverCrystal);
+    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone ||
+                                      movers_[slot].kind == kMoverCrystal || movers_[slot].kind == kMoverFangs);
 }
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
@@ -715,6 +717,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         return;
     }
     const bool same = still && phys::same_state(motion_before, body_before, m, mvp->body);
+    wants |= mvp->body.charged;  // (a blaze in a cauldron: a level a tick)
     store_motion(row, m, mvp->body);
     // BodyRotationControl (Mob.tickHeadTurn, at the tail of LivingEntity.tick): the body follows where it walks.
     if (mind) {
@@ -753,9 +756,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
                  mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         // (What keeps its air - an iron golem - and has all of it loses none: nothing to do.)
-        const bool holds_breath =
-            (mvp->body.hurts & phys::kEyesInWater) &&
-            !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
+        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
+                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kKeepsAir) && !breathes_water(row);
         // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
         const bool gasps = (mvp->body.hurts & phys::kDry) && (kind.gills == gen::damage::kGillsWater || !no_ai(row));
         hurting = burnt.any() || (mvp->body.hurts & ~(phys::kEyesInWater | phys::kDry)) || mvp->body.landed ||
@@ -892,8 +894,11 @@ void Game::wake_near(BlockPos pos) {
         push_grid_.for_each(push_cell_of(pos.x - reach), push_cell_of(pos.z - reach), push_cell_of(pos.x + 1.0 + reach),
                             push_cell_of(pos.z + 1.0 + reach), [&](u32 slot) {
                                 if (slot >= movers_.size() || !movers_[slot].asleep) return;
-                                const entity_type::Info& info = entity_type::kInfo[ents_.type[ents_.by_slot(slot)]];
-                                if (in_reach(slot, info.width, info.height)) wake(slot);
+                                const u32 row = ents_.by_slot(slot);
+                                const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+                                PoseSize size{info.width, info.height, info.eye_height};
+                                if (UNLIKELY(sized_by_class(ents_.type[row]))) size = size_of(row);  // (it may be larger)
+                                if (in_reach(slot, size.width, size.height)) wake(slot);
                             });
     }
 }
@@ -1096,15 +1101,34 @@ float Game::side_of(u32 type, float width) {
 // search look further for as long as the server runs. (All the types there are, looked through once.) `still`: which grid.
 void Game::left_grid(u32 type, float& widest, bool still) {
     count_type(type, -1);
-    if (LIKELY(type_count(type) != 0 || side_of(type, entity_type::kInfo[type].width) < widest)) return;
+    if (LIKELY(type_count(type) != 0)) return;
+    const bool grown = !still && UNLIKELY(grown_half_width_ != 0.0f);
+    const float side = side_of(type, entity_type::kInfo[type].width);
+    if (LIKELY((grown && sized_by_class(type) ? std::max(side, grown_half_width_) : side) < widest)) return;
     widest = still ? 0.0f : 0.3f;  // (a player's side)
+    bool any_grown = false;
     for (u32 left = 0; left < type_counts_.size(); ++left) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
         const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand ||
                             mover == gp::kMoverDragon || mover == gp::kMoverBoat || mover == gp::kMoverMinecart;
-        if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        if (pushed == still) continue;
+        widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        any_grown |= grown && sized_by_class(left);
     }
+    if (any_grown)
+        widest = std::max(widest, grown_half_width_);
+    else if (grown)
+        grown_half_width_ = 0.0f;
+}
+
+// One that something moves, and whose class says how large it is (ClassHooks::size), is said to be another size: whoever looks
+// for it by its box looks as far as it reaches by now.
+void Game::grew_wider(u32 row) {
+    const float half = size_of(row).width / 2.0f;
+    if (half <= side_of(ents_.type[row], entity_type::kInfo[ents_.type[row]].width)) return;
+    grown_half_width_ = std::max(grown_half_width_, half);
+    push_half_width_ = std::max(push_half_width_, half);
 }
 
 // Mobs and players, and boats and carts, by 4-block cell: who could be touching whom.
