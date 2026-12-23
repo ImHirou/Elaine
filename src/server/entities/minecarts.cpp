@@ -258,13 +258,9 @@ bool Game::cart_took(u32 slot, const double before[3], u32 pricks) {
     const entity::Handle self = ents_.handle(row);
     phys::Body& body = movers_[slot].body;
     const Burnt burnt = took_fire(row, body, before, false);
-    body.freezes = 0, body.ignited = false;
-    if (UNLIKELY(body.melted)) {
-        const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
-        body.melted = false;
-        melt(at, row);
-    }
-    if (LIKELY(pricks == 0 && !burnt.any())) return false;
+    const bool frosted = UNLIKELY(body.freezes || body.ignited) && frost_of(row, body);
+    if (UNLIKELY(body.melted)) melt_all(body, row);
+    if (LIKELY(pricks == 0 && !burnt.any())) return frosted;
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
     for (u32 i = 0; i < pricks && here(); ++i) hurt(row, entity::damage_of(dmg::kCactus), 1.0f);
     for (u32 i = 0; i < burnt.fire && here(); ++i) hurt(row, entity::damage_of(dmg::kInFire), burnt.fire_damage(i));

@@ -602,15 +602,13 @@ struct FluidEffects {
     i32 last_step = -1;
     u32 lava = 0;        // cells of lava in this step
     bool water = false;  // ...and whether one of water
-    // PowderSnowBlock.entityInside: FREEZE, and EXTINGUISH with something to do before it - a cell
-    // of it in this step, and which (the first).
+    // PowderSnowBlock.entityInside: FREEZE, and EXTINGUISH with something to do before it - a cell of it in this step.
     bool snow = false;
-    i32 snow_at[3] = {0, 0, 0};
     // LayeredCauldronBlock.entityInside: EXTINGUISH, with something to do before it as well - a cauldron of water
-    // or snow in this step, and which (the first). LavaCauldronBlock's is a cell of lava, and CLEAR_FREEZE.
+    // or snow in this step. (Which cells of the two: Body::melt_at.) LavaCauldronBlock's is a cell of lava, and CLEAR_FREEZE.
     bool cauldron = false;
-    i32 cauldron_at[3] = {0, 0, 0};
     bool thaw = false;
+    u8 melted = 0;  // Body::melted as this step began: what was met since goes only if it is on fire as the step ends
     // BaseFireBlock.entityInside: CLEAR_FREEZE, FIRE_IGNITE, and a hurt behind that for every block of
     // fire in this step - how many (Body::kMaxFireHurts at most), and which of them are soul fire.
     i32 fire_ignite = 0;  // how long a fire lights it for (igniteForSeconds(8))
@@ -650,14 +648,25 @@ ALWAYS_INLINE void flush(const World& w, const Kind& k, FluidEffects& fx, Body& 
         b.ignited = true;                                        // ...which ends with clearFreeze()
         b.lava_hurts = static_cast<u16>(std::min<u32>(b.lava_hurts + fx.lava, 0xFFFF));
     }
-    if ((fx.snow || fx.cauldron) && ((!b.fire_immune && b.fire_ticks > 0) || UNLIKELY(b.charged)) && !b.melted) {
-        // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)"; a cauldron's "handleEntityOnFireInside"
-        const i32* at = fx.snow ? fx.snow_at : fx.cauldron_at;
-        b.melted = true;
-        b.melt_at[0] = at[0], b.melt_at[1] = at[1], b.melt_at[2] = at[2];
-    }
+    // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)" of each cell of snow, a cauldron's "handleEntityOnFireInside" -
+    // all of a step's, before the fire is out.
+    if ((fx.snow || fx.cauldron) && !((!b.fire_immune && b.fire_ticks > 0) || UNLIKELY(b.charged))) b.melted = fx.melted;
+    fx.melted = b.melted;
     if (fx.water || fx.snow || fx.cauldron) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
     fx.lava = 0, fx.water = fx.snow = fx.cauldron = fx.thaw = false;
+}
+// A cell of powder snow or a cauldron it is in: noted, for as long as it is not known whether it burns (flush).
+void note_melt(const World& w, Body& b, i32 x, i32 y, i32 z) {
+    Scratch& s = w.scratch;
+    if (b.melted < Body::kMaxMelts) {
+        b.melt_at[b.melted][0] = x, b.melt_at[b.melted][1] = y, b.melt_at[b.melted][2] = z;
+    } else {
+        if (s.melts_of != &b) s.melt_past.clear();
+        s.melts_of = &b;
+        s.melt_past.resize(b.melted - Body::kMaxMelts);  // (what a step without a fire noted is written over)
+        s.melt_past.push_back({x, y, z});
+    }
+    if (b.melted != 0xFF) ++b.melted;
 }
 ALWAYS_INLINE void advance_step(const World& w, const Kind& k, FluidEffects& fx, Body& b, i32 step) {
     if (fx.last_step == step) return;
@@ -786,7 +795,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 b.fall_distance = 0;
                 b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
             }
-            if (!fx.snow) fx.snow = true, fx.snow_at[0] = x, fx.snow_at[1] = y, fx.snow_at[2] = z;
+            fx.snow = true;
+            note_melt(w, b, x, y, z);
         } else if (inside == gp::kInsideBubblesUp || inside == gp::kInsideBubblesDown) {
             // BubbleColumnBlock.entityInside, where the entity's box is in the block at the end of this leg
             // (isPrecise: AABB.intersects(BlockPos)): under air it is thrown out of the water or pulled under
@@ -798,7 +808,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             }
         } else if (inside == gp::kInsideCauldron) {
             // LayeredCauldronBlock.entityInside: EXTINGUISH - and what burns takes a level of it first (flush).
-            if (!fx.cauldron) fx.cauldron = true, fx.cauldron_at[0] = x, fx.cauldron_at[1] = y, fx.cauldron_at[2] = z;
+            fx.cauldron = true;
+            note_melt(w, b, x, y, z);
         } else if (inside == gp::kInsideLavaCauldron) {
             // LavaCauldronBlock.entityInside: CLEAR_FREEZE, LAVA_IGNITE, and Entity.lavaHurt after it - a cell of lava.
             fx.thaw = true;
@@ -929,6 +940,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     // LivingEntity's igniteForTicks is Mth.ceil((double) ticks * BURNING_TIME) of them.
     // (Steps are counted where a fluid is about, or a block that does something: powder snow's are effects of a step.)
     FluidEffects fx{(found & (world::Dimension::kFluids | world::Dimension::kEntityBlocks)) != 0, ceil_i(300.0 * k.burning_time)};
+    fx.melted = b.melted;
     fx.fire_ignite = ceil_i(160.0 * k.burning_time);  // BaseFireBlock.fireIgnite: igniteForSeconds(8.0f), likewise
     each_leg(movements, count, [&](const double from[3], const double to[3], i32 most) {
         return check_inside_leg(w, k, m, b, from, to, most, told, fx, old_pos);

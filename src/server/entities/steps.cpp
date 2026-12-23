@@ -21,6 +21,9 @@
 //
 // Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
+//
+// Left out: the frost of an item and of what flies, which nobody counts here (Entity.setTicksFrozen), and so its hiss as a fire
+// ends it.
 #include <algorithm>
 #include <cmath>
 
