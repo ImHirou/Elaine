@@ -715,6 +715,14 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             for (const nbt::Tag bar : bars.entries())
                 if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
                     LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
+    // When a trader comes (data/minecraft/wandering_trader.dat: WanderingTraderData's saved data).
+    std::vector<u8> trader_bytes;
+    nbt::Doc trader_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/wandering_trader.dat", trader_bytes, trader_doc)) {
+        const nbt::Tag said = trader_doc.root().get("data");
+        if (const nbt::Tag v = said.get("spawn_delay"); v.numeric()) info.kept.trader.spawn_delay = v.as_int();
+        if (const nbt::Tag v = said.get("spawn_chance"); v.numeric()) info.kept.trader.spawn_chance = v.as_int();
+    }
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
     // it was made there; for vanilla's terrain there is no generator here.
     info.flat = false;

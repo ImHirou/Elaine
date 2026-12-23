@@ -1966,6 +1966,7 @@ class Game {
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
+    bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
@@ -2674,13 +2675,19 @@ class Game {
     struct MapWork;  // (a search for where a map leads: below, with the maps)
     void merchant_map_found(MapWork& work);
     void take_merchant_tag(u32 row, MerchantTag&& tag);
-    void write_merchant_tag(u32 row, nbt::Writer& w) const;
+    void write_merchant_tag(u32 row, nbt::Writer& w, bool all) const;
     void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
+    // ...and the wandering trader (server/mobs/mob_wandering_trader.cpp): what it sells and what a trade is worth (its row of
+    // kMerchants), how long it stays yet (getDespawnDelay), and where and for how long whoever brought it sends it.
+    void trader_update_trades(u32 row);
+    void trader_rewards(u32 row, const item::Offer& offer);
+    i32 trader_stays(u32 row) const;
+    void trader_sent(u32 row, i32 ticks, proto::BlockPos to);
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
     void llama_spit(MobTick& t, u32 target);
-    bool traders_own(u32 row) const;
+    u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
@@ -2996,6 +3003,8 @@ class Game {
     void tick_village_siege(bool enemies);
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
+    // EntityType.spawn(level, pos, reason): one of a type at the foot of a block, turned any way, finished and heard. Its slot.
+    u32 spawn_type(u32 type, proto::BlockPos at, SpawnReason why);
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
     // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
     i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
@@ -3034,6 +3043,7 @@ class Game {
     std::vector<u16> spawn_local_;           // LocalMobCapCalculator: [player][category], of the categories that are open
     // The game rules spawn_mobs and spawn_monsters (/gamerule).
     bool spawn_mobs_ = true, spawn_monsters_ = true;
+    bool spawn_wandering_traders_ = true;  // the rule spawn_wandering_traders: WanderingTraderSpawner
     bool spawning_monsters() const { return spawn_mobs_ && spawn_monsters_; }  // ServerLevel.isSpawningMonsters
     // ServerChunkCache.spawnEnemies: do monsters come by themselves? The answer of the above as it was when
     // MinecraftServer.updateMobSpawningFlags was called last - as the server starts, by a new difficulty and by the rule

@@ -786,6 +786,8 @@ bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
                     const double* moves, bool lands, bool rides_on) {
     if (!spawnable(x, y, z)) return false;
+    if (!rides_on)
+        if (const auto fn = hooks_of(ents_.type[row]).teleports; UNLIKELY(fn != nullptr)) fn(*this, row);
     if (UNLIKELY(!locals_.empty())) forget_exit(row);
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
@@ -839,6 +841,8 @@ void Game::teleport_riders(u32 row, const Transition& t) {
     ents_.riding.indirect(ents_.slot[row], all);
     std::vector<Transition> to;  // (all of them first: each is taken from where they were)
     for (const u32 slot : all) {
+        if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).teleports; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(slot));
         const Seat seat = carried(ents_.by_slot(slot), row);
         const std::array<double, 3> had = known_movement(ents_.by_slot(slot));  // (it sits there still: whoever steers moves it)
         Transition of = t;
@@ -2964,6 +2968,7 @@ struct Game::Commands {
         // asks both: server/mobs/spawning.cpp)?
         {"spawn_mobs", &Game::spawn_mobs_, Setting::kSpawnMobs},
         {"spawn_monsters", &Game::spawn_monsters_, Setting::kSpawnMonsters},
+        {"spawn_wandering_traders", &Game::spawn_wandering_traders_, Setting::kSpawnWanderingTraders},
         // Is a player put back that says it is further than it can have got (Game::moved_too_quickly)?
         {"player_movement_check", &Game::player_movement_check_, Setting::kPlayerMovementCheck},
         {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},

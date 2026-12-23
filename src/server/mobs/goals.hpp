@@ -189,6 +189,10 @@ struct TargetState {
     i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
     // (A DefendVillageTargetGoal's potentialTarget is `target`, and which of its lives that player was in, `timestamp`.)
 };
+struct LookAtState {  // LookAtPlayerGoal, and the classes of it
+    u64 look_at;      // lookAt: an entity handle
+    i32 look_time;    // lookTime
+};
 struct EndermiteOwn {  // Endermite
     i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
 };
@@ -647,6 +651,8 @@ struct Goals {
     static void caravan_stop(T& t, const Row& row, void* state);
     static void caravan_tick(T& t, const Row& row, void* state);
     static const u16 kCaravanState;
+    static bool defend_trader_can_use(T& t, const Row& row, void* state);  // (a trader llama's)
+    static void defend_trader_start(T& t, const Row& row, void* state);
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
@@ -682,6 +688,7 @@ struct Goals {
     static void place_of(T& t, u64 who, double at[4]);
     static void wade(T& t, bool freely);
     static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool may_attack(T& t, u32 target);
     static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
     static void owner_hurt_by_start(T& t, const Row& row, void* state);
     static bool owner_hurt_can_use(T& t, const Row& row, void* state);

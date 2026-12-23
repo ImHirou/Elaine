@@ -27,19 +27,23 @@ Its row in `kMerchants` (`merchants.cpp`, `MerchantClass`), each hook a method o
 ## What it calls
 
 - **A click** (`mobInteract`): `offers_ready(pi, row, hand)` first. False: a map has to be looked for and there is nothing to show
-  yet - answer as if the screen had opened; the click is done again by itself (`interact_on`) when the offers are there. True: go
+  yet - answer as if the screen had opened; the click is done again by itself (`interact_on`) when the offers are there, if the
+  same is in the hand still. True: go
   on with `offers_of(row)->empty()`, then `set_trading_player(row, pi)` and `open_trading_screen(pi, row)`, in that order.
 - **Its offers**: `offers_of(row)` is `getOffers` - it makes them if there are none, never null, good until anything is made. `set_offers`
-  overrides them, `drop_offers` is "offers = null". To restock is to walk them: `Offer::update_demand`, `uses = 0`,
+  overrides them, `drop_offers` is "offers = null"; of whoever has its screen open neither leaves a result to take that was an
+  offer's before (vanilla goes on selling it) - `show_offers` shows them the others. To restock is to walk them: `Offer::update_demand`, `uses = 0`,
   `needs_restock`. A new level is `update_trades(row)`: its sets come behind what is there.
 - **Prices**: `Offer::special_price` is set by the class (`special_price = 0`, then `add_special_price(-n)`), of `Offer::a.count`
   and `Offer::price_multiplier`. Then `show_offers(row)`: whoever trades has the result made anew and is sent all of them -
   the end of `Villager.updateSpecialPrices`; nothing where nobody trades, or its screen is not open yet.
 - **Who trades**: `trading_player(row)`, `is_trading(row)`. `set_trading_player(row, kNone)` ends it; the screen shuts with the
-  next look at it (`stillValid`). Nothing else shuts one.
+  next look at it (`stillValid`). It ends too where its merchant dies or is
+  teleported (`kHooksAbstractVillager`: `die`, `teleports`), and where a goal or a behaviour of its mind says so
+  (`TradeWithPlayerGoal`).
 - **What it keeps**: `merchant_inventory(row)` (eight stacks; `item::add_to`, `item::can_add_to`: SimpleContainer's), `unhappy_counter`,
   `set_unhappy_counter`. Its tag: `read_merchant_tag`, `take_merchant_tag`, `write_merchant_tag` - `Offers`, `Inventory`, and
-  `DueTrades`. Offers alone, of a zombie villager: `item::offers_from_nbt`, `offers_to_nbt`.
+  `DueTrades`: the hooks of `AbstractVillager` read and write it, and those of a class below call them (`above<&ClassHooks::loaded>`). Offers alone, of a zombie villager: `item::offers_from_nbt`, `offers_to_nbt`.
 
 A finished trade: the menu counts the use and says so as an `Effect` (`kTraded`), which is `Game::merchant_traded` - the sound
 timer, then `reward_trade_xp`. `kTradeUpdated` is `notifyTradeUpdated`: yes or no, once a second.

@@ -181,6 +181,16 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                                          yyjson_get_bool(yyjson_obj_get(weather, "raining")),
                                          yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
         }
+        // WanderingTraderData, by its codec's names: any two ints, and what is missing is as in a new world.
+        yyjson_val* trader = yyjson_obj_get(root, "wandering_trader");
+        const auto trader_int = [&](const char* key, i32& to) {
+            if (yyjson_val* v = yyjson_obj_get(trader, key); yyjson_is_int(v)) {
+                const i64 n = yyjson_get_sint(v);
+                if (n >= INT32_MIN && n <= INT32_MAX) to = static_cast<i32>(n);
+            }
+        };
+        trader_int("spawn_delay", out.kept.trader.spawn_delay);
+        trader_int("spawn_chance", out.kept.trader.spawn_chance);
     }
     if (ok) {  // the maps: how many there are, and where they led
         if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
@@ -296,6 +306,9 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
     yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
     yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
+    yyjson_mut_val* trader = yyjson_mut_obj_add_obj(doc, root, "wandering_trader");
+    yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
+    yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
     if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)
         yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
         for (const RandomSequence& s : kept.sequences) {

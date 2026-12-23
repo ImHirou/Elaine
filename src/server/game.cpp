@@ -226,6 +226,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it - where
     // there is weather.
     weather_ = world.kept.time.weather;
+    custom_spawners_.trader.visits = world.kept.trader;
     if (has_weather_ && weather_.raining) {
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;
@@ -1988,6 +1989,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
         case Setting::kSpawnWardens: spawn_wardens_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
+        case Setting::kSpawnWanderingTraders: spawn_wandering_traders_ = on; break;
         case Setting::kSpawnMonsters:  // MinecraftServer.onGameRuleChanged
             spawn_monsters_ = on;
             update_mob_spawning_flags();

@@ -120,6 +120,9 @@ struct ClassHooks {
     bool (*struck)(Game& g, u32 row, u32 bolt) = nullptr;
 
     // ---- where it is, and who is about it
+    // teleport(transition), ahead of Entity's: it is about to be somewhere else, here or in another dimension - as what is sent
+    // there, or on what is.
+    void (*teleports)(Game& g, u32 row) = nullptr;
     // getWalkTargetValue(pos)
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
     // getLightLevelDependentMagicValue

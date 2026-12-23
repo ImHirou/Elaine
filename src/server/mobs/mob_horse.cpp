@@ -602,7 +602,7 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     }
     // doPlayerRide: it stops what it is at, the player looks where it does, and gets on. (TraderLlama's: not on one that a
     // wandering trader leads - and the click has done something all the same.)
-    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_own(row)) return Used::kSuccess;
+    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_lead(row) != kNone) return Used::kSuccess;
     ents_.set_horse_flag(row, entity::horse::kEating, false);
     clear_standing(row);
     ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];

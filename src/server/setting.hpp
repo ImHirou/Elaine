@@ -39,6 +39,7 @@ enum class Setting : u8 {
     kSpawnerBlocksWork,
     kSpawnMobs,
     kSpawnMonsters,
+    kSpawnWanderingTraders,
     kPlayerMovementCheck,
     kElytraMovementCheck,
     kMaxCommandSequenceLength,
