@@ -237,6 +237,9 @@ which has no Brain, `bees`: the hook `debug`.
   of `NEAREST_LIVING_ENTITIES`) may have its turn before that one's first, and then knows nothing for twenty ticks more.
   Forty ticks settle every pair of turns (`SETTLED` in run.py), twenty-five three of four. So a test waits forty before
   it asks what a mob makes of who stands by it, and a step says *whether* something came, never in which tick.
+  Until then it has nobody in mind and strolls (`RandomStroll`, up to ten blocks any way), and what it is to follow waits for that
+  walk to end; one that flies a twentieth of a block a tick is under way for two hundred ticks, and may be out of sight at the end
+  of it. Who is to come to somebody is given a room in which it sees them from everywhere (`_ghastling_room`), not a longer wait.
 - **Whatever begins with a sensor's turn begins in a tick that is drawn**: a path is made then, and 101 ticks later the
   navigation asks whether the mob has come far enough (`doStuckDetection`). A way that is compared tick by tick is that of
   a mob that stood - `MOVEMENT_SPEED` nought - until it wanted to go, and is given its speed back when that question is
