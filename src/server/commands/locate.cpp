@@ -28,7 +28,9 @@ struct Game::Locating {
     bool tag;
     worldgen::Search search;
     u64 began_ns;
-    MapWork* map = nullptr;  // not a command's: a container's map, and nobody is told in words
+    MapWork* map = nullptr;      // not a command's: a container's map, and nobody is told in words
+    LocatedFor found = nullptr;  // ...nor this: an entity's (a dolphin that was given a fish), `who`
+    entity::Handle who = 0;
 };
 
 Game::LocatingList::LocatingList() = default;
@@ -115,6 +117,10 @@ void Game::locate_done(base::Task& t) {
         worldgen::Search search = std::move(l.search);
         g.locating_.waiting.erase(g.locating_.waiting.begin());
         g.map_located(*work, search);
+    } else if (l.found) {
+        const std::unique_ptr<Locating> done = std::move(g.locating_.waiting.front());
+        g.locating_.waiting.erase(g.locating_.waiting.begin());
+        done->found(g, done->who, done->search);
     } else {
         g.answer_locating(l);
         g.locating_.waiting.erase(g.locating_.waiting.begin());
@@ -132,6 +138,20 @@ void Game::queue_map_search(MapWork& work, worldgen::Search&& search) {
     asked->map = &work;
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
+}
+
+// ServerLevel.findNearestMapStructure for an entity, by the same queue: `found` is told what came of it, and whose it was - who
+// may be gone by then. False: this world starts no structures ("if (!generateStructures) return null"), and nobody is told.
+bool Game::queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found) {
+    if (!noise_generator_ || !noise_generator_->has_starts() || locating_.stopped) return false;
+    auto asked = std::make_unique<Locating>();
+    asked->game = this;
+    asked->search = std::move(search);
+    asked->began_ns = base::now_ns();
+    asked->who = who, asked->found = found;
+    locating_.waiting.push_back(std::move(asked));
+    if (!locating_.out) send_locating();
+    return true;
 }
 
 // A filling that is given up while its search waits: the search goes with it (unless a worker has it -

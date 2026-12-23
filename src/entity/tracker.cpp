@@ -366,12 +366,10 @@ namespace {
 
 namespace mobs = proto::gen::mobs;
 
-// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think - but for what is a
-// zombie to whoever sees it all the same: it may be young, and a zombie villager on the way back to a villager.
+// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think.
 ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
-    if (mob != mobs::kNoMob) return mobs::kMobs[mob].classes;
-    return UNLIKELY(is_zombie_body(type)) ? mobs::ClassMask(mobs::kClassZombie) : mobs::ClassMask{};
+    return mob != mobs::kNoMob ? mobs::kMobs[mob].classes : mobs::ClassMask{};
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {
@@ -379,9 +377,7 @@ u32 monster_data(u32 type, u16 monster) {
     const mobs::ClassMask classes = classes_of(type);
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
-        if (monster & cold::kConverting)
-            mask |=
-                bit_of(type == entity_type::kZombieVillager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion);
+        if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -744,9 +740,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
-                    const bool villager = s_.type[e] == entity_type::kZombieVillager;
-                    const u32 converting = villager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion;
-                    if (mask & bit_of(converting)) p = cb::put_entity_bool(p, converting, (c->monster & cold::kConverting) != 0);
+                    if (mask & bit_of(ed::zombie::kDrownedConversion))
+                        p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,

@@ -242,11 +242,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         summon("blaze", 5.0 + beside(0.6, 0.125), -0.4767, -2.0, "NoAI:1b,Silent:1b"),
         summon("blaze", 2.5, -0.4767, 2.5, "NoAI:1b,Silent:1b")), run=3)
     step("...ten ticks on", run=10)
-    # (#cannot_be_pushed_onto_boats is what swims, and a creaking: a squid has no tick here yet, so it pushes nothing.)
-    step("a boat for a golem, a creaking and a stand", lambda: (clear(), summon("oak_boat", -5, 0, 0)), run=40)
+    # (#cannot_be_pushed_onto_boats is what swims, and a creaking.)
+    step("a boat for a golem, a creaking, a squid and a stand", lambda: (clear(), summon("oak_boat", -5, 0, 0)), run=40)
     step("...who do not get in", lambda: (
         summon("iron_golem", -5 + beside(1.4, 0.125), 0, 0, STILL), summon("creaking", -5, 0, beside(0.9, 0.125), "NoAI:1b,Silent:1b"),
-        summon("armor_stand", -5, 0, -beside(0.5, 0.125))), run=6)
+        summon("squid", -5 - beside(0.8, 0.125), 0, 0, "NoAI:1b,Silent:1b"), summon("armor_stand", -5, 0, -beside(0.5, 0.125))), run=6)
     step("a boat that B sits in", lambda: (clear(), summon("oak_boat", 0, 0, 3.0)), run=22)
     step("...", lambda: b.interact(b.shown("kOakBoat")), ticks=10)
     step("a pig at its side stays out", lambda: summon("pig", beside(0.9, 0.125), 0, 3.0, STILL), run=3)

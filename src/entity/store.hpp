@@ -192,13 +192,6 @@ struct Columns {
     const u32* slot;  // a player's is its seat
 };
 
-// What is a zombie and has no mind here: its body is a zombie's all the same - it may be young, which is seen, and makes it
-// smaller and quicker (Zombie.setBaby). (The day one of them gets a mind, its row in the kept keys has to go, and it out of here:
-// server/save/entity_tags.cpp stops the build.)
-constexpr bool is_zombie_body(u32 type) {
-    return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
-}
-
 // "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
 // BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A lead's
 // knot is one too, but is put to no side of a block and has nothing of a Hung's: Game::attached, server/entities/leashes.cpp.)
@@ -325,14 +318,9 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
-    // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
-    // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
-    // where that is below nought, which nothing counts.
-    u64 love_until = 0;
     // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
     // a golden dandelion is taken again (Game::lock_age_mindless).
     u64 age_lock_until = 0;
-    i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
     i32 home_pos[3] = {0, 0, 0};  // Creaking.HOME_POS: the block of the creaking heart that made it (set_creaking_home)

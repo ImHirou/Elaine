@@ -252,8 +252,10 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
         return;  // Entity.playSound: "if (!isSilent())" - which Player.playSound does not ask
     }
     static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
-                                      gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash};
-    static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3);
+                                      gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash,
+                                      gen::sound::kEntityDolphinSplash};
+    static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3 &&
+                  gp::kSplashDolphin == 4);
     const gp::EntityPhysics& how = gp::kEntity[ents_.type[row]];
     // "speed < 0.25f ? getSwimSplashSound() : getSwimHighSpeedSplashSound()" - and only a player has one of its own for the
     // second: what is hostile comes down hard like anything.

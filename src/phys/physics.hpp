@@ -744,6 +744,13 @@ void living_drift(World& w, const Kind& k, Motion& m, Body& b);
 float lerp_rotation(float old, float now);
 // Entity.setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)".
 float clamp_pitch(float pitch);
+// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
+// with a modifier of one, the friction it was given.
+ALWAYS_INLINE float modified_friction(float friction, float modifier) {
+    const float f = 1.0f - (1.0f - friction) * modifier;
+    if (f < 0.0f) return 0.0f;
+    return f <= 1.0f || f != f ? f : 1.0f;  // Math.min(f, 1): what is no number stays none
+}
 // Projectile.getMovementToShoot + shoot: thrown along (x, y, z) at `power` blocks a tick, off by what is
 // drawn - `drawn`: six of RandomSource.nextDouble(), in order (triangle(0, 0.0172275 * uncertainty) of each
 // axis: the first less the second) - and turned that way.

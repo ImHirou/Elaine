@@ -552,6 +552,12 @@ void Game::tick_players() {
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
+        Player& p = players_[pi];
+        if (UNLIKELY(ents_.mounted(pi))) {  // "Math.abs(lastKnownSpeed.horizontalDistance()) > 9.999999747378752E-6"
+            const double x = ents_.x[pi] - p.was_at[0], z = ents_.z[pi] - p.was_at[1];
+            p.went_across = std::sqrt(x * x + z * z) > 9.999999747378752E-6;
+        }
+        p.was_at = {ents_.x[pi], ents_.z[pi]};
     }
 }
 
