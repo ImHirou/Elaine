@@ -214,7 +214,10 @@ def record(p) -> dict:
         forget()
         known = len(a.added)
         lock.console(f"gamemode survival {p.name_b}")
-        lock.console(f"item replace entity {p.name_b} weapon.mainhand with minecraft:{item or 'air'}" + (" 1" if item else ""))
+        lock.console(f"clear {p.name_b}")
+        lock.sync()
+        if item:
+            lock.console(f"give {p.name_b} minecraft:{item} 1")
         b.select(0)
         lock.sync()
         b.c.send("interact", mc.interact(eid))

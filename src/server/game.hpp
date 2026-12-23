@@ -368,7 +368,10 @@ class Game {
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
         u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
-        bool open_counted = false;     // ...and whether they count it among their openers (startOpen: not a spectator)
+        bool open_counted = false;     // ...and whether they count who has them open: what has a lid, no dispenser and no cart
+        // stopOpen of them, as the menu is closed: who watches *now* is not counted down ("if (containerUser.getLivingEntity().
+        // isSpectator())"), whatever they were as they opened it - what ticks counts again without them meanwhile (chest_users).
+        bool counted_down() const { return open_counted && !spectator(); }
         // Player.enderChestInventory (PlayerEnderChestContainer): what an ender chest shows this player, whichever
         // one it opens - and whether the menu that is open shows it (open_data[0] is then the chest whose lid is up).
         ItemStack ender[Chest::kSlots];
