@@ -65,8 +65,6 @@ bool one_of(std::span<const unsigned short> all, u32 id) {
     return false;
 }
 
-BlockPos block_at(const Game::MobTick& t) { return {floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)}; }
-
 }  // namespace
 
 bool Code::young(const Game& g, u32 row) { return Behaviors::is_baby(g, row); }
@@ -192,7 +190,7 @@ void Code::restrict_it(T& t) {
     Game& g = t.g;
     if (g.leashed(t.row) || g.is_vehicle(t.row)) return;
     const i32 radius = young(g, t.row) || !g.equipment(t.row, equip::kBody).empty() ? kSmallRadius : kLargeRadius;
-    const BlockPos at = block_at(t);
+    const BlockPos at = block_position(t.self);
     if (const entity::Home* home = g.ents_.homes.find(t.slot)) {
         // Vec3i.closerThan: "distSqr(pos) < Mth.square(distance)"
         const double x = static_cast<double>(home->at[0]) - static_cast<double>(at.x);

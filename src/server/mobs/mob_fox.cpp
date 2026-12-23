@@ -479,14 +479,11 @@ struct ClassCode<Fox> {
         if (distance_to(t, target) <= 36.0)
             creep(t);
         else
-            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_at(t.g, target), 1.5);
+            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(t.g.ents_, target), 1.5);
     }
     static void creep(T& t) {
         set(t.g, t.row, fox::kInterested | fox::kCrouches, true);
         ai::nav_stop(t.way().nav, t.env.pool);
-    }
-    static BlockPos block_at(const Game& g, u32 row) {
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
     }
 
     static bool pounce_can_use(T& t, const Row&, void*) {
@@ -496,7 +493,8 @@ struct ClassCode<Fox> {
         if (path_clear(t, target)) return true;
         // "getNavigation().createPath(target, 0)": looked for, and not walked.
         ai::Nav& nav = t.way().nav;
-        if (ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_at(t.g, target), 0); path != nav.path)
+        if (ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_position(t.g.ents_, target), 0);
+            path != nav.path)
             t.env.pool.drop(path);
         set(t.g, t.row, fox::kCrouches | fox::kInterested, false);
         return false;
@@ -792,7 +790,7 @@ struct ClassCode<Fox> {
     }
     static void items_go(T& t, const Row&, void*) {
         if (const u32 item = item_about(t); item != kNone)
-            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_at(t.g, item), kPicksUpSpeed);
+            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(t.g.ents_, item), kPicksUpSpeed);
     }
     static void items_tick(T& t, const Row& row, void* state) {
         if (t.g.equipment(t.row, eq::kMainhand).empty()) items_go(t, row, state);
@@ -838,7 +836,7 @@ struct ClassCode<Fox> {
         Game::Targeting how;
         how.combat = true, how.range = 32.0;
         return g.last_hurt_mob(by) != kNone && g.last_hurt_mob_tick(by) < java_add(g.tick_count(by), 600) &&
-               !trusts(g, t.row, by) && g.can_target(t, by, how) && t.self.within_home(block_at(g, by));
+               !trusts(g, t.row, by) && g.can_target(t, by, how) && t.self.within_home(block_position(g.ents_, by));
     }
     static void defend_start(T& t, const Row& row, void* state) {
         TargetState& s = *static_cast<TargetState*>(state);

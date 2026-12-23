@@ -34,6 +34,7 @@
 //     they are in a new vanilla world - teams, statistics, advancements.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 #include "base/log.hpp"
@@ -880,12 +881,9 @@ void Game::die(u32 row, const DamageSource& source) {
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
         if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
     // "if (!level().isClientSide() && hasCustomName()) LOGGER.info("Named entity {} died: {}", this, getCombatTracker()
-    // .getDeathMessage().getString())" - and Entity.toString, but that it names its class where this names its type.
+    // .getDeathMessage().getString())"
     if (UNLIKELY(has_custom_name(row)))
-        LOG_INFO("Named entity %s['%s'/%u, l='%s', x=%.2f, y=%.2f, z=%.2f] died: %s",
-                 std::string(gen::entity_type::kNames[ents_.type[row]]).c_str(), display_name(row).plain().c_str(),
-                 ents_.net_id(row), std::string(kDimensions[dimension_].name).c_str(), ents_.x[row], ents_.y[row], ents_.z[row],
-                 death_message(row).plain().c_str());
+        LOG_INFO("Named entity %s died: %s", log_name(row).c_str(), death_message(row).plain().c_str());
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon))
         dragon_dying(row);
@@ -1392,8 +1390,8 @@ void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
     }
 }
 
-// ...of what may be somebody's, or has a name. (recheckStatus, which LivingEntity.tick asks with every twentieth tick, is asked
-// here alone: what was over by then is over now, and nobody reads the hits but its death, which comes of one.)
+// ...of what may be somebody's, or has a name by now. (recheckStatus, which LivingEntity.tick asks with every twentieth tick, is
+// asked here alone: what was over by then is over now, and nobody reads the hits but its death, which comes of one.)
 void Game::record_fight(u32 row, const DamageSource& source, float damage) {
     Fight& f = fights_.make(ents_.slot[row]);
     const i32 now = tick_count(row);
@@ -1428,17 +1426,6 @@ Text Game::death_message(u32 row) {
     using Entry = Player::CombatEntry;
     const auto tagged = [](const Entry& e, u64 tag) { return (dmg::kTypes[e.type].tags & tag) != 0; };
     const auto row_of = [&](entity::Handle h) { return h ? ents_.resolve(h) : kNone; };
-    // What the entity that is named holds in its hand, if that has a name of its own.
-    const auto named_item = [&](u32 who, ItemStack& held) {
-        if (who == kNone || !living(who)) return false;
-        if (who < players_.size()) {
-            held = players_[who].menu.inv.selected_item();
-        } else if (const entity::Cold* c = ents_.cold(who)) {
-            held = c->worn[item::equip::kMainhand];
-        }
-        return !held.empty() && held.patch() &&
-               item::patches().find(held.patch(), item::component::kCustomName).state == item::Patches::State::kSet;
-    };
     const Entry& killing = combat.back();
     const dmg::Type& type = dmg::kTypes[killing.type];
     // getMostSignificantFall: the hit before the furthest fall - or, where none was far enough,
@@ -1476,7 +1463,7 @@ Text Game::death_message(u32 row) {
         const u32 killer = row_of(killing.cause), attacker = row_of(knocked_off->cause);
         const auto assisted = [&](u32 who, std::string_view with_item, std::string_view without) {
             ItemStack held;
-            if (named_item(who, held))
+            if (holds_named(who, held))
                 return tr(with_item).arg(victim).arg(display_name(who)).arg(item_display_name(held, item::kHeavyPatchBytes));
             return tr(without).arg(victim).arg(display_name(who));
         };
@@ -1484,19 +1471,39 @@ Text Game::death_message(u32 row) {
         if (killer != kNone) return assisted(killer, "death.fell.finish.item", "death.fell.finish");
         return tr("death.fell.killer").arg(victim);
     }
-    std::string key = "death.attack.";
-    key += type.message_id;
     if (type.death_message == dmg::kMessageIntentionalGameDesign) {
+        std::string key = "death.attack.";
+        key += type.message_id;
         Text link = tr("chat.square_brackets").arg(tr(key + ".link"));
         link.open_url("https://bugs.mojang.com/browse/MCPE-28723").hover_text(Text::literal("MCPE-28723"));
         return tr(key + ".message").arg(victim).arg(std::move(link));
     }
-    // DamageSource.getLocalizedDeathMessage
-    const u32 cause = row_of(killing.cause), direct = row_of(killing.direct);
+    return attack_message(row, killing);
+}
+
+// What `who` holds in its hand, if that has a name of its own.
+bool Game::holds_named(u32 who, ItemStack& held) const {
+    if (who == kNone || !living(who)) return false;
+    if (who < players_.size()) {
+        held = players_[who].menu.inv.selected_item();
+    } else if (const entity::Cold* c = ents_.cold(who)) {
+        held = c->worn[item::equip::kMainhand];
+    }
+    return !held.empty() && held.patch() &&
+           item::patches().find(held.patch(), item::component::kCustomName).state == item::Patches::State::kSet;
+}
+
+// DamageSource.getLocalizedDeathMessage(victim), of the source of a hit.
+Text Game::attack_message(u32 row, const Player::CombatEntry& hit) {
+    const auto row_of = [&](entity::Handle h) { return h ? ents_.resolve(h) : kNone; };
+    const Text victim = display_name(row);
+    std::string key = "death.attack.";
+    key += dmg::kTypes[hit.type].message_id;
+    const u32 cause = row_of(hit.cause), direct = row_of(hit.direct);
     if (cause != kNone || direct != kNone) {
         const Text name = display_name(cause != kNone ? cause : direct);
         ItemStack held;
-        if (named_item(cause, held))
+        if (holds_named(cause, held))
             return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held, item::kHeavyPatchBytes));
         return tr(key).arg(victim).arg(name);
     }
@@ -1511,6 +1518,23 @@ Text Game::death_message(u32 row) {
         return tr(key + ".player").arg(victim).arg(display_name(credit));
     }
     return tr(key).arg(victim);
+}
+
+// Entity.toString, for the log - but that this names its type where vanilla names its class, and its dimension where vanilla has
+// the name of the world, the same in all three.
+std::string Game::log_name(u32 row) const {
+    char where[128];
+    std::snprintf(where, sizeof where, "x=%.2f, y=%.2f, z=%.2f]", ents_.x[row], ents_.y[row], ents_.z[row]);
+    std::string out(gen::entity_type::kNames[ents_.type[row]]);
+    out += "['";
+    out += display_name(row).plain();
+    out += "'/";
+    out += std::to_string(ents_.net_id(row));
+    out += ", l='";
+    out += kDimensions[dimension_].name;
+    out += "', ";
+    out += where;
+    return out;
 }
 
 // ServerPlayer.die: its client is shown the death screen with what it died of, everyone reads

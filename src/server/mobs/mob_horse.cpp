@@ -656,7 +656,7 @@ bool Game::horse_jumps(u32 row) const { return saddled(row); }
 // for being any.)
 void Game::horse_jump(u32 row, i32) {
     stand_if_possible(row);
-    const bool wet = ents_.type[row] == entity_type::kSkeletonHorse && movers_[ents_.slot[row]].body.in_water;
+    const bool wet = ents_.type[row] == entity_type::kSkeletonHorse && in_water(row);
     mob_play_sound(row, wet ? snd::kEntitySkeletonHorseJumpWater : voice_of(ents_.type[row], age_of(row) < 0).jumps, 0.4f, 1.0f);
 }
 

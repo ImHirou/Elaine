@@ -3386,7 +3386,8 @@ class Game {
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
     // CombatTracker. A player's is its own (Player::combat); that of what may be somebody's (entity::is_tamable) and of what has
-    // a name of its own is a Fight, for its owner, and the log, are told what it died of; nobody reads any other's.
+    // a name of its own is a Fight, for its owner, and the log, are told what it died of; nobody reads any other's. (From when it
+    // has its name: vanilla's has the hits of before too, and may say that one that was named as it fell was doomed to.)
     struct Fight {
         std::vector<Player::CombatEntry> hits;
         i32 last_damage_tick = 0;  // in its own ticks
@@ -3398,6 +3399,9 @@ class Game {
     void record_fight(u32 row, const DamageSource& source, float damage);
     void recheck_combat(u32 pi);
     text::Text death_message(u32 row);
+    text::Text attack_message(u32 row, const Player::CombatEntry& hit);
+    bool holds_named(u32 who, item::ItemStack& held) const;
+    std::string log_name(u32 row) const;
     void hurt_by_player(u32 row, const DamageSource& source);  // LivingEntity.resolvePlayerResponsibleForDamage
     void tick_player_health(u32 pi);
     void tick_player_body(u32 pi);
@@ -3615,7 +3619,8 @@ class Game {
     bool in_water_or_rain(u32 row) const;                                           // Entity.isInWaterOrRain
     // Entity.isInWater, of anybody that lives: as the tick of its body found it last - so a player who sits in a boat is in none
     // that stands lower than its rim (getFluidInteractionBox), whatever Player::in_water says, which goes by their box alone.
-    // in_any_water: ...and of what has no tick here (a mannequin), by where it stands.
+    // in_any_water: ...and of what no Mover's kind moves - a mannequin; a player too, who then is in water while they sit in a
+    // boat: of a player ask in_water -, by its box where it stands.
     bool in_water(u32 row) const {
         const u32 slot = ents_.slot[row];
         return slot < movers_.size() && movers_[slot].body.in_water;

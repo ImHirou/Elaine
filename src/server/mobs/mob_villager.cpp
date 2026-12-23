@@ -15,6 +15,7 @@
 #include <algorithm>
 
 #include "base/among.hpp"
+#include "base/log.hpp"
 #include "item/codec.hpp"
 #include "item/container.hpp"
 #include "proto/wire.hpp"
@@ -557,9 +558,13 @@ void Villagers::write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w,
 
 // ---------------------------------------------------------------------------- how it goes
 
-// die: "if (source.getEntity() != null) tellWitnessesThatIWasMurdered(murderer); releaseAllPois(); super.die(source)" - all of it
+// die: "LOGGER.info("Villager {} died, message: '{}'", this, source.getLocalizedDeathMessage(this).getString())", of every one -
+// who has a name has LivingEntity's line behind it -; "if (source.getEntity() != null) tellWitnessesThatIWasMurdered(murderer);
+// releaseAllPois(); super.die(source)" - all of it
 // before a zombie that did it makes another of it (killedEntity is LivingEntity.die's).
 void Villagers::die(Game& g, u32 row, const entity::DamageSource& source) {
+    LOG_INFO("Villager %s died, message: '%s'", g.log_name(row).c_str(),
+             g.attack_message(row, g.combat_entry(row, source, 0.0f)).plain().c_str());
     if (source.cause != entity::kNoEntity)
         if (const u32 murderer = g.ents_.by_slot(source.cause); murderer != kNone) tell_witnesses(g, row, murderer);
     release_all_pois(g, row);
