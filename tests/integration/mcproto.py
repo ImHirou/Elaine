@@ -1424,8 +1424,9 @@ class Client:
                 body = frame[r.i:]
                 # A vanilla client takes a stored frame of any size (CompressionDecoder); a vanilla
                 # server never sends one that reaches the threshold, and neither does ours - but
-                # for player_chat, each recipient's own frame of one message, which it leaves as it is.
-                assert len(body) < self.threshold or (self.state == "play" and body[0] == IDS["play"]["cb"]["player_chat"]), \
+                # for player_chat, each recipient's own frame of one message, which it leaves as it is, and for a
+                # long recipe book that nobody else has been sent (BookFrames).
+                assert len(body) < self.threshold or (self.state == "play" and body[0] in (IDS["play"]["cb"]["player_chat"], IDS["play"]["cb"]["recipe_book_add"])), \
                     f"stored body of {len(body)} bytes >= threshold {self.threshold}"
             else:
                 self.deflated += 1

@@ -256,6 +256,44 @@ out by hand, without a server: run it after a change of either. What to know whe
 - A module that breaks off, or is not through in four minutes, loses none of the steps it had - if it has one part, keeps a dict of its parts,
   or puts them into `p.steps(part)` -, and the next one is played. A loop of a module's own that waits for something counts its rounds.
 
+## The recipe book
+
+**Two numbers.** A recipe is `RecipeNumber`, its place among all ids (above): what is known, kept on disk, given and awarded goes by it. What a
+client calls it by is a **display**'s number, and only the packets have those: a recipe may be shown in several ways (`map_cloning` in eight), a
+special one (`CustomRecipe`, and what is brewed) in none. They are numbered as `RecipeManager.unpackRecipeInfo` does, recipe by recipe in the order
+of the ids, and so are the groups. `tools/mcgen/gen_recipe_book.py` writes each display out as the bytes of its `RecipeDisplayEntry`, from the
+classes it holds to a digest (`PORTED`: a version that changes one of them stops the generator); nothing is encoded at run time. Only
+`recipe_book.cpp` reads that table.
+
+- **Which recipe it was.** Whatever makes something finds a row of a table of `item/recipes.hpp` - `item::craft`'s `recipe`, `item::Smelting::recipe`,
+  `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself (`Menu::award_used`): behind the statistic of what is taken, an effect with what lay in the grid
+  (`Effect::kRecipeUsed`), done with the click's others in their order; a furnace by `Game::furnace_taken`. A new place that crafts for a player asks
+  `Game::may_make` before it shows a result and calls `Game::recipe_used` when it is taken (`RecipeCraftingHolder`).
+- **Learning goes through `Game::award_recipes`**, forgetting through `reset_recipes`: they tell the client, count what vanilla counts - displays,
+  not recipes - and say `RECIPE_UNLOCKED`, which may award, and so come back in before the packet has gone out. For one that is known
+  it is a bit test and allocates nothing: every stick that is made asks.
+- **What a book is told of many recipes is made once** (`BookFrames`): a frame is known by the bits of what is in it and kept for whoever is to be told the
+  very same - all whom `/recipe give @a *` reaches, all who join knowing the same. A long one is stored for the first, who may be the only one, and
+  deflated for the second (the numbers: `recipe_book.hpp`).
+- **A recipe laid into a grid** (`Menu::place_recipe`, `place_recipe.cpp`) is `ServerPlaceRecipe` whole. What serves which ingredient is
+  `StackedItems`, vanilla's search by words of bits; of several items that would do vanilla takes whichever its hash map has first, and here it is the
+  one that lies first in the inventory. While a crafting table's grid is filled its result is not worked out (`placing_`); the player's own is told with
+  every cell, as in vanilla. What it costs is counted (`Menu::kPlacing`) and paid as whatever else a menu makes for its client: past that a click does
+  nothing, and the menu is shown.
+- **`limited_crafting`**: a grid asks `may_make` when it changes, not when the rule does or a recipe is learnt - what lies there stays as it is until it
+  is touched, as in vanilla. Every client is told by game event 12, one that joins in its login.
+- On disk (`RecipeBook::save`, version 1): the settings, how many recipes there are - another number is another data version, whose bits mean
+  other recipes: begun anew - and two bits a recipe. Nobody who knows nothing has any bytes there.
+
+Compared by `compare.py records_probe -k recipe` (and `-k knowledge_book`, `-k limited_crafting`): `recipe_table` holds every display to the real server's,
+field by field.
+
+**Where this differs from vanilla.** A recipe of another kind than the menu's - no client's book shows one there -: nothing is done. Vanilla lays none
+either: with enough for it it throws (`recipeMatches` casts it to what it is not), and only where there is not enough it clears the grid and sends the ghost.
+
+`limited_crafting` is told where vanilla tells it, when it changes and at the join, and at no crossing: a client forgets it with every `respawn`
+(`ClientPacketListener.handleRespawn`), on either server, and nothing in it reads it.
+
 ## What is left out
 
 - **Whoever fed an animal and is in another dimension when it is bred**: in vanilla the statistic and the criterion are that player's all the

@@ -1224,6 +1224,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
     login.show_death_screen = true;
+    login.limited_crafting = limited_crafting_;
     login.dimension_type = dim_.type;
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
@@ -1500,8 +1501,9 @@ void Game::respawn(u32 pi) {
         for (u32 side = 0; side < 2; ++side)
             if (ents_.make_cold(pi).shoulder_parrot[side])
                 ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
-    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
-    if (!whole && !p.spectator()) p.menu.inv.selected = 0;
+    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays. (Who has died can have
+    // what lies in its grid, or on its cursor, put into the inventory behind that - a recipe asked for, a menu shut -: gone.)
+    if (!whole && !p.spectator()) p.menu.forget();
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
     // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;
@@ -2295,9 +2297,20 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (rd.done()) on_rename_item(pi, typed.name);
             break;
         }
-        case sbid::kPlaceRecipe: {  // handlePlaceRecipe: the recipe book is not here, but it is a thing the player did
-            sb::PlaceRecipe::decode(rd);
-            if (rd.done()) acted(pi);
+        // The recipe book: server/records/recipe_book.cpp.
+        case sbid::kPlaceRecipe: {
+            const auto c = sb::PlaceRecipe::decode(rd);
+            if (rd.done()) on_place_recipe(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookSeenRecipe: {
+            const auto c = sb::RecipeBookSeenRecipe::decode(rd);
+            if (rd.done()) on_recipe_seen(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookChangeSettings: {
+            const auto c = sb::RecipeBookChangeSettings::decode(rd);
+            if (rd.done()) on_recipe_book_settings(pi, c);
             break;
         }
         case sbid::kContainerButtonClick: {
