@@ -41,7 +41,9 @@ def _vbrain_asks(a: Client, what, ticks: int, every: int = 10) -> int | None:
 def _vbrain(a: Client, dx: float, dz: float, more: str = "", tag: str = "v"):
     """A villager, so far from Alice, that stands on the ground - and what else its tag says."""
     x, y, z = VBRAIN
-    return _mob(a, "kVillager", f'summon villager {x + dx} {y} {z + dz} {{OnGround:1b,Tags:["{tag}"]{more}}}')
+    e = _mob(a, "kVillager", f'summon villager {x + dx} {y} {z + dz} {{OnGround:1b,Tags:["{tag}"]{more}}}')
+    settle(a, ticks=1)                              # (what its brain holds is told behind the villager itself)
+    return e
 
 
 def _vbrain_one(tag: str = "v") -> str:
@@ -130,6 +132,7 @@ def villager_brain_takes_up_a_trade(srv: Server):
     x, y, z = VBRAIN
     P = mc.VILLAGER_PROFESSION
     job = (x + 8, y, z)
+    _vbrain_pen(a, 3, -4, 7, 10, high=2)            # (nobody is thirty blocks off when its turn comes)
     run_command(a, f"setblock {job[0]} {job[1]} {job[2]} composter")
     nitwit = _vbrain(a, 7.5, 2.5, ',VillagerData:{type:"minecraft:plains",profession:"minecraft:nitwit",level:1}', tag="nitwit")
     v = _vbrain(a, 3.5, 0.5)
@@ -424,8 +427,10 @@ def villager_brain_lies_there_still_when_the_server_comes_back():
         where = lambda: tag_numbers(_entity_tag(a, _vbrain_one("put"), "Pos"))                      # noqa: E731
         step_game(a, 1)
         assert _vbrain_lies(put) == second and math.dist(where(), (second[0] + 0.5, second[1] + 0.6875, second[2] + 0.5)) < 1e-9, where()
-        step_game(a, 10)
-        assert math.dist(where(), (second[0] + 0.5, second[1] + 0.5625, second[2] + 0.5)) < 1e-9, where()
+        # (Its tag does not say that the bed is taken. So when it finds that bed for its own - its first look is drawn, of twenty ticks - it is laid
+        # over it once more: SleepInBed.)
+        on_it = (second[0] + 0.5, second[1] + 0.5625, second[2] + 0.5)
+        assert _vbrain_waits(a, lambda: math.dist(where(), on_it) < 1e-9, 10, step=1) is not None, where()
     finally:
         if srv is not None:
             srv.stop()
@@ -877,6 +882,8 @@ def villager_brain_plays(srv: Server):
     run_command(a, "kill @e[type=villager]")
     step_game(a, 22)
     run_command(a, "time set 3000")
+    # (In a pen: one that has strolled off by then gives its bed up after a hundred ticks on the way, MAX_TIME_TO_REACH_BED.)
+    _vbrain_pen(a, 7, -1, 5, 6, high=2)
     foot, head = _vbrain_bed(a, 9, 0)
     alone = _vbrain(a, 7.5, 2.5, young, tag="alone")
     # Two parts in five or six of what begins at once, and the rest is over in half a hundred ticks.
