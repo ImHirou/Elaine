@@ -5,7 +5,7 @@
 // mob_zombie_villager.cpp's: what it is goes over as its tag has it (`write`, `loaded`).
 //
 // What is another here than in vanilla:
-//   * what it has heard is told and saved in the order it was heard in, not in a hash map's (gossips.hpp);
+//   * what it has heard is told and saved in the order of whose it is, not in a hash map's (gossips.hpp);
 //   * a place it holds in another dimension is free a loop later (Game::release_place).
 //
 // What is NOT here: the statistic TALKED_TO_VILLAGER, and the two lines of vanilla's log, of one that dies and of one that is
@@ -534,17 +534,18 @@ void Villagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
     if (const auto fn = above<&ClassHooks::loaded>(m.type, mobs::kClassVillager)) fn(g, row, m, tag);
     VillagerOwn& own = server::own<VillagerOwn>(m, mobs::kClassVillager);
     own.food_level = byte_or(tag, "FoodLevel", 0);
-    own.gossips.clear();
     // GossipContainer.CODEC: a list of {Target: a UUID, Type: a GossipType, Value: more than nought}; what is none of those is
     // left out, and the others are read (TagValueInput.read).
+    std::vector<Gossips::Said> said;
     if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
         for (const nbt::Tag e : gossips.elements()) {
             Uuid of;
             const nbt::Tag kind = e.type == nbt::kCompound ? e.get("Type") : nbt::Tag{}, value = e.get("Value");
             if (kind.type != nbt::kString || !value.numeric() || !uuid_of(e.get("Target"), of)) continue;
             for (u32 k = 0; k < Gossips::kKinds; ++k)
-                if (kind.str() == Gossips::kind(k).name) own.gossips.put(of, k, value.as_int());
+                if (kind.str() == Gossips::kind(k).name) said.push_back({of, k, value.as_int()});
         }
+    own.gossips.read(std::move(said));
     own.xp = int_or(tag, "Xp", 0);
     own.last_restock = long_or(tag, "LastRestock", 0);
     own.last_gossip_decay = long_or(tag, "LastGossipDecay", 0);

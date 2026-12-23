@@ -252,13 +252,14 @@ def test_villager_restocks_where_it_works(srv: Server):
                                 + f',Brain:{{memories:{{"minecraft:job_site":{works}}}}}', at=f"{x + 2.5} {y} {z + dz + 0.5}")
     one = lambda name: f"@e[tag={name},limit=1]"          # noqa: E731
     number = lambda name, path: int(_entity_tag(a, one(name), path)) if _trader_is(a, one(name), path) else 0        # noqa: E731
-    # (It works once in three hundred ticks, and in one of two of them it does not: WorkAtPoi.)
+    WORKS = mc.SOUND["kEntityVillagerWorkFarmer"]
+    # Everybody hears one work, and it restocks in that tick. (Once in three hundred ticks, when nothing else of its day is begun: WorkAtPoi.)
+    worked = lambda: {name for name, v in those.items() if any(s[0] == WORKS and math.dist(s[2], v.pos) < 1.0 for s in a.sounds)}       # noqa: E731
     for _ in range(40):
         step_game(a, 40)
-        if all(_trader_is(a, one(name), 'Brain.memories."minecraft:last_worked_at_poi"') for name in cases):
+        if len(worked()) == len(cases):
             break
-    else:
-        raise AssertionError("not all of them have worked in sixteen hundred ticks")
+    assert worked() == set(cases), "in sixteen hundred ticks not all of them have worked"
     got = {name: (number(name, "Offers.Recipes[0].uses"), number(name, "Offers.Recipes[0].demand"), number(name, "RestocksToday")) for name in cases}
     assert got == {name: case[3] for name, case in cases.items()}, got
     last = lambda name: int(_entity_tag(a, one(name), "LastRestock").rstrip("L"))         # noqa: E731
@@ -452,7 +453,8 @@ def test_villager_leaves_its_bed_to_another(srv: Server):
         for _ in range(ticks // 10):
             step_game(a, 10)
             reads()
-            if _trader_is(a, f"@e[tag={tag},limit=1]", 'Brain.memories."minecraft:home"'):
+            # (With a distance @e asks nobody in another dimension, where Bob will be: an answer from there comes some loops later.)
+            if _trader_is(a, f"@e[tag={tag},limit=1,distance=..64]", 'Brain.memories."minecraft:home"'):
                 return True
         return False
 

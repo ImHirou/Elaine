@@ -52,6 +52,14 @@ def record(p) -> dict:
         a.absorb()
         return got
 
+    def nameless(title: str) -> str:
+        """A screen's type and title without whose they are: a name says its UUID twice, as it is inserted and as a hand on it is told."""
+        at = title.find("insertion".encode().hex() + "0024") + 22
+        if at < 22:
+            return title
+        text = title[at:at + 72]
+        return title.replace(text, "(it)").replace(bytes.fromhex(text).decode().replace("-", ""), "(it)")
+
     def click(eid: int, hand: int = 0) -> dict:
         """What B's right button on it opens, and what is seen and heard of it."""
         mark, heard = len(b.log), len(a.sounds)
@@ -63,7 +71,7 @@ def record(p) -> dict:
             if name in ("open_screen", "merchant_offers"):
                 r = mc.Reader(bytes.fromhex(packet))
                 told["window"] = r.varint()
-                told[name] = r.d[r.i:].hex()
+                told[name] = nameless(r.d[r.i:].hex())
         told["heard"] = [name for sound in a.sounds[heard:] for name in HEARD if sound == mc.SOUND[name]]
         return told
 

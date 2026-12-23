@@ -40949,11 +40949,12 @@ def a_villager_minds_who_hits_it(srv: Server):
     assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "50") and angry() == 2
     step_game(a, 11)
     hit("@e[tag=zombie,limit=1]", "mob_attack")
-    assert _gossip(a, _dashed(v), 0)[2] == "50" and angry() == 2
-    assert _gossip(a, _dashed(v), 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    zombie = (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    heard = lambda: {_gossip(a, _dashed(v), i) for i in range(2)}           # noqa: E731  (in no order: vanilla has them in hash maps)
+    assert heard() == {(alice, '"minor_negative"', "50"), zombie} and angry() == 2
     step_game(a, 11)
     hit("Alice", "player_attack", 100)          # (it is dying: a selector finds it no more, but its UUID does)
-    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "75") and angry() == 2
+    assert heard() == {(alice, '"minor_negative"', "75"), zombie} and angry() == 2
 
 
 @test()
