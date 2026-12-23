@@ -234,6 +234,7 @@ struct Traveller final : Parcel {
     // ---- who it is: what its login said (encode_join's bytes), and what is kept of it
     // (write_player's bytes) - passed on unread by whoever does not own it.
     std::vector<u8> join;
+    std::string known_as;  // of a join: the name it was last seen under (Names::joined), its own where it was not
     bool has_file = false;
     std::vector<u8> file;
     // ---- what its connection sent on the way. `closed`: it closed before it was handed over - it

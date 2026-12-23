@@ -586,6 +586,15 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
+    // KnowledgeBookItem.use (server/records/recipe_book.cpp): used up, whatever it says, and its menu is told anew for that.
+    if (kind == gen::item_kind::kKnowledgeBook) {
+        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        const Used used = use_knowledge_book(pi, held, u.hand);
+        if (!told_anew()) tell_menu(pi);
+        if (used == Used::kSuccess) swing(pi, u.hand, {}, false);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;

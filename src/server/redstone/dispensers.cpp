@@ -387,9 +387,8 @@ bool crafter_triggered(BlockState s, const BlockInfo& info) { return (s - info.f
 u32 crafter_front(BlockState s, const BlockInfo& info) {
     return kFrontOfOrientation[(s - info.first_state) / crafter::kOrientationStride % 12];
 }
-// The number (server/records/recipe_book.hpp) of the recipe that item::craft names by its row. The recipe book has the table of
-// it; until it does, this is no recipe's, and no advancement asks for that one.
-RecipeNumber crafted_recipe(u32) { return kNoRecipe; }
+// The number (server/records/recipe_book.hpp) of the recipe that item::craft names by its row.
+RecipeNumber crafted_recipe(u32 row) { return recipe_number(item::RecipeTable::kCrafting, row); }
 
 }  // namespace
 

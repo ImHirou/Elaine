@@ -45,6 +45,11 @@ value nests is looked at once for each level (a line is read again for every let
 `resource_or_id` lets it; and what it may cost to carry out is known, and refused, before anything is done (`ItemModifier::rounds`,
 `item::kMaxPatchBytes` while a stack is put together, `Slots::kMostPacked`).
 
+**What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
+the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed
+as `SharedSuggestionProvider.suggest` does. **A command that names somebody who may not be here** takes a `profile` and asks
+`Game::Gate::profiles`, never the roster (`access.md`, "Names").
+
 **A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
 (`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
 <dimension>` at `execute` (`cmd::Chain` says which). What such a node does to the source is done in

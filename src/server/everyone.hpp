@@ -86,6 +86,8 @@ struct RosterWord {
     // When it was put at the end of PlayerList.players - it joined, it came back from death: the order of that
     // list is the order of these, whichever dimension each is in (one clock for every thread: base::now_ns).
     u64 listed_ns = 0;
+    // kArrived: whence it is connected (server/access.hpp: Address), which `/ban-ip` asks of everyone who is online.
+    u64 address_hi = 0, address_lo = 0;
 };
 
 // A game's copy of the roster's rows of the players that are in other games: by seat.
@@ -101,6 +103,7 @@ class Roster {
         // them, and the end alone asks for them (Game::can_teleport) - so what the end has here is what is.
         bool seen_credits = false;
         Uuid uuid{};
+        Uuid address{};  // RosterWord::address_hi, address_lo
         std::string name;
         std::vector<u8> profile;  // put_profile_wire's bytes
     };
@@ -123,6 +126,7 @@ class Roster {
                 row.listed_ns = w.listed_ns;
                 row.seen_credits = w.seen_credits != 0;
                 row.uuid = {w.uuid_hi, w.uuid_lo};
+                row.address = {w.address_hi, w.address_lo};
                 row.name.assign(reinterpret_cast<const char*>(tail.data()), w.name_len);
                 row.profile.assign(tail.begin() + w.name_len, tail.end());
                 return &row;

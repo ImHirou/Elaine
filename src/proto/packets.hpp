@@ -267,6 +267,7 @@ struct GameEvent {
     static constexpr u8 kThunderLevelChange = 8;
     static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
+    static constexpr u8 kLimitedCrafting = 12;       // the game rule limited_crafting is on (param 1) or off (0)
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
     float param;
@@ -1853,6 +1854,61 @@ struct ContainerClose {
     u8* encode(u8* p) const { return put_varint(p, container_id); }
 };
 
+// ---------------------------------------------------------------- the recipe book
+// ClientboundRecipeBookAddPacket: what its book shows from now on - and nothing else, with `replace`. An entry is the bytes of a
+// RecipeDisplayEntry, which are the same for everybody (server/records/recipe_book.cpp has them), and a byte of two flags.
+struct RecipeBookAdd {
+    static constexpr u32 kId = ids::play::cb::kRecipeBookAdd;
+    static constexpr u8 kNotification = 1;  // a toast says that it was unlocked
+    static constexpr u8 kHighlight = 2;     // it is shown as new, until its client has looked at it
+    struct Entry {
+        std::span<const u8> display;
+        u8 flags;
+    };
+    std::span<const Entry> entries;
+    bool replace;
+    usize bound() const {
+        usize n = kVarIntMaxBytes + 1;
+        for (const Entry& e : entries) n += e.display.size() + 1;
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(entries.size()));
+        for (const Entry& e : entries) p = put_u8(put_bytes(p, e.display.data(), e.display.size()), e.flags);
+        return put_bool(p, replace);
+    }
+};
+// ClientboundRecipeBookRemovePacket: the displays (RecipeDisplayId) that are no longer in it.
+struct RecipeBookRemove {
+    static constexpr u32 kId = ids::play::cb::kRecipeBookRemove;
+    std::span<const u32> displays;
+    usize bound() const { return kVarIntMaxBytes * (1 + displays.size()); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(displays.size()));
+        for (const u32 d : displays) p = put_varint(p, d);
+        return p;
+    }
+};
+// ClientboundRecipeBookSettingsPacket (RecipeBookSettings.STREAM_CODEC): of a crafting grid's book, a furnace's, a blast
+// furnace's and a smoker's whether it is open, and whether it shows only what can be made. `bits`: two for each, in that order.
+struct RecipeBookSettings {
+    static constexpr u32 kId = ids::play::cb::kRecipeBookSettings;
+    u8 bits;
+    usize bound() const { return 8; }
+    u8* encode(u8* p) const {
+        for (u32 k = 0; k < 8; ++k) p = put_bool(p, bits >> k & 1);
+        return p;
+    }
+};
+// ClientboundPlaceGhostRecipePacket: what would have to lie in the grid of that menu; a RecipeDisplay's bytes.
+struct PlaceGhostRecipe {
+    static constexpr u32 kId = ids::play::cb::kPlaceGhostRecipe;
+    u32 container_id;
+    std::span<const u8> display;
+    usize bound() const { return kVarIntMaxBytes + display.size(); }
+    u8* encode(u8* p) const { return put_bytes(put_varint(p, container_id), display.data(), display.size()); }
+};
+
 // ---------------------------------------------------------------- the world
 // Level.blockEvent: two bytes for the block at a position, whose meaning is the block's own
 // (a chest: 1, the number of players that have it open - its lid). The block is named by its
@@ -1975,6 +2031,18 @@ struct TestInstanceBlockStatus {
         if (has_size)
             for (const i32 v : size) p = put_varint(p, static_cast<u32>(v));
         return p;
+    }
+};
+
+// ClientboundSelectAdvancementsTabPacket: the root whose tree the advancements screen shows, or none (writeNullable: a bool, then
+// the id). (update_advancements is UpdateAdvancements, server/records/advancements.hpp: what is in it is a table's.)
+struct SelectAdvancementsTab {
+    static constexpr u32 kId = ids::play::cb::kSelectAdvancementsTab;
+    std::string_view tab;  // empty: none
+    usize bound() const { return 1 + str_bound(tab); }
+    u8* encode(u8* p) const {
+        p = put_bool(p, !tab.empty());
+        return tab.empty() ? p : put_str(p, tab);
     }
 };
 
@@ -2374,10 +2442,10 @@ struct BundleItemSelected {
 };
 
 // ServerboundPlaceRecipePacket: CONTAINER_ID, RecipeDisplayId (a VarInt), BOOL useMaxItems - a click in the recipe
-// book. (There is no recipe book here: what is read of it is that the player did something.)
+// book.
 struct PlaceRecipe {
     u32 container_id;
-    u32 recipe;
+    u32 recipe;  // (any number: whose display it is, if anybody's, is asked of the table)
     bool use_max_items;
     static PlaceRecipe decode(Reader& r) {
         PlaceRecipe p;
@@ -2386,6 +2454,28 @@ struct PlaceRecipe {
         p.use_max_items = r.boolean();
         return p;
     }
+};
+
+// ServerboundRecipeBookChangeSettingsPacket: which book (RecipeBookType: a crafting grid's, a furnace's, a blast furnace's, a
+// smoker's), and whether it is open and shows only what can be made.
+struct RecipeBookChangeSettings {
+    static constexpr u32 kBooks = 4;
+    u32 book;
+    bool open, filtering;
+    static RecipeBookChangeSettings decode(Reader& r) {
+        RecipeBookChangeSettings p;
+        p.book = r.varint();
+        if (p.book >= kBooks) r.ok = false;  // readEnum
+        p.open = r.boolean();
+        p.filtering = r.boolean();
+        return p;
+    }
+};
+
+// ServerboundRecipeBookSeenRecipePacket: its client has looked at a display that was highlighted - any VarInt.
+struct RecipeBookSeenRecipe {
+    u32 recipe;
+    static RecipeBookSeenRecipe decode(Reader& r) { return {r.varint()}; }
 };
 
 // ServerboundContainerSlotStateChangedPacket: a slot of a crafter is shut, or opened.
@@ -2868,6 +2958,20 @@ struct SetBeacon {
 struct SelectTrade {
     i32 item = 0;
     static SelectTrade decode(Reader& r) { return {static_cast<i32>(r.varint())}; }
+};
+
+// ServerboundSeenAdvancementsPacket: what the advancements screen is at (readEnum) - OPENED_TAB, and the root whose tree it shows
+// (readIdentifier), or CLOSED_SCREEN, and nothing.
+struct SeenAdvancements {
+    static constexpr u32 kOpenedTab = 0, kActionCount = 2;
+    u32 action = 0;
+    Identifier tab;  // (views into the packet)
+    static SeenAdvancements decode(Reader& r) {
+        SeenAdvancements s;
+        s.action = detail::ordinal(r, kActionCount);
+        if (s.action == kOpenedTab && !parse_identifier(r.utf(32767), s.tab)) r.ok = false;
+        return s;
+    }
 };
 
 }  // namespace sb

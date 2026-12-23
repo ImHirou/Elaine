@@ -33,7 +33,7 @@
 //   * an orb that follows a player who has gone (vanilla's keeps flying to where that one was:
 //     a reference to an entity that is no more) looks for another;
 //   * vanilla's own sequence of draws (the game's source for everything);
-//   * the rule keep_inventory (as it is made), statistics, advancements, the recipes a furnace's player is given.
+//   * the rule keep_inventory (as it is made).
 #include <algorithm>
 #include <cmath>
 
@@ -573,8 +573,8 @@ void Game::furnace_used_recipe(Furnace& f, u32 recipe) {
 // the recipes it has used are worth lies at this place as orbs - each recipe its experience
 // times how often it was used, a fraction of a point by chance (createExperience) - and the
 // furnace owes nothing more. (A recipe this server does not have gives none, as one a vanilla
-// server does not have.)
-void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
+// server does not have.) `recipes`: which they were, for who takes something out of it (Game::furnace_taken).
+void Game::pop_furnace_experience(Furnace& f, double x, double y, double z, std::vector<RecipeNumber>* recipes) {
     nbt::Doc doc;
     const nbt::Tag used = kept_entry(f.keep, "RecipesUsed", doc);
     if (used.type != nbt::kCompound) return;
@@ -585,8 +585,11 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z) {
     };
     std::vector<Owed> owed;
     for (const nbt::Tag e : used.entries()) {
-        const float experience = item::cooking_experience(nbt::to_utf8(e.name()));
-        if (e.numeric() && experience >= 0.0f) owed.push_back({e.as_int(), experience});
+        const std::string id = nbt::to_utf8(e.name());
+        const float experience = item::cooking_experience(id);
+        if (!e.numeric() || experience < 0.0f) continue;
+        owed.push_back({e.as_int(), experience});
+        if (recipes) recipes->push_back(find_recipe(id));
     }
     base::ByteBuf rest;
     nbt::Writer w(rest);

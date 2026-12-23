@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Online-mode profile verification: blocking HTTPS calls to the session server on a small
 // worker pool, so reactor threads never wait on the network. Cold path (once per login).
+// And whose a name is that a command names (server/names.hpp), asked the same way of another server.
 #pragma once
 
 #include <functional>
@@ -34,6 +35,10 @@ class SessionAuth {
 
     // `done` runs on a worker thread; hop back with Reactor::run_on_loop. Returned is the request's number, for cancel().
     u64 verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done);
+    // GameProfileRepository.findProfileByName: who has that name - of the server that knows it (Settings::profile_server), whose
+    // address this one was made with then. It is told the name and nothing else. `ok` false: nobody - or, `unavailable`, no
+    // answer.
+    u64 find_profile(std::string username, std::function<void(AuthResult&&)> done);
     // Whoever it was for is gone: a request that waits is not made, and `done` is not called. (One that is under way ends as
     // it would.) So no more wait than there are connections that do.
     void cancel(u64 request);

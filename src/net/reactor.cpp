@@ -291,7 +291,7 @@ void Reactor::adopt(base::Socket fd) {
 // for as long as a login may take. So whoever wants to be in the way of an honest login has to open as many connections as
 // there are slots within one round trip of it - or, in online mode, within the second or so that the session server takes to
 // answer for it, which is counted from when it was asked and weighs the least -, and not within half a minute. (Vanilla has
-// no slots, and no limit of connections by address or at all: a thread for each login.) With no more than max_players + 240
+// no slots, and no limit of connections by address or at all: a thread for each login.) With no more than Settings::seats() + 240
 // connections at a time nobody makes way.
 void Reactor::make_room(const Conn& but) {
     Conn* first = nullptr;

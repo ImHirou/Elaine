@@ -20,6 +20,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   block_tables.hpp    COLD per-block / per-item / collision-shape tables (include from one .cpp)
   recipes.hpp         crafting and cooking recipes (gen_game.py; include from one .cpp)
   update_recipes.bin  pre-serialized play `update_recipes` packet body (recipe property sets)
+  recipe_book.hpp     the recipes by their numbers, and what a recipe book shows of each: recipe_book.bin (gen_recipe_book.py)
   static_ids.hpp      menu, block entity type and debug subscription ids, the sounds and particles the server sends
   command_data.hpp    what commands look up by name: argument type ids, block properties, item
                       names, which entities can be summoned (gen_commands.py; one .cpp includes it)
@@ -44,6 +45,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
   poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
   stats.hpp           the statistics there are; triggers.hpp: the triggers of advancements (gen_stats.py)
+  advancements.hpp    how many advancements there are; advancement_tables.hpp: what each is; advancements.bin: each as
+                      update_advancements carries it (gen_advancements.py)
   riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
@@ -68,6 +71,7 @@ from pathlib import Path
 
 import gamedata
 import worldgen
+import gen_advancements
 import gen_attributes
 import gen_combat
 import gen_damage
@@ -84,6 +88,7 @@ import gen_poi
 import gen_mining
 import gen_physics
 import gen_raids
+import gen_recipe_book
 import gen_riding
 import gen_spawning
 import gen_stats
@@ -4039,6 +4044,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                               synced, flatten_tags, game)
     tables.update(recipes.emit(hdr, packets))
     stats.update(tables.pop("_stats"))
+    tables.update(gen_recipe_book.emit(hdr, version, recipes, static_regs))
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)
     tables["command_data.hpp"] = gen_commands.emit_command_data(hdr, d, static_regs, blocks)
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
@@ -4064,6 +4070,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
     tables.update(gen_stats.emit(hdr, static_regs))
+    tables.update(gen_advancements.emit(hdr, version, static_regs, item_ids, comp_ids, synced["banner_pattern"], varint, mc_str, nbt_of_json))
     tables["leashes.hpp"] = gen_leashes.emit(hdr, version, game, {n.split(":", 1)[1]: e["protocol_id"] for n, e in
                                                                   static_regs["minecraft:entity_type"]["entries"].items()},
                                              block_ids, flatten_tags(data.tags("block"), block_ids, "minecraft:block")["minecraft:fences"],

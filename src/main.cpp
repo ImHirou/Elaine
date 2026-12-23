@@ -15,6 +15,7 @@
 #include "net/reactor.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/gen/current.hpp"
+#include "server/access.hpp"
 #include "server/console.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
@@ -62,6 +63,16 @@ int main(int argc, char** argv) {
     std::vector<std::unique_ptr<base::Workers>> workers;  // by owner
     for (u32 owner = 0; owner < kOwners; ++owner)
         workers.push_back(std::make_unique<base::Workers>(pool, owner, &mail.bell(owner)));
+    // Who may come in, before anything that takes long: a list of bans that cannot be read is no server.
+    server::Access access;
+    if (!server::load_access(s, access, err)) {
+        LOG_ERROR("%s", err.c_str());
+        return 1;
+    }
+    std::vector<server::Op> ops;
+    if (!server::load_ops(s.ops_file, ops)) access.unreadable.push_back(s.ops_file);
+    s.spare_seats = static_cast<u32>(std::ranges::count_if(ops, [](const server::Op& op) { return op.bypasses_player_limit; }));
+
     server::WorldInfo world;
     if (!server::open_world(s, *workers[server::kHub], world, err)) {
         LOG_ERROR("%s", err.c_str());
@@ -69,11 +80,11 @@ int main(int argc, char** argv) {
     }
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard());
-    std::vector<server::Op> ops;
-    server::load_ops(s.ops_file, ops);
+    shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);
+    shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    server::Prelogin prelogin(s, online);
+    server::Prelogin prelogin(s, online, shared.door());
 
     if (s.net_threads > net::Reactor::kMaxThreads) {
         LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
@@ -84,7 +95,7 @@ int main(int argc, char** argv) {
         net::ReactorConfig rc;
         rc.bind_ip = s.bind_ip;
         rc.port = s.port;
-        rc.max_conns = s.max_players + 256;  // head-room for status pings and logins in progress
+        rc.max_conns = s.seats() + 256;  // head-room for status pings and logins in progress
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
         rc.owners = kOwners;
         rc.play_limits = proto::kPlayBodyLimits;

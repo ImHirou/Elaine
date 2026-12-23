@@ -6,11 +6,11 @@
 //   Commands (performCommand, finishParsing, sendCommands), CommandSourceStack (sendSuccess,
 //   sendFailure, broadcastToAdmins), ServerGamePacketListenerImpl (handleChatCommand,
 //   tryHandleChat, detectRateSpam), PlayerList (op, deop, sendPlayerPermissionLevel),
-//   ServerOpListEntry (ops.json), EntitySelector (findEntities, findPlayers),
+//   ServerOpListEntry (server/access.*), EntitySelector (findEntities, findPlayers),
 //   Entity / Player / ItemStack.getDisplayName, CommandResponseTracker,
 //   and net.minecraft.server.commands: StopCommand, SetBlockCommand, FillCommand,
 //   TeleportCommand, GiveCommand, PlaySoundCommand, StopSoundCommand, SummonCommand, KillCommand,
-//   ListPlayersCommand, KickCommand, OpCommand, DeOpCommands, HelpCommand, ClearInventoryCommands,
+//   ListPlayersCommand, KickCommand, HelpCommand, ClearInventoryCommands,
 //   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
 //   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand; VersionCommand, SwingCommand, RotateCommand,
 //   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand.
@@ -21,7 +21,6 @@
 //   * /setblock, /fill: only blocks the server can simulate (rule 9: the placeable ones, air,
 //     water and lava); no particles or sound of a destroyed block;
 //   * /tp: "^" coordinates use the processor's sine, not Mth's table;
-//   * /op, /deop: a player who is not online is found by name only in offline mode.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -37,6 +36,7 @@
 #include "crypto/auth.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
+#include "server/commands/access.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -66,13 +66,6 @@ constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMST
 constexpr std::string_view kSoundSources = "master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui";
 
 Text tr(std::string_view key) { return Text::translatable(key); }
-
-// String.equalsIgnoreCase, for names (which are ASCII).
-bool same_name(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
-           });
-}
 
 // Date.toString of an instant, as the JVM writes it: "EEE MMM dd HH:mm:ss zzz yyyy", in English, at the time of day
 // where the server is (its default zone), with that zone's short name.
@@ -629,6 +622,17 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                          asked.parse(t.nbt, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                          actual.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                          nbt::matches(asked.root(), actual.root(), true);
+                    break;
+                }
+                // "if (!(e instanceof ServerPlayer player)) return false", then every one that is named has to be as it is asked
+                // for: of one that there is not, "return false".
+                case cmd::Selector::Test::kAdvancements: {
+                    if (!is_player) return false;
+                    const Advancements& has = players_[row].records.advancements;
+                    is = std::all_of(t.progress.begin(), t.progress.end(), [&](const cmd::Selector::Test::Progress& p) {
+                        return p.number != advancement::kNone &&
+                               (p.criterion ? has.met(p.number) : has.done(p.number)) == p.wanted;
+                    });
                     break;
                 }
             }
@@ -3116,6 +3120,89 @@ struct Game::Commands {
         return result;
     }
 
+    // ---- /advancement (grant|revoke) <targets> only <advancement> [<criterion>]
+    // ---- /advancement (grant|revoke) <targets> (from|until|through) <advancement>
+    // ---- /advancement (grant|revoke) <targets> everything
+    // AdvancementCommands. An advancement that changed counts for its player, and a player for whom any did is named, or counted,
+    // by what is told (CommandResponseTracker, NON_ZERO); that none did for anybody is an error, which names the one target there
+    // was or says how many (ANY).
+    static i32 advancements(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "targets", slots)) return 0;
+        const bool grant = in.has("grant");
+        std::vector<u32> which;  // getAdvancements: who stands above it, from its parent up, itself, and who stands below
+        u32 criterion = advancement::kNone;
+        const cmd::Value* const named = in.value("advancement");  // (none: everything)
+        const cmd::Value* const of_it = in.value("criterion");
+        if (named) {
+            const u32 a = advancement::find(named->text);  // ResourceKeyArgument.getAdvancement
+            if (a == advancement::kNone) return in.fail(tr("advancement.advancementNotFound").arg(named->text));
+            if (of_it && (criterion = advancement::criterion(a, of_it->text)) == advancement::kNone)
+                return in.fail(tr("commands.advancement.criterionNotFound").arg(advancement::name(a)).arg(of_it->text));
+            const bool through = in.has("through");
+            if (through || in.has("until"))
+                for (u32 above = advancement::parent(a); above != advancement::kNone; above = advancement::parent(above))
+                    which.push_back(above);
+            which.push_back(a);
+            if (through || in.has("from")) which.insert(which.end(), advancement::below(a).begin(), advancement::below(a).end());
+        } else {
+            which.assign(advancement::all().begin(), advancement::all().end());
+        }
+        Tracked t;
+        i32 total = 0;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            i32 changed = 0;
+            if (of_it) {
+                changed = grant ? g.award_criterion(pi, criterion) : g.revoke_criterion(pi, criterion);
+            } else {
+                // Of everything that is granted at once nothing slides in at the corner of the screen ("showAdvancements" is
+                // false of that alone): what was there to be told before is told first, as ever.
+                const bool quiet = grant && !named;
+                if (quiet) g.flush_advancements(pi, true);
+                for (const u32 a : which) changed += grant ? grant_advancement(g, pi, a) : revoke_advancement(g, pi, a);
+                if (quiet) g.flush_advancements(pi, false);
+            }
+            total += changed;
+            track(g, t, pi, changed != 0);
+        }
+        const bool one = which.size() == 1;
+        const std::string key = std::string("commands.advancement.") + (grant ? "grant" : "revoke") +
+                                (of_it ? ".criterion"
+                                 : one ? ".one"
+                                       : ".many");
+        const auto told = [&](const char* how, auto&& whom) {
+            Text message = tr(key + how);
+            if (of_it) message.arg(of_it->text);
+            if (one)
+                message.arg(advancement::name(which[0]));
+            else
+                message.arg(static_cast<u32>(which.size()));
+            message.arg(whom);
+            return message;
+        };
+        Text only;
+        const u32 targets = given(in, "targets", slots, &only);
+        const Text failed = targets == 1 ? told(".to.one.failure", only) : told(".to.many.failure", targets);
+        feedback(in, t.changed, told(".to.one.success", t.only), [&](u32 all) { return told(".to.many.success", all); }, &failed);
+        return in.failed ? 0 : total;
+    }
+    // Action.GRANT.perform: "if (progress.isDone()) return false", then every criterion that is left - also those that it is done
+    // without. Action.REVOKE.perform: "if (!progress.hasProgress()) return false", then every one that was met.
+    static bool grant_advancement(Game& g, u32 pi, u32 a) {
+        if (g.players_[pi].records.advancements.done(a)) return false;
+        const advancement::Range r = advancement::criteria(a);
+        for (u32 c = r.first; c < r.first + r.count; ++c) g.award_criterion(pi, c);
+        return true;
+    }
+    static bool revoke_advancement(Game& g, u32 pi, u32 a) {
+        const advancement::Range r = advancement::criteria(a);
+        bool any = false;
+        for (u32 c = r.first; c < r.first + r.count; ++c) any |= g.revoke_criterion(pi, c);
+        return any;
+    }
+
     static i32 gamemode(Invocation& in) {
         Game& g = in.game;
         const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
@@ -3179,6 +3266,39 @@ struct Game::Commands {
         g.tell_hub(row.setting, now);
         in.success(tr("commands.gamerule.set").arg(Text::literal(row.name)).arg(said(now)));
         return now;
+    }
+
+    // ---- /recipe (give|take) <targets> (<recipe>|*)
+    // RecipeCommand: what a player is given or loses of the recipes it can learn - one of them, or all. What is counted is the
+    // displays that came into a book or went out of it (addRecipes, removeRecipes: "return recipesToAdd.size()"), and who had any
+    // (CommandResponseTracker: NON_ZERO); nothing for anybody is the command's failure.
+    static i32 recipe(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "targets", slots)) return 0;
+        RecipeNumber one = kNoRecipe;
+        std::span<const RecipeNumber> recipes = learnable_recipes();
+        if (const cmd::Value* named = in.value("recipe")) {  // (the argument: the command is called so as well)
+            // ResourceKeyArgument.getRecipe: "byKey(key).filter(r -> !r.value().isSpecial()).orElseThrow(...)"
+            one = find_recipe(named->text);
+            if (one == kNoRecipe || recipe_special(one)) return in.fail(tr("recipe.notFound").arg(named->text));
+            recipes = {&one, 1};
+        }
+        const bool give = in.has("give");
+        Tracked t;
+        i32 total = 0;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            const i32 n = give ? g.award_recipes(pi, recipes) : g.reset_recipes(pi, recipes);
+            total += n;
+            track(g, t, pi, n != 0);
+        }
+        const std::string k = give ? "commands.recipe.give" : "commands.recipe.take";
+        const Text failed = tr(k + ".failed");
+        feedback(
+            in, t.changed, tr(k + ".success.single").arg(total).arg(std::move(t.only)),
+            [&](u32 all, i32 sum) { return tr(k + ".success.multiple").arg(sum).arg(all); }, &failed, total);
+        return in.failed ? 0 : total;
     }
 
     // ---- /weather (clear|rain|thunder) [<duration>]
@@ -3258,60 +3378,21 @@ struct Game::Commands {
     }
 
     // ---- /op <targets>, /deop <targets>
-    struct Profile {
-        Uuid uuid;
-        std::string name;
-    };
-    // GameProfileArgument.getGameProfiles: players by a selector, or one profile by its name.
-    static bool profiles(Invocation& in, std::string_view name, std::vector<Profile>& out) {
-        Game& g = in.game;
-        const cmd::Selector& sel = in.value(name)->selector;
-        if (sel.uses_selector) {
-            std::vector<u32> slots;
-            if (!players(in, name, slots)) return false;
-            for (const u32 slot : slots)
-                out.push_back({g.players_[g.ents_.by_slot(slot)].uuid, g.players_[g.ents_.by_slot(slot)].name});
-            return true;
-        }
-        // The profile cache knows names without their case.
-        for (const Player& p : g.players_) {
-            if (!same_name(p.name, sel.name)) continue;
-            out.push_back({p.uuid, p.name});
-            return true;
-        }
-        bool elsewhere = false;  // (online, in another dimension: the roster has its profile)
-        g.others_.each([&](const Roster::Row& row) {
-            if (elsewhere || !same_name(row.name, sel.name)) return;
-            out.push_back({row.uuid, row.name});
-            elsewhere = true;
-        });
-        if (elsewhere) return true;
-        for (const Op& op : g.ops_) {
-            if (!same_name(op.name, sel.name)) continue;
-            out.push_back({op.uuid, op.name});
-            return true;
-        }
-        // Someone who is not here: in offline mode a name is its own profile; in online mode
-        // Mojang would have to be asked, which this server does not do yet.
-        if (g.s_.online_mode || sel.name.empty()) return in.fail(tr("argument.player.unknown"));
-        out.push_back({crypto::offline_uuid(sel.name), sel.name});
-        return true;
+    static i32 op(Invocation& in) { return Gate::op(in); }
+    static i32 deop(Invocation& in) { return Gate::deop(in); }
+
+    // ---- /ban <targets> [<reason>], /ban-ip <target> [<reason>] (server/commands/access.cpp, as the rest of who may come in)
+    // "MessageArgument.getMessage(c, "reason")", of which "reason.getString()" is kept
+    static i32 ban(Invocation& in) {
+        if (!in.has("reason")) return Gate::ban(in, nullptr);
+        const std::string reason = message_component(in, "reason").plain();
+        return Gate::ban(in, &reason);
     }
-    static i32 set_op(Invocation& in, bool op) {
-        Game& g = in.game;
-        std::vector<Profile> who;
-        if (!profiles(in, "targets", who)) return 0;
-        i32 count = 0;
-        for (const Profile& profile : who) {
-            if (!g.set_op(profile.uuid, profile.name, op)) continue;
-            ++count;
-            in.success(tr(op ? "commands.op.success" : "commands.deop.success").arg(profile.name));
-        }
-        if (count == 0) return in.fail(tr(op ? "commands.op.failed" : "commands.deop.failed"));
-        return count;
+    static i32 ban_ip(Invocation& in) {
+        if (!in.has("reason")) return Gate::ban_ip(in, nullptr);
+        const std::string reason = message_component(in, "reason").plain();
+        return Gate::ban_ip(in, &reason);
     }
-    static i32 op(Invocation& in) { return set_op(in, true); }
-    static i32 deop(Invocation& in) { return set_op(in, false); }
 
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
@@ -3360,6 +3441,13 @@ void Game::init_commands() {
     cmd::Registry& r = commands_;
     const std::string sources = "(" + std::string(kSoundSources) + ")";
 
+    // AdvancementCommands
+    for (const std::string advancement : {"advancement grant <targets:players> ", "advancement revoke <targets:players> "}) {
+        r.add(advancement + "only <advancement:advancement> [<criterion:criterion>]", cmd::kGamemasters, &C::advancements);
+        for (const std::string_view how : {"from", "until", "through"})
+            r.add(advancement + std::string(how) + " <advancement:advancement>", cmd::kGamemasters, &C::advancements);
+        r.add(advancement + "everything", cmd::kGamemasters, &C::advancements);
+    }
     // AttributeCommand.
     const std::string attribute = "attribute <target:entity> <attribute:attribute> ";
     r.add(attribute + "get [<scale:double>]", cmd::kGamemasters, &C::attribute_get);
@@ -3464,6 +3552,9 @@ void Game::init_commands() {
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    for (const std::string_view how : {"give", "take"})
+        for (const std::string_view what : {"<recipe:recipe>", "*"})
+            r.add("recipe " + std::string(how) + " <targets:players> " + std::string(what), cmd::kGamemasters, &C::recipe);
     r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
     r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
@@ -3557,11 +3648,24 @@ void Game::init_commands() {
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);
-    r.add("deop <targets:profile>", cmd::kAdmins, &C::deop);
-    r.add("op <targets:profile>", cmd::kAdmins, &C::op);
+    r.add("ban-ip <target:word> [<reason:message>]", cmd::kAdmins, &C::ban_ip);
+    r.add("banlist", cmd::kAdmins, &Gate::banlist);
+    r.add("banlist ips", cmd::kAdmins, &Gate::banlist);
+    r.add("banlist players", cmd::kAdmins, &Gate::banlist);
+    r.add("ban <targets:profile> [<reason:message>]", cmd::kAdmins, &C::ban);
+    r.add("deop <targets:profile=@operators>", cmd::kAdmins, &C::deop);
+    r.add("op <targets:profile=@no_operators>", cmd::kAdmins, &C::op);
+    r.add("pardon <targets:profile=@banned>", cmd::kAdmins, &Gate::pardon);
+    r.add("pardon-ip <target:word=@banned_addresses>", cmd::kAdmins, &Gate::pardon_ip);
     r.add("setidletimeout <minutes:int(0)>", cmd::kAdmins, &C::setidletimeout);
     r.add("stop", cmd::kOwners, &C::stop);
     r.add("transfer <hostname:string> [<port:int(1,65535)> [<players:players>]]", cmd::kAdmins, &C::transfer);
+    r.add("whitelist on", cmd::kAdmins, &Gate::whitelist_on);
+    r.add("whitelist off", cmd::kAdmins, &Gate::whitelist_off);
+    r.add("whitelist list", cmd::kAdmins, &Gate::whitelist_list);
+    r.add("whitelist add <targets:profile=@not_whitelisted>", cmd::kAdmins, &Gate::whitelist_add);
+    r.add("whitelist remove <targets:profile=@whitelisted>", cmd::kAdmins, &Gate::whitelist_remove);
+    r.add("whitelist reload", cmd::kAdmins, &Gate::whitelist_reload);
     commands_sent_ = commands_.version();
 }
 

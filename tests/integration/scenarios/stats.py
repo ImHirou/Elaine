@@ -36,6 +36,14 @@ def _stats_answers(c: Client, tp: dict, x: float, y: float, z: float) -> None:
     c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
 
 
+def _stats_goes_on(c: Client, line: str, x: float, y: float, z: float) -> dict:
+    """The ways and jumps of who is put somewhere by an offset, and is at that place by the time it hears of it."""
+    c.send("chat_command", mc.mc_str("tp @s " + line))
+    _stats_answers(c, _stats_placed(c), x, y, z)
+    collect(c)
+    return _stats_ways(c)
+
+
 def _stats_tired(c: Client) -> float:
     return float(said_one(c, "data get entity @s foodExhaustionLevel")["with"][1]["extra"][0]["text"])
 
@@ -128,10 +136,7 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     # (Who is put four blocks on by a command and has gone half a block meanwhile, into the water that is there.)
     _stats_put(a, 7.5, y, -1.5)
     before = _stats_tired(a)
-    a.send("chat_command", mc.mc_str("tp @s ~ ~ ~4"))
-    _stats_answers(a, _stats_placed(a), 7.0, y, 2.5)
-    collect(a)
-    assert _stats_ways(a) == {"walk_on_water_one_cm": 350}, "the way that is in an answer goes through what is there"
+    assert _stats_goes_on(a, "~ ~ ~4", 7.0, y, 2.5) == {"walk_on_water_one_cm": 350}, "the way that is in an answer goes through what is there"
     after = _stats_tired(a)
     assert abs(after - before - 0.005) < 1e-5, (before, after)
     _stats_put(a, 7.5, y, 6.5)
@@ -146,6 +151,21 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     assert _stats_ways(a) == {"swim_one_cm": 100}
     sprint(False)
     _stats_put(a, 8.5, y, 12.5)
+
+    # ---- a way that is in the answer to a teleport is one in the air: none is walked; a jump, a ladder, a fall count as ever
+    assert _stats_goes_on(a, "~ ~ ~-1", 9.0, y, 11.5) == {"fly_one_cm": 100}
+    _stats_put(a, 8.5, y, 12.5)
+    before = _stats_tired(a)
+    assert _stats_goes_on(a, "~ ~ ~-1", 8.5, y + 0.5, 11.5) == {"jump": 4}, "who was put on the ground, and is over it"
+    after = _stats_tired(a)
+    assert abs(after - before - 0.05) < 1e-5, (before, after)
+    _stats_put(a, 11.5, y, 8.5)
+    assert _stats_goes_on(a, "~ ~ ~", 11.5, y + 1.5, 8.5) == {"jump": 5, "climb_one_cm": 251 + 150}
+    _stats_put(a, 8.5, y, 12.5)
+    assert _stats_goes_on(a, "~ ~8 ~", 8.5, y + 5.0, 12.5) == {}
+    a.go(8.5, y, 12.5)
+    assert _stats_ways(a) == {"fall_one_cm": 500 + 800}, "three of the eight blocks are in the answer"
+    collect(a, ticks=12)
 
     # ---- wings
     assert _stats_ways(a) == {}
@@ -165,7 +185,7 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     _stats_ways(a)
     a.go(8.5, y + 5, 12.5, False)
     a.go(8.5, y, 12.5)
-    assert _stats_ways(a) == {"jump": 4}, "who may fly has not fallen"
+    assert _stats_ways(a) == {"jump": 6}, "who may fly has not fallen"
 
     # ---- who only watches is in the water it goes through all the same
     change_mode(a, "gamemode spectator")

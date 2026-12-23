@@ -75,7 +75,7 @@ std::string escape(Client*, const std::string& text) {
     return out;
 }
 
-bool get(Client* c, const std::string& url, std::string& body, int& status, std::string& error) {
+bool get(Client* c, const std::string& url, std::string& body, int& status, std::string& error, const std::atomic<bool>&) {
     const HINTERNET session = reinterpret_cast<HINTERNET>(c);
     if (!session) {
         error = "no HTTP session";

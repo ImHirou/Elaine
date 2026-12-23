@@ -176,7 +176,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       has_weather_(can_have_weather(dimension)),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
-      others_(s.max_players),
+      others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
       // terrain, or nothing - or, of the nether and the end, their own terrain in a world that has
@@ -195,13 +195,14 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes),
       poi_(type_of(dim_).min_y / 16, static_cast<u32>(type_of(dim_).height) / 16),
-      ents_(s.max_players, dimension),
+      ents_(s.seats(), dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes),
       rng_(base::now_ns() | 1) {
     DCHECK(owner_ < mail.owners());
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
+    access_ = shared.door().look()->access;
     ask_who_sees();
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
@@ -254,17 +255,17 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true);
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
-    pcx_.reserve(s.max_players);
-    pcz_.reserve(s.max_players);
-    pview_.reserve(s.max_players);
-    ack_.reserve(s.max_players);
-    chat_index_.reserve(s.max_players);
-    chat_visibility_.reserve(s.max_players);
-    dirty_.reserve(s.max_players);
-    out_.reserve(s.max_players);
-    players_.reserve(s.max_players);
-    viewers_.reserve(s.max_players);
-    border_.reserve(s.max_players);
+    pcx_.reserve(s.seats());
+    pcz_.reserve(s.seats());
+    pview_.reserve(s.seats());
+    ack_.reserve(s.seats());
+    chat_index_.reserve(s.seats());
+    chat_visibility_.reserve(s.seats());
+    dirty_.reserve(s.seats());
+    out_.reserve(s.seats());
+    players_.reserve(s.seats());
+    viewers_.reserve(s.seats());
+    border_.reserve(s.seats());
     for (auto& r : reactors_) slot_to_player_.emplace_back(r->max_conns(), kNone);
     touched_.assign(reactors_.size(), 0);
     carry_.resize(reactors_.size());
@@ -412,6 +413,9 @@ void Game::run() {
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
+        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): whatever triggers
+        // and tracks something there - TICK, LEVITATION, from where it fell - stands ahead of this.
+        if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
@@ -677,6 +681,7 @@ void Game::stop_with_the_hub() {
         if (!departed_.empty()) std::this_thread::yield();
     }
     mail_crossers();  // (what left in a loop that did not end)
+    run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
     box_.flush();
@@ -1087,6 +1092,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     made.reactor = ri;
     made.slot = t.conn.slot;
     made.gen = t.conn.gen;
+    made.address = address_of_remote(j.remote);
     made.uuid = j.uuid;
     made.name = std::move(j.name);
     {
@@ -1226,6 +1232,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
     login.show_death_screen = true;
+    login.limited_crafting = limited_crafting_;
     login.dimension_type = dim_.type;
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
@@ -1251,7 +1258,12 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.
-    broadcast_system(Text::translatable("multiplayer.player.joined").arg(display_name(pi)).color(text::Color::kYellow), pi);
+    // ("if (player.getGameProfile().name().equalsIgnoreCase(oldName))": who has taken another name since it was here last.)
+    const bool renamed = !t.known_as.empty() && !same_name(t.known_as, p.name);
+    Text joined = Text::translatable(renamed ? "multiplayer.player.joined.renamed" : "multiplayer.player.joined");
+    joined.arg(display_name(pi));
+    if (renamed) joined.arg(t.known_as);
+    broadcast_system(std::move(joined).color(text::Color::kYellow), pi);
 
     await_answer(pi);  // (the first: 1)
     reset_position(pi);
@@ -1498,8 +1510,9 @@ void Game::respawn(u32 pi) {
         for (u32 side = 0; side < 2; ++side)
             if (ents_.make_cold(pi).shoulder_parrot[side])
                 ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
-    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
-    if (!whole && !p.spectator()) p.menu.inv.selected = 0;
+    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays. (Who has died can have
+    // what lies in its grid, or on its cursor, put into the inventory behind that - a recipe asked for, a menu shut -: gone.)
+    if (!whole && !p.spectator()) p.menu.forget();
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
     // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;
@@ -1907,6 +1920,7 @@ void Game::report_roster(u32 pi, RosterWord::What what) {
     w.listed_ns = p.listed_ns;
     w.seen_credits = p.seen_credits;
     if (what != RosterWord::kArrived) return box_.send_as(kHub, MailKind::kRoster, w);
+    w.address_hi = p.address.hi, w.address_lo = p.address.lo;
     w.name_len = static_cast<u32>(p.name.size());
     box_.send(kHub, MailKind::kRoster, word_with(w, {reinterpret_cast<const u8*>(p.name.data()), p.name.size()}, p.profile_wire));
 }
@@ -2009,6 +2023,12 @@ void Game::hear_setting(std::span<const u8> record) {
                      op);
             break;
         }
+        case Setting::kBanned:
+        case Setting::kBannedIp:
+        case Setting::kWhitelisted:
+        case Setting::kUseWhitelist: access_.apply(h.setting, {h.key_hi, h.key_lo}, value); break;
+        case Setting::kReloadWhitelist: whitelist_is_old_ = true; break;
+        case Setting::kWhitelist: hear_whitelist(value); break;
         case Setting::kPace: {
             Pace pace;
             if (value.size() != sizeof pace) break;
@@ -2287,9 +2307,25 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (rd.done()) on_rename_item(pi, typed.name);
             break;
         }
-        case sbid::kPlaceRecipe: {  // handlePlaceRecipe: the recipe book is not here, but it is a thing the player did
-            sb::PlaceRecipe::decode(rd);
-            if (rd.done()) acted(pi);
+        case sbid::kSeenAdvancements: {
+            const auto s = sb::SeenAdvancements::decode(rd);
+            if (rd.done()) on_seen_advancements(pi, s);
+            break;
+        }
+        // The recipe book: server/records/recipe_book.cpp.
+        case sbid::kPlaceRecipe: {
+            const auto c = sb::PlaceRecipe::decode(rd);
+            if (rd.done()) on_place_recipe(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookSeenRecipe: {
+            const auto c = sb::RecipeBookSeenRecipe::decode(rd);
+            if (rd.done()) on_recipe_seen(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookChangeSettings: {
+            const auto c = sb::RecipeBookChangeSettings::decode(rd);
+            if (rd.done()) on_recipe_book_settings(pi, c);
             break;
         }
         case sbid::kContainerButtonClick: {
