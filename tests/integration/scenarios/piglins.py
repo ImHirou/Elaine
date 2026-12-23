@@ -102,7 +102,9 @@ def test_piglins_give_something_for_gold(srv: Server):
     memory = _memories(a, piglin)
     assert OFFHAND not in piglin.equipment and not of_type(a, "kItem"), (piglin.equipment, of_type(a, "kItem"))
     assert (memory["admiring_item"], memory["admiring_disabled"], memory["angry_at"]) == ("-", "true (ttl)", "Alice (ttl)"), memory
-    assert _piglin_is_at(a, piglin) == {"core", "fight"}, _brain(a, piglin)
+    # (It was at admiring in this tick yet: who it is angry at is looked for by one that is idle, in the next.)
+    step_game(a, 1)
+    assert _piglin_is_at(a, piglin) == {"core", "fight"} and _memories(a, piglin)["attack_target"] == "Alice", _brain(a, piglin)
     _use_on(a, piglin, None)
     step_game(a, 1)
     assert left() == 2 and OFFHAND not in piglin.equipment
@@ -122,22 +124,26 @@ def test_piglins_take_up_what_they_like(srv: Server):
         return _mob(a, "kItem", f'summon item {x + 0.8} {y} {z + dz} {{Item:{{id:"minecraft:{item}",count:{count}}}}}')
 
     of = lambda tag, path: _entity_tag(a, f"@e[tag={tag},limit=1]", path)       # noqa: E731
-    taken = lambda mark: [(eid, what) for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"]     # noqa: E731
+
+    def taken(mark: int, e) -> list:
+        """(the item, how many) of each time it took something. (What the first gives for its ingot, Alice may take.)"""
+        return [(eid, what[1]) for name, eid, what in a.entity_log[mark:] if name == "take_item_entity" and what[0] == e.id]
+
     one, two, three = (_piglin(a, x, z + dz, f'{GOLDEN_SWORD_IN_HAND},Tags:["{tag}"]') for tag, dz in (("one", 0), ("two", 5), ("three", -5)))
     young = _piglin(a, x + 6, z, ',IsBaby:1b,Tags:["young"]')
     step_game(a, 2)
 
     ingots, mark = lay("gold_ingot", 3, 0), len(a.entity_log)
     step_game(a, 1)
-    assert taken(mark) == [(ingots.id, (one.id, 1))], a.entity_log[mark:]
+    assert taken(mark, one) == [(ingots.id, 1)], a.entity_log[mark:]
     step_game(a, 5)
     assert one.equipment.get(OFFHAND) == plain("kGoldIngot") and _entity_tag(a, "@e[type=item,limit=1]", "Item.count") == "2"
-    assert taken(mark) == [(ingots.id, (one.id, 1))] and _memories(a, one)["admiring_item"] == "true (ttl)", _memories(a, one)
+    assert taken(mark, one) == [(ingots.id, 1)] and _memories(a, one)["admiring_item"] == "true (ttl)", _memories(a, one)
     run_command(a, "kill @e[type=item]")
 
     nuggets, mark = lay("gold_nugget", 5, 5), len(a.entity_log)
     step_game(a, 1)
-    assert taken(mark) == [(nuggets.id, (two.id, 5))] and nuggets.id not in a.entities, a.entity_log[mark:]
+    assert taken(mark, two) == [(nuggets.id, 5)] and nuggets.id not in a.entities, a.entity_log[mark:]
     assert (of("two", "Inventory[0].id"), of("two", "Inventory[0].count")) == ('"minecraft:gold_nugget"', "5")
     # (putInInventory throws what it had no room for, though that is nothing: its arm goes.)
     assert any(name == "swing_animation" and eid == two.id and what[0] == 1 for name, eid, what in a.entity_log[mark:]), a.entity_log[mark:]
@@ -146,8 +152,8 @@ def test_piglins_take_up_what_they_like(srv: Server):
 
     pork, mark = lay("porkchop", 2, 5), len(a.entity_log)
     step_game(a, 1)
-    assert taken(mark) == [(pork.id, (two.id, 1))], a.entity_log[mark:]
-    assert _until(a, lambda: len(taken(mark)) > 1, 205) in (200, 201, 202)      # (ATE_RECENTLY, 200 ticks: gone in the 201st)
+    assert taken(mark, two) == [(pork.id, 1)], a.entity_log[mark:]
+    assert _until(a, lambda: len(taken(mark, two)) > 1, 205) == 201     # (ATE_RECENTLY, 200 ticks: gone in the one behind them)
     assert "porkchop" not in of("two", "Inventory")
 
     helmet = lay("golden_helmet", 1, -5)
@@ -188,13 +194,14 @@ def test_piglins_let_be_who_wears_gold(srv: Server):
 @test()
 def test_piglins_see_less_of_who_wears_their_head(srv: Server):
     """LivingEntity.getVisibilityPercent: who wears a piglin's head is seen from half as far by a piglin - from eight blocks and not from
-    sixteen - and by a brute, from six and not from twelve."""
+    sixteen - and by a brute, from six and not from twelve. (Asked at ten blocks and at five: how far they look is one number for
+    all of them, whoever looked last - Sensor's conditions are static - so where the two would differ either may be so.)"""
     a = brain_start(srv)
     x, y, z = SPAWN
     give(a, 5, I["kPiglinHead"])
     change_mode(a, "gamemode survival")
     them = [_piglin(a, x + 10, z), _piglin(a, x, z + 10, kind="piglin_brute")]
-    near = _piglin(a, x - 7, z)
+    near = _piglin(a, x - 5, z)
     step_game(a, SETTLED)
     after = lambda e: _memories(a, e)["attack_target"]      # noqa: E731
     assert [after(e) for e in them] == ["-", "-"] and after(near) == "Alice", [_memories(a, e) for e in (*them, near)]
@@ -302,8 +309,9 @@ def test_piglins_are_angry_by_the_rules(srv: Server):
         give(c, 8, I["kGoldenBoots"])
         settle(c)
     a.send("debug_subscription_request", mc.debug_subscription_request("kBrains"))
-    for line in ("tick freeze", "difficulty normal", "time set 18000", "gamemode survival Bob", "gamemode survival Alice"):
+    for line in ("tick freeze", "difficulty normal", "time set 18000", "gamemode survival Bob"):
         run_command(a, line)
+    change_mode(a, "gamemode survival")
     x, y, z = SPAWN
     run_command(a, f"tp @s {x - 5} {y} {z}")
 
