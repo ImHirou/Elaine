@@ -3,7 +3,6 @@
 // its mob, what a body that flies has to be told before its tick (phys::Kind has the rest: docs/conventions/physics.md, "What
 // flies"), and how it wanders about - WaterAvoidingRandomFlyingGoal, over the ground or anywhere.
 #include "ai/control.hpp"
-#include "phys/flight.hpp"
 #include "server/game.hpp"
 #include "server/mobs/goals.hpp"
 
@@ -38,12 +37,6 @@ void Game::before_flight(u32 slot, u32 row) {
     if (how.flap_every != 0)
         // "(getUniqueFlapTickOffset() + tickCount) % TICKS_PER_FLAP == 0", of a phantom: "getId() * 3"
         body.flap_due = (tick_count_in_turn(slot) + static_cast<u64>(slot + 1) * how.flap_ahead) % how.flap_every == 0;
-}
-
-// What a class's aiStep does to its body before it calls super's: behind the base tick, and before what is left of a velocity
-// under 0.003 is dropped. (What it is after is its mind's to say: nobody, as long as a wither has none.)
-void Game::acts_first(u32 row, phys::Motion& m) {
-    phys::wither_heads(m, ents_.yaw[row], nullptr, health(row) <= max_health(row) / 2.0f);  // isPowered
 }
 
 namespace {

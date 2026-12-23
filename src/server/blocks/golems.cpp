@@ -156,10 +156,7 @@ void Game::try_spawn_golem(BlockPos pos) {
 
 // WitherSkullBlock.checkSpawn, from its setPlacedBy: a wither skeleton's skull that is the third on a T of soul
 // sand is a wither - where the game is not peaceful. The blocks go as a golem's do, and the wither stands in
-// the middle of the T's foot, a little over half a block up, turned along the T.
-//
-// What vanilla does besides is the wither's own, and no mob has anything of its own here: it is not
-// invulnerable while it gathers its strength (makeInvulnerable), shows no bar, and does nothing.
+// the middle of the T's foot, a little over half a block up, turned along the T, and gathers its strength.
 void Game::try_spawn_wither(BlockPos pos) {
     const BlockState placed = state_for_client(pos);
     if (world::block_of(placed) != world::block_of(static_cast<BlockState>(gen::block::kWitherSkeletonSkull)) &&
@@ -179,7 +176,8 @@ void Game::try_spawn_wither(BlockPos pos) {
     const BlockPos feet = cell(m, 1, 2);
     // "match.getForwards().getAxis() == Direction.Axis.X ? 0.0f : 90.0f"
     const float yaw = m.forwards == world::kWest || m.forwards == world::kEast ? 0.0f : 90.0f;
-    summon(gen::entity_type::kWither, feet.x + 0.5, feet.y + 0.55, feet.z + 0.5, yaw);
+    const u32 slot = summon(gen::entity_type::kWither, feet.x + 0.5, feet.y + 0.55, feet.z + 0.5, yaw);
+    if (const u32 row = slot == entity::kNone ? slot : ents_.by_slot(slot); row != entity::kNone) make_invulnerable(row);
     for (i32 x = 0; x < kWither.width; ++x)
         for (i32 y = 0; y < kWither.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
 }

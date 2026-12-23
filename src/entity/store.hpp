@@ -168,8 +168,10 @@ inline constexpr u8 kWaiting = 16;
 inline constexpr u8 kAtAngle = 32;
 // A fishing hook: FishingHook.DATA_BITING.
 inline constexpr u8 kBiting = 64;
-static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting) ==
-              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting);
+// A wither's skull: WitherSkull.DATA_DANGEROUS, a blue one.
+inline constexpr u8 kDangerous = 128;
+static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting | kDangerous) ==
+              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting + kDangerous);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -191,13 +193,6 @@ struct Columns {
     const u16* type;
     const u32* slot;  // a player's is its seat
 };
-
-// What is a zombie and has no mind here: its body is a zombie's all the same - it may be young, which is seen, and makes it
-// smaller and quicker (Zombie.setBaby). (The day one of them gets a mind, its row in the kept keys has to go, and it out of here:
-// server/save/entity_tags.cpp stops the build.)
-constexpr bool is_zombie_body(u32 type) {
-    return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
-}
 
 // "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
 // BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A lead's
@@ -309,6 +304,7 @@ struct Cold {
     // low four bits, 16 for one that is shorn.
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
+    u8 stingers = 0;  // ...DATA_STINGER_COUNT_ID: the stings that bees left in it (set_stinger_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
     // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...; a
@@ -322,14 +318,9 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
-    // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
-    // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
-    // where that is below nought, which nothing counts.
-    u64 love_until = 0;
     // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
     // a golden dandelion is taken again (Game::lock_age_mindless).
     u64 age_lock_until = 0;
-    i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
     i32 home_pos[3] = {0, 0, 0};  // Creaking.HOME_POS: the block of the creaking heart that made it (set_creaking_home)
@@ -376,6 +367,9 @@ struct Cold {
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;
+    // MushroomCow.stewEffects: what the flower a brown one was fed gives its next stew - a value of the component
+    // suspicious_stew_effects as a stack keeps it. Empty: null.
+    std::vector<u8> stew;
     // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
@@ -634,6 +628,13 @@ class Store {
         if (count == arrow_count(ei)) return;
         make_cold(ei).arrows = static_cast<u8>(count > 255 ? 255 : count);
         dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kArrowCount;
+    }
+    // ...and getStingerCount / setStingerCount.
+    void set_stinger_count(u32 ei, u32 count) {
+        const Cold* c = cold(ei);
+        if (count == (c ? c->stingers : 0u)) return;
+        make_cold(ei).stingers = static_cast<u8>(count > 255 ? 255 : count);
+        dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kStingerCount;
     }
     // What a monster shows - cold::kAggressive ... - and the synchronized value the bit is told with (`data`: an
     // accessor of its class), where it is another than it was.
@@ -923,6 +924,13 @@ class Store {
         if (on == biting(ei)) return;
         shot_flags[ei] ^= shot::kBiting;
         dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kBiting;
+    }
+    // WitherSkull's: DATA_DANGEROUS.
+    bool dangerous(u32 ei) const { return (shot_flags[ei] & shot::kDangerous) != 0; }
+    void set_dangerous(u32 ei, bool on) {
+        if (on == dangerous(ei)) return;
+        shot_flags[ei] ^= shot::kDangerous;
+        dirty[ei] |= 1u << proto::gen::entity_data::wither_skull::kDangerous;
     }
     // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
     void set_arrow_color(u32 ei, i32 v) {

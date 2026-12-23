@@ -12,9 +12,9 @@
 //   DefendVillageTargetGoal                it is after a player of whom a villager about it thinks badly
 //   OfferFlowerGoal                        by day, now and then, it holds a poppy out to one beside it: a copper golem keeps it
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
-// What is NOT here: the village it would
-// keep (no points of interest, no villager's brain: of a player it hears what a villager made of the blows it took itself,
-// and of nobody whom one saw kill another).
+// Its two strolls, back to its village and about in it, are goals_idle.cpp's.
+// What is NOT here: of a player it hears what a villager made of the blows it took itself, and of nobody whom one saw kill
+// another.
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"

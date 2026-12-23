@@ -8,8 +8,6 @@
 // Game::zombie_attributes gave the caller, and both pay for the call with a modifier of it that stays.
 //
 // What is NOT here:
-//   * a drowned and a zombie villager have no mind yet, and call nobody: what they called would stand where it was put
-//     for good. A drowned's question (Drowned.canSpawnInLiquids: true) is answered by its type's row all the same.
 //   * a place in a chunk that does not tick. Vanilla asks a chunk that is loaded and does not tick as it is, and loads
 //     one that is not there, there and then (Level.getBlockState, by LevelReader.getChunk's loadOrGenerate); here neither
 //     is a place.

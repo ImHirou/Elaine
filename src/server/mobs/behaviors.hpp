@@ -248,6 +248,7 @@ struct Behaviors {
     static bool roll_out_trigger(T& t, const Row& row, void* state);
     // ---- mob_camel.cpp: the inner classes of CamelAi, and Camel.refuseToMove
     static bool refuses_to_move(T& t);
+    static bool camel_panic_can_start(T& t, const Row& row, void* state);
     static void camel_panic_start(T& t, const Row& row, void* state);
     static bool random_sitting_can_start(T& t, const Row& row, void* state);
     static void random_sitting_start(T& t, const Row& row, void* state);

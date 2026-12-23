@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
-// in and the sun over it, a zombie's young and what one is made with, a husk that drowns into a zombie, a
+// in and the sun over it, a zombie's young and what one is made with, one that drowns into a drowned and a husk into a zombie, a
 // creeper's fuse, a spider's wall, the goal of a skeleton's bow - and what a stray's, a bogged's and a parched's arrows carry, a
 // skeleton that freezes into a stray, a bogged's mushrooms, a wither skeleton's sword and burning arrows.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
-//   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, tick, add / readAdditionalSaveData),
+//   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, tick, convertsToWhenDrowning, getConversionSound,
+//   add / readAdditionalSaveData; a drowned and a zombie villager have files of their own beside it: mob_drowned.cpp,
+//   mob_zombie_villager.cpp),
 //   ZombifiedPiglin (populateDefaultEquipmentSlots, randomizeReinforcementsChance, add / readAdditionalSaveData; the rest
 //   of it is server/mobs/mob_zombified_piglin.cpp),
 //   Husk (finalizeSpawn, convertsToWhenDrowning, getConversionSound; its doHurtTarget is mob_attack's),
@@ -27,7 +29,6 @@
 // is any mob's that uses something in a hand (server/mobs/item_use.cpp).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think);
 //   * who comes on whom (server/mobs/jockeys.cpp);
 //   * the villager a zombie turns (server/mobs/mob_zombie_villager.cpp);
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
@@ -85,20 +86,24 @@ struct Game::Conversion {
 
 namespace {
 
-// Zombie's drowningTracker, of a husk: "new ConversionTracker(this, DATA_DROWNED_CONVERSION_ID,
-// this::convertsToWhenDrowning, this::getConversionSound, () -> isEyeInFluid(FluidTags.WATER), "InWaterTime", 600,
-// "DrownedConversionTime", 300, (converted, level) -> converted.handleAttributes(...))" - and of a husk
-// convertsToWhenDrowning is EntityTypes.ZOMBIE, getConversionSound 1041. (A zombie's own makes a drowned, which does
-// not think: it does not convert.)
-constexpr Game::Conversion kHuskDrowns{.cls = mobs::kClassZombie,
-                                       .afflicted_for = 600,
-                                       .converts_for = 300,
-                                       .into = entity_type::kZombie,
-                                       .sound = 1041,
-                                       .data = ed::zombie::kDrownedConversion,
-                                       .zombie_attributes = true,
-                                       .afflicted_key = "InWaterTime",
-                                       .conversion_key = "DrownedConversionTime"};
+// Zombie's drowningTracker: "new ConversionTracker(this, DATA_DROWNED_CONVERSION_ID, this::convertsToWhenDrowning,
+// this::getConversionSound, () -> isEyeInFluid(FluidTags.WATER), "InWaterTime", 600, "DrownedConversionTime", 300, (converted,
+// level) -> converted.handleAttributes(...))" - of a zombie convertsToWhenDrowning is EntityTypes.DROWNED and getConversionSound
+// 1040, of a husk EntityTypes.ZOMBIE and 1041. (Every other zombie has it too, with a zombie's, and never ticks it - a drowned, a
+// zombie villager, a zombified piglin: convertsInWater, "return false".)
+constexpr Game::Conversion zombie_drowns(u32 into, u32 sound) {
+    return {.cls = mobs::kClassZombie,
+            .afflicted_for = 600,
+            .converts_for = 300,
+            .into = into,
+            .sound = sound,
+            .data = ed::zombie::kDrownedConversion,
+            .zombie_attributes = true,
+            .afflicted_key = "InWaterTime",
+            .conversion_key = "DrownedConversionTime"};
+}
+constexpr Game::Conversion kZombieDrowns = zombie_drowns(entity_type::kDrowned, 1040);
+constexpr Game::Conversion kHuskDrowns = zombie_drowns(entity_type::kZombie, 1041);
 // Skeleton's freezingTracker: "new ConversionTracker(this, DATA_STRAY_CONVERSION_ID, () -> EntityTypes.STRAY, () -> 1048,
 // () -> isInPowderSnow, "FreezingTime", 140, "StrayConversionTime", 300, null)".
 constexpr Game::Conversion kSkeletonFreezes{.cls = mobs::kClassSkeleton,
@@ -126,7 +131,7 @@ void Game::monster_made(ai::Mind& m) {
 }
 
 // What a monster's class reads of its tag, once the entity is what the tag says (apply_entity_tag): a zombie
-// that is a baby is one in its speed too, and a husk's tracker is where its tag says; a creeper's fuse; a skeleton
+// that is a baby is one in its speed too, and its tracker is where its tag says; a creeper's fuse; a skeleton
 // looks at what it holds; an endermite is as old as its tag says.
 void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     const u32 slot = ents_.slot[row];
@@ -138,14 +143,11 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
         // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
         // setConverting(false)".
-        // (A zombified piglin has the tracker too, and never ticks it - convertsInWater: "return false" -: what its tag
-        // says stays, and one told it converts shakes for good.)
-        if (is_a(*m, mobs::kClassHusk | mobs::kClassZombifiedPiglin)) {
-            ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassZombie);
-            c.affliction = tag.affliction_time;
-            if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
-            ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::zombie::kDrownedConversion);
-        }
+        // (Of one that never ticks it what its tag says stays, and one told it converts shakes for good.)
+        ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassZombie);
+        c.affliction = tag.affliction_time;
+        if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
+        ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::zombie::kDrownedConversion);
         if (is_a(*m, mobs::kClassZombifiedPiglin)) anger_loaded(row, *m, tag);  // ZombifiedPiglin's, behind Zombie's
     } else if (is_a(*m, mobs::kClassCreeper)) {
         CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
@@ -174,7 +176,7 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
 
 // Zombie, ZombifiedPiglin, Creeper, Skeleton, Bogged, Zoglin, Enderman and Endermite.addAdditionalSaveData. `all`: every key, as
 // a vanilla server writes them (what `/data get` shows); else only what is not what the type is made as (a chunk's bytes - where
-// a husk's tracker is always written: what it reads back without one is not what it was).
+// a tracker is always written: what it reads back without one is not what it was).
 void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     const u32 slot = ents_.slot[row];
     const ai::Mind* m = mind_of(slot);
@@ -184,10 +186,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     if (is_a(*m, mobs::kClassZombie)) {
         if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
         if (all || (bits & cold::kBreaksDoors)) w.put_byte("CanBreakDoors", (bits & cold::kBreaksDoors) != 0);
-        if (is_a(*m, mobs::kClassHusk | mobs::kClassZombifiedPiglin))
-            write_conversion(row, *m, kHuskDrowns, movers_[slot].body.eyes_in_water, w);
-        else if (all)  // (a zombie's tracker: it never converts here)
-            w.put_int("DrownedConversionTime", -1), w.put_int("InWaterTime", -1);
+        write_conversion(row, *m, kZombieDrowns, movers_[slot].body.eyes_in_water, w);
         // ZombifiedPiglin.addAdditionalSaveData, behind Zombie's: "addPersistentAngerSaveData(output)".
         if (is_a(*m, mobs::kClassZombifiedPiglin)) write_anger_tag(*m, w, all);
     } else if (is_a(*m, mobs::kClassCreeper)) {
@@ -243,11 +242,11 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
 // ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()", then what lies by a mob that may
 // pick it up (`picks`: cold::kPickUpLoot - of any mob, pickup.cpp); Spider.tick:
 // "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
-// drowningTracker.tick()", of a husk, its eyes in water as this tick last found them (a zombie's own is not: it
-// would make a drowned); Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded;
+// drowningTracker.tick()", of a zombie and of a husk, its eyes in water as this tick last found them;
+// Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded;
 // SnowGolem.aiStep - which is no monster's, and has its water and its own behind Mob's all the same -, and IronGolem's.
-// True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone:
-// whoever called asks for its slot again.)
+// True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone, and a zombie
+// that became a drowned: whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     const mobs::Mob& type = mob_of(m);
     // (The tail of LivingEntity.aiStep, before Mob's own: water and rain hurt what is sensitive to them - and what is
@@ -264,8 +263,9 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     const bool took = UNLIKELY(picks) && ents_.by_slot(slot) != kNone && pick_up_loot(slot);
     if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
         return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0) || took;
-    if ((type.classes & mobs::kClassHusk) && (row = ents_.by_slot(slot)) != kNone)
-        conversion_tick(slot, row, m, kHuskDrowns, movers_[slot].body.eyes_in_water);
+    if (const bool husk{type.classes & mobs::kClassHusk};
+        (husk || m.type == entity_type::kZombie) && (row = ents_.by_slot(slot)) != kNone)
+        conversion_tick(slot, row, m, husk ? kHuskDrowns : kZombieDrowns, movers_[slot].body.eyes_in_water);
     // Endermite.aiStep, behind Monster's: its life - it may be over, and the endermite gone.
     if ((type.classes & mobs::kClassEndermite) && (row = ents_.by_slot(slot)) != kNone) endermite_ages(slot, row, m);
     // SnowGolem.aiStep, behind Mob's: it melts, and leaves snow (mob_snow_golem.cpp).
@@ -329,8 +329,7 @@ void Game::set_baby_zombie(u32 row, bool baby) {
     wake(ents_.slot[row]);
 }
 
-// Zombie.readAdditionalSaveData: "setBaby(input.getBooleanOr("IsBaby", false))" - of one that has a mind and one that has none,
-// whose entity::Cold is by now what the tag said.
+// Zombie.readAdditionalSaveData: "setBaby(input.getBooleanOr("IsBaby", false))" - whose entity::Cold is by now what the tag said.
 void Game::baby_zombie_loaded(u32 row, bool baby) {
     if (baby) {
         ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
@@ -383,17 +382,18 @@ void Game::zombie_attributes(u32 row, float special, SpawnReason reason) {
 void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
-    if (!m && entity::is_zombie_body(ents_.type[row])) return finalize_zombie_body(slot, group, reason);
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
     const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
-    const float special = special_multiplier(at);
+    const float special = special_multiplier(group.asks_at(at));
     if (is_a(*m, mobs::kClassZombie)) {
         // Zombie.finalizeSpawn: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"; one in twenty
         // is a baby (getSpawnAsBabyOdds) - and one in twenty of those rides a chicken that is near, or else
         // one in twenty a chicken of its own (come_on_chicken); "setCanBreakDoors(random.nextFloat() < difficultyModifier *
         // 0.1f)".
-        if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+        // (Not of one that another became: that keeps what it was given.)
+        if (reason != SpawnReason::kConversion && random_float() < 0.55f * special)
+            ents_.make_cold(row).bits |= cold::kPickUpLoot;
         // (ZombieGroupData: the first of a group draws whether they are young, all of them.)
         if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
         if (group.kind == SpawnGroup::kZombie && group.baby) {

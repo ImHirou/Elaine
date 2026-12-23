@@ -295,8 +295,8 @@ void Game::thunder_hit(u32 row) {
     const u32 slot = ents_.slot[row];
     const entity::Handle who = ents_.handle(row);
     const bool burns_on = slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || row < players_.size());
-    // (What has no tick here - a cod, a guardian - has nobody to count its fire down: it is as its tag said again behind the
-    // blow, which is where vanilla's next tick has it. What it dies of finds it alight: a cod is cooked.)
+    // (What has no tick here has nobody to count its fire down: it is as its tag said again behind the blow, which is where
+    // vanilla's next tick has it. What it dies of finds it alight: what it leaves is cooked.)
     const bool alight = !burns_on && living(row);
     i16 kept_fire = 0;
     if (alight) {

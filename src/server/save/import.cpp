@@ -2,6 +2,7 @@
 #include "server/save/import.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -421,8 +422,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     if (entity_root.type == nbt::kCompound && !version_ok(entity_root)) return false;
 
     // What is kept unread: the chunk's other entries, and its entities.
-    static constexpr std::string_view kRead[] = {"DataVersion", "Status",         "xPos",       "yPos",     "zPos",
-                                                 "sections",    "block_entities", "Heightmaps", "isLightOn"};
+    static constexpr std::string_view kRead[] = {"DataVersion", "Status",         "xPos",       "yPos",      "zPos",
+                                                 "sections",    "block_entities", "Heightmaps", "isLightOn", "InhabitedTime"};
     const bool full = terrain.type == nbt::kCompound && text(terrain.get("Status")) == "minecraft:full";
     base::ByteBuf kept, other, tags, fluid_ticks;
     u32 entities = 0;
@@ -504,6 +505,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again. ("getBooleanOr("isLightOn", false)")
     c.status = bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
     c.modified = true;  // not what any generator here would make
+    // "getLongOr("InhabitedTime", 0)"
+    if (const nbt::Tag ticks = terrain.get("InhabitedTime"); ticks.numeric()) c.inhabited = std::max<i64>(0, ticks.as_long());
     std::vector<world::StructureBox> held;
     if (boxes) {
         held = *boxes;  // (the chunk is handed bytes it could change)
@@ -614,9 +617,70 @@ bool import_region(const std::string& mca, const std::string& entities_mca, i32 
     return true;
 }
 
+// ---------------------------------------------------------------------------- points of interest
+
+void import_poi_chunk(nbt::Tag root, i32 cx, i32 cz, std::vector<world::poi::Record>& out) {
+    namespace poi = world::poi;
+    const nbt::Tag sections = root.type == nbt::kCompound ? root.get("Sections") : nbt::Tag{};
+    if (sections.type != nbt::kCompound) return;
+    for (const nbt::Tag section : sections.entries()) {
+        const nbt::Tag records = section.type == nbt::kCompound ? section.get("Records") : nbt::Tag{};
+        if (records.type != nbt::kList) continue;
+        for (const nbt::Tag r : records.elements()) {
+            if (r.type != nbt::kCompound) continue;
+            i32 at[3];
+            const nbt::Tag pos = r.get("pos");
+            const poi::Types type = poi::types_named(text(r.get("type")), false);
+            if (!type || !pos.collection() || pos.size() != 3 || !three_ints(pos, at)) continue;
+            if (at[0] >> 4 != cx || at[2] >> 4 != cz) continue;
+            // "Codec.INT.optionalFieldOf("free_tickets", 0)": any int
+            const u32 id = static_cast<u32>(std::countr_zero(type));
+            const i32 free = std::clamp<i32>(num(r.get("free_tickets")), 0, poi::kMaxTickets[id]);
+            out.push_back({{at[0], at[1], at[2]}, static_cast<u8>(id), static_cast<u8>(free)});
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------- a world
 
 namespace {
+
+// A region file of poi/, on a worker, and the dimension's index it goes into, on the owner's thread.
+struct PoiJob {
+    std::string mca;
+    i32 rx, rz;
+    world::poi::Index* index;
+    std::vector<world::poi::Record> found;
+    u32 unread = 0;
+};
+
+void poi_work(base::Task& t) {
+    auto* job = static_cast<PoiJob*>(t.data);
+    std::vector<u8> file, bytes;
+    if (!read_file(job->mca, file)) return;
+    std::string err;
+    for (u32 i = 0; i < world::kRegionChunks; ++i) {
+        const i32 cx = job->rx * 32 + static_cast<i32>(i & 31), cz = job->rz * 32 + static_cast<i32>(i >> 5);
+        err.clear();
+        const int got = anvil_chunk(file, job->mca, cx, cz, i, bytes, err);
+        if (got == 0) continue;
+        nbt::Doc doc;
+        if (got < 0 || doc.parse(bytes, nbt::Form::kNamed, nbt::kTrusted) != nbt::Error::kNone ||
+            num(doc.root().get("DataVersion")) != proto::gen::kWorldVersion) {
+            ++job->unread;
+            continue;
+        }
+        import_poi_chunk(doc.root(), cx, cz, job->found);
+    }
+}
+void poi_done(base::Task& t) {
+    auto* job = static_cast<PoiJob*>(t.data);
+    for (const world::poi::Record& r : job->found) job->index->put(r);
+    if (job->unread)
+        LOG_WARN("%s: the points of interest of %u chunk(s) cannot be read: nobody holds any of them", job->mca.c_str(),
+                 job->unread);
+    delete job;
+}
 
 struct RegionJob {
     std::string mca, entities_mca, out;
@@ -826,6 +890,34 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     }
     if (!shared.err.empty()) {
         err = "import failed: " + shared.err;
+        return false;
+    }
+    // Who holds what of the points of interest: a file a dimension, of those that have any.
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
+        world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16);
+        const std::string from = dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/poi";
+        for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            int rx = 0, rz = 0, used = 0;
+            if (std::sscanf(name.c_str(), "r.%d.%d.mca%n", &rx, &rz, &used) != 2 || static_cast<usize>(used) != name.size())
+                continue;
+            if (std::abs(static_cast<i64>(rx)) > 100'000 || std::abs(static_cast<i64>(rz)) > 100'000)
+                continue;  // (outside the world)
+            workers.submit({&poi_work, &poi_done, nullptr, new PoiJob{from + "/" + name, rx, rz, &index, {}, 0}, 0, 0, 0, 0}, 1);
+        }
+        workers.kick();
+        while (workers.in_flight())
+            if (workers.poll() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (index.columns() == 0) continue;
+        base::ByteBuf out;
+        index.write(out);
+        const std::string path = info.chunk_dir(d) + "/poi.bin";
+        std::filesystem::create_directories(info.chunk_dir(d), ec);
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        const bool ok = f && std::fwrite(out.data, 1, out.len, f) == out.len;
+        if (f && std::fclose(f) == 0 && ok) continue;
+        err = "cannot write " + path;
         return false;
     }
     const ImportStats& st = shared.stats;

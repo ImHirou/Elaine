@@ -3,16 +3,14 @@
 // Fireball, AbstractHurtingProjectile): what is their classes' own beside the goals (gen_mobs.PORTED_MOBS has those)
 // and the flight (phys::hurting_*), each function named for the method it follows:
 //   Blaze.customServerAiStep            now and then it draws how far above whom it is after it keeps, and rises to that
-//   Blaze.setCharged                    a client shows a charged one burning
+//   Blaze.setCharged, isOnFire          a client shows a charged one burning; powder snow and a cauldron know it for that
 //   Blaze$BlazeAttackGoal               near, it hits; farther, in sight, it burns for three seconds and shoots three
 //                                       fireballs, a third of a second apart, then rests for five
 //   SmallFireball(level, mob, direction), AbstractHurtingProjectile.tick
 //   SmallFireball.onHitEntity           five seconds alight and five points; a hit that does nothing takes the fire back
 //   SmallFireball.onHitBlock            a fire where it came from
 // Its fall is cut at the head of its aiStep (gen_physics.FALL_KEPT_FIRST), and its light is its own (Game::brightness_of).
-// What is NOT here: the smoke and the sound of a blaze that its client makes (Blaze.aiStep, on the client); Blaze.isOnFire,
-// which is its charge - powder snow and a cauldron of water ask a blaze in them for its fire here, which it never has,
-// where a charged one would melt the snow and lower the water.
+// What is NOT here: the smoke and the sound of a blaze that its client makes (Blaze.aiStep, on the client).
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -95,8 +93,15 @@ void Game::blaze_step(MobTick& t) {
     ents_.flags[row] |= flag::kNeedsSync;
 }
 
-// Blaze.setCharged: the bit of DATA_FLAGS_ID its client burns for.
-void Game::set_charged(u32 row, bool charged) { ents_.set_monster(row, cold::kCharged, charged, ed::blaze::kFlags); }
+// Blaze.setCharged: the bit of DATA_FLAGS_ID its client burns for - and what isOnFire says of it: powder snow it is in goes, a
+// cauldron of water loses a level with each tick (Game::melt), so it does not rest while it is charged (tick_living).
+void Game::set_charged(u32 row, bool charged) {
+    ents_.set_monster(row, cold::kCharged, charged, ed::blaze::kFlags);
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size()) return;
+    movers_[slot].body.charged = charged;
+    if (charged) wake(slot);
+}
 
 // BlazeAttackGoal.canUse: it has a target, alive, that it may attack (and canContinueToUse is Goal's: canUse).
 bool Goals::blaze_attack_can_use(T& t, const Row&, void*) { return t.g.target_of(t.row, t.mind) != kNone; }
@@ -211,11 +216,13 @@ double Game::fireball_power(u32 row) const {
 // is no chunk (an owner that is gone is none: EntityReference finds no entity that is removed); the way is cut short
 // at a block, and an entity in what is left of it counts; turned towards its way, put there (hurting_move), then
 // Projectile.tick - is it clear of who shot it, Entity.baseTick -, a second alight ("if (shouldBurn())
-// igniteForSeconds(1)" - DragonFireball.shouldBurn, AbstractWindCharge.shouldBurn: no), and what it hit is told. (A wind
-// charge's too, behind what is its own: Game::tick_wind_charge.)
+// igniteForSeconds(1)" - DragonFireball.shouldBurn, AbstractWindCharge.shouldBurn, WitherSkull.shouldBurn: no), and what it hit
+// is told. (A wind charge's too, behind what is its own: Game::tick_wind_charge.)
 void Game::tick_fireball(u32 slot, u32 row) {
     Shot& s = shots_[slot];
-    const phys::Kind& kind = body_of_shot(s.kind);
+    // (WitherSkull.getInertia: "isDangerous() ? 0.73f : super.getInertia()")
+    const phys::Kind& kind =
+        UNLIKELY(s.kind == kShotWitherSkull) && ents_.dangerous(row) ? phys::kBlueSkull : body_of_shot(s.kind);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     phys::Body& body = movers_[slot].body;

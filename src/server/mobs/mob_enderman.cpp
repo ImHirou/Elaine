@@ -768,9 +768,13 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
-    // Mob: "persistenceRequired = input.getBooleanOr("PersistenceRequired", false)" - of one whose constructor said that it is
-    // (a copper golem's: setPersistenceRequired).
-    if (row != kNone && ents_.cold(row)) ents_.make_cold(row).bits &= static_cast<u16>(~entity::cold::kPersistent);
+    // Mob: "persistenceRequired = input.getBooleanOr("PersistenceRequired", false)", of one whose constructor had it stay (an
+    // elder guardian's, a copper golem's).
+    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & cold::kPersistent))
+        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPersistent);
+    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false))" - of one whose constructor says yes: a dolphin.
+    if (const entity::Cold* c = row != kNone ? ents_.cold(row) : nullptr; c && (c->bits & cold::kPickUpLoot))
+        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPickUpLoot);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});

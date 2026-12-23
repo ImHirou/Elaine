@@ -6,7 +6,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Mob (populateDefaultEquipmentSlots, getEquipmentForSlot, populateDefaultEquipmentEnchantments, enchantSpawnedWeapon,
 //   enchantSpawnedArmor, enchantSpawnedEquipment, setDropChance), Zombie (populateDefaultEquipmentSlots, the end of
-//   finalizeSpawn), Drowned and ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
+//   finalizeSpawn), ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
 //   the end of finalizeSpawn), WitherSkeleton (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments),
 //   Vindicator (populateDefaultEquipmentSlots),
 //   EquipmentUser (equip, resolveSlot) of an EquipmentTable,
@@ -140,20 +140,14 @@ void Game::look_at_the_date() {
     halloween_ = equipment::halloween(now);
 }
 
-// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's, ZombifiedPiglin's, Vindicator's and Drowned's put a
-// weapon in its hand - a drowned's one time in ten - and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour,
-// then a weapon. (Of the classes entered in gen_mobs.PORTED_MOBS, and of a zombie villager, no other has one, nor calls it
-// from its finalizeSpawn.)
+// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's, ZombifiedPiglin's and Vindicator's put a weapon in its
+// hand and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour, then a weapon; others are behind their class's
+// hook (a drowned's: mob_drowned.cpp). (Of the classes entered in gen_mobs.PORTED_MOBS no other has one, nor calls it from its
+// finalizeSpawn.)
 bool Game::populate_equipment(u32 slot, const mobs::ClassMask& classes, float special) {
     u32 row = ents_.by_slot(slot);
     if (row == kNone) return false;
     if (const auto fn = hooks_of(ents_.type[row]).equip; UNLIKELY(fn != nullptr)) return fn(*this, slot, special);
-    if (UNLIKELY(ents_.type[row] == entity_type::kDrowned)) {
-        // "if ((double) random.nextFloat() > 0.9)": a trident or a fishing rod, by "random.nextInt(16)": below ten, else
-        if (!(static_cast<double>(random_float()) > 0.9)) return true;
-        set_mob_item(row, eq::kMainhand, ItemStack(random_int(16) < 10 ? it::kTrident : it::kFishingRod, 1));
-        return ents_.by_slot(slot) != kNone;
-    }
     if (classes & mobs::kClassWitherSkeleton) {  // "setItemSlot(MAINHAND, new ItemStack(Items.STONE_SWORD))"
         set_mob_item(row, eq::kMainhand, ItemStack(it::kStoneSword, 1));
         return ents_.by_slot(slot) != kNone;
