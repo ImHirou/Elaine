@@ -215,7 +215,9 @@ line in `Game::selectors_of`.
 **A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
 argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
 `allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
-component calls `Scores::resolved` instead of taking the argument's tag.
+component calls `Scores::resolved` instead of taking the argument's tag. `"*"` is whoever the source is - who typed the line, who opens the book -,
+and in `/tellraw` alone each who reads it; a console, a command block and a sign are nobody. A selector is looked for only where the source may use
+one: a page with one stays as it was written when who opens the book is no operator, and nobody has the entities searched by reading.
 
 **On disk**: `<level-name>/scoreboard.bin`, a version of its own, everything by its name (`scoreboard_file.cpp` has the layout). The hub writes it
 where it writes `world.json`, if anything changed; a game writes what it has counted before it hands over its last state. One that cannot be
@@ -433,6 +435,12 @@ either: with enough for it it throws (`recipeMatches` casts it to what it is not
 
 (Entered by whoever leaves it out, with why.)
 
+- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
+  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
+  `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
+  (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
+  in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is
+  measured by its bytes, not by the letters of its JSON.
 - The statistics of a vanilla world's players (`stats/<uuid>.json`) are not imported: its players are not.
 - Who is between two dimensions as the server stops has not left: its file is the one it was sent off with, and `leave_game` in it is one less
   than vanilla's.
@@ -441,11 +449,7 @@ either: with enough for it it throws (`recipeMatches` casts it to what it is not
   arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", a pearl that flies into a
   gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.
 - **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
-  Here the scoreboard alone does (`Scores::kill_from_afar`, by the name): for the statistics and the advancements it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+  Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+  (The scoreboard keeps a player by its name, so its kill criteria are counted for one who is elsewhere: `Scores::kill_from_afar`.)
 - **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
   has not. No advancement of the jar asks for a player there.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
-  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
-  `entity: this`) is refused as before. A selector in a sign or a book finds the entities of the dimension it is in, and players anywhere by their
-  name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is measured by its bytes, not by the
-  letters of its JSON.

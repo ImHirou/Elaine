@@ -9,6 +9,7 @@
 #include "server/game.hpp"
 #include "server/records/score_holders.hpp"
 #include "server/records/scores.hpp"
+#include "server/records/tracks.hpp"
 #include "text/component.hpp"
 
 namespace server {
@@ -19,11 +20,11 @@ using proto::frame_raw;
 
 namespace {
 
-// Mth.ceil(float): "int i = (int)v; return v > (float)i ? i + 1 : i" - with Java's cast, which stops at either end.
+// Mth.ceil(float): "return (int)Math.ceil((double)v)" - with Java's cast, which stops at either end and makes nought of NaN.
 i32 mth_ceil(float v) {
-    if (v != v) return 0;
-    const i32 whole = v >= 2147483648.0f ? INT32_MAX : v <= -2147483648.0f ? INT32_MIN : static_cast<i32>(v);
-    return v > static_cast<float>(whole) ? java_add(whole, 1) : whole;
+    const double up = std::ceil(static_cast<double>(v));
+    if (up != up) return 0;
+    return up >= 2147483647.0 ? INT32_MAX : up <= -2147483648.0 ? INT32_MIN : static_cast<i32>(up);
 }
 
 }  // namespace
@@ -385,12 +386,21 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
     if (LIKELY(!text::holds_score(text))) return true;
     nbt::Doc doc;
     if (doc.parse(text, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return true;
-    bool several = false;
+    const char* wrong = nullptr;  // what vanilla throws, at the first that is wrong: the text stays as it was
     const auto shows = [&](const std::string& of, const std::string& objective, base::ByteBuf& out) {
+        nbt::Writer w(out);
+        if (wrong) return w.root(nbt::kString), w.put_string("");
         // findTargetName: whom a selector names - several are an error, nobody is the selector's own text - or the very name
         std::string name = of;
         if (of == "*") {
-            if (reader != kNone) name = name_of(g, reader);
+            // ResolutionContext.Builder.withSource: "this.defaultScoreboardEntity = source.getEntity()", if it is not said who
+            // reads it. (One of another dimension, whose line is run here, has brought who it is.)
+            if (const u32 row = reader != kNone ? reader : g.entity_of(source); row != kNone)
+                name = name_of(g, row);
+            else if (g.remote(source) && source.cart)
+                name = text::uuid_string(source.uuid);
+            else if (g.remote(source) && source.player != cmd::kNone)
+                name = source.name;
         } else {
             cmd::Value v;
             cmd::Error none;
@@ -398,7 +408,13 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
             const bool read = of.starts_with('@') ? cmd::parse_selector(of, at, cmd::Type::kEntities, true, v.selector, none)
                                                   : cmd::parse_score_holder(of, at, false, true, v.text, v.selector, none);
             if (read && at == of.size()) {
+                // EntitySelector.checkPermissions, before anybody is looked for: whoever opens a book need not be allowed to
+                if (v.selector.uses_selector && source.level < cmd::kGamemasters) {
+                    wrong = "argument.entity.selector.not_allowed";
+                    return w.root(nbt::kString), w.put_string("");
+                }
                 v.text = v.selector.uses_selector ? "@" : of;
+                usize found = 0;
                 // (Whom a line's own selectors name everywhere was found before it was run: Invocation::lists.)
                 const cmd::NamedList* list = nullptr;
                 if (in && v.selector.uses_selector)
@@ -408,22 +424,24 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
                             if (part.text == of) list = in->named_for(part.selector);
                     }
                 if (list) {
-                    several |= list->all.size() > 1;
-                    if (list->all.size() == 1)
-                        name = list->all[0].player ? list->all[0].name : text::uuid_string(list->all[0].uuid);
+                    found = list->all.size();
+                    if (found == 1) name = list->all[0].player ? list->all[0].name : text::uuid_string(list->all[0].uuid);
                 } else {
-                    std::vector<ScoreHolder> found;
-                    if (!holders(g, v, source, nullptr, false, found)) {
-                        several |= found.size() > 1;
-                        if (found.size() == 1) name = found[0].name;
+                    std::vector<ScoreHolder> all;
+                    if (!holders(g, v, source, nullptr, false, all)) {
+                        found = all.size();
+                        if (found == 1) name = all[0].name;
                     }
+                }
+                if (found > 1) {
+                    wrong = "argument.entity.toomany";
+                    return w.root(nbt::kString), w.put_string("");
                 }
             }
         }
         // getScore: "scoreInfo.formatValue(objective.numberFormatOrDefault(StyledFormat.NO_STYLE))"; without one, nothing
-        nbt::Writer w(out);
         const Scoreboard::Held held(g.scoreboard());
-        const Score* const score = several ? nullptr : held.score(name, objective);
+        const Score* const score = held.score(name, objective);
         const Objective* const o = held.objective(objective);
         static const NumberFormat kPlain;
         const NumberFormat& format = !score || !o                                  ? kPlain
@@ -449,8 +467,8 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
     };
     base::ByteBuf out;
     const text::Result made = text::resolve_scores(doc.root(), shows, out);
-    if (several) {
-        if (why) *why = Text::translatable("argument.entity.toomany");
+    if (wrong) {
+        if (why) *why = Text::translatable(wrong);
         return false;
     }
     if (made == text::Result::kOk) text.assign(out.data, out.data + out.len);

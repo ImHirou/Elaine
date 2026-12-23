@@ -33,6 +33,7 @@
 //   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
 //     they are in a new vanilla world;
 //   * a kill whose killer has gone to another dimension since: vanilla finds them there and counts it (Tracks::kill_credit).
+//     The scoreboard's part of it is counted (Scores::kill_from_afar).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

@@ -36,6 +36,8 @@ def record(p) -> dict:
         for line in typed:
             marks = (len(a.score_packets), len(b.score_packets))
             said = p.said(by or a, real(line))
+            if line.startswith("scoreboard players list "):         # (the scores of one, in the order of vanilla's identity hashes)
+                said = said[:1] + sorted(said[1:], key=repr)
             p.sync()
             name = before + line
             while name in {step for step, _ in parts[part]}:

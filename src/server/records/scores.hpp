@@ -42,8 +42,9 @@ struct Game::Scores {
     static ScoreHolder holder(const Game& g, u32 row);
 
     // ComponentUtils.resolve, of a text that somebody wrote: a score in it is what it is now. `text`: a component's tag, which
-    // it is written over. `reader`: whose score "*" is (ResolutionContext.defaultScoreboardEntity), kNone: nobody's. False: a
-    // selector in it names several, and `why` is what vanilla says of that.
+    // it is written over. `reader`: whose score "*" is (ResolutionContext.defaultScoreboardEntity), kNone: the source's own
+    // entity's - a sign, a console and a command block have none, and "*" is nobody. False, and the text as it was: a selector in
+    // it names several, or the source may use none (EntitySelector.checkPermissions); `why` is what vanilla says of that.
     static bool resolve(Game& g, std::vector<u8>& text, const cmd::Source& source, u32 reader, const cmd::Invocation* in,
                         text::Text* why = nullptr);
     // ...of a sign's side, as SignText's StreamCodec writes one (server/blocks/signs.cpp).
