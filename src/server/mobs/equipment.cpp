@@ -163,7 +163,8 @@ bool Game::populate_equipment(u32 slot, const mobs::ClassMask& classes, float sp
         set_mob_item(row, eq::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
         return ents_.by_slot(slot) != kNone;
     }
-    if (classes & mobs::kClassVindicator) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)"
+    if (classes & mobs::kClassVindicator) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)": else its raid's
+        if (raid_id(row) != 0) return true;
         set_mob_item(row, eq::kMainhand, ItemStack(it::kIronAxe, 1));
         return ents_.by_slot(slot) != kNone;
     }

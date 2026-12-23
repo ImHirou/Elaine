@@ -38,6 +38,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   trials.hpp          the configs a trial spawner may name (gen_trials.py)
   trades.hpp          what merchants sell, by set (gen_trades.py, by way of gen_mining's LootCompiler)
+  raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
@@ -81,6 +82,7 @@ import gen_leashes
 import gen_poi
 import gen_mining
 import gen_physics
+import gen_raids
 import gen_riding
 import gen_spawning
 import gen_steps
@@ -4047,6 +4049,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
     tables["trials.hpp"] = gen_trials.emit(hdr, version, data, static_regs)
+    tables["raids.hpp"] = gen_raids.emit(hdr, version, game, data, static_regs)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),

@@ -628,6 +628,7 @@ if(MC_TESTS)
       tests/unit/experience_test.cpp
       tests/unit/fishing_test.cpp
       tests/unit/sleep_test.cpp
+      tests/unit/raids_test.cpp
       tests/unit/spawning_test.cpp
       tests/unit/mount_test.cpp
       tests/unit/combat_test.cpp

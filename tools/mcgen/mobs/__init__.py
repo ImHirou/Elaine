@@ -31,8 +31,8 @@ FAMILIES = [
     # what others are made of first
     "shared", "tamable", "fish", "squids", "dolphin", "axolotl", "tadpole", "turtle", "guardians", "drowned", "nautiluses",
     "cubes", "sulfur_cube", "phantom", "bat", "ghasts", "illagers", "vex", "raiders", "wither", "piglins", "warden", "breeze",
-    "wolf", "cats", "parrot", "allay", "bee", "fox", "panda", "rabbit", "copper_golem", "villager", "trader", "camel_husk", "giant",
-    "spears",
+    "wolf", "cats", "parrot", "allay", "bee", "fox", "panda", "rabbit", "copper_golem", "villager", "villager_brain", "trader",
+    "camel_husk", "giant", "spears",
 ]
 
 

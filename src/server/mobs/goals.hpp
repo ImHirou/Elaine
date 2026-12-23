@@ -221,7 +221,13 @@ struct RaiderOwn {                  // Raider, and PatrollingMonster - of which 
     bool has_patrol_target;
     bool leader, patrolling;  // patrolLeader, patrolling
     bool can_join_raid;       // canJoinRaid
-    i32 wave;                 // wave
+    bool celebrating;         // IS_CELEBRATING
+    // What a witch's two target goals keep in themselves, which its aiStep counts and sets (goals_raid.cpp: witch_goals_step):
+    bool no_players;    // NearestAttackableWitchTargetGoal.canAttack, the other way round: true as it is made
+    i32 heal_cooldown;  // NearestHealableRaiderTargetGoal.cooldown
+    i32 wave;           // wave
+    i32 raid;  // raid: the number of the one it is of (Raid::id); 0: null. One that nobody has: it was stopped (raids.hpp)
+    i32 ticks_outside;  // ticksOutsideRaid
 };
 struct VindicatorOwn {  // Vindicator
     bool johnny;        // isJohnny
@@ -581,6 +587,44 @@ struct Goals {
     static void break_door_stop(T& t, const Row& row, void* state);
     static void break_door_tick(T& t, const Row& row, void* state);
     static const u16 kBreakDoorState;
+    // ...and one it opens: OpenDoorGoal, a raider's of it, and a vindicator's of breaking one, while there is a raid
+    static bool raider_open_door_can_use(T& t, const Row& row, void* state);
+    static bool open_door_can_continue(T& t, const Row& row, void* state);
+    static void open_door_start(T& t, const Row& row, void* state);
+    static void open_door_stop(T& t, const Row& row, void* state);
+    static bool vindicator_break_door_can_use(T& t, const Row& row, void* state);
+    static bool vindicator_break_door_can_continue(T& t, const Row& row, void* state);
+    static void vindicator_break_door_start(T& t, const Row& row, void* state);
+    static const u16 kOpenDoorState;
+    // ---- goals_raid.cpp: what patrols and what raids (docs/conventions/raids.md)
+    static bool patrol_can_use(T& t, const Row& row, void* state);
+    static void patrol_tick(T& t, const Row& row, void* state);
+    static bool banner_unwanted(const T& t);
+    static bool banner_can_use(T& t, const Row& row, void* state);
+    static bool banner_can_continue(T& t, const Row& row, void* state);
+    static void banner_start(T& t, const Row& row, void* state);
+    static void banner_stop(T& t, const Row& row, void* state);
+    static void banner_tick(T& t, const Row& row, void* state);
+    static bool to_raid_can_use(T& t, const Row& row, void* state);
+    static bool to_raid_can_continue(T& t, const Row& row, void* state);
+    static void to_raid_tick(T& t, const Row& row, void* state);
+    static bool through_village_can_use(T& t, const Row& row, void* state);
+    static bool through_village_can_continue(T& t, const Row& row, void* state);
+    static void through_village_start(T& t, const Row& row, void* state);
+    static void through_village_stop(T& t, const Row& row, void* state);
+    static void through_village_tick(T& t, const Row& row, void* state);
+    static bool celebrate_can_use(T& t, const Row& row, void* state);
+    static void celebrate_start(T& t, const Row& row, void* state);
+    static void celebrate_stop(T& t, const Row& row, void* state);
+    static void celebrate_tick(T& t, const Row& row, void* state);
+    static bool hold_ground_can_use(T& t, const Row& row, void* state);
+    static void hold_ground_start(T& t, const Row& row, void* state);
+    static void hold_ground_stop(T& t, const Row& row, void* state);
+    static void hold_ground_tick(T& t, const Row& row, void* state);
+    static bool heal_raider_can_use(T& t, const Row& row, void* state);
+    static void heal_raider_start(T& t, const Row& row, void* state);
+    static bool witch_attack_can_use(T& t, const Row& row, void* state);
+    static const u16 kPatrolState, kBannerState, kToRaidState, kThroughVillageState;
     // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
     static bool johnny_can_use(T& t, const Row& row, void* state);
     static void johnny_start(T& t, const Row& row, void* state);

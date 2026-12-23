@@ -787,8 +787,8 @@ TEST(Mind, AZombieHasAGoalToBreakDoorsThatComesAndGoes) {
 
 // A vindicator's rows that are like no other's (Vindicator.registerGoals): a hit of its own - Raider.class - it lets be; one
 // that is called Johnny looks for whatever lives, with every look and with no draw (NearestAttackableTargetGoal's interval of
-// nought); it looks at a player with every look, and at any mob (Mob.class) now and then. And the goals of raids and patrols
-// are there, to be told of, and do nothing: they have no flag to hold.
+// nought); it looks at a player with every look, and at any mob (Mob.class) now and then. And what a raider and one of a patrol
+// have (Raider, PatrollingMonster and AbstractIllager.registerGoals, and the constructor of each goal).
 TEST(Mind, AVindicatorLooksForWhateverLivesAndLetsRaidersBe) {
     namespace mobs = proto::gen::mobs;
     namespace type = proto::gen::entity_type;
@@ -811,11 +811,31 @@ TEST(Mind, AVindicatorLooksForWhateverLivesAndLetsRaidersBe) {
     EXPECT_EQ(goals[13].f[0], 8.0f);
     EXPECT_EQ(goals[13].f[1], 0.02f);
     EXPECT_EQ(goals[13].opts & mobs::kOptMobs, mobs::kOptMobs);
-    u32 left_out = 0;
-    for (const mobs::GoalRow& row : goals)
-        if (row.kind >= mobs::kGoalLongDistancePatrol && row.kind <= mobs::kGoalHoldGroundAttack) {
-            EXPECT_EQ(row.flags, 0) << row.name;
-            ++left_out;
+    struct Of {
+        u8 kind, priority, flags, bits;
+    };
+    constexpr u8 kMove = mobs::kFlagMove, kLook = mobs::kFlagLook, kEvery = mobs::kRowEveryTick;
+    static constexpr Of kRaid[] = {
+        {mobs::kGoalLongDistancePatrol, 4, kMove, 0}, {mobs::kGoalObtainRaidLeaderBanner, 1, kMove, 0},
+        {mobs::kGoalPathfindToRaid, 3, kMove, 0},     {mobs::kGoalRaiderMoveThroughVillage, 4, kMove, 0},
+        {mobs::kGoalRaiderCelebration, 5, kMove, 0},  {mobs::kGoalVindicatorBreakDoor, 2, kMove, kEvery},
+        {mobs::kGoalRaiderOpenDoor, 3, 0, kEvery},    {mobs::kGoalHoldGroundAttack, 4, kMove | kLook, kEvery}};
+    for (const Of& of : kRaid) {
+        u32 found = 0;
+        for (const mobs::GoalRow& row : goals) {
+            if (row.kind != of.kind) continue;
+            ++found;
+            EXPECT_EQ(row.priority, of.priority) << row.name;
+            EXPECT_EQ(row.flags, of.flags) << row.name;
+            EXPECT_EQ(row.bits, of.bits) << row.name;
         }
-    EXPECT_EQ(left_out, 8u);
+        EXPECT_EQ(found, 1u) << u32{of.kind};
+    }
+    EXPECT_EQ(goals[0].kind, mobs::kGoalLongDistancePatrol);  // (PatrollingMonster's first: "super.registerGoals()")
+    EXPECT_EQ(goals[0].speed, 0.7);
+    EXPECT_EQ(goals[0].speed2, 0.595);
+    EXPECT_EQ(goals[3].speed, static_cast<double>(1.05f));  // RaiderMoveThroughVillageGoal(this, 1.05f, 1)
+    EXPECT_EQ(goals[3].n, 1);
+    EXPECT_EQ(goals[7].n, 1u << 2 | 1u << 3);  // a door is broken on normal and hard, in 240 ticks
+    EXPECT_EQ(goals[7].f[0], 240.0f);
 }

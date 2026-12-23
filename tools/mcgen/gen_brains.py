@@ -1284,8 +1284,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
              "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/mobs/behaviors_*.cpp has its functions).\n")
     o += [f"inline constexpr unsigned char kBehavior{kind_id(name)} = {i};\n" for i, name in enumerate(kinds)]
     o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n"
-             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of a gate and of DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
-             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
+             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of what the engine runs itself: a gate, triggers, a\n// sequence, DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
+             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing', 'triggers', 'sequence') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
 inline constexpr unsigned char kShapeBehavior = 0;  // a class of Behavior: it runs until it times out or cannot go on
 inline constexpr unsigned char kShapeOneshot = 1;   // BehaviorBuilder.create: memory conditions, then a trigger - over in the tick
 inline constexpr unsigned char kShapeNothing = 2;   // DoNothing: it runs for a time that is drawn, and does nothing
