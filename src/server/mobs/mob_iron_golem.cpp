@@ -14,7 +14,8 @@
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
 // What is NOT here: the poppy it gives a copper golem at the end of an offer (OfferFlowerGoal.stop: "setItemSlot(
 // CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
-// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance).
+// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance). Its two strolls, back to its
+// village and about in it, are goals_idle.cpp's.
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"

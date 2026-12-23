@@ -549,9 +549,11 @@ def go_to_wanted_item(text: str, speed: float, interrupts: bool, distance: int, 
 #               each has its priority. `requires`: what the activity asks of the memories to be the active one,
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
 #               `memory`). `set`: the class whose of(...) the bytecode makes them a set with (java.util.Set, if it says none).
+#               `before`: the lines in front of the one that makes it
 #   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"; `update_first`: what it does before,
 #               where that is more than a line (its class's own code has it). None: its class picks its activity otherwise
 #               (a villager: UpdateActivityFromSchedule)
+#   default     the activity makeBrain says is the default ("brain.setDefaultActivity(Activity.FIGHT)"), where that is not IDLE
 #   schedule    the environment attribute its class hands Brain.setSchedule ("villager_activity": SCHEDULES)
 #   variant_of  a brain its class makes as well, for a mob that is another by its age or its trade (a villager's): the key of
 #               the entry in front of it, which is the one a mob is made with. Its own key is a name for it ("VillagerBaby"),
@@ -1022,9 +1024,9 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             die(f"{where}.activities: {brain['ai']}.getActivities reads {methods.get('getActivities')}, the entry makes {listed!r}")
         for act in brain["activities"]:
             line = _activity_line(act)
-            if methods.get(act["method"]) != [line]:
+            if methods.get(act["method"]) != [*act.get("before", []), line]:
                 die(f"{where}: {brain['ai']}.{act['method']} reads\n         {methods.get(act['method'])}\n       the entry makes\n"
-                    f"         {[line]}\n       read the method again, and enter its rows as it has them")
+                    f"         {[*act.get('before', []), line]}\n       read the method again, and enter its rows as it has them")
             for row in (r[1] if act.get("pairs") else r for r in act["rows"]):
                 if "made_by" in row and methods.get(row["made_by"]) != [f"return {row['made']};"]:
                     die(f"{where}: {brain['ai']}.{row['made_by']} reads\n         {methods.get(row['made_by'])}\n       the entry makes\n"
@@ -1039,6 +1041,9 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             updates = any(line.endswith(update) for line in methods.get("updateActivity", []))
         if not updates:
             die(f"{where}.update: {brain['ai']}.updateActivity reads {methods.get('updateActivity')}")
+        said = set(re.findall(r"\.setDefaultActivity\(Activity\.(\w+)\);", " ".join(methods_of(version, brain["class"]).get("makeBrain", []))))
+        if said - {"IDLE"} != ({brain["default"].upper()} if "default" in brain else set()):
+            die(f"{where}.default: {brain['class']}.makeBrain sets {sorted(said)}")
         if brain.get("schedule", "") not in SCHEDULES:
             die(f"{where}.schedule: {brain['schedule']} is none of gen_brains.SCHEDULES")
         for const, value in brain.get("constants", {}).items():
@@ -1249,7 +1254,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
         brains_out.append(
             f"    {{{first_row}, {len(flat)}, {len(top)}, {first_sensor}, {len(brain['sensors'])}, {first_activity}, "
             f"{len(brain['activities'])}, {len(registered)}, {{{', '.join(update)}}}, {len(listed)}, {len(of_class)}, "
-            f"{SCHEDULES[brain.get('schedule', '')]}, {'true' if seeks else 'false'},\n"
+            f"{SCHEDULES[brain.get('schedule', '')]}, {'true' if seeks else 'false'}, kActivity{camel(brain.get('default', 'idle'))},\n"
             f"     {{{', '.join('kNoSlot' if s is None else str(s) for s in slots)}}}}},  // {name}\n")
 
     o = ["""
@@ -1400,6 +1405,7 @@ struct Brain {
     unsigned char of_class;  // of the one a mob is made with: how many brains its class makes, itself and those behind it
     unsigned char schedule;  // kSchedule*
     bool seeks_items;        // something of it asks for NEAREST_VISIBLE_WANTED_ITEM
+    unsigned char default_activity;  // what its class's makeBrain hands setDefaultActivity; IDLE, which is Brain's own
     unsigned char slot_of[kMemoryKinds];
 };
 inline constexpr Brain kBrains[] = {

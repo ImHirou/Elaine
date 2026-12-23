@@ -60,6 +60,9 @@ struct ClassHooks {
     void (*move_control)(Game::MobTick& t) = nullptr;
     void (*look_control)(Game::MobTick& t) = nullptr;
     void (*jump_control)(Game::MobTick& t) = nullptr;
+    // updateControlFlags, in the place of Mob's: the flags its goals may not have (ai::kFlag*). `by`: who steers it
+    // (getControllingPassenger; kNone: nobody), `in_boat`: it sits in one. "super." is jockeys::flags_denied.
+    u8 (*controls)(const Game& g, u32 row, u32 by, bool in_boat) = nullptr;
     // A BodyRotationControl of its own: clientTick(). `x0`, `z0`: where its tick began. True: done, and nothing of Mob's.
     bool (*turn_body)(Game& g, u32 row, ai::Mind& m, ai::Self& self, double x0, double z0) = nullptr;
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
@@ -88,11 +91,19 @@ struct ClassHooks {
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
     // considersEntityAsAlly, beside its team's (Game::allied).
     bool (*ally)(const Game& g, u32 row, u32 other) = nullptr;
+    // hasLineOfSight, ahead of LivingEntity's: false, it sees nobody now. (Its Sensing asks, and what a target is held to.)
+    bool (*sees)(const Game& g, u32 row) = nullptr;
     // setTarget, before Mob's - which may be given another, or none (kNone) - and behind it, with whom it was given.
     void (*set_target)(Game& g, u32 row, ai::Mind& m, u32& target) = nullptr;
     void (*target_set)(Game& g, u32 row, ai::Mind& m, u32 target) = nullptr;
     // doHurtTarget, in the place of Mob's: Game::hurt_target is "super.". True: the hit came through.
     bool (*attack)(Game::MobTick& t, u32 target) = nullptr;
+    // getAttackBoundingBox, behind Mob's: `box` is that, its reach in it.
+    void (*attack_box)(const Game& g, u32 row, world::Aabb& box) = nullptr;
+    // blockedByItem, in the place of LivingEntity's: `defender`, a player, kept a blow of its off with what it holds up - all of
+    // the `damage` if `fully`. It makes and removes nobody.
+    void (*blocked_by_item)(Game& g, u32 row, u32 defender, const entity::DamageSource& source, float damage,
+                            bool fully) = nullptr;
     // performRangedAttack
     void (*ranged)(Game::MobTick& t, u32 target, float power) = nullptr;
     // canUseNonMeleeWeapon: what it shoots or holds out, and does not hit with (Game::can_use_non_melee).
@@ -127,6 +138,9 @@ struct ClassHooks {
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
+    // startSeenByPlayer (`sees`) and stopSeenByPlayer, once that player's client has been told of it. Not of a player that leaves
+    // the server, and not as the mob itself goes: `removed` is asked then.
+    void (*seen)(Game& g, u32 row, u32 pi, bool sees) = nullptr;
     // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
     // unloaded).
     void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;
@@ -161,9 +175,6 @@ struct ClassHooks {
     // ---- how it is made, how large it is, its young
     // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
     void (*made)(Game& g, ai::Mind& m) = nullptr;
-    // Its mind is given back - it is gone, or the game is: what its own state holds of the heap goes here, and nothing else of
-    // the mob is asked any more.
-    void (*ended)(ai::Mind& m) = nullptr;
     // finalizeSpawn, in the place of all that is shared: Game::finalize_shared is "super." - of whichever class: AgeableMob's of
     // an animal, Mob's, Zombie's.
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;
@@ -171,7 +182,11 @@ struct ClassHooks {
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
+    // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
+    // (EntityDimensions.scale: "attachments.scale(..)").
+    float (*scale)(const Game& g, u32 row) = nullptr;
     // ageBoundaryReached: it is grown now, or young again.
     void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
     // canFallInLove; canMate(partner), of two of a type that are both in love
@@ -233,6 +248,12 @@ struct ClassHooks {
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
     // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
     Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+
+    // ---- what an operator is told of it
+    // registerDebugValues, of the one value its class registers beside Mob's: written into `out` as its codec has it - and which
+    // minecraft:debug_subscription it is of (one of Game::kOwnDebug). It has one always. Asked while somebody has asked for one
+    // of those (Game::tell_minds).
+    u32 (*debug)(const Game& g, u32 row, const ai::Mind& m, base::ByteBuf& out) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

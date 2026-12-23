@@ -5,13 +5,13 @@
 #pragma once
 
 #include "server/mobs/goals.hpp"
+#include "server/mobs/gossips.hpp"
 
 namespace server {
 
-class Gossips;  // server/mobs/gossips.hpp
-
-struct VillagerOwn {        // Villager
-    Gossips* gossips;       // gossips; null: it has heard nothing. Its own to give back (ClassHooks::ended)
+struct VillagerOwn {  // Villager
+    // gossips. (A vector: nought in all its bytes, as a mind's state begins, it is empty. It ends with the mind: end_own.)
+    Gossips gossips;
     i64 last_gossip;        // lastGossipTime: the game time it last talked of others at (not saved)
     i64 last_gossip_decay;  // lastGossipDecayTime; nought: its first tick has still to come
     i64 last_restock;       // lastRestockGameTime

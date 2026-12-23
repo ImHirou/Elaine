@@ -8,6 +8,17 @@ namespace world::poi {
 
 static_assert(kCount <= 32 && kMaxSections <= 256);
 
+Types types_named(std::string_view id, bool tag) {
+    if (tag) {
+        for (const Tag& t : kTags)
+            if (id == t.name) return t.types;
+        return 0;
+    }
+    for (u32 type = 0; type < kCount; ++type)
+        if (id == kNames[type]) return only(type);
+    return 0;
+}
+
 // ---------------------------------------------------------------------------- the table
 
 void Index::Table::put(u64 key, u32 at) {
@@ -150,6 +161,12 @@ void Index::add(BlockPos pos, u32 type) {
     unsaved_ = true;
 }
 
+void Index::put(const Record& r) {
+    if (r.type >= kCount) return;
+    add(r.pos, r.type);
+    if (const Place at = place_of(r.pos); at.column != kNone) set_free(at, std::min<u32>(r.free, kMaxTickets[r.type]));
+}
+
 void Index::remove(BlockPos pos) {
     const Place at = place_of(pos);
     if (at.column == kNone) return;  // ("POI data mismatch: never registered at")
@@ -172,6 +189,13 @@ void Index::remove(BlockPos pos) {
 }
 
 void Index::drop_column(u32 at) {
+    // (The last takes its place: one that the file has not got yet, in a place it is through with, goes into it now.)
+    if (UNLIKELY(writing()) && at < file_at_) {
+        if (const u32 last = static_cast<u32>(columns_.size()) - 1; last >= file_at_)
+            write_column(columns_[last], file_), ++file_columns_;
+        else
+            --file_at_;
+    }
     by_chunk_.erase(key_of(columns_[at].x, columns_[at].z));
     if (at + 1 != columns_.size()) {
         columns_[at] = std::move(columns_.back());
@@ -233,7 +257,9 @@ void Index::adopt(const Chunk& c) {
         Cell cell;
         cell.section = static_cast<u8>(si);
         cell.records.reserve(count);
-        for (u32 i = 0; i < Section::kVolume; ++i) {
+        for (u32 n = 0; n < Section::kVolume; ++n) {
+            // SectionPos.blocksInside: x runs fastest, then y, then z (Cursor3D) - which of two in one place of the set was first
+            const u32 i = (n & 15) | (n >> 8) << 4 | (n >> 4 & 15) << 8;
             const u32 type = type_of(c.sections[si].get(i));
             if (type == kNoType) continue;
             u32 record = i | type << kTypeShift | u32{kMaxTickets[type]} << kFreeShift;
@@ -305,22 +331,17 @@ void Index::set_village(const Column& c, Cell& cell, bool on) {
     if (on) {
         if (at == kNone) {
             at = static_cast<u32>(squares_.size());
-            squares_.push_back({key, {}});
+            squares_.push_back({key, {}, {}});
             by_square_.put(key, at);
         }
         squares_[at].at.push_back(s);
         return;
     }
-    std::vector<SectionPos>& list = squares_[at].at;
+    // (The square stays: it knows now that a village was here.)
+    auto& [_, list, were] = squares_[at];
     *std::find(list.begin(), list.end(), s) = list.back();
     list.pop_back();
-    if (!list.empty()) return;
-    by_square_.erase(key);
-    if (at + 1 != squares_.size()) {
-        squares_[at] = std::move(squares_.back());
-        by_square_.put(squares_[at].key, at);
-    }
-    squares_.pop_back();
+    if (std::find(were.begin(), were.end(), s) == were.end()) were.push_back(s);
 }
 
 namespace {
@@ -332,32 +353,45 @@ i32 steps_between(SectionPos a, SectionPos b) {
 
 i32 Index::sections_to_village(SectionPos s) const {
     i32 best = kNoVillage;
-    villages_near(s, kMaxVillageDistance, [&](SectionPos v) { best = std::min(best, steps_between(s, v)); });
+    villages_near(s, kFarthestTold, &Square::at, [&](SectionPos v) { best = std::min(best, steps_between(s, v)); });
+    if (best <= kFarthestTold) return best;
+    best = kNoVillage;
+    villages_near(s, kFarthestTold, &Square::were, [&](SectionPos v) {
+        if (steps_between(s, v) <= kFarthestTold) best = kWasVillage;
+    });
     return best;
 }
 
 // "SectionPos.cube(center, radius).filter(s -> sectionsToVillage(s) < distToVillage).min(comparingInt(sectionsToVillage))
 // .orElse(center)". A village that is d sections from the center is d - radius from the nearest of the cube; of the
-// sections that are that near one, the first in the cube's order (z, then y, then x) is the one with the least of each.
+// sections that are that near one, the first in the cube's order (z, then y, then x) is the one with the least of each. Where the
+// cube has none to go by, a section where one was is still nearer than one where none was: the first of those.
 SectionPos Index::closest_to_village(SectionPos center, i32 radius) const {
     const i32 here = sections_to_village(center);
     i32 best = here;
     SectionPos out = center;
-    villages_near(center, kMaxVillageDistance + radius, [&](SectionPos v) {
-        const i32 off = std::max(0, steps_between(center, v) - radius);
-        if (off >= here || off > best) return;
+    // The first of the cube within `off` of `v`, told as `level`.
+    const auto offer = [&](SectionPos v, i32 off, i32 level) {
+        if (level >= here || level > best) return;
         const SectionPos s{std::max(center.x - radius, v.x - off), std::max(center.y - radius, v.y - off),
                            std::max(center.z - radius, v.z - off)};
         const bool before = s.z != out.z ? s.z < out.z : s.y != out.y ? s.y < out.y : s.x < out.x;
-        if (off < best || before) out = s;
-        best = off;
+        if (level < best || before) out = s;
+        best = level;
+    };
+    villages_near(center, kFarthestTold + radius, &Square::at, [&](SectionPos v) {
+        if (const i32 off = std::max(0, steps_between(center, v) - radius); off <= kFarthestTold) offer(v, off, off);
+    });
+    if (best != kNoVillage) return out;
+    villages_near(center, kFarthestTold + radius, &Square::were, [&](SectionPos v) {
+        if (steps_between(center, v) - radius <= kFarthestTold) offer(v, kFarthestTold, kWasVillage);
     });
     return out;
 }
 
 void Index::villages_in(SectionPos center, i32 radius, std::vector<SectionPos>& out) const {
     out.clear();
-    villages_near(center, radius, [&](SectionPos v) {
+    villages_near(center, radius, &Square::at, [&](SectionPos v) {
         if (steps_between(center, v) <= radius) out.push_back(v);
     });
     std::sort(out.begin(), out.end(), [](const SectionPos& a, const SectionPos& b) {
@@ -378,19 +412,39 @@ constexpr i32 kFarthestChunk = 1 << 22;
 void Index::write(base::ByteBuf& out) const {
     out.commit(proto::put_varint(proto::put_u8(out.reserve(1 + proto::kVarIntMaxBytes), kFileVersion),
                                  static_cast<u32>(columns_.size())));
-    for (const Column& c : columns_) {
-        u8* p = out.reserve(9);
-        p = proto::put_be32(proto::put_be32(p, static_cast<u32>(c.x)), static_cast<u32>(c.z));
-        out.commit(proto::put_u8(p, static_cast<u8>(c.cells.size())));
-        for (const Cell& cell : c.cells) {
-            p = proto::put_varint(proto::put_u8(out.reserve(1 + proto::kVarIntMaxBytes + cell.records.size() * 3), cell.section),
-                                  static_cast<u32>(cell.records.size()));
-            for (const u32 r : cell.records)
-                p = proto::put_u8(proto::put_u8(proto::put_u8(p, static_cast<u8>(r)), static_cast<u8>(r >> 8)),
-                                  static_cast<u8>(r >> 16));
-            out.commit(p);
-        }
+    for (const Column& c : columns_) write_column(c, out);
+}
+
+void Index::write_column(const Column& c, base::ByteBuf& out) {
+    u8* p = out.reserve(9);
+    p = proto::put_be32(proto::put_be32(p, static_cast<u32>(c.x)), static_cast<u32>(c.z));
+    out.commit(proto::put_u8(p, static_cast<u8>(c.cells.size())));
+    for (const Cell& cell : c.cells) {
+        p = proto::put_varint(proto::put_u8(out.reserve(1 + proto::kVarIntMaxBytes + cell.records.size() * 3), cell.section),
+                              static_cast<u32>(cell.records.size()));
+        for (const u32 r : cell.records)
+            p = proto::put_u8(proto::put_u8(proto::put_u8(p, static_cast<u8>(r)), static_cast<u8>(r >> 8)),
+                              static_cast<u8>(r >> 16));
+        out.commit(p);
     }
+}
+
+void Index::begin_file() {
+    unsaved_ = false;
+    file_at_ = file_columns_ = 0;
+    file_.clear();
+    file_.commit(proto::put_u8(file_.reserve(1 + proto::kVarIntMaxBytes), kFileVersion) + proto::kVarIntMaxBytes);
+}
+
+bool Index::write_some(u32 chunks) {
+    const u32 end = static_cast<u32>(std::min<usize>(usize{file_at_} + chunks, columns_.size()));
+    for (; file_at_ < end; ++file_at_, ++file_columns_) write_column(columns_[file_at_], file_);
+    if (end < columns_.size()) return false;
+    // How many there are is known now: a VarInt in all of its five bytes.
+    for (u32 i = 0; i < proto::kVarIntMaxBytes; ++i)
+        file_.data[1 + i] = static_cast<u8>((file_columns_ >> (7 * i) & 0x7F) | (i + 1 < proto::kVarIntMaxBytes ? 0x80 : 0));
+    file_at_ = kNone;
+    return true;
 }
 
 bool Index::read(std::span<const u8> bytes) {
