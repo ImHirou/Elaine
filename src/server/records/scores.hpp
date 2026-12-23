@@ -36,6 +36,7 @@ struct Game::Scores {
     // The option `scores` of a selector: of these rows those who have what it asks for - all of them asked at once.
     static void keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows);
     static bool scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits);
+    static std::shared_ptr<const std::vector<std::string>> who_has(Game& g, const cmd::Selector& sel);  // Selector::scored
     static void suggest(Game& g, u32 pi, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
     // ScoreHolderArgument.Result.getNames, of an argument (`in`: of a line that brings whom its selectors name everywhere). What
     // is said where that is nobody; null: `out` has them.

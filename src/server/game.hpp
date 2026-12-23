@@ -3807,7 +3807,7 @@ class Game {
     // ---- a line that reaches into another dimension (server/commands/errands.cpp; server/commands/errand.hpp says how)
     // One selector of a line, as its place in the line has it.
     struct LineSelector {
-        const cmd::Selector* sel = nullptr;
+        cmd::Selector* sel = nullptr;
         bool players_only = false;  // EntityArgument.getPlayer, getPlayers
         bool single = false;        // ...getEntity, getPlayer: more than one is an error
         // The command is about whom it names: it is run where they are. Else it reads them - where a destination
@@ -3835,6 +3835,7 @@ class Game {
         u32 waits = 0;  // a bit for each dimension that has not answered
         u64 since_ms = 0;
         std::vector<cmd::NamedList> found[kDimensionCount];
+        std::vector<std::shared_ptr<const std::vector<std::string>>> scored;  // Errand::scored
         bool sent = false;  // the other games have been asked: what is left is run_found
         // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
         // first of them waits for what it asks itself, the rest behind it.
@@ -3868,7 +3869,7 @@ class Game {
     bool run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked = false);
     bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
                     const std::vector<LineSelector>& selectors, const Share* share);
-    u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
+    u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
@@ -3881,6 +3882,17 @@ class Game {
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
     void run_errands();
     void on_errand(Errand& e);
+    // Whom of this game, that are no players, another game's line may give a score or a team yet, by their UUIDs. Whatever
+    // strikes off somebody who is gone for good says so (named_is_gone), and strike_named does it once more behind that line.
+    struct NamedAway {
+        u64 until_ms = 0;
+        bool gone = false;
+    };
+    std::unordered_map<Uuid, NamedAway, UuidHash> named_away_;
+    u64 strikes_at_ms_ = 0;
+    void named_for_another(const cmd::NamedList& list);
+    void named_is_gone(const Uuid& who);
+    void strike_named();
     void run_found(Held& held);
     void carry_on(Held held);
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,

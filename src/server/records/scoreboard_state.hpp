@@ -11,6 +11,7 @@ struct Scoreboard::Kept {
     std::string name;  // (o.name: a NameTable's)
     Objective o;
     bool tracked = false;  // ServerScoreboard.trackedObjectives: it is shown somewhere, and clients know of it
+    u32 scores = 0;        // how many have one of it: who looks for them all looks no further than the last
 };
 struct Scoreboard::One {
     u32 number;  // of the objective
@@ -56,6 +57,8 @@ struct Scoreboard::State {
     Holder& holder(std::string_view name);
     void leave(std::string_view member);
     std::vector<const Member*> members_of(const Group& g) const;
+    template <class F>
+    void each_score(const Kept& of, F&& fn) const;  // fn(Holder&, One&)
     template <class Put>
     void put_objective(const Kept& o, Put&& put) const;
     template <class Put>
@@ -67,8 +70,13 @@ struct Scoreboard::State {
     NameTable<Group> teams{false};
     NameTable<Member> members{false};
     std::unordered_map<criterion::Id, std::vector<Kept*>> by_criterion;  // each in the order they were added
+    std::unordered_map<u32, Kept*> by_number;                            // One::number
     std::array<Kept*, display_slot::kCount> shown{};
     ScoreLog told;
+    // What stands in the log from here on nobody has been handed: it was written in this very hold, behind whatever was read in
+    // it. A score that is written a thousand times in one line is one record there, which says the last. (A line of `operation`
+    // writes a record for each pair: past ScoreLog::kKept everybody would be told everything anew, each time it is run.)
+    u64 unheard = 0;
     u32 numbers = 0;  // how many objectives there ever were
     u32 tracked = 0;  // how many are shown
     u64 joined = 0;

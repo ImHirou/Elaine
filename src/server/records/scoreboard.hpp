@@ -10,7 +10,8 @@
 //   what                         written                       read
 //   objectives, holders, teams   any game, under mutex_        the same (Held); the hub, for the file
 //   the log's bytes              under mutex_, at its end      without it: what stood there when the reader asked
-//                                                              for it (Reading) is never written again...
+//                                                              for it (Reading) is never written again (what stands
+//                                                              behind the last who asked may be: State::unheard)...
 //   ...a record's `dead`         under mutex_, relaxed         without it, relaxed: a record that is passed over,
 //                                                              or is not, is right either way
 //   logged_, teams_changed_      under mutex_, released        any thread, at any time, acquired
@@ -181,8 +182,9 @@ struct TeamView {
 };
 
 // What clients are to be told of the scoreboard, in the order it happened: packets without their frames, one behind the other, in
-// pieces of memory that are never moved, and never written again but for `dead`. The last few MiB are kept, whoever has read
-// them: who comes back for something older is told everything anew (Scoreboard::Reading::lost).
+// pieces of memory that are never moved - and, once anybody has been handed them, never written again but for `dead`. The last
+// few MiB are kept, whoever has read them: who comes back for something older is told everything anew
+// (Scoreboard::Reading::lost).
 class ScoreLog {
   public:
     struct Record {
@@ -242,12 +244,30 @@ class ScoreLog {
         return stands;
     }
     void kill(u64 stands);  // the record that stands there is dead, if it is kept still
+    // The record that stands there says this now, if it is kept still and takes as much room. Of one that nobody has been handed.
+    template <class P>
+    bool write_over(u64 stands, const P& packet) {
+        Piece* const in = holding(stands);
+        if (!in) return false;
+        // (Written beside it first: put_varint stores eight bytes at once, which would reach into the record behind.)
+        const usize room = room_for(5 + packet.bound());
+        if (beside_.size() < room) beside_.resize(room);
+        const usize took = write(beside_.data(), packet);
+        u8* const at = in->bytes.get() + (stands - in->begin);
+        u32 len;
+        std::memcpy(&len, at + offsetof(Record, len), sizeof len);
+        if (room_for(len) != took) return false;
+        std::memcpy(at, beside_.data(), took);
+        return true;
+    }
     void since(u64 from, std::vector<Stretch>& out) const;
 
   private:
     void begin_piece(usize room);
+    Piece* holding(u64 stands) const;  // null: it is kept no more
 
     std::deque<std::shared_ptr<Piece>> pieces_;
+    std::vector<u8> beside_;
     u64 end_ = 0;
 };
 
@@ -326,6 +346,8 @@ class Scoreboard {
         u32 holders() const;
         std::vector<std::string> tracked() const;  // getTrackedPlayers: whoever has a score, or had one
         void scores_of(std::string_view holder, const std::function<void(const Objective&, const Score&)>& fn) const;
+        // Whoever has a score of this objective, in no order that means anything.
+        void scores_in(std::string_view objective, const std::function<void(const std::string&, const Score&)>& fn) const;
         void reset(std::string_view holder);                              // resetAllPlayerScores
         void reset(std::string_view holder, std::string_view objective);  // resetSinglePlayerScore
 
@@ -341,6 +363,8 @@ class Scoreboard {
             void lock(bool locked);
             void display(std::span<const u8> name);  // none: its holder's
             void format(const NumberFormat& format);
+            // As it is to who asks for it a second time: a score that is there, and not new.
+            void asked_again() { fresh_ = false; }
 
           private:
             friend class Held;
@@ -393,8 +417,10 @@ class Scoreboard {
     // The teams as they are now, for a game to keep (made once for every change, by whoever asks first).
     std::shared_ptr<const TeamView> teams();
 
-    // The file's bytes, if anything changed since they were last asked for (the hub's: Hub::write_world).
+    // The file's bytes, if anything changed since they were last asked for (the hub's: Hub::write_scoreboard) - or if what was
+    // written then did not come to the disk, which `unsaved` says.
     bool save(base::ByteBuf& out);
+    void unsaved();
 
   private:
     friend class Held::Access;
@@ -404,7 +430,8 @@ class Scoreboard {
     // ---- written under it, read without
     std::atomic<u64> logged_{0}, teams_changed_{0};
     std::atomic<u32> uuids_{0};
-    std::array<std::atomic<u64>, (criterion::kIndices + 63) / 64> wanted_{}, named_{};
+    // (On lines of their own: every game reads these several times a player a tick, and those above are written all the time.)
+    alignas(64) std::array<std::atomic<u64>, (criterion::kIndices + 63) / 64> wanted_{}, named_{};
 };
 
 // Where a world keeps it, and the store as it was kept: read by the thread that opens the world, before there is a game.

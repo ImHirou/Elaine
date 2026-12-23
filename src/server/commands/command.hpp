@@ -211,6 +211,9 @@ struct Selector {
     // scores={foo=10,bar=1..5}: of each objective a score, and within that - asked of the scoreboard once for all whom the rest
     // of the selector names (Game::with_scores).
     std::vector<std::pair<std::string, Range>> scores;
+    // Whoever has those, sorted, where that was asked before: a line that waits for other dimensions is about who had them when
+    // it was typed (Game::run_line). Null: it is asked of the scoreboard as it is.
+    std::shared_ptr<const std::vector<std::string>> scored = nullptr;
 };
 
 // BlockStateParser's result: a block and the properties that were spelled out - or, for a

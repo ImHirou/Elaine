@@ -21,6 +21,7 @@
 // nothing of it.
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,8 @@ struct Errand final : Parcel {
     cmd::Source source;   // as the line was typed with: what `execute` makes of it, every game works out again
     std::string line;
     std::vector<NamedList> named;  // kFound: who is there; kAct: who was chosen, everywhere
+    // kFind: of each selector that asks for scores, who had them when the line was typed (Selector::scored); null: ask for them.
+    std::vector<std::shared_ptr<const std::vector<std::string>>> scored;
     // kAct: the game that says what was done, and how many games' counts it waits for (the others: none).
     u8 voice = 0;
     u8 counts = 0;

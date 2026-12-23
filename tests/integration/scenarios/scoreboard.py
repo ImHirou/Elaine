@@ -248,6 +248,67 @@ def scoreboard_of_two_dimensions(srv: Server):
 
 
 @test()
+def scoreboard_lines_keep_their_order_over_two_dimensions(srv: Server):
+    """Lines that are typed one behind the other, with somebody in the nether: whom `scores` lets through is who has them as the line
+    is typed, and what one line writes the next one reads."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    _board(a, "objectives add x dummy")
+    _board(a, "objectives setdisplay sidebar x")
+
+    def typed(*lines: str, then) -> None:
+        """All of these in one write, so that one loop reads them; until `then` is so, and that it stays so."""
+        a.send_together(*(("chat_command", mc.mc_str(line)) for line in lines))
+        pass_ticks((a, b), then)
+        settle(a, b, ticks=10)
+        assert then(None), (lines, a.scores, b.xp)
+    # Everybody, then one of them by name.
+    typed("scoreboard players set @a x 0", "scoreboard players set Bob x 5", then=lambda _: (_value(b, "Alice", "x"), _value(b, "Bob", "x")) == (0, 5))
+    # Who has five pays them once.
+    typed(*["scoreboard players remove @a[scores={x=5..}] x 5"] * 3, "scoreboard players add #done x 1",
+          then=lambda _: (_value(b, "#done", "x"), _value(b, "Bob", "x")) == (1, 0))
+    # Who pays is given what they paid for: the levels are given where Bob is, a loop or two after the line behind has taken the price.
+    typed("scoreboard players set Bob x 5", then=lambda _: _value(b, "Bob", "x") == 5)
+    typed("experience add @a[scores={x=5..}] 3 levels", "scoreboard players remove @a[scores={x=5..}] x 5",
+          "experience add @a[scores={x=5..}] 40 levels", then=lambda _: (b.xp and b.xp[2], _value(b, "Bob", "x")) == (3, 0))
+
+
+@test()
+def scoreboard_forgets_who_died_while_a_line_was_on_its_way(srv: Server):
+    """A line that writes a score of every pig, in every tick, and in another dimension than they are: one that dies between that
+    dimension's answer and the line has no score behind it."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    make_op(srv, b, "Bob")
+    settle(a)
+    _board(a, "objectives add age dummy")
+    _board(a, "objectives setdisplay sidebar age")
+    pigs = 12
+    for n in range(pigs):
+        b.send("chat_command", mc.mc_str(f"summon pig {4 + n}.5 70 12.5 {{NoAI:1b,NoGravity:1b}}"))
+    pass_ticks((a, b), lambda got: len(of_type(b, "kPig")) == pigs)
+    run_command(a, "gamerule minecraft:command_block_output false")
+    run_command(a, 'setblock 8 -60 12 repeating_command_block{auto:1b,Command:"scoreboard players add @e[type=pig] age 1"}')
+    pass_ticks((a, b), lambda got: len(a.scores) == pigs)
+    for left in range(pigs - 1, -1, -1):                        # (one at a time: each dies at another place between two lines)
+        b.send("chat_command", mc.mc_str("kill @e[type=pig,distance=..60,limit=1]"))
+        pass_ticks((a, b), lambda got: len(of_type(b, "kPig")) == left)
+    pass_ticks((a, b), lambda got: not a.scores and not b.scores, ticks=1200)
+    settle(a, b, ticks=10)
+    assert not a.scores, a.scores
+
+
+@test()
 def scoreboard_goes_along(srv: Server):
     """A client keeps its scoreboard when its level is made anew: who changes its dimension is told nothing of it, and what changed
     while it was on its way once, where it arrives - each score as it is by then. Who comes back from death is told nothing either."""

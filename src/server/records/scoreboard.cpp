@@ -123,13 +123,15 @@ void ScoreLog::begin_piece(usize room) {
     while (pieces_.size() > 1 && end_ - pieces_.front()->begin > kKept) pieces_.pop_front();
 }
 
+ScoreLog::Piece* ScoreLog::holding(u64 stands) const {
+    for (usize i = pieces_.size(); i-- > 0;)
+        if (stands >= pieces_[i]->begin) return pieces_[i].get();
+    return nullptr;
+}
+
 void ScoreLog::kill(u64 stands) {
-    for (usize i = pieces_.size(); i-- > 0;) {
-        Piece& p = *pieces_[i];
-        if (stands < p.begin) continue;
-        std::atomic_ref<u8>(p.bytes[stands - p.begin + offsetof(Record, dead)]).store(1, std::memory_order_relaxed);
-        return;
-    }
+    if (Piece* const p = holding(stands))
+        std::atomic_ref<u8>(p->bytes[stands - p->begin + offsetof(Record, dead)]).store(1, std::memory_order_relaxed);
 }
 
 void ScoreLog::since(u64 from, std::vector<Stretch>& out) const {
@@ -240,15 +242,24 @@ void Scoreboard::State::teams_moved() {
     b.teams_changed_.fetch_add(1, std::memory_order_release);
 }
 
+// listPlayerScores(objective)
+template <class F>
+void Scoreboard::State::each_score(const Kept& of, F&& fn) const {
+    u32 left = of.scores;
+    if (left == 0) return;
+    holders.down_until([&](Holder& who) {
+        if (One* const s = who.find(of.o.number)) fn(who, *s), --left;
+        return left == 0;
+    });
+}
+
 // ServerScoreboard.getStartTrackingPackets
 template <class Put>
 void Scoreboard::State::put_objective(const Kept& o, Put&& put) const {
     put(set_objective(o.o, cb::SetObjective::kAdd));
     for (u32 slot = 0; slot < display_slot::kCount; ++slot)
         if (shown[slot] == &o) put(cb::SetDisplayObjective{slot, o.o.name});
-    holders.down([&](Holder& who) {  // listPlayerScores(objective)
-        if (const One* s = who.find(o.o.number)) put(set_score(who.name, o.o, s->score));
-    });
+    each_score(o, [&](const Holder& who, const One& s) { put(set_score(who.name, o.o, s.score)); });
 }
 
 // startTrackingObjective: everybody is told of it, and of every score of it.
@@ -256,9 +267,7 @@ void Scoreboard::State::track(Kept& o) {
     log(set_objective(o.o, cb::SetObjective::kAdd));
     for (u32 slot = 0; slot < display_slot::kCount; ++slot)
         if (shown[slot] == &o) log(cb::SetDisplayObjective{slot, o.o.name});
-    holders.down([&](Holder& who) {
-        if (One* s = who.find(o.o.number)) log_score(who, o, *s);
-    });
+    each_score(o, [&](const Holder& who, One& s) { log_score(who, o, s); });
     o.tracked = true, ++tracked;
 }
 
@@ -268,6 +277,7 @@ void Scoreboard::State::untrack(Kept& o) {
     for (u32 slot = 0; slot < display_slot::kCount; ++slot)
         if (shown[slot] == &o) log(cb::SetDisplayObjective{slot, o.o.name});
     o.tracked = false, --tracked;
+    unheard = told.end();  // (shown again in this very hold, its scores are said behind this)
 }
 
 // ServerScoreboard.setDisplayObjective
@@ -292,8 +302,10 @@ void Scoreboard::State::show(u32 slot, Kept* o) {
 
 // The packet of a score, and that whatever was said of the same score before need not be said any more to who has not heard it.
 void Scoreboard::State::log_score(const Holder& who, const Kept& of, One& one) {
+    const cb::SetScore packet = set_score(who.name, of.o, one.score);
+    if (one.logged > unheard && told.write_over(one.logged - 1, packet)) return;
     if (one.logged) told.kill(one.logged - 1);
-    one.logged = log(set_score(who.name, of.o, one.score)) + 1;
+    one.logged = log(packet) + 1;
 }
 
 // ServerScoreboard.onScoreChanged
@@ -361,7 +373,7 @@ void Scoreboard::State::leave(std::string_view name) {
 Scoreboard::Scoreboard() : s_(std::make_unique<State>(*this)) {}
 Scoreboard::~Scoreboard() = default;
 
-Scoreboard::Held::Held(Scoreboard& board) : lock_(board.mutex_), s_(*board.s_) {}
+Scoreboard::Held::Held(Scoreboard& board) : lock_(board.mutex_), s_(*board.s_) { s_.unheard = s_.told.end(); }
 
 const Objective* Scoreboard::Held::objective(std::string_view name) const {
     const Kept* o = s_.objectives.find(name);
@@ -380,6 +392,7 @@ bool Scoreboard::Held::add_objective(Objective made) {
     kept->o.number = ++s_.numbers;
     if (kept->o.title.empty()) kept->o.title = plain_text(kept->name);
     s_.by_criterion[kept->o.criterion].push_back(kept.get());
+    s_.by_number[kept->o.number] = kept.get();
     s_.criterion_changed(kept->o.criterion);
     s_.objectives.put(std::move(kept));
     s_.dirty = true;  // onObjectiveAdded: nobody is told of one that is not shown
@@ -394,7 +407,8 @@ void Scoreboard::Held::remove_objective(std::string_view name) {
     std::erase(s_.by_criterion[o->o.criterion], o.get());
     s_.criterion_changed(o->o.criterion);
     // (Whoever had a score of this one alone is a holder still: "playerScore.remove(objective)" and no more.)
-    s_.holders.down([&](Holder& who) { who.drop(o->o.number); });
+    s_.each_score(*o, [&](Holder& who, const One&) { who.drop(o->o.number); });
+    s_.by_number.erase(o->o.number);
     if (o->tracked) s_.untrack(*o);  // onObjectiveRemoved
     s_.dirty = true;
 }
@@ -437,20 +451,27 @@ std::vector<std::string> Scoreboard::Held::tracked() const {
 // is the same twice - here in the order the objectives were made.
 void Scoreboard::Held::scores_of(std::string_view holder, const std::function<void(const Objective&, const Score&)>& fn) const {
     const Holder* const who = s_.holders.find(holder);
-    if (!who || who->scores.empty()) return;
-    std::unordered_map<u32, const Objective*> by_number;
-    s_.objectives.down([&](const Kept& o) { by_number[o.o.number] = &o.o; });
-    for (const One& s : who->scores) fn(*by_number.at(s.number), s.score);
+    if (!who) return;
+    for (const One& s : who->scores) fn(s_.by_number.at(s.number)->o, s.score);
+}
+void Scoreboard::Held::scores_in(std::string_view objective,
+                                 const std::function<void(const std::string&, const Score&)>& fn) const {
+    if (const Kept* const o = s_.objectives.find(objective))
+        s_.each_score(*o, [&](const Holder& who, const One& s) { fn(who.name, s.score); });
 }
 
 void Scoreboard::Held::reset(std::string_view holder) {
-    if (s_.holders.take(holder)) s_.holder_removed(holder);
+    const std::unique_ptr<Holder> who = s_.holders.take(holder);
+    if (!who) return;
+    for (const One& s : who->scores) --s_.by_number.at(s.number)->scores;
+    s_.holder_removed(holder);
 }
 void Scoreboard::Held::reset(std::string_view holder, std::string_view objective) {
     Holder* const who = s_.holders.find(holder);
-    const Kept* const o = s_.objectives.find(objective);
+    Kept* const o = s_.objectives.find(objective);
     if (!who || !o) return;
     const bool removed = who->drop(o->o.number);
+    if (removed) --o->scores;
     if (who->scores.empty()) {
         s_.holders.take(holder);
         s_.holder_removed(holder);
@@ -463,10 +484,11 @@ void Scoreboard::Held::reset(std::string_view holder, std::string_view objective
 Scoreboard::Held::Access Scoreboard::Held::access(std::string_view holder, const Objective& objective, bool force) {
     Access a;
     a.s_ = &s_;
-    a.of_ = s_.objectives.find(objective.name);
+    Kept* const of = s_.objectives.find(objective.name);
+    a.of_ = of;
     a.writable_ = force || !criterion::read_only(objective.criterion);
     a.who_ = &s_.holder(holder);
-    if (!a.who_->find(objective.number)) a.who_->make(objective.number), a.fresh_ = true;
+    if (!a.who_->find(objective.number)) a.who_->make(objective.number), ++of->scores, a.fresh_ = true;
     return a;
 }
 
@@ -607,6 +629,7 @@ bool Scoreboard::Held::leave_team(std::string_view member) {
 // ---------------------------------------------------------------------------- telling
 
 void Scoreboard::Held::read(u64 from, Reading& out) const {
+    s_.unheard = s_.told.end();
     if (from < s_.told.begin() || from > s_.told.end()) {
         out.lost = true;
         return all(out);
@@ -616,6 +639,7 @@ void Scoreboard::Held::read(u64 from, Reading& out) const {
 }
 
 void Scoreboard::Held::all(Reading& out) const {
+    s_.unheard = s_.told.end();
     const auto put = [&](const auto& packet) {
         u8* const at = out.all.reserve(ScoreLog::room_for(5 + packet.bound()));
         out.all.len += static_cast<u32>(ScoreLog::write(at, packet));
@@ -659,6 +683,10 @@ bool Scoreboard::save(base::ByteBuf& out) {
     held.write(out);
     s_->dirty = false;
     return true;
+}
+void Scoreboard::unsaved() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    s_->dirty = true;
 }
 
 }  // namespace server

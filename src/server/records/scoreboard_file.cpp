@@ -15,9 +15,8 @@
 // A name, a component: VarInt how many bytes, the bytes. A format: u8 kind; of one that has a tag, that, as a component stands.
 // Everything stands in the order vanilla's tables are written in and read again (their streams), so that what comes in the order
 // of a table - the sidebar's packets, `objectives list` - is in the same order after a restart as it is there.
-#include <cstdio>
-
 #include "base/log.hpp"
+#include "base/platform.hpp"
 #include "nbt/snbt.hpp"
 #include "server/records/scoreboard_state.hpp"
 #include "server/save/files.hpp"
@@ -62,13 +61,14 @@ struct In {
         const std::span<const u8> s = bytes();
         return {reinterpret_cast<const char*>(s.data()), s.size()};
     }
-    // Of the file's own making - and still read as anybody's: what is no component any more is refused, not sent.
+    // Of the file's own making - so of any size, as a score that was resolved in it may have made it -, and still read as
+    // anybody's: what is no component any more is refused, not sent.
     std::vector<u8> tag(bool style, bool may_be_none = false) {
         const std::span<const u8> s = bytes();
         if (!r.ok || (s.empty() && may_be_none)) return {};
         nbt::Doc doc;
         base::ByteBuf out;
-        if (doc.parse(s, nbt::Form::kNameless) != nbt::Error::kNone ||
+        if (doc.parse(s, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
             (style ? text::transcode_style(doc.root(), out) : text::transcode(doc.root(), out)) != text::Result::kOk) {
             r.ok = false;
             return {};
@@ -207,7 +207,7 @@ bool Scoreboard::Held::read(std::span<const u8> bytes) {
         for (std::string& m : t.members) m = in.name();
         if (!in.r.ok || (t.team.color >= std::size(kTeamColors) && t.team.color != Team::kNoColor)) return false;
     }
-    if (in.r.remaining() != 0) return false;
+    if (!in.r.ok || in.r.remaining() != 0) return false;  // (one that ends where a count should stand has none of it: count)
 
     std::vector<std::string> names;
     for (Objective& o : objectives) {
@@ -228,16 +228,17 @@ bool Scoreboard::Held::read(std::span<const u8> bytes) {
 
 // Scoreboard.loadPlayerScore: "getOrCreatePlayerInfo(owner).setScore(objective, ...)"
 void Scoreboard::Held::put_kept(std::string_view holder, std::string_view objective, Score score) {
-    const Kept* const o = s_.objectives.find(objective);
+    Kept* const o = s_.objectives.find(objective);
     if (!o) return;
     Holder& who = s_.holder(holder);
-    One* const there = who.find(o->o.number);
-    (there ? *there : who.make(o->o.number)).score = std::move(score);
+    One* there = who.find(o->o.number);
+    if (!there) there = &who.make(o->o.number), ++o->scores;
+    there->score = std::move(score);
 }
 
 // What the store was filled with nobody has to be told: whoever joins is told all there is, and nobody has yet.
 void Scoreboard::Held::begun() {
-    s_.told = ScoreLog();
+    s_.told = ScoreLog(), s_.unheard = 0;
     s_.holders.down([](Holder& who) {
         for (One& one : who.scores) one.logged = 0;
     });
@@ -370,18 +371,37 @@ u32 Scoreboard::Held::import(nbt::Tag packed) {
 
 std::string scoreboard_file(const std::string& world_dir) { return world_dir + "/scoreboard.bin"; }
 
+// One that is there and cannot be read - a later version's, one that names a block there is no more, a disk that fails - is
+// somebody's all the same: it is moved aside, and nothing is written over it.
 void load_scoreboard(const std::string& world_dir, Scoreboard& board) {
     if (world_dir.empty()) return;
     const std::string path = scoreboard_file(world_dir);
-    std::FILE* const file = std::fopen(path.c_str(), "rb");
-    if (!file) return;
+    const base::File file = base::open_file(path.c_str(), base::kOpenRead);
+    if (file == base::kNoFile && base::file_missing()) return;
     std::vector<u8> bytes;
-    u8 part[16384];
-    for (usize n; (n = std::fread(part, 1, sizeof part, file)) > 0;) bytes.insert(bytes.end(), part, part + n);
-    std::fclose(file);
-    if (!Scoreboard::Held(board).read(bytes))
-        LOG_ERROR("%s is not a file this server reads: the scoreboard begins empty, and the file is written over when it changes",
-                  path.c_str());
+    bool whole = false;
+    if (file != base::kNoFile) {
+        const i64 size = base::file_size(file);
+        if (size > 0) bytes.resize(static_cast<usize>(size));
+        whole = size > 0 && base::pread_all(file, bytes.data(), bytes.size(), 0);
+        base::close_file(file);
+    }
+    if (whole && Scoreboard::Held(board).read(bytes)) return;
+    // (The first that was moved aside stays the first: a second one stands beside it.)
+    const auto there = [](const std::string& name) {
+        const base::File f = base::open_file(name.c_str(), base::kOpenRead);
+        if (f == base::kNoFile) return !base::file_missing();
+        base::close_file(f);
+        return true;
+    };
+    std::string aside = path + ".unreadable";
+    for (u32 n = 2; there(aside); ++n) aside = path + ".unreadable-" + std::to_string(n);
+    if (base::replace_file(path.c_str(), aside.c_str()))
+        LOG_ERROR("%s is not a file this server reads: it is %s now, and the scoreboard begins empty", path.c_str(),
+                  aside.c_str());
+    else
+        LOG_ERROR("%s is not a file this server reads, and cannot be moved aside (%s): the scoreboard begins empty", path.c_str(),
+                  base::file_error().c_str());
 }
 
 }  // namespace server
