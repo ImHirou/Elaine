@@ -95,26 +95,38 @@ bool Game::Gate::too_many(const Game& g, const Uuid& who) {
     return static_cast<usize>(n) >= (who == Uuid{} ? kMostOfConsole : kMostWaiting);
 }
 
-// In vanilla nothing comes between a line and its running: the server waits for Mojang. Here its player may have been put out
-// meanwhile, or be no operator any more. (The console stays what it is, and so does a command block, whose level is a setting's.)
+// In vanilla nothing comes between a line and its running: the server waits for Mojang. Here its player may be banned meanwhile,
+// or no operator any more. One that has only gone is as good as one that is here: in vanilla the line was done before it could
+// go. (The console stays what it is, and so does a command block, whose level is a setting's.)
 bool Game::Gate::still_may(Game& g, Held& held) {
-    if (held.source.player == cmd::kNone) return true;
+    cmd::Source& source = held.source;
+    if (source.player == cmd::kNone) return true;
     const auto dropped = [&](const char* why) {
-        LOG_WARN("not done, for %s %s meanwhile: /%s", held.source.name.c_str(), why, held.line.c_str());
+        LOG_WARN("not done, for %s %s: /%s", source.name.c_str(), why, held.line.c_str());
         return false;
     };
-    const std::vector<Online> all = online(g);
-    const auto it = std::find_if(all.begin(), all.end(), [&](const Online& p) { return p.uuid == held.who; });
-    if (it == all.end()) return dropped("has left");
+    const Roster::Row* row = g.others_.who(held.who);
+    const bool online = row || g.ents_.find(held.who) < g.players_.size();
     const i64 now = wall_ms();
-    if (g.access_.banned(held.who, now) || g.access_.banned_address(it->address, now)) return dropped("has been banned");
+    if (g.access_.banned(held.who, now) || g.access_.banned_address(held.address, now))
+        return dropped("has been banned meanwhile");
     const u32 op = g.find_op(held.who);
     const u8 level = op == kNone ? u8{0} : g.ops_[op].level;  // MinecraftServer.getProfilePermissions
-    if (level < held.source.level) {
+    if (level == 0 && !online) return dropped("has left, and is no operator any more");
+    if (level < source.level) {
         // (With none left it is no command to its player, who is told so - as of one that is typed behind the `/deop`.)
-        LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", held.source.name.c_str(),
+        LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", source.name.c_str(),
                  held.line.c_str());
-        held.source.level = level;
+        source.level = level;
+    }
+    // Nobody is where it was typed to be told what comes of it: that goes where the console's goes - to the log, and to the
+    // operators, under the name of who typed it.
+    if (g.remote(source) ? !row || row->dimension != source.home : g.player_of(source) == kNone) {
+        LOG_INFO("%s typed this and has %s since: /%s", source.name.c_str(), online ? "gone to another dimension" : "left",
+                 held.line.c_str());
+        source.player = cmd::kNone;
+        source.entity = 0;
+        source.home = cmd::Source::kHere;
     }
     return true;
 }

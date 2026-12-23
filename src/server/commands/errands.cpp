@@ -293,10 +293,12 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
         return false;  // (what it does is another game's to know: a command block counts no success)
     }
     const bool in_turn = Gate::in_turn(*this, parsed, first);
-    Uuid who{};
+    Uuid who{}, address{};
     if (UNLIKELY(in_turn) && source.player != cmd::kNone) {
         const u32 pi = player_of(source);
         who = pi != kNone ? players_[pi].uuid : source.uuid;
+        const Roster::Row* row = pi != kNone ? nullptr : others_.who(who);
+        address = pi != kNone ? players_[pi].address : row ? row->address : Uuid{};
     }
     if (UNLIKELY(in_turn) && !asked) {
         const bool behind = std::any_of(held_.begin(), held_.end(), [](const Held& h) { return h.in_turn; });
@@ -312,7 +314,7 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
             held.source = source;
             held.line = line;
             held.in_turn = true;
-            held.who = who;
+            held.who = who, held.address = address;
             if (!stranger.empty()) {
                 held.asked = stranger;
                 // (One question for one name, however many lines wait for it.)
@@ -333,7 +335,7 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
     held.source = source;
     held.line = line;
     held.in_turn = in_turn;
-    held.who = who;
+    held.who = who, held.address = address;
     held.sent = true;
     held.waits = ask;
     held.since_ms = tick_ms_;

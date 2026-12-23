@@ -93,8 +93,10 @@ own examples have one). `Gate::known` is asked first: the cache (whoever has joi
 - **Between two dimensions there is no order**: each game has its own row, so `/op Bob` typed in the nether, which waits, and `/deop Bob`
   typed behind it on the console (the overworld's) may end with an operator. Every copy of the lists still ends the same: as the hub heard it.
 - **Rights are asked again** when a line that waited is run (`Gate::still_may`): it has the lower of the level it was typed with and the one its
-  player has now - with none left it is no command, as if typed behind the `/deop` -, and one whose player is not online any more, or is banned,
-  is not done. The log says each. The console stays what it is; a command block's level is below all of these.
+  player has now by `ops.json` - with none left it is no command, as if typed behind the `/deop`. One whose player has only gone is done (vanilla
+  has done it before anybody can go), and what it answers goes where the console's does: to the log, and to the operators under that player's name.
+  It is not done if its player is banned, by profile or by address, or has gone and is no operator any more. The log says each. The console stays
+  what it is; a command block's level is below all of these.
 - **A player has eight waiting at the most**, the console a thousand; the next is refused, and says so. (Mojang has ten seconds for each name and is
   asked two at a time: what one operator types can hold up another's `/ban` for forty seconds, not for ever.)
 - **The server stops** (`Game::run_last_lines`, as a game leaves its loop, ahead of its last word to the hub): what waits, and what is in its mail,
@@ -103,7 +105,8 @@ own examples have one). `Gate::known` is asked first: the cache (whoever has joi
 
 ## Where this differs from vanilla
 
-- A line that waits for Mojang is not done if its player leaves before the answer, and at a stop (above). Vanilla stands still, and has done it.
+- A line that waits for Mojang is not done if its player is banned or loses its rights before the answer, nor at a stop (above). Vanilla stands
+  still, and has done it.
 
 - **An IPv6 address that is banned stays out.** `IpBanList.getIpFromAddress` cuts what `SocketAddress.toString` says at its
   first colon - "[2001:db8:0:0:0:0:0:1]:1234", as a JVM writes it since Java 14 (known of it, not run here) - and looks for "[2001". Addresses are compared as sixteen bytes here, an IPv4 one as the IPv6 one that stands for it.

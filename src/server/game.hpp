@@ -3757,6 +3757,7 @@ class Game {
         std::string asked;
         // Who typed it, wherever that player is by now; nobody: the console, a command block.
         Uuid who{};
+        Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
     };
     // What the voice's handler counted, until the other games' counts are in (kActed).
     struct Report {

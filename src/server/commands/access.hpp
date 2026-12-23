@@ -39,8 +39,8 @@ struct Game::Gate {
     // The line's source may have no more of them wait: a player kMostWaiting. (Each may take Mojang ten seconds, and everybody's
     // stand in one row.)
     static bool too_many(const Game& g, const Uuid& who);
-    // A line that has waited is to be run: with no more rights than who typed it has now. False, which the log says: not at all -
-    // its player has left, has been put out, or is banned.
+    // A line that has waited is to be run: with no more rights than who typed it has now, here or gone. False, which the log
+    // says: not at all - its player is banned, or has gone and is no operator any more.
     static bool still_may(Game& g, Held& held);
     // `=@list` of the lines above in Game::init_commands: its texts.
     static void suggest(Game& g, std::string_view list, std::vector<std::string>& out);

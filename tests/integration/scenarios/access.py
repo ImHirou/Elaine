@@ -562,12 +562,12 @@ def access_lines_about_a_name_keep_their_order():
 @test()
 def access_a_line_that_waited_has_the_rights_there_are():
     """A line that waited for Mojang is run with what rights its player has by then: who is an operator no more is told that it is no command,
-    who has been put out does nothing more."""
+    who is banned does nothing more, nor does who has left and is no operator any more."""
     mock = _AccessMojang()
     srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url)
     try:
-        a, b = _access_online(srv, "Alice", "Bob")
-        for c, name in ((a, "Alice"), (b, "Bob")):
+        a, b, d = _access_online(srv, "Alice", "Bob", "Dave")
+        for c, name in ((a, "Alice"), (b, "Bob"), (d, "Dave")):
             _access_operator(srv, c, name)
             # (From the nether: what is typed on the console is the overworld's, and does not wait behind these.)
             cross_over(c, "execute in minecraft:the_nether run tp @s 8.5 80 8.5")
@@ -576,10 +576,15 @@ def access_a_line_that_waited_has_the_rights_there_are():
         a.send("chat_command", mc.mc_str("op Carol"))
         _access_asked(mock, "carol")
         b.send("chat_command", mc.mc_str("ban Carol"))
-        _access_stays(a, b)
+        d.send("chat_command", mc.mc_str("whitelist add Carol"))
+        _access_stays(a, b, d)
+        since = len(srv.read_log())
+        d.close()
+        srv.wait_log("Dave left", since=since)
+        srv.console("deop Dave")
         srv.console("deop Alice")
         pass_ticks((a, b), lambda got: a.permission_level == 0)
-        srv.console("kick Bob")
+        srv.console("ban Bob")
         _access_put_out(b)
         _access_door(srv)
         assert _access_own(a, mark) == []
@@ -588,10 +593,46 @@ def access_a_line_that_waited_has_the_rights_there_are():
         line = "op Carol"
         assert _access_own(a, mark) == [failure(tr("command.unknown.command")), here(line, 0)]
         srv.wait_log("Alice has fewer rights than when this was typed, and it is run with those: /op Carol")
-        srv.wait_log("not done, for Bob has left meanwhile: /ban Carol")
+        srv.wait_log("not done, for Bob has been banned meanwhile: /ban Carol")
+        srv.wait_log("not done, for Dave has left, and is no operator any more: /whitelist add Carol")
         assert srv.stop() == 0, srv.read_log()
         log = srv.read_log()
-        assert "Made Carol a server operator" not in log and "Banned Carol" not in log
+        assert "Made Carol a server operator" not in log and "Banned Carol" not in log and "Added Carol" not in log
+    finally:
+        mock.open.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
+def access_a_ban_stands_though_its_operator_has_left():
+    """An operator types `/ban` and closes the game before Mojang has said who that is: it is done all the same. What it answers is in the log,
+    and the other operators read it under that name."""
+    mock = _AccessMojang()
+    srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url)
+    try:
+        a, b = _access_online(srv, "Alice", "Bob")
+        _access_operator(srv, a, "Alice")
+        _access_operator(srv, b, "Bob")
+        mock.open.clear()
+        a.send("chat_command", mc.mc_str("ban Carol for later"))
+        a.send("chat_command", mc.mc_str("op Nobody"))
+        _access_asked(mock, "carol")
+        _access_stays(a)
+        since, mark = len(srv.read_log()), len(b.chat)
+        a.close()
+        srv.wait_log("Alice left", since=since)
+        assert "Banned Carol" not in srv.read_log()
+        mock.open.set()
+        banned = admin("Alice", tr("commands.ban.success", "Carol", "for later"))
+        pass_ticks((b,), lambda got: banned in b.said(mark), ticks=4000)
+        srv.wait_log("Alice typed this and has left since: /ban Carol for later")
+        srv.wait_log("Banned Carol: for later", since=since)
+        srv.wait_log("That player does not exist", since=since)      # (a failure is nobody else's to read, but the log's)
+        kept = list_says(_access_lists(srv, "banned-players.json"), bool)
+        assert [(e["uuid"], e["source"], e["reason"]) for e in kept] == [(_access_dashed("", "c" * 32), "Alice", "for later")], kept
+        _access_stays(b)
     finally:
         mock.open.set()
         code = srv.stop()
