@@ -12,8 +12,6 @@
 //
 // While it swings, and as long as it remembers who was about, it has a record (Game::RingingBell): whoever hears it - a
 // villager's brain remembers when - and the raiders within 32 blocks, for whom it hums, and which glow two seconds later.
-//
-// What is NOT here: the statistic of a bell rung.
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/goals.hpp"
@@ -258,13 +256,13 @@ Game::Used Game::use_bell(u32 pi, BlockPos pos, BlockState state, u32 hand) {
     if (hand != cb::SwingAnimation::kMainHand || !using_) return Used::kPass;
     const u32 face = using_->direction;
     if (!bell_struck(state, face, static_cast<double>(using_->cursor_y))) return Used::kPass;
-    ring_bell(pos, face, pi);
+    if (ring_bell(pos, face, pi)) award_stat(pi, stat::gen::kBellRing);  // "if (didRing && player != null)"
     return Used::kSuccess;
 }
 
-// BellBlock.onProjectileHit -> onHit: what flies into the side of it rings it.
+// BellBlock.onProjectileHit -> onHit: what flies into the side of it rings it (`by`: the player who shot it, or kNone).
 void Game::bell_shot(BlockState state, BlockPos pos, u32 face, double y, u32 by) {
-    if (bell_struck(state, face, y)) ring_bell(pos, face, by);
+    if (bell_struck(state, face, y) && ring_bell(pos, face, by) && by != kNone) award_stat(by, stat::gen::kBellRing);
 }
 
 // BellBlock.neighborChanged: a signal that comes rings it; it is `powered` while the signal lasts.

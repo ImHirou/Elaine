@@ -15,16 +15,16 @@
 // somebody comes near (hold_arena), and until all of them have come nothing of the fight goes on but its bar - which vanilla has
 // too, for a part of them (isArenaLoaded).
 //
-// What is NOT here: the criterion summoned_entity (no advancements); waitForLightBeforeSending, which holds the chunks about a
-// new way home back until their light is known; a calling crystal that has gone to another dimension, which vanilla still finds
-// and counts (Level.getEntityInAnyDimension) and which here is as good as none; skipArenaLoadedCheck and removeAllGateways, which
-// are a game test's.
+// What is NOT here: waitForLightBeforeSending, which holds the chunks about a new way home back until their light is known; a
+// calling crystal that has gone to another dimension, which vanilla still finds and counts (Level.getEntityInAnyDimension) and
+// which here is as good as none; skipArenaLoadedCheck and removeAllGateways, which are a game test's.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/random.hpp"
 
@@ -826,7 +826,11 @@ void Game::set_respawn_stage(RespawnStage stage) {
     if (stage == RespawnStage::kEnd) {
         f.stage = RespawnStage::kNone;
         f.killed = false;
-        create_dragon();
+        // "for (ServerPlayer player : dragonEvent.getPlayers()) CriteriaTriggers.SUMMONED_ENTITY.trigger(player, dragon)"
+        if (create_dragon())
+            for (usize i = 0; i < f.bar.players.size(); ++i)
+                if (const u32 pi = ents_.resolve(f.bar.players[i]), dragon = ents_.find(f.dragon); pi < players_.size())
+                    Criteria::summoned_entity(*this, pi, dragon);
     } else {
         f.stage = stage;
     }

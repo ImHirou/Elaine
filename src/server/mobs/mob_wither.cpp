@@ -11,8 +11,8 @@
 //   LivingEntity.createWitherRose     what it killed leaves a rose
 // It is built in server/blocks/golems.cpp (WitherSkullBlock.checkSpawn).
 //
-// What is NOT here: its scale (getScale: where its heads are, how wide it breaks), which nothing here has; the advancement of
-// having built one; what its client draws of it (which way its two heads look, its smoke).
+// What is NOT here: its scale (getScale: where its heads are, how wide it breaks), which nothing here has; what its client draws
+// of it (which way its two heads look, its smoke).
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -367,12 +367,9 @@ void Game::make_invulnerable(u32 row) {
 }
 
 // LivingEntity.createWitherRose(killer), of whoever has just left what it leaves - a player too (ServerPlayer.die): who died by a
-// wither leaves a rose where its feet were, where one can stand in air, and else one to pick up. The killer is getKillCredit():
-// the player whose hit it remembers, and nobody else then; else who of the living hurt it last. Without the rule mob_griefing
-// none is planted.
-void Game::create_wither_rose(u32 row) {
-    if (LIKELY(vitals_of(row).by_player.some)) return;
-    const u32 killer = last_hurt_by_mob(row);
+// wither leaves a rose where its feet were, where one can stand in air, and else one to pick up. The killer is getKillCredit()
+// (Tracks::kill_credit). Without the rule mob_griefing none is planted.
+void Game::create_wither_rose(u32 row, u32 killer) {
     if (LIKELY(killer == kNone || ents_.type[killer] != entity_type::kWither)) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const BlockPos pos{floor_int(x), floor_int(y), floor_int(z)};

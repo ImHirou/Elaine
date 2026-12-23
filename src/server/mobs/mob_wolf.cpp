@@ -9,8 +9,8 @@
 // Game::hurt_by_player), its armor under its owner's shears (put_on_others.cpp), whether it can be led (entities/leashes.cpp),
 // what the stack of its egg says (Game::take_stack_components), where it spawns (gen_spawning).
 //
-// What is NOT here: the advancements of it (whole_pack, repair_wolf_armor, remove_wolf_armor); what a client draws of what it is
-// shown: the angle its head and its tail are held at, how wet it looks, the drops it shakes off.
+// What is NOT here: what a client draws of what it is shown: the angle its head and its tail are held at, how wet it looks, the
+// drops it shakes off.
 //
 // Its anger is NeutralMob's (mob_enderman.cpp). A dispenser puts armor on a wolf that may pick things up and on no other: neither
 // Wolf nor TamableAnimal says anything else of it than Mob ("canDispenserEquipIntoSlot: return canPickUpLoot()").
@@ -301,7 +301,8 @@ struct ClassCode<Wolf> {
         if ((row = g.ents_.by_slot(slot)) == kNone || !g.owned_by(row, pi)) return true;
         g.tell_to_sit(row, !g.told_to_sit(row));
         stops(g, row, m);
-        used = Used::kSuccess;  // SUCCESS.withoutItem()
+        g.without_item_ = true;  // "SUCCESS.withoutItem()"
+        used = Used::kSuccess;
         return true;
     }
 

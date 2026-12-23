@@ -85,8 +85,8 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   portal of its own dimension (`dimensions.md`, "By a portal"). When nobody waits for it any more it is given up (`place_locals`), and
   begins anew with whoever goes in next. It has nothing to do with a fight: an end of nothing has islands made.
 - **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; a calling crystal that has gone to another dimension, which
-  vanilla finds there and counts on (`Level.getEntityInAnyDimension`) - here it is as good as destroyed when it was the last; the
-  criterion `summoned_entity`; a fight where the end's generator is not (a void, an imported world).
+  vanilla finds there and counts on (`Level.getEntityInAnyDimension`) - here it is as good as destroyed when it was the last;
+  a fight where the end's generator is not (a void, an imported world).
 - **Compared by** `tools/vanilla/compare.py end_probe -k arrive|crystal|killed|respawn|gateway`: both servers in a world of one seed,
   with the end its generator makes. The probe steps the ticks
   of the end one by one: a sprint is counted by the game that was asked for it, the overworld's, and the end's runs one tick on

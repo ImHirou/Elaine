@@ -19,7 +19,7 @@
 //
 // What is NOT here: that the block it hits has it inside once more than its way says (onHitBlock: BlockState.entityInside - of
 // the blocks that stop a rocket honey alone does anything about it then: it would slow one that comes down along its side for
-// good); the statistic.
+// good).
 #include <algorithm>
 #include <cmath>
 
@@ -105,6 +105,7 @@ bool Game::use_rocket(u32 pi, const ItemStack& held, u32 hand) {
         ents_.set_attached_to(ents_.by_slot(slot), static_cast<u32>(ents_.net_id(pi)));
     }
     consume(pi, hand);
+    award_stat(pi, stat::used(gen::item::kFireworkRocket));
     return true;
 }
 

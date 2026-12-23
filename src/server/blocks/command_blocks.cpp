@@ -18,8 +18,6 @@
 //
 // A cart with a command block has a BaseCommandBlock of its own (Cart::command), run by an activator rail and set by its own
 // packet: MinecartCommandBlock's MinecartCommandBase - its source is the cart: where that is, by its name, and "@s".
-//
-// Not here: statistics.
 #include <cctype>
 #include <cstdio>
 #include <ctime>

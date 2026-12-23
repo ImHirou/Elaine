@@ -25,6 +25,7 @@
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/piglins.hpp"
+#include "server/records/criteria.hpp"
 #include "server/redstone/redstone.hpp"
 
 namespace server {
@@ -131,8 +132,8 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         const BlockState state = state_for_client(pos);
         if (!world::is_air(state)) {
             // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
-            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's and the
-            // redstone ore's (server/blocks/clicked.cpp) - the note block's is no class that is ported.
+            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's, the redstone
+            // ore's and the note block's (server/blocks/clicked.cpp).
             attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
@@ -284,7 +285,11 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     }
     if (creative) return true;
     mine_block(pi, adjusted);
-    if (changed && can_destroy) player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
+    if (changed && can_destroy) {
+        award_stat(pi,
+                   stat::mined(world::block_of(adjusted)));  // Block.playerDestroy: "Stats.BLOCK_MINED.get(this)", of a plant too
+        player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
+    }
     mined_.clear();
     return true;
 }
@@ -352,10 +357,13 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
 }
 
 // ItemStack.mineBlock: the tool wears - Item.mineBlock's or ShearsItem's rule of when, by the
-// TOOL's damage_per_block. (The statistic that it was used: there are none.)
+// TOOL's damage_per_block - and what has one is counted as used, whether it wore or not.
 void Game::mine_block(u32 pi, BlockState state) {
-    if (const u32 wear = item::mining_wear(players_[pi].menu.inv.selected_item(), world::block_of(state)))
+    const ItemStack& tool = players_[pi].menu.inv.selected_item();
+    const u32 used = item::has_tool(tool) ? tool.item() : 0;
+    if (const u32 wear = item::mining_wear(tool, world::block_of(state)))
         hurt_and_break(pi, cb::SwingAnimation::kMainHand, static_cast<i32>(wear));
+    if (used) award_stat(pi, stat::used(used));
 }
 
 // ItemStack.hurtAndBreak(amount, owner, hand), of what a player holds.
@@ -388,8 +396,22 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
-    // isBroken at the end of it.
-    wear_to(row, slot, std::clamp(java_add(item::damage_value(stack), amount), 0, item::max_damage(stack)));
+    // isBroken at the end of it. (An advancement hears of the number as it is.)
+    const i32 now = java_add(item::damage_value(stack), amount), most = item::max_damage(stack);
+    if (player) Criteria::item_durability_changed(*this, row, stack, now);
+    wear_to(row, slot, std::clamp(now, 0, most));
+}
+
+// LivingEntity.onEquippedItemBroken, and ServerPlayer's: everyone who sees the entity is told, and a player itself - the crack,
+// and the pieces flying, an event a slot (entityEventForEquipmentBreak) -, and a player's is counted.
+void Game::item_broke(u32 row, u32 slot, u32 item) {
+    static constexpr u8 kBroke[item::equip::kCount] = {47, 48, 52, 51, 50, 49, 65, 68};
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
+    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    if (row >= players_.size()) return;
+    out(row).append(scratch_.data, scratch_.len);
+    award_stat(row, stat::broken(item));
 }
 
 // ItemStack.applyDamage, of the same stack: it is as worn as `now` says, and at its end it is gone.
@@ -398,15 +420,10 @@ void Game::wear_to(u32 row, u32 slot, i32 now) {
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (as above)
     if (stack.empty()) return;
     if (now >= item::max_damage(stack)) {
-        // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
-        // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
-        // an event a slot (entityEventForEquipmentBreak).
-        static constexpr u8 kBroke[item::equip::kCount] = {47, 48, 52, 51, 50, 49, 65, 68};
+        // The stack is one less (of one: nothing).
+        const u32 broken = stack.item();
         stack.shrink(1);
-        scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
-        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
-        if (player) out(row).append(scratch_.data, scratch_.len);
+        item_broke(row, slot, broken);
         // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
         // (tick_players), a mob's the game's (show_worn).
         if (player)
@@ -484,8 +501,8 @@ void Game::show_worn() {
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
-// then its spawnAfterBreak; no statistic), which costs the player a little (FoodConstants.EXHAUSTION_MINE) - and the classes
-// that have their own.
+// then its spawnAfterBreak; the statistic is counted by destroy_block, which knows whose), which costs the player a little
+// (FoodConstants.EXHAUSTION_MINE) - and the classes that have their own.
 void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStack& tool) {
     cause_exhaustion(pi, food::kExhaustionMine);
     for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));

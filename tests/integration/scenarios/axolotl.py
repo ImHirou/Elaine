@@ -172,7 +172,10 @@ def test_axolotl_helps_who_kills_what_it_is_after(srv: Server):
     fought("minecraft:generic")
     assert set(mine) == {E["kMiningFatigue"]}, mine
     step_game(a, 22)
+    # (An advancement hangs on who gave it: EFFECTS_CHANGED, with the axolotl for its source.)
+    assert not _sites_body_done(a, "husbandry/kill_axolotl_target")
     fought("minecraft:player_attack by @s")
+    assert _sites_body_done(a, "husbandry/kill_axolotl_target")
     assert set(mine) == {E["kRegeneration"]}, mine
     assert mine[E["kRegeneration"]][:2] == (0, 100), mine
     # (A player's effects run on while the game stands still, some loops to a command.)

@@ -242,6 +242,7 @@ bool Game::shelf_swap_hotbar(u32 pi, BlockPos pos) {
             const i32 to = 9 - static_cast<i32>((n - i) * kShelfSlots) + static_cast<i32>(slot);
             if (to < 0) continue;  // (a row longer than the hotbar: one no rule makes)
             const ItemStack placed = inv.items[to], removed = c.items[slot];
+            if (static_cast<u32>(to) == inv.selected) put_out_of_hand_ = placed;  // (the stack itself lies in the shelf)
             inv.items[to] = {};
             c.items[slot] = placed;
             if (placed.empty() && removed.empty()) continue;
@@ -275,6 +276,7 @@ Game::Used Game::use_shelf(u32 pi, BlockPos pos, BlockState state, const BlockIn
     const ItemStack removed = c.items[slot];
     c.items[slot] = held;
     p.menu.inv.selected_item() = p.instabuild() && removed.empty() ? held : removed;
+    put_out_of_hand_ = held;  // (the stack itself lies in the shelf; what a creative player keeps is a copy)
     ++p.menu.inv.hand_moved;
     touch_inventory(pi);
     // (ShelfBlockEntity.setChanged - of a swap of nothing with nothing too - with ITEM_INTERACT_FINISH: "newInventoryItem

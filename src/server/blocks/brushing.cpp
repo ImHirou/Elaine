@@ -14,12 +14,12 @@
 // What is NOT here:
 //   * the dust (BrushItem.spawnDustParticles): Level.addParticle is the client's, which makes its own;
 //   * the world border in the brush's way (clipIncludingBorder), a spectator in it (it is looked through);
-//   * `hit_direction` of a tag that is loaded: a side is the first stroke's;
-//   * the advancement trigger (GENERATE_LOOT).
+//   * `hit_direction` of a tag that is loaded: a side is the first stroke's.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -115,15 +115,18 @@ void Game::show_brushable(BlockPos pos) {
 }
 
 // BrushableBlockEntity.unpackLootTable: the one stack its table makes - of its seed, or of the world's sequence -
-// is what it holds from now on.
-void Game::unpack_brushable(u32 gadget, BlockPos pos) {
+// is what it holds from now on. (`by`: the player who brushes it.)
+void Game::unpack_brushable(u32 gadget, BlockPos pos, u32 by) {
     nbt::Doc doc;
     const nbt::Tag named = kept_entry(gadgets_[gadget].keep, "LootTable", doc);
     if (named.type != nbt::kString) return;
     const std::string name = nbt::to_utf8(named.str());
     const nbt::Tag seeded = doc.root().get("LootTableSeed");
+    const i64 seed = seeded.numeric() ? seeded.as_long() : 0;
+    if (Criteria::heard(*this, by, trigger::kPlayerGeneratesContainerLoot))
+        Criteria::player_generates_container_loot(*this, by, name.find(':') == std::string::npos ? "minecraft:" + name : name);
     ItemStack made;
-    fill_loot(name, seeded.numeric() ? seeded.as_long() : 0, pos, &made, nullptr, nullptr, 1, true);
+    fill_loot(name, seed, pos, &made, nullptr, nullptr, 1, true);
     set_brushable_item(gadget, made);
 }
 
@@ -159,7 +162,7 @@ void Game::tick_brushable(BlockState state, BlockPos pos) {
 
 // BrushableBlockEntity.brush: one stroke, from the side `direction` - no oftener than every ten ticks. The third
 // and the sixth show (`dusted`); the tenth brings the stack out, and the block is what it turns into. True then.
-bool Game::brush_block(BlockPos pos, u32 direction) {
+bool Game::brush_block(u32 pi, BlockPos pos, u32 direction) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 gadget = ref->data;
@@ -170,7 +173,7 @@ bool Game::brush_block(BlockPos pos, u32 direction) {
     b->resets_at = time_ + kResetAfter;
     if (time_ < b->cooldown_end) return false;
     b->cooldown_end = time_ + kCooldown;
-    unpack_brushable(gadget, pos);
+    unpack_brushable(gadget, pos, pi);
     const u32 before = completion(b->count);
     if (++b->count >= kStrokesToBreak) {
         // brushingCompleted: dropContent - what it holds lies before the side it was brushed from, still, to be
@@ -259,7 +262,7 @@ void Game::brush_tick(u32 pi, u32 hand, i32 remaining) {
     const bool brushable = info.kind == block_kind::kBrushable;
     play_sound(brushable ? info.alt[1] : gen::sound::kItemBrushBrushingGeneric, cb::Sound::kSourceBlocks, pos.x + 0.5,
                pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
-    if (brushable && brush_block(pos, hit.face)) hurt_and_break(pi, hand, 1);
+    if (brushable && brush_block(pi, pos, hit.face)) hurt_and_break(pi, hand, 1);
 }
 
 }  // namespace server

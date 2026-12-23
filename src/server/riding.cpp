@@ -19,6 +19,8 @@
 #include "server/mobs/cubes.hpp"
 #include "server/mobs/pickup.hpp"
 #include "server/mobs/piglins.hpp"
+#include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -105,7 +107,16 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         still_mounts_.push_back(on);
     if (entity::is_horse(ents_.type[vehicle])) horse_boarded(vehicle, row);
     if (const auto fn = hooks_of(ents_.type[vehicle]).boarded; UNLIKELY(fn != nullptr)) fn(*this, vehicle, row);
-    if (event) game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
+    if (event) {
+        game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
+        // "entityToRide.getIndirectPassengersStream().filter(e -> e instanceof ServerPlayer).forEach(player ->
+        // CriteriaTriggers.START_RIDING_TRIGGER.trigger((ServerPlayer) player))": every player on it, whoever got on.
+        std::vector<u32> riders;
+        ents_.riding.indirect(on, riders);
+        for (const u32 who : riders)
+            if (const u32 pi = ents_.by_slot(who); pi < players_.size()) Criteria::started_riding(*this, pi);
+        row = ents_.by_slot(slot), vehicle = ents_.by_slot(on);  // (what that rewards may have made entities)
+    }
     if (!player) {
         // Mob.startRiding: "if (result && isLeashed()) dropLeash()". (A knot may be gone of it, and a lead lie there: rows have
         // moved.)
@@ -616,8 +627,10 @@ void Game::ride_tick(u32 vehicle, u32 row) {
         // connection's: tick_players.)
         if (players_[row].shift) return stop_riding(row);
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
+        const double was[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         position_rider(vehicle, row);
-        movers_[slot].body.fall_distance = 0;
+        Tracks::reset_fall_distance(*this, row);
+        rode_so_far(row, vehicle, ents_.x[row] - was[0], ents_.y[row] - was[1], ents_.z[row] - was[2]);
         return;
     }
     if (const u8 kind = slot < movers_.size() ? movers_[slot].kind : u8{gp::kMoverNone}; kind != gp::kMoverNone) {

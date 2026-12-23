@@ -31,13 +31,38 @@ New files of `src/server/records/` and `tests/unit/records/` are found by CMake 
 - What is awarded is experience, stacks and recipes: **a stack held by reference into an inventory may be another's place after a
   trigger** (a reward goes into the inventory). Read what is needed of it before, or copy it.
 
+## What items and menus say
+
+- **A use on a block is counted in one place**, `Game::on_use_item_on`: `ItemStack.useOn` counts `ITEM_USED` of whatever succeeded, a CONSUME too,
+  and then says `ITEM_USED_ON_BLOCK`. An item's own `use..._on` counts nothing. **A use on no block is counted by each item** (`Item.use` of its
+  class), in its order among sound, wear and consume - an item that is entered anew has to say it itself.
+- **A click that the block took** is told of as `ITEM_USED_ON_BLOCK` where its `useItemOn` took it and as `DEFAULT_BLOCK_USE` where its
+  `useWithoutItem` did. A class that has only the first is in `only_takes_items` (`block_actions.cpp`); one that has both returns
+  `of_item(Used::...)` from the branch that is its `useItemOn`; the rest need nothing. The statistic of such a click is the block's.
+- **Menus say it by effects**: `Effect::kCrafted`, `kPotionTaken` and `kTraded` come out of `Menu::taken_out` - vanilla's `onTake`, whole: what is
+  counted, then `on_take`, which uses up what it was made of - and are said in `Game::apply_effects` once the click is done. It is handed what
+  vanilla's is, which behind a shift-click is what is *left* of the stack: so
+  `crafted: air` by nought is a statistic a client is told of, and is passed on.
+- `removeCount` counts what was asked for, not what came: a result is taken whole by the right button and counted by half. Anvil, grindstone,
+  loom and cartography table count nothing.
+- `Game::wear` says `ITEM_DURABILITY_CHANGED` with the number before it is held to what the stack can take, and `wear_to` counts
+  `ITEM_BROKEN` (`item_broke`). Whoever wears a stack by another way says the trigger itself: a trident that is let go of or lies in no hand, a
+  crossbow's shot.
+- `unpack_loot` has two players: `by`, whose the maps are, and `finder`, whom vanilla hands to `unpackLootTable` - nobody for a hopper, a block
+  that breaks, a creative player's shulker box. It is said of who asks first and in that tick, though a chest that waits for a map is
+  filled later.
+- **What a click hands on is the stack it began with** (`ANY_BLOCK_USE`): who puts another stack into the hand that was used sets
+  `put_out_of_hand_` to what has become of that one (`filled_result` does).
+
+Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_thrown`, `items_told`.
+
 ## Whose it is
 
 `Records` is the player's: no life ends it (`restoreFrom` takes the same `ServerPlayer`'s counters), no dimension keeps it (it moves with the
 `Player` in a `Crossing`; what the file that travels beside it says of it is not read). It holds **no stack, no row, no handle and no tick of
 a game** - whatever is a number of one of those is what a traveller may not carry (`dimensions.md`, "What crosses").
 
-On disk it is three runs of bytes at the end of the player's file (version 18), each written and read by its own class and begun with a
+On disk it is three runs of bytes near the end of the player's file (version 18; behind them stand the places of `Deeds`), each written and read by its own class and begun with a
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
@@ -47,6 +72,43 @@ An advancement's number is its place among all: those with a `display` first, by
 client is ever told of). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its file - so an
 advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
 recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+
+## Statistics
+
+`StatsCounter` and `ServerStatsCounter` are `Stats` (`server/records/stats.*`), a player's `Records::stats`.
+
+- **A statistic is one number** (`stat::Id`): its kind (`stat::gen::Type`) over what it is of - a block, an item, an entity type, or one of
+  `stat::gen::Custom`. `stat::mined(block)`, `stat::used(item)`, `stat::killed(type)` make one; of a custom one its name is enough where
+  `award_stat`, `reset_stat`, `Stats::get` are called - they have an overload for it, for that enum is a number too, and as a `stat::Id` it
+  would be a block that was mined.
+- **The store.** The 78 custom ones are an array, since every tick of a player's counts four of them; the others a flat table with open
+  addressing, eight bytes each: a player has some hundreds of the ten thousand there are. Nothing is ever taken out, and nothing is
+  allocated where a number that is there goes up.
+- **Nought is not none.** `award_stat(pi, id, 0)` and `reset_stat` leave a statistic that its player has, and that its client is told of
+  (`Object2IntMap.put`): a glide too short to be a hundredth of a block, `time_since_death` on a death screen. So do not guard a call with
+  "if there is anything to count" unless vanilla does. A sum stops at the most an int is; there is no least.
+- **What its client is told** (`award_stats`) it is told when it asks (`client_command`, REQUEST_STATS) and at no other time: what was set
+  since it asked last, all of it the first time. Every question is answered, as in vanilla, a second one in the same tick with a packet of
+  nothing: an answer costs what has changed since the last, and looking for that no more than two words where nothing did.
+- **In the file** (`Stats::save`; the layout stands in `stats.hpp`): by kind, in the order of their numbers, each as how far it lies behind the one
+  before and its count, two VarInts. What does not add up is refused whole. A file of version 17 has `PlayerData::since_rest` alone, which is where
+  `time_since_rest` begins then, and where the statistics cannot be read; the field is written still, and says what the statistic says.
+
+**What a player's own body counts** is counted here, and nowhere else:
+
+| What | Where | As |
+|---|---|---|
+| `play_time`, `total_world_time`, `time_since_death`, `sneak_time`, `time_since_rest` | `Game::tick_stats`, behind `tick_food` and ahead of what its client is told of its health, in a game that stands too | `ServerPlayer.doTick`: the first two of everybody - who is dead or sees the credits as well -, but not of a spectator beside a chunk that is not there. A death within the tick has set the last to nought before it goes up: of what comes behind `tick_stats` here and ahead of it in vanilla - what a player touches, a crowd it stands in - the end of `tick_players` counts it |
+| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, of nought as a rule; who sleeps goes none. Water counts, and costs, from the move on that ends in it |
+| `minecart_`, `boat_`, `pig_`, `horse_`, `strider_`, `happy_ghast_`, `nautilus_one_cm` | `Game::rode_so_far`, from `ride_tick` | `checkRidingStatistics`: how far the rider itself came, by what it sits on (`stat::ridden`), whatever carries that |
+| `jump` | `Game::on_move` | `jumpFromGround` |
+| `fall_one_cm` | `Game::cause_fall_damage`, of a player | `Player.causeFallDamage`: from two blocks on, whatever it does to it; not of who may fly |
+| `leave_game` | `Game::remove_player`, ahead of the save | `PlayerList.remove` |
+
+`time_since_rest` and `time_since_death` are reset by `start_sleeping` and `player_dies`; the phantoms ask the first.
+
+Rounding is `stat::centimetres` (`Math.round` of a float: ends where an int does) and `stat::hundredths` (`(int) Math.round` of a double: the low half
+of a long). Tests: `tests/unit/records/stats_test.cpp` (the store against a map), `scenarios/stats.py`; against vanilla `records_probe.py -k stats`.
 
 ## The scoreboard: one for the server
 
@@ -100,6 +162,100 @@ What a team is lies in the scoreboard; what follows from being of one is `src/se
 
 Its scenarios are `tests/integration/scenarios/teams.py`, its steps against vanilla `tools/vanilla/record_steps/teams.py` (`compare.py records_probe -k team`).
 
+## What blocks say
+
+A block says it in the function that is its class's method here (`server/blocks/`, `server/redstone/`, `server/end/`), at the place that
+method has it. What is shared:
+
+| What | Where |
+|---|---|
+| a menu that is opened (`open_chest`, `interact_with_furnace` ...) | `Game::use_block`'s `looked_into`, and each block that opens its own: whether the menu came or a lock kept it shut, but never for a spectator, whose click asks a block for its menu and does not use it |
+| `mined/<block>` | `Game::destroy_block` alone, right before `player_destroy`: `Block.playerDestroy`, which a creative player's break and a hand that is no tool for it never reach. A plant of two blocks is counted by its own name, though its drop is given for air by then |
+| who is near (`construct_beacon`, `summoned_entity`, `crafter_recipe_crafted`) | `Game::players_in(box, f)`: `getEntitiesOfClass(ServerPlayer.class, box)`, which are the players whose box meets it and who do not watch. It goes through the players and not the grids: what it costs is how many there are, however many mobs stand about. The dragon's are who sees the bar of its fight |
+| `enter_block`, `slide_down_block` | `Game::tick_player_body`, behind the player's own tick of physics; a gateway a pearl flies into is its thrower's (`portal_entity_inside`) |
+| `avoid_vibration` | `Game::sneaks_by`, from `game_event`, of an event that who sneaks makes nobody hear |
+| `player_generates_container_loot`, of a brush | `Game::unpack_brushable`; a container's is the menu's |
+
+- **A click that waits for its loot is counted once**: it is played again when the table is there, and it is that time that counts.
+- **What a player is in** physics names only while somebody listens (`phys::World::names_entered`): each state once, in the order the
+  body met them, and only where there is a block that does something to who is in it, or a fluid. All that the jar's advancements ask for
+  - water, a gateway of the end - is one of the two. Vanilla names every block that is no air; a criterion on a flower (a data pack's)
+  would want the short way of `apply_block_effects` switched off for its listeners. String is named by its cell and not by its shape
+  (`TripWireBlock.getEntityInsideCollisionShape`), so of who is over it as well: a criterion on string would want that asked first. Who
+  is dying is in no block and slides down none (`isAlive`, in `checkInsideBlocks`).
+- **Nearly everybody listens for a block for good**: the gateway's advancement is few people's. So what `enter_block` does with a state no
+  criterion names has to be a lookup, for who swims says "water" twenty times a second.
+- **What was used may be air.** Of the last bottle of water poured onto water `CauldronInteractions` asks the stack what it was after it has
+  been used up: `used/minecraft:air`. Poured into an empty cauldron it was asked in time. Both are kept.
+- **Who sneaks by**: a sensor or a warden within its reach that would have heard the same of who does not sneak, and has nothing on its way to
+  it yet. A shrieker does not listen to what one can sneak past. One call an event, however many there are.
+- A trial spawner's `resetStatistics` is its own count of mobs, and no statistic. A respawn anchor, an end portal's frame, a conduit, an
+  enchanting table and the click on a crafter say nothing in vanilla either.
+
+## What mobs, their keepers and their traders say
+
+Shared places first; a class says it itself where vanilla's class does.
+
+| What | Where |
+|---|---|
+| `animals_bred`, `bred_animals` | `Game::breed` (`Animal.finalizeSpawnChildFromBreeding`: a goal's, a brain's, the fox's own) and the turtle's `bred`. Whose it is: `Game::who_bred` |
+| `tame_animal` | `Game::tame_by` (`TamableAnimal.tame`), `Game::tame_horse` (`AbstractHorse.tameWithName`) |
+| `player_interacted_with_entity` | `Game::on_interact`, and nowhere else: behind the entity's answer, before the arm swings |
+| `thrown_item_picked_up_by_entity` | `Game::item_picked_up` (`LivingEntity.onItemPickup`), which every `pickUpItem` calls |
+| `player_sheared_equipment` | `Game::shear_equipment`; the sulfur cube's own shears |
+| `filled_bucket`, of somebody in it | `Game::take_into_bucket` |
+| `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, in the click itself - though its screen may have to wait for a map (`Game::offers_ready`: `talks`) |
+| `villager_trade` | `Game::merchant_traded` (`AbstractVillager.notifyTrade`): once an offer that was sold, so several times a shift-click |
+| `raid_trigger`, `voluntary_exile`; `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
+| `cured_zombie_villager` | `ZombieVillagers::finish` |
+| `allay_drop_item_on_block` | the allay's `throw_one` |
+| `fishing_rod_hooked`, `fish_caught` | `Game::draw_in_hook` |
+
+- **What is no longer there is nobody**: the zombie that is a villager now, the fish that is in the bucket. Vanilla hands over the object
+  it has let go of; no advancement of the jar's asks for one of these.
+- **A stack that `Inventory.add` has taken is empty.** Vanilla goes on with the very stack it gave away: of a fish that a creative player
+  takes up `filled_bucket` hears of nothing, so in creative mode there is no `tactical_fishing`. That is kept (`take_into_bucket`).
+- **What nobody can see**: no advancement of the jar's asks for the shears of a sulfur cube, for a cube in a bucket, or for what a fox, a
+  dolphin, a panda, an allay, a villager or a raider picks up. Those calls are read from the jar, and no client can tell whether they are
+  right: no scenario and no probe asks for them.
+- **What was used may be air**: the sulfur cube counts `ITEM_USED` of the stack behind its use, which of the last fire charge is
+  `used/minecraft:air`. That is kept too.
+- Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest
+  holds is `player_generates_container_loot`. The entity `interaction` answers no hand and no blow here, so what it says of one
+  (`player_hurt_entity`) is not said.
+
+## What a body, a fight and a death say
+
+What `ServerPlayer`, `Player` and `LivingEntity` say of a player's body, where it is said here:
+
+- **A hit** (`entities/damage.cpp`): `after_magic` and `actually_hurt` count what resistance and golden hearts took and what got through, each
+  in tenths (`server::tenths`: `Math.round(x * 10.0F)`), of a player its own and of anything else its attacker's; `tell_of_hit` is the end of
+  `LivingEntity.hurtServer`, which every hit reaches that its cooldown let through - kept off whole or not, the end of its victim or not. What
+  an attack by hand dealt is another count (`damage_stats_and_hearts`: `Player.attack` and `stabAttack` alone): a `/damage`, an arrow and
+  thorns are in none of it.
+- **A death has two players behind it that need not be one.** Whoever is *credited* with it (`Tracks::kill_credit`: `getKillCredit`) has its
+  `mob_kills` / `player_kills` and `PLAYER_KILLED_ENTITY` by `Tracks::award_kill_score`, from `Game::die` and from `player_dies`; whoever *dealt the
+  last blow* has `killed` by `Game::killed_entity`, which no player's death comes to. A mob whose class ends some other way than by `Game::die` is
+  credited to nobody: give it that one.
+- **Who is credited may be dying**: `kill_credit` asks for nobody's health, and is not `last_hurt_by_mob`, which answers a goal. The wither's rose is
+  by the same one.
+- **Whoever lit a TNT** (`tnt_owner`: `PrimedTnt.owner`) is behind its blast and behind the TNT that sets off; `prime_tnt` is told who.
+- **How far a player has gone** is asked of the places in `Player::deeds` (`records/deeds.hpp`), and those are `Game::Tracks`' alone
+  (`records/tracks.hpp`). `Tracks::tick` is what of `ServerPlayer.tick` looks at them. Whatever is added there must do nothing to a player
+  who stands: it runs for everybody in every tick.
+- **A player's fall ends by one function**: `Tracks::reset_fall_distance(g, row)`, never `body.fall_distance = 0` - `ServerPlayer.resetFallDistance`
+  asks how far that one was (`FALL_FROM_HEIGHT`), of whoever is alive. The physics cannot call it, so it says so: `phys::Body::fall_over`, which
+  `Tracks::moved` takes behind every call that moves a player's body. A new `resetFallDistance` in `src/phys` that a player can come to is
+  `end_fall(b)`. A landing is no such: the fall is over behind `Block.fallOn`, and whoever that killed has none to tell of - so whoever takes
+  `Body::landed` ends it.
+- **An effect's source** is the third argument of `add_effect`: `EFFECTS_CHANGED` has it. What goes together is one change (`remove_all_effects`).
+- **What is gone and vanilla still holds** goes by its type: a wind charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed
+  (`Pierced::killed`), whom a bolt struck.
+- `entered_nether_pos`, `last_explosion_impact_pos` and `current_explosion_impact_pos` with its grace are in the player's file, behind the three
+  runs of version 18. The rest of `Deeds` vanilla keeps nowhere either.
+
+Tried by `tests/integration/scenarios/sites_body.py`, against vanilla by `record_steps/sites_body.py` (parts `hits`, `deaths`, `changes`, `ways`).
+
 ## The test client and the probe
 
 `mcproto.Client` keeps what it is told of the four systems as a vanilla client does (its section "what is kept of what players did": every
@@ -135,4 +291,20 @@ out by hand, without a server: run it after a change of either. What to know whe
 
 ## What is left out
 
+- **Whoever fed an animal and is in another dimension when it is bred**: in vanilla the statistic and the criterion are that player's all the
+  same (`Animal.getLoveCause` looks in every dimension). Here they are nobody's - not the other parent's keeper's either. So with an
+  item that a mob takes up whose thrower has gone to another dimension (`ItemEntity.getOwner`).
+
 (Entered by whoever leaves it out, with why.)
+
+- The statistics of a vanilla world's players (`stats/<uuid>.json`) are not imported: its players are not.
+- Who is between two dimensions as the server stops has not left: its file is the one it was sent off with, and `leave_game` in it is one less
+  than vanilla's.
+- **Whoever has gone to another dimension meanwhile**: vanilla finds the owner of what flies and whoever hurt a mob last in every dimension
+  (`EntityReference.getEntity`: `Level.getEntityInAnyDimension`), and counts it theirs. Here they are nobody's: a target or a bell that an
+  arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", a pearl that flies into a
+  gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.
+- **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
+  Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+- **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
+  has not. No advancement of the jar asks for a player there.

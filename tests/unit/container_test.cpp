@@ -1151,8 +1151,9 @@ TEST(Stations, Stonecutter) {
     EXPECT_EQ(is(f.m.carried), is(it::kStoneBricks, 1));
     EXPECT_EQ(f.at(0), is(it::kStone, 2));
     EXPECT_EQ(f.at(1), is(it::kStoneBricks, 1));
-    ASSERT_EQ(f.fx.size(), 1u);
-    EXPECT_EQ(f.fx[0].kind, Effect::kTakeSound);
+    ASSERT_EQ(f.fx.size(), 2u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kCrafted);
+    EXPECT_EQ(f.fx[1].kind, Effect::kTakeSound);
     f.fx.clear();
     // The result takes nothing, and a double click does not gather it.
     EXPECT_TRUE(f.left(1));
@@ -1356,9 +1357,10 @@ TEST(Stations, SmithingTransformsAndTrims) {
     EXPECT_EQ(f.at(0), is(it::kNetheriteUpgradeSmithingTemplate, 1));
     EXPECT_EQ(f.at(1), kNothing);
     EXPECT_EQ(f.at(2), is(it::kNetheriteIngot, 1));
-    ASSERT_EQ(f.fx.size(), 1u);
-    EXPECT_EQ(f.fx[0].kind, Effect::kLevelEvent);
-    EXPECT_EQ(f.fx[0].value, 1044);
+    ASSERT_EQ(f.fx.size(), 2u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kCrafted);
+    EXPECT_EQ(f.fx[1].kind, Effect::kLevelEvent);
+    EXPECT_EQ(f.fx[1].value, 1044);
     // Three stacks that make nothing: the client is told.
     packets(f.scratch);
     EXPECT_TRUE(f.left(4));

@@ -22518,6 +22518,20 @@ CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_
             "container_set_content", "set_held_slot", "system_chat"]
 
 
+def announcing(order: list) -> list:
+    """A crossing that is a player's first way into the nether or the end, by the crossing it is else: the advancement of it (story/
+    enter_the_nether, story/enter_the_end) is announced to everyone, the player among them, where ServerPlayer.teleport asks for it -
+    triggerDimensionChangeTriggers, behind addDuringTeleport and before the abilities."""
+    at = order.index("player_abilities")
+    return order[:at] + ["system_chat"] + order[at:]
+
+
+def unannounced(order: list) -> list:
+    """A burst's packets without what the chat was told on the way, but for its end: where two cross at once, which of the two hears the
+    other's advancement while it arrives is not said."""
+    return [name for i, name in enumerate(order) if name != "system_chat" or i == len(order) - 1]
+
+
 def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
     """A command whose answer may come some loops later - it reached into another dimension (server/commands/errands.cpp):
     what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
@@ -24397,7 +24411,7 @@ def a_player_crosses(srv: Server):
     # ---- into the nether.
     mark_b = len(b.chat)
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 100.5 80 -20.5 90 10")
-    assert got["order"] == CROSSING, got["order"]
+    assert got["order"] == announcing(CROSSING), got["order"]
     types = ja["config"]["registries"]["minecraft:dimension_type"]
     info = got["respawn"]
     assert (info["dimension"], types[info["dimension_type"]], info["game_mode"], info["kept"]) == \
@@ -24413,7 +24427,8 @@ def a_player_crosses(srv: Server):
     # Who saw it sees it no more - and has it in the tab list, as everyone on the server: nobody left.
     settle(a, b, ticks=4)
     assert ida not in b.entities
-    assert b.chat[mark_b:] == [], b.chat[mark_b:]
+    # ...but that it went there for the first time, everybody reads.
+    assert [m[1]["translate"] for m in b.chat[mark_b:]] == ["chat.type.advancement.task"], b.chat[mark_b:]
     both = tr("commands.list.players", 2, 500, {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, player_name("Bob")]})
     assert run_command(a, "list")["said"] == [both]
     # A command in the overworld reaches it (a_command_reaches_into_another_dimension); in the nether it is a
@@ -24448,7 +24463,7 @@ def a_player_crosses(srv: Server):
 
     # ---- the end is a third game: from one to the other with nothing in between.
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 70 0.5")
-    assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_end", got
+    assert got["order"] == announcing(CROSSING) and got["respawn"]["dimension"] == "minecraft:the_end", got
     got = cross_over(a, "execute in minecraft:the_nether run tp Alice 1.5 70 1.5")
     assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_nether", got
     assert got["teleport"]["pos"] == (1.5, 70.0, 1.5)
@@ -24527,7 +24542,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     settle(a, b)
     assert a.cursor == plain("kDiamond", 2) and a.slots[1] == plain("kDiamond", 1) and a.slots[36] is None, (a.cursor, a.slots[1])
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 0.5 80 0.5")
-    assert got["order"] == CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[1] is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[1], a.slots[36])
     assert a.held_slot == 2
     assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
@@ -24550,7 +24565,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 80 0.5")
     # (The sound of the lid is told to it too, in the level it has arrived in by then: vanilla's player is out of
     # the old level's list and in the server's still when the chest is closed - PlayerList.broadcast finds it.)
-    assert got["order"] == CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[36])
     settle(a, b, ticks=4)
     assert [e[1:3] for e in b.block_events if e[0] == (8, -60, 10)][-1] == (1, 0), b.block_events
@@ -24603,8 +24618,8 @@ def two_cross_at_once(srv: Server):
     # as his view becomes his (behind set_chunk_cache_center) - and the command says what it did when both are
     # there: Alice her answer, Bob, an operator, what Alice did.
     paired = ["bundle_delimiter", "add_entity", "set_entity_data", "update_attributes", "bundle_delimiter"]
-    assert ga["order"] == CROSSING[:-1] + paired + CROSSING[-1:], ga["order"]
-    assert gb["order"] == CROSSING[:6] + paired + CROSSING[6:], gb["order"]
+    assert unannounced(ga["order"]) == CROSSING[:-1] + paired + CROSSING[-1:], ga["order"]
+    assert unannounced(gb["order"]) == CROSSING[:6] + paired + CROSSING[6:], gb["order"]
     assert (ga["removed"], gb["removed"]) == (1, 0), "Alice saw Bob as she left; Bob saw nobody when he did"
     assert ga["said"] == [tr("commands.teleport.success.location.multiple", 2, "20.500000", "80.000000", "20.500000")], ga["said"]
     assert gb["said"] == [admin(player_name("Alice"), ga["said"][0])], gb["said"]
@@ -24634,7 +24649,7 @@ def two_cross_at_once(srv: Server):
     a.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 8.5 -60 8.5"))
     b.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 0.5 80 0.5"))
     ga, gb = crossed(a), crossed(b)
-    assert ga["order"] == CROSSING and gb["order"] == CROSSING, (ga["order"], gb["order"])
+    assert unannounced(ga["order"]) == CROSSING and unannounced(gb["order"]) == CROSSING, (ga["order"], gb["order"])
     assert (ga["respawn"]["dimension"], gb["respawn"]["dimension"]) == ("minecraft:overworld", "minecraft:the_end")
     settle(a, b, ticks=4)
     assert not of_type(a, "kPlayer") and not of_type(b, "kPlayer")
@@ -24716,7 +24731,7 @@ def a_frozen_server_lets_a_player_cross(srv: Server):
     settle(a, b)
     assert a.tick_frozen and b.tick_frozen
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 3.5 80 3.5")
-    assert got["order"] == CROSSING and got["teleport"]["pos"] == (3.5, 80.0, 3.5), got
+    assert got["order"] == announcing(CROSSING) and got["teleport"]["pos"] == (3.5, 80.0, 3.5), got
     assert a.tick_frozen, "the level it arrives in says how it ticks: it does not"
     settle(a, b, ticks=4)
     assert ida not in b.entities
@@ -24826,7 +24841,7 @@ def leaving_and_stopping_on_the_way():
                         ("ping_request", struct.pack(">q", 0x1EB2)))
         mark = len(a.chat)
         got = crossed(a, pongs=[0x1EB1, 0x1EB2])
-        assert got["order"] == CROSSING and got["respawn"]["dimension"] == there, got
+        assert unannounced(got["order"]) == CROSSING and got["respawn"]["dimension"] == there, got
         pass_ticks((a, b), lambda got: by_player("Alice", "on my way") in spoken(b))
         assert by_player("Alice", "on my way") in spoken(a, mark)
 

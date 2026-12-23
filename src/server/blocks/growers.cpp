@@ -25,6 +25,7 @@
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -379,6 +380,7 @@ Game::Used Game::use_shears(u32 pi, const sb::UseItemOn& u) {
     if (info.kind != block_kind::kGrowHead) return Used::kPass;
     const Growing g(info);
     if (g.age(state) == kHeadAge) return Used::kPass;
+    Criteria::item_used_on_block(*this, pi, u.pos, equipment(pi, u.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand));
     // "level.playSound(player, pos, SoundEvents.GROWING_PLANT_CROP, SoundSource.BLOCKS, 1.0f, 1.0f)": to the others
     play_sound(gen::sound::kBlockGrowingPlantCrop, cb::Sound::kSourceBlocks, u.pos.x + 0.5, u.pos.y + 0.5, u.pos.z + 0.5, 1.0f,
                1.0f, pi);

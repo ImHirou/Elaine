@@ -58,9 +58,13 @@
 //     2 x     who sits on its left and on its right shoulder (ShoulderEntityLeft, ShoulderEntityRight):  - not before version 17
 //             VarInt n + n bytes, the entity as vanilla's tag has it, `id` and all; n = 0: nobody
 //     i32     for how many ticks it has not slept (Stats.TIME_SINCE_REST), not negative            - not before version 17
-//     3 x     its statistics, its advancements, its recipe book (server/records/records.hpp):                - not before version
-//     18
-//             VarInt n + n bytes, which begin with a version of their own; n = 0: a new player's
+//     3 x     its statistics, its advancements, its recipe book (server/records/records.hpp):            - this and what follows
+//             VarInt n + n bytes, which begin with a version of their own; n = 0: a new player's            not before version 18
+//     u8      which places it keeps, a bit each: 1 where it left for the nether (ServerPlayer's entered_nether_pos), 2 where a
+//             blast threw it (last_explosion_impact_pos), 4 from where its fall counts (LivingEntity's
+//             current_explosion_impact_pos); then f64 x3 of each of them, in that order
+//     u8      for how many ticks that last one is not to be forgotten (current_impulse_context_reset_grace_time)
+//   (No server was released that wrote version 18 without these last ones: such a file is refused, as any that ends too soon.)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -76,6 +80,7 @@
 #include "server/game_mode.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
+#include "server/records/deeds.hpp"
 
 namespace server {
 
@@ -145,12 +150,16 @@ struct PlayerData {
     // Who sits on its shoulders, left and right: the whole of each as a compound (Player::Shoulder::tag). Nobody, where the file
     // says nothing of it (of a version before 17).
     std::vector<u8> shoulders[2];
-    // For how many ticks it has not slept, nor died: Player::since_rest. 0 where the file says nothing of it (of a version
-    // before 17).
+    // For how many ticks it has not slept, nor died: what the statistic time_since_rest says, which a file of version 17 has
+    // alone, without the others. 0 where the file says nothing of it (of a version before 17).
     i32 since_rest = 0;
     // What is kept of what it did, each as its own class writes it (server/records/records.hpp). Nothing - a new player's -,
     // where the file says nothing of it (of a version before 18).
     std::vector<u8> stats, advancements, recipes;
+    // Deeds::left_for_nether and thrown_at, and Player::impulse with its grace: none where the file says nothing of them (of a
+    // version before 18).
+    Deeds::Place left_for_nether, thrown_at, impulse;
+    u8 impulse_grace = 0;
 };
 
 namespace record {
@@ -162,6 +171,7 @@ inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under 
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2, kPlayerGlides = 4;
 inline constexpr u8 kPlayerHurtByPlayer = 1, kPlayerHurtByMob = 2;
+inline constexpr u8 kPlayerLeftForNether = 1, kPlayerThrown = 2, kPlayerImpulse = 4;
 }  // namespace record
 
 void write_player(base::ByteBuf& out, const PlayerData& d);

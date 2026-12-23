@@ -1925,8 +1925,9 @@ def read_chat_type(r: "Reader") -> dict:
 
 
 def is_announcement(component) -> bool:
-    """"Steve joined the game", "Steve left the game": said to everyone, whatever they are doing."""
-    return isinstance(component, dict) and str(component.get("translate", "")).startswith("multiplayer.player.")
+    """"Steve joined the game", "Steve left the game", "Steve has made the advancement ...": said to everyone, whatever they are
+    doing. (A scenario that is about one of them reads Client.chat.)"""
+    return isinstance(component, dict) and str(component.get("translate", "")).startswith(("multiplayer.player.", "chat.type.advancement."))
 
 
 def view_chunks(cx: int, cz: int, distance: int) -> set:
