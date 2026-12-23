@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The vindicator (net.minecraft.world.entity.monster.illager.Vindicator, 26.3), and what it is for being an illager, a
-// raider and one that patrols - of the classes of which it is the only one that thinks. Its goals are rows
-// (gen_mobs.PORTED_MOBS); here is what is its classes' own, each function named for the method it follows:
+// raider and one that patrols. Its goals are rows (gen_mobs.PORTED_MOBS); here is what is its classes' own, each function
+// named for the method it follows:
 //   PatrollingMonster.removeWhenFarAway    one that patrols stays within 128 blocks of somebody (Game::despawn_check)
 //   Raider.updateNoActionTime              it counts itself idle three times as fast, light or not (Game::mob_before)
 //   AbstractIllager.canAttack              no villager's child (Game::can_attack)
@@ -23,18 +23,6 @@
 namespace server {
 
 using namespace proto;
-
-namespace {
-
-// What Game::can_attack asks by entity type is asked of the illagers that think: this one.
-consteval u32 illagers_that_think() {
-    u32 n = 0;
-    for (const mobs::Mob& mob : mobs::kMobs) n += (mob.classes & mobs::kClassAbstractIllager) != 0;
-    return n;
-}
-static_assert(illagers_that_think() == 1, "Game::can_attack asks AbstractIllager.canAttack of a vindicator alone");
-
-}  // namespace
 
 // ---------------------------------------------------------------------------- doors
 

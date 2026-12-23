@@ -331,7 +331,9 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         where = eq::kMainhand;
     else if (!can_use_slot(row, where) || !pickup::fits(found, ents_.type[row]))
         return 0;
-    bool replaces = pickup::can_replace(found, equipment(row, where), where, bases, pickup::preferred_weapons(classes));
+    const auto its_own = hooks_of(ents_.type[row]).preferred_weapon;
+    bool replaces = pickup::can_replace(found, equipment(row, where), where, bases,
+                                        its_own ? its_own(*this, row) : pickup::preferred_weapons(classes));
     if (pickup::armor_slot(where) && !replaces) {
         where = eq::kMainhand;
         replaces = equipment(row, where).empty();

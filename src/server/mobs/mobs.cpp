@@ -498,13 +498,14 @@ bool Game::carries_mob(u32 row) const {
 
 // Mob.updateControlFlags, which Mob.tick ends in on every fifth of its ticks: what a mob steers neither goes, jumps nor looks of
 // its own accord - its goals that would do any of these stop, and are not asked -, and what sits in a boat does not jump. (A
-// raider's, Ravager.updateControlFlags, says it of raiders alone: a ravager has no mind here.)
+// class that says it otherwise - a ravager - has it in its hooks: `controls`.)
 void Game::update_control_flags(u32 row, ai::Mind& m) {
     if (tick_count_in_turn(m.slot) % 5 != 0) return;
     const u32 by = controlling_passenger(row), on = vehicle_of(row);
     const bool steered = by != kNone && entity_type::kInfo[ents_.type[by]].mob;
     const bool in_boat = on != kNone && entity::is_boat(ents_.type[on]);
-    m.disabled = jockeys::flags_denied(steered, in_boat);
+    const auto fn = hooks_of(m.type).controls;
+    m.disabled = UNLIKELY(fn != nullptr) ? fn(*this, row, by, in_boat) : jockeys::flags_denied(steered, in_boat);
 }
 
 // A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
@@ -747,6 +748,7 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
 // LivingEntity.hasLineOfSight(target): from eye to eye - each its own (Entity.getEyeY): a young one's are lower than its
 // type's -, no block's collision shape in the way, and not further than 128.
 bool Game::has_line_of_sight(const MobTick& t, u32 target) {
+    if (const auto fn = hooks_of(t.mind.type).sees; UNLIKELY(fn != nullptr) && !fn(*this, t.row)) return false;
     const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
     const double to[3] = {ents_.x[target], ents_.y[target] + static_cast<double>(size_of(target).eyes), ents_.z[target]};
     const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
@@ -1056,9 +1058,8 @@ bool Game::can_attack(u32 row, u32 target) const {
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
         return false;
     // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false".
-    if (UNLIKELY(ents_.type[row] == entity_type::kVindicator) &&
-        (ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
-        age_of(target) < 0)
+    if (UNLIKELY(ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
+        listed(mobs::kIllagers, ents_.type[row]) && age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
     if (target < players_.size()) {
@@ -1167,6 +1168,7 @@ bool Game::within_melee_range(const MobTick& t, u32 target) const {
             own.min[a] = std::min(own.min[a], mount.min[a]), own.max[a] = std::max(own.max[a], mount.max[a]);
     }
     own.min[0] -= kReach, own.max[0] += kReach, own.min[2] -= kReach, own.max[2] += kReach;
+    if (const auto fn = hooks_of(t.mind.type).attack_box; UNLIKELY(fn != nullptr)) fn(*this, t.row, own);
     world::Aabb its = box_of(target);
     if (const u32 on = vehicle_of(target); UNLIKELY(on != kNone)) {
         double seat[3];
