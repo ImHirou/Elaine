@@ -1319,6 +1319,9 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     // enchantable: {value: a positive int} - what an enchanting table asks of an item.
     EXPECT_EQ(through(comp::kEnchantable, "{value:5}"), "{value:5}");
     EXPECT_EQ(through(comp::kEnchantable, "{value:0}"), "malformed");
+    EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:4}"), "{nutrition:4}");
+    EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:0}"), "malformed");
+    EXPECT_EQ(through(comp::kVillagerFood, "{}"), "malformed");
     // How many of the 122 are read (docs/architecture.md says so too).
     {
         base::ByteBuf scratch;

@@ -567,8 +567,12 @@ void Game::update_control_flags(u32 row, ai::Mind& m) {
 // alone - the selectors, the controls, the body's rotation - and its body is as it was. True: the mind gave
 // an input that moves, a jump, or another yRot, and the rest of this tick is the body's (tick_living).
 bool Game::think_at_rest(u32 slot) {
-    const u32 row = ents_.by_slot(slot);
+    u32 row = ents_.by_slot(slot);
     ai::Mind& m = *mind_of_slot_[slot];
+    if (UNLIKELY(ents_.sleeping(row))) {  // (its bed may be gone: it is up then, and its tick is one in full)
+        tick_lying(slot, false);
+        if ((row = ents_.by_slot(slot)) == kNone) return false;
+    }
     const Mover& mv = movers_[slot];
     phys::Kind own;
     const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
@@ -623,6 +627,7 @@ bool Game::think_at_rest(u32 slot) {
         !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
         ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(t.row, t.self);
+    if (UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
     // more to do - it is opening - is ticked in full from the next tick on.)
     if (shulker && !wakes) {
@@ -1210,7 +1215,6 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
         for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
             if (calm == ents_.type[row]) return;
     }
-    if (UNLIKELY(ents_.type[row] == entity_type::kVillager)) villager_hurt(row, by);
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);
