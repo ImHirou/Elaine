@@ -346,7 +346,7 @@ def record(p) -> dict:
         out.append((f"a farmer with {' and '.join(f'{n} {item}' for item, n in stacks)} at a composter of level {level}", {
             "Inventory": inventory if few else None, "used": used if few else used == 20 or 0 <= used < 20 and now >= 7,
             "level": now in range(1, 9) if seeds else now, "lies there": ground(known), "emptied": mc.SOUND["kBlockComposterEmpty"] in a.sounds[seen:],
-            "worked": memory(eid, "last_worked_at_poi") != "-"}))
+            "keeps when it worked": memory(eid, "last_worked_at_poi") is not None}))
 
     # ---- ...and on its field: the block it stands in
     for item, ripe in (("wheat_seeds", "wheat[age=7]"), ("potato", "wheat[age=7]"), ("carrot", "carrots[age=7]"), ("beetroot_seeds", "beetroots[age=3]"),
