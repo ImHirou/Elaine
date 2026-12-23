@@ -30,7 +30,7 @@ namespace {
 Text part(const std::vector<u8>& tag) { return tag.empty() || !fits_a_line(tag, kMostTeamText) ? Text() : Text::encoded(tag); }
 
 Text coloured(const Team& team, Text text) {  // applyColor. (TeamColor's sixteen are TextColor's, in the same order.)
-    if (team.color != Team::kNoColor) text.color(static_cast<Color>(team.color));
+    if (team.color < 16) text.color(static_cast<Color>(team.color));
     return text;
 }
 

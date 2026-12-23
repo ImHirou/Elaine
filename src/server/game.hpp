@@ -3366,10 +3366,10 @@ class Game {
     bool teams_spare(u32 row, u32 other) const { return UNLIKELY(teams_spare_) && spared_by_team(row, other); }
     // ServerPlayer.canHarmPlayer: the game rule pvp, and their teams.
     bool can_harm_player(u32 row, u32 other) const { return LIKELY(pvp_) && !teams_spare(row, other); }
-    // What EntitySelector.pushableBy asks of the teams of the two, and nothing else.
-    bool teams_let_push(u32 row, u32 other) const { return LIKELY(!teams_hold_) || pushes_by_team(row, other); }
     u32 team_among(u32 row) const;
     bool spared_by_team(u32 row, u32 other) const;
+    // What EntitySelector.pushableBy asks of the teams of the two, and nothing else: asked where some team has a rule
+    // (teams_hold_).
     bool pushes_by_team(u32 row, u32 other) const;
 
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
@@ -3855,7 +3855,7 @@ class Game {
     LocatingList locating_;
     text::Text entity_name(u32 row) const;   // Entity.getName: what it is called, and by nobody's team
     text::Text display_name(u32 row) const;  // Entity.getDisplayName: ...as its team shows it, with what a click on it does
-    bool has_custom_name(u32 row) const {  // Entity.hasCustomName
+    bool has_custom_name(u32 row) const {    // Entity.hasCustomName
         const entity::Cold* c = ents_.cold(row);
         return c && !c->name.empty();
     }
@@ -5897,12 +5897,12 @@ class Game {
     u64 teams_logged_ = ~0ull;  // Scoreboard::logged() as it was when that was made
     u32 teams_seen_ = 0;        // how many snapshots there were: for whoever keeps what was made of one
     bool teams_hold_ = false, teams_spare_ = false;
-    std::vector<u16> teams_had_;              // follow_teams': the numbers before
-    u32 latencies_told_ = 0;                  // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
-    u64 keepalives_ns_ = 0;                   // when keepalives() last looked
-    u32 clock_changes_[kClocks] = {};         // how many changes of each clock the hub has passed on (ClockSync)
-    WorldSpawn world_spawn_;                  // the world's spawn: the hub's, and this is this game's copy
-    bool made_by_world_;                      // its chunks are made by the world's own generator (DimensionRow::kWorld)
+    std::vector<u16> teams_had_;       // follow_teams': the numbers before
+    u32 latencies_told_ = 0;           // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
+    u64 keepalives_ns_ = 0;            // when keepalives() last looked
+    u32 clock_changes_[kClocks] = {};  // how many changes of each clock the hub has passed on (ClockSync)
+    WorldSpawn world_spawn_;           // the world's spawn: the hub's, and this is this game's copy
+    bool made_by_world_;               // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
     std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it

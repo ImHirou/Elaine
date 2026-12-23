@@ -67,6 +67,39 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
   the rest. The log keeps what the slowest game or a traveller has not read yet.
 
+## Teams
+
+What a team is lies in the scoreboard; what follows from being of one is `src/server/records/teams.cpp`, `/team` is
+`src/server/commands/team.cpp`.
+
+- **Whose team somebody is of is asked by row**: `Game::team_of(row)` (`Entity.getTeam`, of what is tame its owner's where it has none of its own,
+  in whichever dimension that one is), a number of `teams_->teams` that holds until the next `follow_teams`: nobody keeps one, nor a `team_at`,
+  over anything that may write (a death does: a cube's parts join its team). What is kept is the name. Behind it lies a number by slot
+  (`entity::Teams`, `ents_.teams`): `Store::create`, `set_uuid` and `destroy` keep it for whoever is no player, `seat_player` for who is.
+- **Which question**: `same_team` is `isAlliedTo(team)` and is asked where vanilla compares teams; `allied` is `isAlliedTo(entity)` and has all of it -
+  the team, whose somebody is, an illager's friends, a class's hook `ally`; `sides_with` is what an `ally` hook calls for `super`. Damage is
+  `teams_spare(row, other)`, which is `!doTeamsAllowDamage`, and between players `can_harm_player`, which has the game rule `pvp` too: a new way to
+  hurt somebody asks what its class asks, and most ask nothing (a skeleton's arrow hurts a skeleton of its team).
+- **Who may push whom** is `pushables_by`, of a box: `EntitySelector.pushableBy` (the push of living things has it in `push_entities`). `pushables_in` is without teams, and right for what
+  vanilla looks for with `isPushable` alone (a wall to a boat, one cart beside another).
+- **Two flags stand in front of all that** (`teams_hold_`, `teams_spare_`: some team has a collision rule, some spares its own) and `ents_.teams.none()`: a
+  server with no teams, or with teams for their colours alone, pays a test a push and a test a hit.
+- **Whoever writes of a team calls `Teams::written`** when it has let go of the scoreboard: this game goes by what was written, and its players are
+  told before anything else is said - the answer to `/team join` names somebody by the team they have joined. The other games find it with their next loop.
+- **A name**: `display_name(row)` is `getDisplayName`, as the team shows it, and what every message takes; `entity_name(row)` is `getName`, for what
+  vanilla asks `getName` or `getPlainTextName` for (a selector's `name=`, a log line, who a cart with a command block is). Of a player who is elsewhere
+  `player_display_name(name, uuid)`. What goes before a name and behind it is in every line that names a member, so no text of a team is more than
+  `kMostTeamText` bytes: `/team` refuses it, and one that came by a file is not shown.
+- **Said to a team, or to all but one**: `Teams::tell_death`, `Teams::message` - this game's players there and then, the others' by `tell_team` (a `Tell` whose
+  audience goes by a team: `TeamTell`, the name, what is said). Who is of it the game that hears it decides.
+- **Who is made of somebody** is of their team by `Teams::hand_on` (`ConversionType.convertCommon`: the old one is of it no more), behind `convert_common`;
+  who is called by somebody by `Teams::join`. Who is gone for good is struck off once a loop (`Teams::strike_off`), who leaves with a chunk or for
+  another dimension is not: `remove_entity(slot, true)` takes the number off them first.
+- **Nothing here asks what only a client does**: whose name is over a head (`nametagVisibility`), who is seen though invisible, the colour of what glows, the
+  names in the tab list, and that a player's own client does not push. The packets say it, and they are the scoreboard's.
+
+Its scenarios are `tests/integration/scenarios/teams.py`, its steps against vanilla `tools/vanilla/record_steps/teams.py` (`compare.py records_probe -k team`).
+
 ## The test client and the probe
 
 `mcproto.Client` keeps what it is told of the four systems as a vanilla client does (its section "what is kept of what players did": every

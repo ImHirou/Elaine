@@ -100,11 +100,12 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
     Game& g = in.game;
     Scoreboard& board = g.shared_.scoreboard();
     const std::string_view what = in.steps[1].name;
-    // (What is no text of a team here: one of more than kMostTeamText bytes, or nested deeper than a client reads.)
-    const auto refused = [&](const std::vector<u8>& given) {
-        if (fits_a_line(given, kMostTeamText)) return false;
-        in.fail(Text::literal("That text is too large for this server"));
-        return true;
+    // ComponentArgument.getResolvedComponent. False: it is no text of a team here - more than kMostTeamText bytes, or nested
+    // deeper than a client reads -, and the source has been told. (What in it stands for a score is the scoreboard's to put in
+    // its place: Scores::resolved, server/records/scores.hpp.)
+    const auto text_of = [&](std::string_view argument, std::vector<u8>& out) {
+        out = in.value(argument)->tag;
+        return fits_a_line(out, kMostTeamText) || in.fail(Text::literal("That text is too large for this server"));
     };
     const auto teams = [&] {  // getPlayerTeams().size()
         i32 n = 0;
@@ -128,8 +129,8 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         return left;
     }
     if (what == "add") {  // createTeam
-        const cmd::Value* shown = in.value("displayName");
-        if (shown && refused(shown->tag)) return 0;
+        std::vector<u8> shown;
+        if (in.value("displayName") && !text_of("displayName", shown)) return 0;
         Team made;
         made.name = in.value("team")->text;
         made.display_name = encoded(Text::literal(made.name));
@@ -137,7 +138,7 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         {
             Scoreboard::Held held(board);
             is_new = held.add_team(made);
-            if (shown) made.display_name = shown->tag;
+            if (!shown.empty()) made.display_name = shown;
             // "team.setDisplayName(displayName)": a change of its own, whatever it is called
             if (is_new) held.change_team(made.name, [&](Team& team) { team.display_name = made.display_name; });
         }
@@ -214,9 +215,9 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         written(g);
     };
     if (of == "displayName") {  // setDisplayName
-        const std::vector<u8>& name = in.value("displayName")->tag;
+        std::vector<u8> name;
+        if (!text_of("displayName", name)) return 0;
         if (team.display_name == name) return in.fail(tr("commands.team.option.name.unchanged"));
-        if (refused(name)) return 0;
         change([&](Team& t) { t.display_name = name; });
         in.success(tr("commands.team.option.name.success").arg(team_shown(team)));
         return 0;
@@ -255,8 +256,8 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
     }
     // setPrefix, setSuffix: said as it was given, and to nobody else
     const bool before = of == "prefix";
-    const std::vector<u8>& given = in.value(before ? "prefix" : "suffix")->tag;
-    if (refused(given)) return 0;
+    std::vector<u8> given;
+    if (!text_of(before ? "prefix" : "suffix", given)) return 0;
     change([&](Team& t) { (before ? t.prefix : t.suffix) = given; });
     in.success(
         tr(before ? "commands.team.option.prefix.success" : "commands.team.option.suffix.success").arg(Text::encoded(given)),
