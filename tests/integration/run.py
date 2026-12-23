@@ -40551,6 +40551,7 @@ DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_var
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         "parrot": {"Variant"}, "rabbit": {"RabbitType"},
          "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
          # (NautilusAi.initMemories: how long a pufferfish is let be)
@@ -47481,6 +47482,9 @@ OWN_KEYS = {
     # PatrollingMonster's, Raider's, Vindicator's; SpellcasterIllager's; and of what an evoker calls
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    # Parrot's - and TamableAnimal's -; Rabbit's
+    "parrot": {"Variant": "3", "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b"},
+    "rabbit": {"RabbitType": "4", "MoreCarrotTicks": "30"},
     **{kind: {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "SpellTicks": "5"}
        for kind in ("evoker", "illusioner")},
     "vex": {"bound_pos": "[I; 1, -2, 3]", "life_ticks": "500", "owner": "[I; 5, 6, 7, 8]"},

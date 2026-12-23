@@ -67,6 +67,9 @@ struct ClassHooks {
     u8 (*controls)(const Game& g, u32 row, u32 by, bool in_boat) = nullptr;
     // A BodyRotationControl of its own: clientTick(). `x0`, `z0`: where its tick began. True: done, and nothing of Mob's.
     bool (*turn_body)(Game& g, u32 row, ai::Mind& m, ai::Self& self, double x0, double z0) = nullptr;
+    // jumpFromGround, behind LivingEntity's (what a class adds to the push is phys::Steer's): it has just jumped, and has not
+    // travelled by it for anybody to see.
+    void (*jumped)(Game& g, u32 row) = nullptr;
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
     // rest. (Of one that rests, too: what it counts down is counted here.) It may remove the mob.
     bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
@@ -93,6 +96,10 @@ struct ClassHooks {
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
+    // getSoundSource, where it goes by more than its type (Game::sound_source): a SoundSource's ordinal.
+    u32 (*sound_source)(const Game& g, u32 row) = nullptr;
+    // playAttackSound: a hit of its own came through (Game::hurt_target).
+    void (*attack_sound)(Game& g, u32 row) = nullptr;
     // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
     float (*volume)(const Game& g, u32 row, float volume) = nullptr;
     // getAmbientSoundInterval: `interval` is its type's.
@@ -280,6 +287,8 @@ struct ClassHooks {
     bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
     // ate: what an EatBlockGoal ends in, behind Mob's
     void (*ate)(Game& g, u32 row) = nullptr;
+    // applyImplicitComponents, of what the stack it is made of says of its class (Game::take_stack_components)
+    void (*components)(Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // Consumable.OverrideConsumeSound.getConsumeSound: what is heard of it as it eats or drinks this in its hand
     u32 (*consumes)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg

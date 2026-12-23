@@ -479,6 +479,10 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     set_wanted_position(to, at[0], ground, at[2], nav.speed_modifier);
 }
 
+void nav_next_pos(const Nav& nav, const Self& self, double out[3]) {
+    entity_pos_at(nav.path->nodes()[nav.path->next], self, out);
+}
+
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {
     return (proto::gen::state::kFaceFull[blocks.block(pos.x, pos.y - 1, pos.z)] & proto::gen::state::kSolidRender) != 0;
 }

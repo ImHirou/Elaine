@@ -1781,6 +1781,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
         w.put_string("Dimension", dim_.name);
+        static constexpr std::string_view kShoulders[2] = {"ShoulderEntityLeft", "ShoulderEntityRight"};
+        for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
+            if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))
+                w.put_raw(kShoulders[side], nbt::kCompound, {who.data() + 1, who.size() - 1});
         if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
             w.begin_compound("respawn");
             w.put_string("dimension", kDimensions[p.respawn.dimension].name);

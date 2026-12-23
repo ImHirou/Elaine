@@ -516,6 +516,16 @@ class Game {
         // Whoever it had hurt has forgotten it by then: LivingEntity.baseTick drops an attacker that it finds dead, and a
         // player is that for some ticks first (Game::last_hurt_by_mob).
         u64 back_tick = kNever, back_pass = kNever;
+        // ServerPlayer.shoulderEntityLeft, shoulderEntityRight: who sits there, as the whole of its tag with its `id` - a
+        // compound -; empty: nobody (server/mobs/shoulders.cpp). `voice`: it is a parrot that is not silent. What of them is
+        // shown is the entity table's (entity::Cold::shoulder_parrot). `shouldered`: there is one; `shouldered_at` is
+        // timeEntitySatOnShoulder, a game time.
+        struct Shoulder {
+            std::vector<u8> tag;
+            bool voice = false;
+        } shoulders[2];
+        bool shouldered = false;
+        i64 shouldered_at = 0;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
@@ -1743,6 +1753,7 @@ class Game {
     // mob's sensor looked last (Sensor.updateTargetingConditionRanges), and of nobody's before the first did.
     double sensor_range_ = 16.0;
     void mob_play_sound(u32 row, u32 sound, float volume, float pitch);
+    u32 sound_source(u32 row) const;  // Entity.getSoundSource, of whatever may be a mob that has one of its own
     // The armadillo (server/mobs/mob_armadillo.cpp).
     void armadillo_made(ai::Mind& mind);
     void armadillo_step(MobTick& t);
@@ -2617,6 +2628,19 @@ class Game {
     void set_suffocating(u32 row, bool on);
     bool strider_quiet(u32 row, const ai::Mind& m) const;
     void finalize_strider(u32& row, SpawnGroup& group);
+
+    // ---- who sits on a player's shoulders (server/mobs/shoulders.cpp; docs/conventions/taming.md, "On a shoulder"):
+    // ServerPlayer's. A mob that sits there is no entity but a tag of the player's. empty_shoulders and tick_shoulders make
+    // entities.
+    void put_on_shoulder(u32 pi, u32 side, std::vector<u8> tag);  // setShoulderEntityLeft, setShoulderEntityRight; none: nobody
+    bool sit_on_shoulder(u32 pi, u32 row);                        // ShoulderRidingEntity.setEntityOnShoulder; true: it sits there
+    void empty_shoulders(u32 pi);                                 // removeEntitiesOnShoulder
+    void respawn_from_shoulder(u32 pi, std::span<const u8> tag);  // respawnEntityOnShoulder
+    void tick_shoulders(u32 pi);                                  // handleShoulderEntities
+    // Parrot's two that a shoulder asks as well, by whoever is heard (mob_parrot.cpp).
+    bool imitate_nearby(u32 row);  // imitateNearbyMobs(level, entity)
+    u32 parrot_says();             // getAmbient(level, random)
+    std::vector<u32> imitated_;    // (imitate_nearby's: whom of those about it could do)
 
     // ---- whose it is, and what is tame (server/mobs/tame.cpp; docs/conventions/taming.md): OwnableEntity, TamableAnimal - whose
     // flags and owner are the entity's (entity::Cold::tame, owner), so that a type without a mind has them too. By row; none of
@@ -5307,6 +5331,8 @@ class Game {
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
+    // What a stack's component names by its id - an entry of a registry, a constant of an enum -, below `bound`; -1: nothing.
+    static i32 stack_id(const ItemStack& stack, u32 component, u32 bound);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
     u32 hatch(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
               const float* turned = nullptr);

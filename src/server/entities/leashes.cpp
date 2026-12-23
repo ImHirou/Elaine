@@ -131,8 +131,7 @@ void Game::tell_lead(u32 row, i32 holder_id) {
 
 // Entity.playSound(sound): at a volume and a pitch of one.
 void Game::lead_sound(u32 row, u32 sound) {
-    if (!silent(row))
-        play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+    if (!silent(row)) play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
 }
 
 // holder.notifyLeasheeRemoved(entity): a knot that holds nobody any more (within the area it is asked in) is gone.
@@ -399,7 +398,7 @@ bool Game::drop_all_leads(u32 row, u32 by) {
 // Entity.shearOffAllLeashConnections(player): ...and it is heard.
 bool Game::shear_leads(u32 row, u32 by) {
     const BlockPos at = block_at(ents_.x[row], ents_.y[row], ents_.z[row]);
-    const u32 source = gp::kEntity[ents_.type[by != kNone ? by : row]].sound_source;
+    const u32 source = sound_source(by != kNone ? by : row);
     if (!drop_all_leads(row, by)) return false;
     play_sound(gen::sound::kItemShearsSnip, source, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f, 1.0f);
     return true;

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "entity/attributes.hpp"
+#include "nbt/nbt.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
 
@@ -92,6 +93,11 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + d.vehicle.size()), static_cast<u32>(d.vehicle.size()));
     if (!d.vehicle.empty()) p = proto::put_bytes(p, d.vehicle.data(), d.vehicle.size());
     out.commit(p);
+    for (const std::vector<u8>& who : d.shoulders) {
+        p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + who.size()), static_cast<u32>(who.size()));
+        if (!who.empty()) p = proto::put_bytes(p, who.data(), who.size());
+        out.commit(p);
+    }
     out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.since_rest)));
 }
 
@@ -294,6 +300,19 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         const std::span<const u8> vehicle = r.bytes(r.varint());
         if (!r.ok) return false;
         out.vehicle.assign(vehicle.begin(), vehicle.end());
+    }
+    for (std::vector<u8>& who : out.shoulders) who.clear();
+    if (version >= 17) {
+        for (std::vector<u8>& who : out.shoulders) {
+            const std::span<const u8> tag = r.bytes(r.varint());
+            if (!r.ok) return false;
+            if (tag.empty()) continue;
+            nbt::Doc doc;  // (a compound, and no byte behind it)
+            if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound ||
+                doc.size() != tag.size())
+                return false;
+            who.assign(tag.begin(), tag.end());
+        }
     }
     out.since_rest = 0;
     if (version >= 17) {

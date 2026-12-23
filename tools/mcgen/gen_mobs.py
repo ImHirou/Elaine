@@ -2205,7 +2205,14 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     # The goals it keeps in fields and adds as it lives: each as its constructor makes it.
     if entry.get("late"):
         ctor = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
-        for _, _, cls, args, _, field in entry["late"]:
+        for sel, prio, cls, args, _, field in entry["late"]:
+            if field.endswith("()"):    # (kept in no field: the method that adds it makes it - a rabbit's setVariant)
+                given, alerts, _ = args.partition(" .setAlertOthers(")
+                line = (f"this.{sel}Selector.addGoal({prio}, new {cls}(this{given and ', ' + given})"
+                        f"{'.setAlertOthers(new Class[0])' if alerts else ''});")
+                if line not in methods.get(field[:-2], []):
+                    die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']}.{field} has no line '{line}'")
+                continue
             if f"this.{field} = new {cls}(this{args and ', ' + args});" not in ctor:
                 die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']} does not make its {field} as 'new {cls}(this, {args})'")
     return entry.get("goals", [])
@@ -2913,8 +2920,6 @@ inline constexpr unsigned char kFloor[] = {
                      for sel, prio, cls, args, params in goals]
         # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
         late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
-        if any(sel != "goal" for sel, *_ in late):
-            die(f"{t['name']}: a goal of the target selector that comes and goes - Mind::absent is the goal selector's")
         in_part = any(w.startswith("left out") for c in own for w in PORTED_MOBS[c]["declares"].values()) or any(
             "left_out" in GOALS[cls] for _, _, cls, _, _ in goals)
         # A goal that ends in RangedAttackMob.performRangedAttack calls the class's own (Game::perform_ranged_attack,
@@ -2928,6 +2933,7 @@ inline constexpr unsigned char kFloor[] = {
                     f"the class in gen_mobs.RANGED_ATTACKERS")
         first = {"goal": len(rows_out)}
         count = {"goal": 0, "target": 0}
+        late_of = {selector: sum(sel == selector for sel, *_ in late) for selector in count}
         for selector in ("goal", "target"):
             first[selector] = len(rows_out)
             for sel, prio, cls, args, params in goals + late:
@@ -2994,7 +3000,7 @@ inline constexpr unsigned char kFloor[] = {
         chains_out.append(own)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
-            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
+            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {late_of['goal']}, {late_of['target']}, "
             f"kNav{''.join(p.capitalize() for p in nav.split('_'))}, kFall{facts['fall'].capitalize()}, "
             f"{'true' if short in burns else 'false'}, {'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
@@ -3249,6 +3255,7 @@ struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
     unsigned char late;                      // the last `late` goals come and go while it lives (Mind::absent)
+    unsigned char late_targets;              // ...and the last of its targets (Mind::absent_targets)
     unsigned char nav;                       // kNav*: its PathNavigation
     unsigned char fall;                      // kFall*: Mob.getMaxFallDistance, or its class's
     bool burns;                              // #burn_in_daylight: Mob.aiStep sets it alight under the sun (burnUndead)

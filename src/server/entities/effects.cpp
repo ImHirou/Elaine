@@ -194,7 +194,7 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         changed = true;
         // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
         if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
-            play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+            play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
         queue_effects(row);
     } else if (have->update(e)) {
         on_effect_updated(row, have->now, true);
@@ -371,7 +371,7 @@ void Game::consume_effects(u32 row, std::span<const gen::food::Consumed> effects
                 break;
             case gf::kClearAllEffects: remove_all_effects(row); break;
             default:  // PlaySoundConsumeEffect: "level.playSound(null, user.blockPosition(), sound, user.getSoundSource(), 1, 1)"
-                play_sound(c.sound, gp::kEntity[ents_.type[row]].sound_source, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
+                play_sound(c.sound, sound_source(row), static_cast<double>(floor_int(ents_.x[row])) + 0.5,
                            static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
                            1.0f, 1.0f);
                 break;
