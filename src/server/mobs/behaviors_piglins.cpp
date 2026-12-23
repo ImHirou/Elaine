@@ -171,13 +171,15 @@ bool ClassCode<Piglin>::stop_holding(T& t, const Row&, void*) {
     return true;
 }
 
-// StopAdmiringIfItemTooFarAway: with nothing in its off hand, and no such item within nine blocks.
+// StopAdmiringIfItemTooFarAway: with nothing in its off hand, and no such item within nine blocks. (One that is gone is near
+// until its sensor looks again: vanilla's memory is the object, which stays where it was.)
 bool ClassCode<Piglin>::stop_admiring_far(T& t, const Row& row, void*) {
     if (!t.g.equipment(t.row, eq::kOffhand).empty()) return false;
-    const double far = static_cast<double>(row.n[0]);
-    if (const u32 item = remembered(t, mobs::kMemoryNearestVisibleWantedItem);
-        item != kNone && distance_sqr(t, t.g.ents_, item) < far * far)
-        return false;
+    if (has(t, mobs::kMemoryNearestVisibleWantedItem)) {
+        const double far = static_cast<double>(row.n[0]);
+        const u32 item = remembered(t, mobs::kMemoryNearestVisibleWantedItem);
+        if (item == kNone || distance_sqr(t, t.g.ents_, item) < far * far) return false;
+    }
     ai::erase_memory(*t.brain, *t.def, mobs::kMemoryAdmiringItem);
     return true;
 }
