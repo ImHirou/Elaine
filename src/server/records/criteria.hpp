@@ -11,9 +11,13 @@
 // be handed over (a list, a stack that is made) stands behind the caller's own `if (Criteria::heard(...))`.
 //
 // Who takes part is named by rows of the entity table (kNobody: null), as they are at the moment of the call: nobody's row is
-// kept. Whom vanilla still holds as an object though it is gone by then is named by what is left of it to ask: its type. A call
+// kept. Whom vanilla still holds as an object though it is gone by then is named by what is left of it to ask: its type
+// (`victim_types`, `cause`). A stack is read before anything is awarded, and never after. A call
 // may award: rewards are experience, stacks, recipes; it may end what somebody holds of the inventory, and adds no row and takes
 // none away (experience of an advancement is given and not dropped).
+//
+// What a criterion asks is a table (tools/mcgen/gen_criteria.py), and conditions.hpp what it means. A trigger is told all that
+// vanilla tells it; what no criterion of the jar asks for is told all the same, and is not looked at.
 #pragma once
 
 #include <span>
@@ -32,7 +36,9 @@ struct Game::Criteria {
     static void player_killed_entity(Game& g, u32 pi, u32 entity, const DamageSource& blow);  // (pi: who killed)
     static void entity_killed_player(Game& g, u32 pi, u32 entity, const DamageSource& blow);  // (pi: who died)
     static void enter_block(Game& g, u32 pi, world::BlockState state);
-    static void inventory_changed(Game& g, u32 pi, const ItemStack& changed);
+    // (`look` says this, and nobody else. `whole`: those that ask for several stacks at once, or how many slots have any, are
+    // asked too.)
+    static void inventory_changed(Game& g, u32 pi, const ItemStack& changed, bool whole = true);
     static void recipe_unlocked(Game& g, u32 pi, RecipeNumber recipe);
     static void player_hurt_entity(Game& g, u32 pi, u32 entity, const DamageSource& source, float dealt, float taken,
                                    bool blocked);
@@ -89,7 +95,17 @@ struct Game::Criteria {
     static void avoid_vibration(Game& g, u32 pi);
     static void recipe_crafted(Game& g, u32 pi, RecipeNumber recipe, std::span<const ItemStack> ingredients);
     static void crafter_recipe_crafted(Game& g, u32 pi, RecipeNumber recipe, std::span<const ItemStack> ingredients);
-    static void fall_after_explosion(Game& g, u32 pi, const double (&from)[3], u32 cause);
+    static void fall_after_explosion(Game& g, u32 pi, const double (&from)[3],
+                                     u32 cause);  // (`cause`: the type of what blew up, which is gone by then; kNobody: nothing)
+
+    // ---- INVENTORY_CHANGED, as a menu has it: whoever changes what a player has marks its menu (Game::kMenuDirty), or tells it,
+    // and is done. Every look at the menu that is open (docs/conventions/menus.md) - or at the player's own beneath it: `own` -
+    // begins with this one: each slot of the player's own inventory whose stack is another than it was when it was last looked
+    // at.
+    static void look(Game& g, u32 pi, bool own = false);
+
+  private:
+    struct World;  // what the game answers (criteria.cpp)
 };
 
 }  // namespace server

@@ -1195,6 +1195,7 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     anvil_only_renaming_ = anvil_named_ = false;
     anvil_name_.clear();
     open_ = Sync{};
+    if (kind != Kind::kLectern) std::fill_n(seen_, inv::kItems, ItemStack());
     data_ = 0;
     trade_hint_ = 0, trade_active_ = -1;
     station_item_ = 0;

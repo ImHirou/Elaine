@@ -28,6 +28,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 namespace server {
 
@@ -225,6 +226,9 @@ void Game::take_out(u32 pi, Departure& d) {
     tracker_.vanish(pi, out_.data());
     forget_near();
     close_menus_to_leave(pi);
+    // (What came into its inventory last - out of its grid just now - vanilla's next look finds, in the level it goes to. Its own
+    // menu goes along, but for what it has seen: that is all of it, from here on.)
+    Criteria::look(*this, pi);
     d.before.append(out(pi).data + before, out(pi).len - before);
     out(pi).len = before;
     if (players_[pi].camera != Player::kNoCamera) set_camera(pi, pi);

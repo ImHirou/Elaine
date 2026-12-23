@@ -10,11 +10,13 @@ in one line, where vanilla's method says it, and knows nothing of who listens.
 | `src/server/records/records.hpp` | `Records`, what a `Player` has of its own: `Stats`, `Advancements`, `RecipeBook` |
 | `src/server/records/stats.*` | a statistic's number (`stat::Id`), a player's counts, `Game::award_stat` / `reset_stat` |
 | `src/server/records/criteria.hpp`, `criteria.cpp` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each asks |
+| `src/server/records/conditions.hpp`, `conditions.cpp` | what a condition of a criterion means: the predicates, over the table |
 | `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards |
 | `src/server/records/recipe_book.*` | which recipes it knows, how its client shows them, a recipe laid into a grid |
 | `src/server/records/scoreboard.*` | objectives, scores, display slots, teams: the server's one, and a game's look at it |
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
+| `tools/mcgen/gen_criteria.py` | `criteria.hpp`: what each criterion asks, and by what it is found |
 
 New files of `src/server/records/` and `tests/unit/records/` are found by CMake by themselves.
 
@@ -47,6 +49,36 @@ An advancement's number is its place among all: those with a `display` first, by
 client is ever told of). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its file - so an
 advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
 recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+
+## Triggers
+
+**What a criterion asks is a row, not code.** `gen_criteria.py` compiles the `conditions` of all 4045 into terms - a condition, and what of its
+trigger it is asked of (`field::kItem`, `kEntity`, `kPlayer` ...) -, all of which have to hold; names and tags are ids by then, a block with
+its properties the states it can be in. A trigger's function in `criteria.cpp` hands over what the terms ask of, `conditions.hpp` says what each
+means. The jar's advancements use a small closed set of the predicates there are, and **the generator stops at any other, with its name**, as it
+does at a class it was ported from that has changed (`PORTED`). A new one is: the field in `TRIGGERS`, or the kind in `CONDS` with the method of `Compiler`
+that reads it; its case in `conditions.hpp`; what a `World` has to answer for it (the game's: `Game::Criteria::World`, a test's: `criteria_test.cpp`).
+
+- **The order**: the trigger's own terms, then the player's (`instance.player()`), the cheapest first; whatever matches is collected and awarded
+  behind all of them. Of several that one event meets the order is that of vanilla's hash map (`kCriteria[c].order`): it is seen, a client is given
+  the recipes in it. (The map of a newcomer. Who comes back with 1536 or fewer of `inventory_changed` left has a smaller one in vanilla, and
+  what one stack gives it may come in another order.)
+- **None is looked for among all.** `of_trigger` has those of a trigger; those of a stack are found by its item (`of_item`: 29 at the most, of 1914), a biome's by the
+  biome, a recipe's by the recipe, and only what is open is asked (`listening`). So what a slot costs is what its item still gives, and nothing at all once
+  a player has met everything of the trigger: `Player::listens` has no bit for it. A trigger that comes to have hundreds gets a way of its own as well.
+- **Nobody** (`kNobody`) is null: every predicate of an entity says no, and what is turned round (`inverted`) yes. A place over or under what can be
+  built in, or in a chunk that is not there, has no biome, no structure and no block (`Level.isLoaded`). What may be gone by then - who fell to
+  an arrow, what blew up - is handed over as its type, and the generator lets nothing else be asked of it.
+- **In a structure** is in the box of one of its pieces, and the chunk has those (`Chunk::structure_boxes`, `spawning.md`): of the structures an
+  advancement asks for (`gen_criteria.structures_asked`), and of no other.
+
+**Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`), `LOCATION` with every twentieth of its ticks
+(`Game::tick_players`), and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
+each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). Whoever changes what a player has marks
+its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
+
+Compared by `compare.py records_probe -k asks`: a newcomer's stacks one by one with the recipes in their order, menus that open and shut, where it is,
+what it looks at. `tests/unit/records/criteria_test.cpp` holds the table to the pack's words, and says what a slot costs.
 
 ## The scoreboard: one for the server
 

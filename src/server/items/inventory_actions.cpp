@@ -20,6 +20,7 @@
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 namespace server {
 
@@ -112,12 +113,16 @@ bool Game::tells_menu(u32 pi) {
     dirty_[pi] |= kMenuDirty;  // (what is not told now still differs from what is known to be: sync_menus finds it)
     return false;
 }
+// (Whatever its client is told and when: at each of these places vanilla looks at the menu's slots, and what is found in one of
+// the player's own is an advancement's to hear of - now, for with the next packet it may be elsewhere.)
 void Game::tell_menu(u32 pi) {
+    Criteria::look(*this, pi);
     Player& p = players_[pi];
     if (tells_menu(pi)) p.menu.send_changes(out(pi), p.threshold, containers(p));
 }
 // (Not now: beneath a menu that is open the player's own is looked at where it owes, and only there - sync_menus.)
 void Game::tell_own_menu(u32 pi) {
+    Criteria::look(*this, pi, true);
     Player& p = players_[pi];
     if (tells_menu(pi))
         p.menu.send_own_changes(out(pi), p.threshold);
@@ -125,6 +130,8 @@ void Game::tell_own_menu(u32 pi) {
         p.menu.owe_all(Menu::kContainerId);
 }
 void Game::send_menu(u32 pi) {
+    // (ServerPlayer.initMenu: "container.addSlotListener(containerListener)", and behind it the synchronizer.)
+    Criteria::look(*this, pi);
     Player& p = players_[pi];
     if (LIKELY(menu_in_time(p))) return p.menu.send_all(out(pi), p.threshold, containers(p));
     owe_menu(pi);
@@ -137,6 +144,7 @@ void Game::resend_menu(u32 pi) {
         dirty_[pi] |= kMenuTold;
         return send_menu(pi);
     }
+    Criteria::look(*this, pi);
     owe_menu(pi);
 }
 
@@ -281,7 +289,7 @@ void Game::on_drop_key(u32 pi, bool all) {
     ItemStack thrown = p.menu.take_from_hand(all);
     if (p.use.remaining > 0 && p.use.hand == 0 && p.menu.inv.selected_item().empty()) stop_using(pi, true);
     drop(pi, std::move(thrown), true, true);
-    dirty_[pi] |= kEquipDirty;
+    touch_inventory(pi);  // (its client knows: but what is left there is another stack, Criteria::look)
 }
 
 // handlePlayerAction SWAP_ITEM_WITH_OFFHAND: the F key. The client waits to be told.
@@ -311,24 +319,30 @@ void Game::sync_menus() {
         if (UNLIKELY(dirty_[pi] & kLeaving)) continue;
         // (ServerPlayer.tick ends with updatePlayerAttributes: here, where its tick is.)
         if (UNLIKELY(dirty_[pi] & kAttrDirty)) update_player_attributes(pi);
-        if (LIKELY(!(dirty_[pi] & (kMenuDirty | kMenuTold)))) continue;
-        dirty_[pi] &= static_cast<u8>(~kMenuTold);  // (what this loop's packets still owe goes out here)
-        if (!(dirty_[pi] & kMenuDirty)) continue;
-        Player& p = players_[pi];
-        if (LIKELY(menu_in_time(p))) {  // (told more than it may be: in a later loop)
-            dirty_[pi] &= static_cast<u8>(~kMenuDirty);
-            p.menu.send_changes(out(pi), p.threshold, containers(p));
-        }
-        if (p.menu.kind() == Menu::Kind::kInventory) continue;
-        // What a crafter's screen shows was made anew if its nine changed, whoever changed them: paid for as it is made, and not
-        // an hour of it at the next click. And beneath the menu that is open the player's own may owe.
-        if (const u64 bytes = p.menu.worked(); UNLIKELY(bytes)) pay_copy(p, bytes / kMadeShare);
-        if (UNLIKELY(p.menu.owed()) && menu_in_time(p)) p.menu.send_own_changes(out(pi), p.threshold);
-        if (menu_still_valid(pi))
-            dirty_[pi] |= kMenuDirty;
-        else
-            close_menu(pi, true);
+        if (UNLIKELY(dirty_[pi] & (kMenuDirty | kMenuTold))) sync_menu(pi);
+        // ServerPlayer.tick, behind its menu and its camera: "CriteriaTriggers.TICK.trigger(this)".
+        if (UNLIKELY(Criteria::heard(*this, pi, trigger::kTick))) Criteria::tick(*this, pi);
     }
+}
+
+void Game::sync_menu(u32 pi) {
+    dirty_[pi] &= static_cast<u8>(~kMenuTold);  // (what this loop's packets still owe goes out here)
+    if (!(dirty_[pi] & kMenuDirty)) return;
+    Criteria::look(*this, pi);
+    Player& p = players_[pi];
+    if (LIKELY(menu_in_time(p))) {  // (told more than it may be: in a later loop)
+        dirty_[pi] &= static_cast<u8>(~kMenuDirty);
+        p.menu.send_changes(out(pi), p.threshold, containers(p));
+    }
+    if (p.menu.kind() == Menu::Kind::kInventory) return;
+    // What a crafter's screen shows was made anew if its nine changed, whoever changed them: paid for as it is made, and not
+    // an hour of it at the next click. And beneath the menu that is open the player's own may owe.
+    if (const u64 bytes = p.menu.worked(); UNLIKELY(bytes)) pay_copy(p, bytes / kMadeShare);
+    if (UNLIKELY(p.menu.owed()) && menu_in_time(p)) p.menu.send_own_changes(out(pi), p.threshold);
+    if (menu_still_valid(pi))
+        dirty_[pi] |= kMenuDirty;
+    else
+        close_menu(pi, true);
 }
 
 // LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body. `ticks`: in its own tick - else what

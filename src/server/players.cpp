@@ -24,6 +24,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 
 namespace server {
 
@@ -550,6 +551,8 @@ void Game::tick_players() {
         update_pose(pi);
         // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
+        // ServerPlayer.doTick ends with "if (tickCount % 20 == 0) CriteriaTriggers.LOCATION.trigger(this)".
+        if (UNLIKELY(players_[pi].ticks % 20 == 0)) Criteria::location(*this, pi);
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
         Player& p = players_[pi];

@@ -1029,6 +1029,7 @@ class Game {
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
+    void sync_menu(u32 pi);  // ...of one whose menu something has touched
     void show_equipment(u32 pi, bool ticks = false);
     void apply_effects(u32 pi);
     void drop(u32 pi, ItemStack stack, bool thrown, bool predicted);
@@ -1399,6 +1400,7 @@ class Game {
         i32 flashes = 0;           // ...how often it is seen again
         bool visual = false;       // visualOnly
         entity::Handle cause = 0;  // whose it is; 0: nobody's. (Vanilla asks it for one criterion alone, CHANNELED_LIGHTNING.)
+        i32 fires = 0;             // blocksSetOnFire: a criterion's to ask as well (LightningBoltPredicate)
     };
     std::vector<Bolt> bolts_;  // (each there for a second or so)
     // Whom a bolt has changed, and which the last was that did: MushroomCow.lastLightningBoltUUID - kept while there is any bolt,
