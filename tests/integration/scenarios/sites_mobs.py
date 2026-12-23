@@ -482,10 +482,10 @@ def sites_mobs_who_fishes(srv: Server):
 
 @test()
 def sites_mobs_who_brings_a_raid():
-    """Raid.absorbRaidOmen: whoever's omen brings a raid, or adds to one of which no wave has come, is counted (RAID_TRIGGER) and exiled of their
-    own will (RAID_OMEN); not who comes with an omen to one that is under way, though it is the stronger for it, nor for an omen that
-    came of no village."""
-    COUNTED, EXILED = "custom/minecraft:raid_trigger", "adventure/voluntary_exile"
+    """Raid.absorbRaidOmen: whoever's omen brings a raid, or adds to one of which no wave has come, is counted (RAID_TRIGGER); not who comes with
+    an omen to one that is under way, though it is the stronger for it, nor for an omen that came of no village. (The trigger that is told of
+    the same, RAID_OMEN, has the name voluntary_exile, and no advancement asks for it: the one of that name is a captain's death.)"""
+    COUNTED = "custom/minecraft:raid_trigger"
 
     def there(v) -> tuple:
         a = monster_start(v.srv)
@@ -503,21 +503,36 @@ def sites_mobs_who_brings_a_raid():
     with _raid_village() as v:
         a, omen = there(v)
         omen(False)
-        assert _keeper_counted(a, COUNTED) == 0 and not _keeper_has(a, EXILED), a.stats
+        assert _keeper_counted(a, COUNTED) == 0, a.stats
         run_command(a, "effect give @s bad_omen 1000 0", ticks=6)
-        assert _keeper_counted(a, COUNTED) == 0 and not _keeper_has(a, EXILED), "that is no raid yet"
+        assert _keeper_counted(a, COUNTED) == 0, "that is no raid yet"
         omen(True)
-        assert _keeper_counted(a, COUNTED) == 1 and _keeper_has(a, EXILED), a.stats
+        assert _keeper_counted(a, COUNTED) == 1, a.stats
         omen(True)
-        assert _keeper_counted(a, COUNTED) == 2, a.stats
+        assert _keeper_counted(a, COUNTED) == 2 and not _keeper_has(a, "adventure/voluntary_exile"), a.stats
     with _raid_village([_raid()]) as v:
         a, omen = there(v)
         step_game(a, 1)
         omen(True)
-        assert _keeper_counted(a, COUNTED) == 0 and not _keeper_has(a, EXILED), a.stats
+        assert _keeper_counted(a, COUNTED) == 0, a.stats
         v.stop()
         (kept,) = v.kept()[1]
         assert kept["omen"] == 2, kept
+
+
+@test()
+def sites_mobs_who_slays_a_captain(srv: Server):
+    """adventure/voluntary_exile: whoever kills a raider that has the ominous banner on its head - it has it still when that is asked -, not one
+    without, nor somebody else who wears it."""
+    a = monster_start(srv)
+    _keeper_quiet(a)
+    x, y, z = SPAWN
+    for kind, worn, told in (("kPillager", "", False), ("kZombie", OMINOUS_BANNER, False), ("kPillager", OMINOUS_BANNER, True)):
+        head = f",equipment:{{head:{worn}}}" if worn else ""
+        one = _mob(a, kind, f"summon {_item_id(kind)} {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b{head}}}")
+        _raid_hit(a, one, 1000)
+        assert _keeper_has(a, "adventure/voluntary_exile") == told, (kind, worn)
+        _keepers_mobs_go(a)
 
 
 @test()
@@ -530,6 +545,7 @@ def sites_mobs_who_wins_a_raid():
         a = monster_start(v.srv)
         _keeper_quiet(a)
         b, c = _joined_by(v.srv, a, "Bob", "Carol")
+        b.ignore = c.ignore = {"player_info_update", "player_abilities", "game_event"}      # (of Bob's game mode)
         run_command(a, "gamemode spectator Bob")
         _raid_come(a)
         assert not _keeper_has(a, HERO)

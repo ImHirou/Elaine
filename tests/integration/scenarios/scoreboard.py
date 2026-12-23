@@ -602,6 +602,13 @@ def scoreboard_of_who_is_gone(srv: Server):
     run_command(a, "kill @e[tag=p]")
     pass_ticks((a,), lambda got: len(a.scores) == 1)
     assert _value(a, "Bob", "x") == 2 and _score_board(a, "players list") == [tr("commands.scoreboard.players.list.success", 1, "Bob")], a.scores
+    # ---- what goes by itself: an item that is picked up, an arrow whose time is over
+    run_command(a, 'summon item 8.5 -60 8.5 {Item:{id:"minecraft:stone"},PickupDelay:60,Tags:["i"]}')
+    run_command(a, 'summon arrow 8.5 -58 14.5 {Tags:["i"],life:1100s,pickup:0b}')
+    said = _score_board(a, "players set @e[tag=i] x 1")
+    assert said == [tr("commands.scoreboard.players.set.success.multiple", _shown_objective("x"), 2, 1)] and len(a.scores) == 3, (said, a.scores)
+    pass_ticks((a,), lambda got: len(a.scores) == 1, ticks=600)
+    assert _value(a, "Bob", "x") == 2, a.scores
 
 
 @test(chunk_unload_seconds=1)
