@@ -760,7 +760,7 @@ class Game {
     void drop_camera(u32 pi);
     // What another game says that is no command's (server/note.hpp): this loop's, run behind the errands.
     void send_note(const Note& note, std::span<const u8> tail);
-    void run_notes();
+    void run_notes(bool stopping = false);
     void on_pull(Note note);
     void owner_died(Uuid who);
     void map_watched(const Note& note, std::span<const u8> tail);
@@ -5254,9 +5254,17 @@ class Game {
     bool lie_down(u32 row, proto::BlockPos bed);
     void get_up(u32 row);
     void tick_lying(u32 slot, bool first_tick);
+    // Who was put into its bed or out of it since its last tick began, and where it was then. setPos leaves where a tick began
+    // (`xo`, `zo`), and what is put elsewhere in a tick of its own has moved, to its body and its head (BodyRotationControl).
+    struct Laid {
+        u32 slot = kNone;
+        double x = 0, z = 0;
+    };
+    Laid laid_;
+    void was_here(u32 row);
     u32 villager_in_bed(proto::BlockPos bed) const;
-    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, const PoseSize& size, double out[3]) const;
-    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, const PoseSize& size, double out[3]) const;
+    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, u32 type, double out[3]) const;
+    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, u32 type, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
                               u32 dimension = kNone);
     bool respawn_chunks_ready(proto::BlockPos pos);

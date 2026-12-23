@@ -123,8 +123,8 @@ def record(p) -> dict:
         if roof:
             lock.console(f"fill {at((5, 3, 5))} {at((11, 3, 11))} minecraft:stone")
         eid, tag = fox(STILL)
-        if about:
-            lock.console(f'summon minecraft:{about} {x + 3.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Silent:1b}}')
+        if about:       # (seven blocks off: nearer than four it leaps at a hen or a rabbit whatever its speed, and has it dead by a draw)
+            lock.console(f'summon minecraft:{about} {x + 7.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Silent:1b}}')
         lock.sync()
         slept = False
         for _ in range(16):

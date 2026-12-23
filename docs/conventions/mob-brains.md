@@ -32,7 +32,8 @@ it and is entered nowhere again: a camel husk's is the camel's.
   Where nothing of that list may be active it stays at what it was: a frog whose leap ends in water is at LONG_JUMP
   until `LongJumpMidJump` is over.
 - **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
-  order (`Activity.hashCode` is its name's: `kActivityBucket`), within an activity as they were added.
+  order (`Activity.hashCode` is its name's: `kActivityBucket`; of two in one bucket the one that was added last is first, for
+  `computeIfAbsent` puts it ahead: a villager's rest before its core), within an activity as they were added.
   `gen_brains.py` flattens that into one list of rows a brain (`kBehaviorRows`); a row runs when its activity's
   bit is set. Beside its rows an activity may say `requires`, `erases` (what is forgotten as another takes its place: an axolotl's
   PLAY_DEAD) and `before` (the lines in front of the one that makes it). Nothing of a brain is worked out at run time - which memory types it registers neither.

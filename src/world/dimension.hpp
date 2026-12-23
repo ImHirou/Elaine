@@ -225,7 +225,7 @@ class Dimension {
     // Air outside the build height and in chunks that are not loaded.
     ALWAYS_INLINE BlockState block(i32 x, i32 y, i32 z) const {
         const Chunk* c = map_.find(x >> 4, z >> 4);
-        const u32 si = static_cast<u32>((y - min_y_) >> 4);
+        const u32 si = static_cast<u32>(java_sub(y, min_y_) >> 4);  // (a place out of a tag may be of any height)
         if (UNLIKELY(!c || si >= sections_)) return kAir;
         return c->sections[si].get(Section::index(static_cast<u32>(x & 15), static_cast<u32>(y & 15), static_cast<u32>(z & 15)));
     }
