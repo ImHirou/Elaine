@@ -1372,7 +1372,6 @@ class Game {
     void bolt_hits(u32 slot, double x, double y, double z);
     bool changed_before(u32 row, u32 bolt);
     bool pig_struck(u32 row);
-    bool villager_struck(u32 row);
     // ...and where it comes from: ServerLevel.tickThunder.
     void tick_thunder();
     void thunder_in(i32 cx, i32 cz);
@@ -1558,8 +1557,6 @@ class Game {
         u8 attr_update = 0;
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
         bool effects_queued = false;
-        // ...and has no mind, and has not come to rest yet: is it to be put beside a block that smothers it (watch_room)?
-        bool asks_room = false;
         u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
         u64 retry = 0;     // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
@@ -2105,8 +2102,6 @@ class Game {
     void settle_villager(u32 row, u32 kind);
     void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
-    void villager_hurt(u32 row, u32 by);
-    i32 villager_reputation(u32 row, const Uuid& of) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
@@ -2733,6 +2728,12 @@ class Game {
     void take_merchant_tag(u32 row, MerchantTag&& tag);
     void write_merchant_tag(u32 row, nbt::Writer& w) const;
     void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
+    // ...and what a villager says of itself there (server/mobs/villager.hpp; its row of kMerchants)
+    void villager_update_trades(u32 row);
+    void villager_trades_updated(u32 row);
+    void villager_rewards(u32 row, const item::Offer& sold);
+    i32 villager_level(u32 row) const;
+    i32 villager_xp(u32 row) const;
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
@@ -3062,6 +3063,9 @@ class Game {
     bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
     void load_poi();
     void save_poi();
+    // PoiManager.release, of a place of whichever dimension: if one of `held` is there still.
+    void release_place(const ai::Place& at, world::poi::Types held);
+    void on_place_free(const Note& note);
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -3070,8 +3074,6 @@ class Game {
     // ...and who lives in a structure of it (server/mobs/structure_mobs.cpp).
     void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
     bool make_generated_entity(nbt::Tag tag, u32* made = nullptr);
-    void watch_room(u32 slot);
-    bool make_room(u32 row);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
     const proto::gen::spawning::List* spawns_at(const world::Chunk& c, u32 category, proto::BlockPos pos, u32 biome) const;
     void build_spawn_grid();

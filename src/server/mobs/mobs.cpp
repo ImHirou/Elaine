@@ -130,6 +130,13 @@ constexpr usize kMindBlock = 64 * 1024;
 
 }  // namespace
 
+void* goal_state(ai::Mind& m, u32 kind) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    for (u32 i = type.goals; i < type.goals + u32{type.goal_count}; ++i)
+        if (mobs::kRows[i].kind == kind) return m.state() + layout().offset[i];
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------- a mind is made, and ended
 
 // Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
@@ -1117,7 +1124,6 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
         for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
             if (calm == ents_.type[row]) return;
     }
-    if (UNLIKELY(ents_.type[row] == entity_type::kVillager)) villager_hurt(row, by);
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);

@@ -14,14 +14,13 @@
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
 // What is NOT here: the poppy it gives a copper golem at the end of an offer (OfferFlowerGoal.stop: "setItemSlot(
 // CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
-// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance); the village it would
-// keep (no points of interest, no villager's brain: of a player it hears what a villager made of the blows it took itself,
-// and of nobody whom one saw kill another).
+// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance).
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"
 
 #include "ai/control.hpp"
+#include "server/mobs/villager.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -174,7 +173,7 @@ bool Goals::defend_village_can_use(T& t, const Row&, void* state) {
         u32 foe = kNone;
         g.nearest_of(t, kVillagers, area, how, t.self.x, t.self.y, t.self.z, [&](u32 villager) {
             for (const u32 pi : near)
-                if (in_it(pi) && g.villager_reputation(villager, g.ents_.uuid[pi]) <= -100 && g.can_target(t, villager, how) &&
+                if (in_it(pi) && Villagers::reputation(g, villager, g.ents_.uuid[pi]) <= -100 && g.can_target(t, villager, how) &&
                     g.can_target(t, pi, how))
                     foe = pi;
             return false;

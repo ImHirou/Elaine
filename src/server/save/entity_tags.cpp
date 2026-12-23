@@ -126,10 +126,8 @@ void read_anger(nbt::Tag tag, Tag& out) {
 
 // What the classes of the mobs that a structure comes with and that have no mind yet save of themselves, and nothing here
 // reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
-// as the tag said it (entity::Cold::unread), so that a village that stands today has its trades on the day there are minds
-// to trade with: whoever gets one reads its keys itself, and leaves this list.
-constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
-                                              "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
+// as the tag said it (entity::Cold::unread), and is there on the day there is a mind to read it: whoever gets one reads its
+// keys itself, and leaves this list.
 constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
                                                     "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
@@ -155,7 +153,6 @@ constexpr struct {
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kTadpole, kBrainKeys},
-    {entity_type::kVillager, kVillagerKeys},
     {entity_type::kWitch, kRaiderKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
     {entity_type::kZombieVillager, kZombieVillagerKeys},

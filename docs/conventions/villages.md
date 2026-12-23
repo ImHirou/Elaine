@@ -23,6 +23,7 @@ not be there.
 | `getRandom(types, filter, how, center, r, random)` | `random(types, center, r, how, filter, next_int)`: draws one less than there are in range |
 | `take(types, filter, center, r)` | `take(types, center, r, filter)`; of one that is chosen already (`take(types, (t, p) -> p.equals(target), target, 1)`) `take_at(target, types)` |
 | `release(pos)` | `release(pos)`: false where nobody holds it. Vanilla throws where there is none: ask `exists` or `type_at` first, as its callers do |
+| `server.getLevel(memory.dimension()).getPoiManager()`, `getType(pos)`, `release(pos)` | `g.release_place(place, types)`: of a place in whichever dimension, if one of `types` is there still |
 | `getType`, `exists`, `existsAtPosition`, `getFreeTickets` | `type_at` (`poi::kNoType`), `exists(pos, types)`, `free_tickets` |
 | `PoiType.validRange` | `poi::kValidRange[type]` |
 | `level.isVillage(pos)`, `isCloseToVillage(pos, n)`, `sectionsToVillage` | `g.is_village(pos)`, `g.close_to_village(pos, n)`, `g.sections_to_village(pos)`; of a section `poi_.sections_to_village(poi::section_of(pos))`: 7 is none within six |
@@ -33,7 +34,8 @@ A filter may ask the index, look for a way, read blocks; it changes nothing in t
 over). The middle of a section is `poi::center_of`.
 
 **What is held is given back by whoever holds it**: nothing here knows who that is. Vanilla's rule: when the memory of it goes - its
-holder dies, is another mob, changes its trade - `release`; and a place whose block went has no tickets to give back.
+holder dies, is another mob, changes its trade - `release`; and a place whose block went has no tickets to give back. A villager's
+four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`server/mobs/villager.hpp`), which know what each memory holds.
 
 ## Rules
 
@@ -55,7 +57,8 @@ holder dies, is another mob, changes its trade - `release`; and a place whose bl
 
 - Vanilla knows of a village once its chunk was read in this run, or somebody searched near it; here all that is in the file is known
   from the start.
-- Another dimension's index is another thread's: a villager whose bed is in the overworld gives it back when it is there again.
+- Another dimension's index is another thread's: a bed of the overworld whose villager dies in the nether is free a loop later
+  (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`).
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
 
 ## Tests

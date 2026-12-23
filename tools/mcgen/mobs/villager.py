@@ -14,7 +14,6 @@ ENTITY = "net.minecraft.world.entity."
 NPC = ENTITY + "npc."
 GOSSIP = ENTITY + "ai.gossip."
 
-STEP_2 = "left out: the second step of this branch"
 CLASSES = {
     "Villager": {
         "class": NPC + "villager.Villager",
@@ -35,13 +34,13 @@ CLASSES = {
             "getBrain": "engine", "makeBrain": "ported", "refreshBrain": "ported", "registerBrainGoals": "ported",
             "ageBoundaryReached": "ported",
             # ---- its tick
-            "createAttributes": "engine", "customServerAiStep": STEP_2, "tick": "ported",
+            "createAttributes": "engine", "customServerAiStep": "ported", "tick": "ported",
             # ---- a hand on it, and who trades
-            "mobInteract": STEP_2, "setUnhappy": STEP_2, "startTrading": STEP_2, "setTradingPlayer": STEP_2,
+            "mobInteract": "ported", "setUnhappy": "ported", "startTrading": "ported", "setTradingPlayer": "elsewhere",
             "resetSpecialPrices": "ported", "updateSpecialPrices": "ported", "canRestock": "ported", "restock": "ported",
             "needsToRestock": "ported", "allowedToRestock": "ported", "shouldRestock": "ported", "catchUpDemand": "ported",
-            "updateDemand": "ported", "resetNumberOfRestocks": "ported", "rewardTradeXp": STEP_2, "shouldIncreaseLevel": STEP_2,
-            "increaseMerchantCareer": STEP_2, "updateTrades": STEP_2, "setOffers": "ported",
+            "updateDemand": "ported", "resetNumberOfRestocks": "ported", "rewardTradeXp": "ported", "shouldIncreaseLevel": "ported",
+            "increaseMerchantCareer": "ported", "updateTrades": "ported", "setOffers": "ported",
             # ---- what it is, how far it is in its trade
             "defineSynchedData": "elsewhere", "createDefaultVillagerData": "elsewhere", "getVillagerData": "ported",
             "setVillagerData": "ported", "getVillagerDataFinalized": "elsewhere", "setVillagerDataFinalized": "elsewhere",
@@ -53,19 +52,19 @@ CLASSES = {
             "playWorkSound": "ported", "handleEntityEvent": "client", "removeWhenFarAway": "engine",
             # ---- food, and what it carries
             "canBreed": "ported", "hungry": "ported", "eatUntilFull": "ported", "digestFood": "ported", "eatAndDigestFood": "ported",
-            "pickUpItem": STEP_2, "wantsToPickUp": "ported", "hasExcessFood": "ported", "wantsMoreFood": "ported",
+            "pickUpItem": "ported", "wantsToPickUp": "ported", "hasExcessFood": "ported", "wantsMoreFood": "ported",
             "countFoodPointsInInventory": "ported", "hasFarmSeeds": "ported",
             # ---- what it thinks of whom
-            "setLastHurtByMob": STEP_2, "getPlayerReputation": "ported", "gossip": "ported", "maybeDecayGossip": "ported",
+            "setLastHurtByMob": "ported", "getPlayerReputation": "ported", "gossip": "ported", "maybeDecayGossip": "ported",
             "onReputationEventFrom": "ported", "getGossips": "ported", "setGossips": "ported",
-            "tellWitnessesThatIWasMurdered": STEP_2,
+            "tellWitnessesThatIWasMurdered": "ported",
             # ---- its village
             "releaseAllPois": "ported", "releasePoi": "ported", "spawnGolemIfNeeded": "ported", "wantsToSpawnGolem": "ported",
             "golemSpawnConditionsMet": "ported", "stopSleeping": "ported",
             # ---- how it comes, what is kept of it, how it goes
-            "finalizeSpawn": STEP_2, "getBreedOffspring": "ported", "thunderHit": STEP_2, "die": STEP_2,
-            "addAdditionalSaveData": STEP_2, "readAdditionalSaveData": STEP_2,
-            "postDataManipulated": STEP_2,
+            "finalizeSpawn": "ported", "getBreedOffspring": "ported", "thunderHit": "ported", "die": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "postDataManipulated": "left out: what /data does behind an entity whose tag it has changed (EntityDataAccessor.setData): here it only reads",
         },
     },
 }

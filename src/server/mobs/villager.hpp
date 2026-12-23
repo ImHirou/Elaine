@@ -98,18 +98,31 @@ struct ClassCode<Villager> {
     static void gossip(T& t, u32 target, i64 time);
     // ServerLevel.onReputationEvent(type, source, this): onReputationEventFrom. `of`: the source's UUID.
     static void on_reputation_event(Game& g, u32 row, ReputationEvent event, const Uuid& of);
+    static void tell_witnesses(Game& g, u32 row, u32 murderer);  // tellWitnessesThatIWasMurdered
 
-    // ---- its trade, beside its offers (docs/conventions/trading.md)
+    // ---- a hand on it: setUnhappy, startTrading (docs/conventions/trading.md)
+    static void set_unhappy(Game& g, u32 row);
+    static void start_trading(Game& g, u32 row, u32 pi);
+
+    // ---- its trade, beside its offers. updateTrades - what it comes to sell on its level, and what is behind that once it is
+    // there -, rewardTradeXp with shouldIncreaseLevel and increaseMerchantCareer: its row of kMerchants calls them
+    // (merchants.cpp).
+    static void update_trades(Game& g, u32 row);
+    static void trades_updated(Game& g, u32 row);
+    static void reward_trade_xp(Game& g, u32 row, const item::Offer& sold);
+    static bool should_increase_level(const Game& g, u32 row);
+    static void increase_merchant_career(Game& g, u32 row);
     // shouldRestock(level), to be asked by WorkAtPoi.start and by nobody else: it counts the day it is asked on.
     static bool should_restock(Game& g, u32 row);
     static void restock(Game& g, u32 row);
+    static void catch_up_demand(item::Offers& offers, i32 missed);  // what it did not restock yesterday, as it is asked today
     // updateSpecialPrices(player): what it lets them off for what it thinks of them, and a hero of its village; whoever trades is
     // shown it.
     static void update_special_prices(Game& g, u32 row, u32 pi);
 
     // ---- its places: releasePoi(memory type) - mobs::kMemoryHome, kMemoryJobSite, kMemoryPotentialJobSite, kMemoryMeetingPoint:
-    // the ticket its memory stands for is given back, if what is there is still what it held. The memory stays: whoever calls it
-    // erases it. And all four of them.
+    // the ticket its memory stands for is given back, if what is there is still what it held - in whichever dimension that is, in
+    // another a loop later (Game::release_place). The memory stays: whoever calls it erases it. And all four of them.
     static void release_poi(Game& g, u32 row, u32 memory);
     static void release_all_pois(Game& g, u32 row);
 
@@ -124,20 +137,30 @@ struct ClassCode<Villager> {
     // AbstractBedBlock.kickVillagerOutOfBed).
     static void woke(Game& g, u32 row);
 
-    // ---- its hooks (kHooksVillager, mob_villager.cpp)
-    static void made(Game& g, ai::Mind& m);
+    // ---- its hooks (kHooksVillager, mob_villager.cpp), in the order of ClassHooks
+    static void step(T& t);                                                 // customServerAiStep
+    static bool after(Game& g, u32 slot, u32 row, ai::Mind& m);             // tick
+    static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound);     // getAmbientSound
+    static void hurt_by(Game& g, u32 row, u32 by);                          // setLastHurtByMob
+    static void die(Game& g, u32 row, const entity::DamageSource& source);  // die
+    static bool struck(Game& g, u32 row, u32 bolt);                         // thunderHit
+    static void made(Game& g, ai::Mind& m);                                 // its constructor
     static void ended(ai::Mind& m);
-    static bool after(Game& g, u32 slot, u32 row, ai::Mind& m);
-    static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound);
-    static void aged(Game& g, u32 row, bool was_baby);
-    static bool offspring(Game& g, u32 row, u32 partner, Game::Offspring& young);
+    static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason);  // finalizeSpawn
+    static void aged(Game& g, u32 row, bool was_baby);                               // ageBoundaryReached
+    static bool offspring(Game& g, u32 row, u32 partner, Game::Offspring& young);    // getBreedOffspring
     static void born(Game& g, u32 row, const Game::Offspring& young);
-    static Answer wants(const Game& g, u32 row, const item::ItemStack& stack);
+    static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag);                  // readAdditionalSaveData
+    static void write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all);  // addAdditionalSaveData
+    static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used);              // mobInteract
+    static Answer wants(const Game& g, u32 row, const item::ItemStack& stack);               // wantsToPickUp
+    static bool pick_up(Game& g, u32 slot, u32 lies);                                        // pickUpItem
+
+    static std::span<const item::ItemStack> carried(const Game& g, u32 row);  // its eight - or none, of one that never had any
 
   private:
     static VillagerOwn* own_of(const Game& g, u32 row);  // null: it has no mind
     static Gossips& heard(VillagerOwn& own);
-    static std::span<const item::ItemStack> carried(const Game& g, u32 row);  // its eight - or none, of one that never had any
     static void update_demand(Game& g, u32 row);
 };
 using Villagers = ClassCode<Villager>;

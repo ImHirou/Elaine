@@ -768,6 +768,12 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
+    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false)); persistenceRequired =
+    // input.getBooleanOr("PersistenceRequired", false)", whatever its constructor said (a villager's of the first, an elder
+    // guardian's of the second).
+    constexpr u16 kSaid = cold::kPickUpLoot | cold::kPersistent;
+    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & kSaid))
+        ents_.make_cold(row).bits &= static_cast<u16>(~kSaid);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});

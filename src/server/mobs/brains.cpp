@@ -24,6 +24,7 @@
 
 #include "base/java_number.hpp"
 #include "nbt/nbt.hpp"
+#include "server/mobs/villager.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
 
@@ -706,10 +707,10 @@ std::string Game::debug_name(u32 row) const {
 }
 
 // DebugBrainDump.takeBrainDump, as DebugBrainDump.STREAM_CODEC writes it: the name; a villager's profession and
-// experience (none); health and the most of it; its inventory (none); whether it wants a golem (no); a warden's
+// experience; health and the most of it; its inventory (none); whether a villager wants a golem; a warden's
 // anger (-1); the active activities as a HashSet walks them; the behaviours that run, as Brain.getRunningBehaviors
-// walks them, each by its debugString; a line a memory type it has, sorted; a villager's gossips and the places
-// it knows (none).
+// walks them, each by its debugString; a line a memory type it has, sorted; what a villager has heard of whom; and the
+// places it knows, and may come to.
 void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     ai::Brain& b = *brain_of(const_cast<ai::Mind&>(mind));
     const ai::BrainDef& d = brain_def(b.def);
@@ -765,7 +766,11 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
             switch (mobs::kMemoryValue[memory]) {
                 case mobs::kValueFlag: line += m->v.flag ? "true" : "false"; break;
                 case mobs::kValueNumber: line += std::to_string(m->v.number); break;
-                case mobs::kValueTime: line += std::to_string(m->v.time); break;
+                case mobs::kValueTime:  // (HEARD_BELL_TIME: "timestamp - value", "<n> ticks ago")
+                    line += memory == mobs::kMemoryHeardBellTime
+                                ? std::to_string(java_sub(static_cast<i64>(time_), m->v.time)) + " ticks ago"
+                                : std::to_string(m->v.time);
+                    break;
                 case mobs::kValueEntity: line += short_of_entity(m->v.entity); break;
                 case mobs::kValueTracker: line += short_of_tracker(m->v.tracker); break;
                 case mobs::kValueWalk: line += short_of_tracker(m->v.walk.target); break;
@@ -823,7 +828,29 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     }
     std::sort(lines.begin(), lines.end());
     const std::string name = debug_name(row);
-    const cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines};
+    cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines};
+    // getKnownBlockPositions
+    std::vector<BlockPos> places, potential_places;
+    for (const u32 memory :
+         {u32{mobs::kMemoryJobSite}, u32{mobs::kMemoryHome}, u32{mobs::kMemoryMeetingPoint}, u32{mobs::kMemoryPotentialJobSite}})
+        if (const ai::Memory* m = ai::memory_of(b, d, memory))
+            (memory == mobs::kMemoryPotentialJobSite ? potential_places : places)
+                .push_back({m->v.global.pos[0], m->v.global.pos[1], m->v.global.pos[2]});
+    dump.places = places, dump.potential_places = potential_places;
+    std::vector<std::string> gossips;
+    if (ents_.type[row] == gen::entity_type::kVillager) {
+        dump.profession = gen::villager_profession::kNames[Villagers::data(*this, row).profession];
+        dump.xp = Villagers::xp(*this, row);
+        dump.wants_golem = Villagers::wants_to_spawn_golem(*this, row);
+        for (const Gossips::Entry& e : Villagers::gossips(*this, row).entries())  // "<whom>: <GossipType>: <value>"
+            for (u32 k = 0; k < Gossips::kKinds; ++k) {
+                if (e.value[k] == 0) continue;
+                std::string kind{Gossips::kind(k).name};  // (its enum's name: the same in capitals)
+                for (char& c : kind) c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+                gossips.push_back(generated_name(e.of) + ": " + kind + ": " + std::to_string(e.value[k]));
+            }
+        dump.gossips = gossips;
+    }
     out.commit(dump.encode(out.reserve(dump.bound())));
 }
 

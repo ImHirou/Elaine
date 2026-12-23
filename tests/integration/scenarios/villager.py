@@ -1,0 +1,414 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The villager itself (server/mobs/mob_villager.cpp): a hand on it, what it sells and for how much, what it thinks of whom, what it
+# takes up, its young of an egg, and whose its bed is when it is gone. What it does by itself all day is its Brain's.
+#
+# (Who trades and with what is clicked as in trader.py, whose helpers these are. A villager with an AI and neither a workplace nor
+# any experience gives up its trade - ResetProfession -: here one has NoAI, or some experience.)
+
+VILLAGER_AT = f"{SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2]}"
+VILLAGER_ONE = "@e[type=villager,limit=1]"
+VILLAGER_ANGRY, VILLAGER_HAPPY = 13, 14         # EntityEvent
+
+
+def _villager(a: Client, more: str = "", at: str = VILLAGER_AT, how: str = NO_SPEED):
+    """A villager that goes nowhere, two ticks old."""
+    e = _mob(a, "kVillager", f"summon villager {at} {{OnGround:1b,{how}{more}}}")
+    step_game(a, 2)
+    return e
+
+
+def _villager_data(trade: str, level: int = 1, kind: str = "plains") -> str:
+    return f',VillagerData:{{type:"minecraft:{kind}",profession:"minecraft:{trade}",level:{level}}}'
+
+
+def _villager_heard(*said: tuple) -> str:
+    """Its `Gossips`, of (kind, how much, of whom)."""
+    return ",Gossips:[" + ",".join(f'{{Type:"{kind}",Value:{n},Target:{of}}}' for kind, n, of in said) + "]"
+
+
+def _villager_events(c: Client, e, what: int, mark: int = 0) -> int:
+    return sum(entry == ("entity_event", e.id, what) for entry in c.entity_log[mark:])
+
+
+def _villager_counts_down(a: Client, e, mark: int) -> None:
+    """It says no, and its head shakes for forty ticks, a tick less in each (setUnhappy; Villager.tick)."""
+    unhappy = lambda: e.data.get(mc.VILLAGER_DATA["kUnhappyCounter"], (0, 0))[1]            # noqa: E731
+    assert [s[0] for s in a.sounds[mark:]].count(mc.SOUND["kEntityVillagerNo"]) == 1 and unhappy() == 40, (a.sounds[mark:], e.data)
+    step_game(a, 1)
+    assert unhappy() == 39
+    step_game(a, 38)
+    assert unhappy() == 1
+    step_game(a, 5)
+    assert unhappy() == 0
+
+
+@test()
+def villager_has_the_trades_of_its_level(srv: Server):
+    """The first who asks a villager for its offers has them made (AbstractVillager.getOffers, Villager.updateTrades): two of the trade
+    set its profession has for its level - of a farmer's first, of four crops and bread; of its second, and nothing of the first,
+    where a tag says that it is there -, none twice, and it has the same ever after. Its client is told its level, its experience, that
+    there is a bar of it, and that what is sold out comes again; the screen has the name of its trade."""
+    a = wet_start(srv)
+    emerald = I["kEmerald"]
+    buys = lambda crop, n, xp: ((I[crop], n, {}), plain("kEmerald"), xp)        # noqa: E731
+    sells = lambda what, n, xp: ((emerald, 1, {}), plain(what, n), xp)          # noqa: E731
+    first = [buys("kWheat", 20, 2), buys("kPotato", 26, 2), buys("kCarrot", 22, 2), buys("kBeetroot", 15, 2), sells("kBread", 6, 1)]
+    second = [buys("kPumpkin", 6, 10), sells("kPumpkinPie", 4, 5), sells("kApple", 4, 5)]
+    for level, xp, trades in ((1, 0, first), (2, 10, second)):
+        v = _villager(a, _villager_data("farmer", level) + f",Xp:{xp}", how="NoAI:1b")
+        assert not _trader_is(a, VILLAGER_ONE, "Offers"), "nobody has asked it"
+        w = _trader_click(a, v)
+        assert w and w["type"] == "kMerchant" and w["title"]["translate"] == "entity.minecraft.villager.farmer", w
+        t = w["trades"]
+        assert (t["level"], t["xp"], t["progress"], t["restocks"]) == (level, xp, True, True), t
+        sold = [(o["a"], o["result"], o["xp"]) for o in t["offers"]]
+        assert len(sold) == 2 and sold[0] != sold[1] and all(s in trades for s in sold), sold
+        assert all((o["b"], o["out"], o["uses"], o["special"], o["demand"]) == (None, False, 0, 0, 0) for o in t["offers"]), t["offers"]
+        close_window(a)
+        settle(a)
+        assert _trader_click(a, v)["trades"]["offers"] == t["offers"], "they are made once"
+        close_window(a)
+        settle(a)
+        run_command(a, "kill @e[type=villager]")
+        step_game(a, 22)
+
+
+@test()
+def villager_rises_with_what_it_sells(srv: Server):
+    """Villager.rewardTradeXp: a trade is worth to the villager what its offer says, and three to six points to who trades, in one orb.
+    The trade that brings it to the next level's experience (ten, for the second) puts it there at once: with two more offers behind
+    those it has, shown in the screen that is open, regeneration for ten seconds, and five points more in the orb. That is one level a
+    trade, whatever it has, and none behind the fifth. A tick later it thinks two points of `trading` better of who bought, however
+    often that was, and stars rise from it (customServerAiStep: event 14)."""
+    a = wet_start(srv)
+    farmer, plains = mc.VILLAGER_PROFESSION["kFarmer"], mc.VILLAGER_TYPE["kPlains"]
+    emerald = I["kEmerald"]
+    deal = _trader_offers(_trader_offer("stick*1", "bone*1", ",xp:1,maxUses:99"))
+    alice = _uuid_shown(mc.offline_uuid("Alice"))
+
+    def opened(more: str):
+        v = _villager(a, more + deal)
+        give(a, 37, I["kStick"], 9)
+        settle(a)
+        w = _trader_click(a, v)
+        menu_click(a, inv(w, 37), 0, PICKUP)
+        menu_click(a, 0, 0, PICKUP)
+        settle(a)
+        return v, w
+
+    def buys() -> int:
+        """One more is bought: what the orb is worth that comes of it."""
+        menu_click(a, 2, 0, PICKUP)
+        settle(a)
+        (orb,) = of_type(a, "kExperienceOrb").values()
+        worth = orb.data[mc.ORB_DATA["kValue"]][1]
+        run_command(a, "kill @e[type=experience_orb]")
+        return worth
+
+    def gone() -> None:
+        close_window(a)
+        run_command(a, "kill @e[type=villager]")
+        run_command(a, "clear @s")
+        step_game(a, 22)
+
+    v, w = opened(_villager_data("farmer") + ",Xp:8")
+    assert 3 <= buys() <= 6 and _entity_tag(a, VILLAGER_ONE, "Xp") == "9" and _of_a_villager(v) == (plains, farmer, 1)
+    assert len(w["trades"]["offers"]) == 1 and not _trader_is(a, VILLAGER_ONE, "active_effects") and not _villager_events(a, v, VILLAGER_HAPPY)
+    assert 8 <= buys() <= 11 and _entity_tag(a, VILLAGER_ONE, "Xp") == "10" and _of_a_villager(v) == (plains, farmer, 2)
+    t = w["trades"]
+    assert (t["level"], t["xp"], len(t["offers"]), t["offers"][0]["uses"]) == (2, 10, 3, 2), t
+    assert {o["result"] for o in t["offers"][1:]} <= {plain("kEmerald"), plain("kPumpkinPie", 4), plain("kApple", 4)}, t["offers"]
+    assert all(o["a"][0] in (emerald, I["kPumpkin"]) for o in t["offers"][1:]), t["offers"]
+    effect = _entity_tag(a, VILLAGER_ONE, "active_effects[0]")
+    assert '"minecraft:regeneration"' in effect and "duration: 200" in effect and "amplifier" not in effect.replace("amplifier: 0b", ""), effect
+    assert 3 <= buys() <= 6 and _of_a_villager(v) == (plains, farmer, 2) and len(w["trades"]["offers"]) == 3, "the third takes seventy"
+    assert not _trader_is(a, VILLAGER_ONE, "Gossips[0]")
+    step_game(a, 1)
+    assert _gossip(a, VILLAGER_ONE, 0) == (alice, '"trading"', "2") and _villager_events(a, v, VILLAGER_HAPPY) == 1
+    assert w["trades"]["xp"] == 11, "what it thinks of who trades is in its prices: they are shown again"
+    step_game(a, 3)
+    assert _gossip(a, VILLAGER_ONE, 0)[2] == "2" and _villager_events(a, v, VILLAGER_HAPPY) == 1
+    gone()
+
+    # One that a tag gave all of it at once: a level a trade - the fifth takes two hundred and fifty.
+    v, w = opened(_villager_data("farmer") + ",Xp:200")
+    levels = []
+    for _ in range(4):
+        buys()
+        levels.append(_of_a_villager(v)[2])
+    assert levels == [2, 3, 4, 4] and len(w["trades"]["offers"]) == 7, (levels, w["trades"]["offers"])
+    gone()
+    v, w = opened(_villager_data("farmer", 5) + ",Xp:9999")
+    assert 3 <= buys() <= 6 and _of_a_villager(v) == (plains, farmer, 5) and len(w["trades"]["offers"]) == 1
+
+
+@test()
+def villager_shakes_its_head_at_who_asks_in_vain(srv: Server):
+    """Villager.mobInteract: one with nothing to sell - without a trade, or a nitwit -, and a child whatever it has, says no and shakes
+    its head for two seconds (DATA_UNHAPPY_COUNTER), and nothing opens. The other hand's click on one that sells nothing is taken, and
+    nobody sees it do anything. One that is asked while it trades with somebody else does nothing, and trades on."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+    goods = _trader_offers(_trader_offer("stick*1", "bone*1"))
+    for more in (_villager_data("none"), _villager_data("nitwit", 2), ",Age:-20000" + _villager_data("farmer") + goods):
+        v = _villager(a, more, how="NoAI:1b")
+        mark = len(a.sounds)
+        assert _trader_click(a, v) is None, more
+        _villager_counts_down(a, v, mark)
+        mark = len(a.sounds)
+        a.send("interact", mc.interact(v.id, 1))
+        settle(a)
+        young = "Age" in more
+        # (A child is asked by either hand.)
+        assert a.window is None and [s[0] for s in a.sounds[mark:]].count(mc.SOUND["kEntityVillagerNo"]) == young, (more, a.sounds[mark:])
+        run_command(a, "kill @e[type=villager]")
+        step_game(a, 22)
+    v = _villager(a, goods, how="NoAI:1b")
+    settle(b)
+    assert _trader_click(a, v)
+    mark = len(b.sounds)
+    assert _trader_click(b, b.entities[v.id]) is None and mc.SOUND["kEntityVillagerNo"] not in [s[0] for s in b.sounds[mark:]]
+    assert a.window and v.data.get(mc.VILLAGER_DATA["kUnhappyCounter"], (0, 0))[1] == 0
+
+
+@test()
+def villager_asks_less_of_whom_it_likes(srv: Server):
+    """Villager.updateSpecialPrices, as its screen opens: all that it has heard of who trades, each kind by what it weighs (GossipType: -5,
+    -1, 1, 5, 1), times the offer's multiplier, is taken off the price or put onto it - floored -; and whoever is a hero of a village is let
+    off three tenths, and a sixteenth more a level, of what the offer asks, one at the least. Of who it has heard nothing it asks
+    what the offer says. What changes what it thinks while its screen is open - a blow - changes the prices at once."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+    alice, bob = (_uuid_shown(mc.offline_uuid(name)) for name in ("Alice", "Bob"))
+    goods = _trader_offers(_trader_offer("emerald*20", "bone*1", ",priceMultiplier:0.05f"),
+                           _trader_offer("emerald*1", "stick*1", ",priceMultiplier:0.2f"))
+
+    def asked(c: Client, *heard: tuple) -> list:
+        """By how much one that has heard this asks another price of them, of each of its two offers."""
+        v = _villager(a, goods + _villager_heard(*heard), how="NoAI:1b")
+        settle(a, b)
+        special = [o["special"] for o in _trader_click(c, c.entities[v.id])["trades"]["offers"]]
+        close_window(c)
+        run_command(a, "kill @e[type=villager]")
+        step_game(a, 22)
+        settle(a, b)
+        return special
+
+    # 5 * 20 + 25 + 25 = 150: seven and a half, and thirty.
+    likes = (("major_positive", 20, alice), ("minor_positive", 25, alice), ("trading", 25, alice))
+    assert asked(a, *likes) == [-7, -30] and asked(b, *likes) == [0, 0]
+    # -75: three and three quarters, and fifteen. (A tag's own numbers are held to nothing.)
+    assert asked(a, ("minor_negative", 75, alice)) == [4, 15] and asked(b, ("minor_negative", 75, alice), ("trading", 40, bob)) == [-2, -8]
+    assert asked(a, ("major_negative", 10, alice), ("major_positive", 10, alice)) == [0, 0]
+    run_command(a, "effect give Alice hero_of_the_village 1000 0")
+    assert asked(a) == [-6, -1] and asked(b) == [0, 0]
+    run_command(a, "effect clear Alice")
+    run_command(a, "effect give Alice hero_of_the_village 1000 2")
+    assert asked(a) == [-8, -1] and asked(a, *likes) == [-15, -31]
+    run_command(a, "effect clear Alice")
+
+    v = _villager(a, goods, how="NoAI:1b")
+    w = _trader_click(a, v)
+    assert [o["special"] for o in w["trades"]["offers"]] == [0, 0]
+    run_command(a, f"damage {VILLAGER_ONE} 1 minecraft:player_attack by Bob")
+    assert [o["special"] for o in w["trades"]["offers"]] == [0, 0] and _villager_events(a, v, VILLAGER_ANGRY) == 1
+    step_game(a, 11)
+    run_command(a, f"damage {VILLAGER_ONE} 1 minecraft:player_attack by Alice")
+    # (-25: one and a quarter, and five.)
+    assert [o["special"] for o in w["trades"]["offers"]] == [2, 5] and _villager_events(a, v, VILLAGER_ANGRY) == 2, w["trades"]
+
+
+@test()
+def villager_tells_of_who_killed_another(srv: Server):
+    """Villager.tellWitnessesThatIWasMurdered: whoever of the villagers one sees when it is killed thinks the worst of who did it
+    (MAJOR_NEGATIVE, 25) - not one in a cell with no window, and nobody where nobody did it. A golem beside a witness is after a
+    player for that and no more than a bad price: a hundred worse than nothing, by the weight of five."""
+    a = wet_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    alice = _uuid_shown(mc.offline_uuid("Alice"))
+    run_command(a, f"fill {x + 4} {y - 1} {z + 6} {x + 6} {y + 2} {z + 8} stone hollow")
+    for tag, at in (("dies", f"{x + 5.5} {y} {z + 0.5}"), ("sees", f"{x + 10.5} {y} {z + 0.5}"), ("walled", f"{x + 5.5} {y} {z + 7.5}"),
+                    ("next", f"{x + 5.5} {y} {z - 5.5}")):
+        _villager(a, f',Tags:["{tag}"]', at=at)
+    one = lambda tag: f"@e[tag={tag},limit=1]"          # noqa: E731
+    step_game(a, SETTLED)
+    run_command(a, f"kill {one('next')}")
+    assert not any(_trader_is(a, one(tag), "Gossips[0]") for tag in ("dies", "sees", "walled")), "of a death that is nobody's"
+    run_command(a, f"damage {one('dies')} 100 minecraft:player_attack by Alice")
+    assert _gossip(a, one("sees"), 0) == (alice, '"major_negative"', "25") and not _trader_is(a, one("sees"), "Gossips[1]")
+    assert not _trader_is(a, one("walled"), "Gossips[0]")
+
+
+@test()
+def villager_takes_up_what_it_can_use(srv: Server):
+    """InventoryCarrier.pickUpItem: what feeds a villager, and what its trade asks for (Villager.wantsToPickUp: bone meal, of a farmer),
+    goes from the ground into the eight stacks it carries, and whoever sees it sees it go; what it has no room for lies on, and so does what
+    is of no use to it - a diamond, a nitwit's bone meal. One whose tag does not say `CanPickUpLoot` takes nothing (Mob: false, where
+    a tag says nothing)."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+
+    def lies(item: str, count: int = 1):
+        return _mob(a, "kItem", f'summon item {x + 2.4} {y} {z} {{Item:{{id:"minecraft:{item}",count:{count}}}}}')
+
+    def takes(e, v) -> int:
+        """How many of it the villager takes in five ticks."""
+        mark = len(a.entity_log)
+        step_game(a, 5)
+        took = [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity" and eid == e.id]
+        assert all(who == v.id for who, _ in took), took
+        return sum(n for _, n in took)
+
+    def gone() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+    PICKS = ",CanPickUpLoot:1b"
+    v = _villager(a, PICKS + _villager_data("nitwit"), how="NoAI:1b")
+    bread, diamond = lies("bread", 3), lies("diamond")
+    assert takes(bread, v) == 3 and bread.id not in a.entities and diamond.id in a.entities
+    assert _entity_tag(a, VILLAGER_ONE, "Inventory[0].id") == '"minecraft:bread"' and _entity_tag(a, VILLAGER_ONE, "Inventory[0].count") == "3"
+    assert takes(lies("bone_meal"), v) == 0
+    more = lies("bread", 2)
+    assert takes(more, v) == 2 and _entity_tag(a, VILLAGER_ONE, "Inventory[0].count") == "5" and not _trader_is(a, VILLAGER_ONE, "Inventory[1]")
+    gone()
+    v = _villager(a, PICKS + _villager_data("farmer"), how="NoAI:1b")
+    assert takes(lies("bone_meal"), v) == 1
+    gone()
+    sticks = ",".join(['{id:"minecraft:stick",count:64}'] * 7)
+    v = _villager(a, PICKS + f',Inventory:[{{id:"minecraft:bread",count:60}},{sticks}]', how="NoAI:1b")
+    bread = lies("bread", 10)
+    assert takes(bread, v) == 4 and _entity_tag(a, "@e[type=item,limit=1]", "Item.count") == "6"
+    assert takes(bread, v) == 0 and _entity_tag(a, VILLAGER_ONE, "Inventory[0].count") == "64"
+    gone()
+    v = _villager(a, _villager_data("farmer"), how="NoAI:1b")
+    assert _entity_tag(a, VILLAGER_ONE, "CanPickUpLoot") == "0b" and takes(lies("bread"), v) == 0
+    gone()
+    v = _mob(a, "kVillager", f"summon villager {VILLAGER_AT}")
+    assert _entity_tag(a, VILLAGER_ONE, "CanPickUpLoot") == "0b", "(SummonCommand loads {id}, which says nothing of it)"
+
+
+@test()
+def villager_has_a_child_of_an_egg(srv: Server):
+    """The egg of a villager on a villager (Villager.getBreedOffspring): a child, a day from grown, without a trade, of the kind of the
+    biome or of the one it is of - which it is for good -, and it takes things up as every new one does. Its parent is not asked for its
+    trades, and shakes no head."""
+    a = wet_start(srv)
+    T, P = mc.VILLAGER_TYPE, mc.VILLAGER_PROFESSION
+    parent = _villager(a, _villager_data("librarian", 2, "desert") + ",Xp:20", how="NoAI:1b")
+    give(a, 36, I["kVillagerSpawnEgg"])
+    hold(a, 0)
+    kinds = set()
+    for i in range(24):         # (that all of them are of one kind is one time in eight million)
+        known = set(of_type(a, "kVillager"))
+        _use_on(a, parent, None)
+        (child,) = (a.entities[eid] for eid in set(of_type(a, "kVillager")) - known)
+        assert child.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True) and child.pos == parent.pos, child.data
+        # (One of the plains with no trade is what a client makes of it by itself.)
+        kind, trade, level = child.data.get(mc.VILLAGER_DATA["kVillagerData"], (0, (T["kPlains"], P["kNone"], 1)))[1]
+        assert (trade, level) == (P["kNone"], 1), child.data
+        kinds.add(kind)
+        if i == 0:
+            asked = lambda path: _entity_tag(a, _dashed(child), path)           # noqa: E731
+            assert (asked("Age"), asked("VillagerDataFinalized"), asked("CanPickUpLoot"), asked("Xp")) == ("-24000", "1b", "1b", "0")
+    assert kinds == {T["kPlains"], T["kDesert"]}, kinds
+    assert a.window is None and not _trader_is(a, _dashed(parent), "Offers")
+    assert mc.VILLAGER_DATA["kUnhappyCounter"] not in parent.data, parent.data
+
+
+@test()
+def villager_leaves_its_bed_to_another(srv: Server):
+    """Villager.releaseAllPois: a bed is one villager's for as long as it is there, and the next one's when it is dead, or a witch by a bolt
+    (thunderHit) - and when that was in another dimension too, whose game says so to this one's (Note::kPlaceFree; vanilla:
+    "server.getLevel(memory.dimension())")."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+    run_command(a, "difficulty normal")
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"setblock {x + 4} {y} {z} red_bed[facing=south]")
+    run_command(a, f"setblock {x + 4} {y} {z + 1} red_bed[facing=south,part=head]")
+
+    def comes(tag: str, dz: float) -> str:
+        _villager(a, f',Tags:["{tag}"]', at=f"{x + 6.5} {y} {z + dz}")
+        return tag
+
+    def housed(tag: str, ticks: int = 160) -> bool:
+        """Whether it has the bed for its own (HOME) in so many ticks - AcquirePoi looks every twenty to forty."""
+        for _ in range(ticks // 10):
+            step_game(a, 10)
+            if _trader_is(a, f"@e[tag={tag},limit=1]", 'Brain.memories."minecraft:home"'):
+                return True
+        return False
+
+    assert housed(comes("one", 0.5))
+    assert not housed(comes("two", 8.5)), "it is taken"
+    run_command(a, "kill @e[tag=one]")
+    assert housed("two")
+    assert not housed(comes("three", -8.5))
+    _mob(a, "kLightningBolt", f"summon lightning_bolt {x + 6.5} {y} {z + 8.5}")
+    step_game(a, 1)
+    assert len(of_type(a, "kWitch")) == 1
+    run_command(a, "kill @e[type=witch]")
+    assert housed("three")
+    # Dead in the nether, where Bob is with it, on a floor of its own.
+    comes("four", 0.5)
+    make_op(srv, b, "Bob")
+    cross_over(b, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    run_command(b, "fill 9 69 7 12 69 10 stone")
+    run_command(a, "execute in minecraft:the_nether run tp @e[tag=three] 10.5 70 8.5")
+    pass_ticks((a, b), lambda _: len(of_type(b, "kVillager")) == 1)
+    assert not housed("four"), "it is its own as long as it lives, wherever it is"
+    assert len(of_type(b, "kVillager")) == 1
+    run_command(b, "kill @e[tag=three]")
+    settle(a, b)
+    assert housed("four")
+
+
+@test()
+def villager_rides_and_sells(srv: Server):
+    """A villager gets into a boat, and into a cart, that is put to it, stays in it, and sells from there."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    goods = _trader_offers(_trader_offer("stick*1", "bone*1"))
+    for kind, line in (("kOakBoat", "oak_boat"), ("kMinecart", "minecart")):
+        v = _villager(a, ",Xp:1" + goods)
+        ride = _mob(a, kind, f"summon {line} {x + 2.2} {y} {z}")
+        step_game(a, 40)
+        if kind == "kMinecart":         # (one that rolls takes up who it runs into: AbstractMinecart.pickupEntities)
+            run_command(a, f"ride {VILLAGER_ONE} mount @e[type=minecart,limit=1]")
+        assert ride.passengers == [v.id], (kind, ride.passengers)
+        assert _trader_click(a, v), kind
+        close_window(a)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def villager_tells_a_debug_screen_what_it_knows(srv: Server):
+    """DebugBrainDump.takeBrainDump, of a villager: beside what anybody's brain holds its trade, its experience, whether it wants a golem -
+    it has slept within a day -, what it has heard of whom, and its places: those it has, and the one it may come to have."""
+    a = brain_start(srv)
+    place = lambda key, x: f'"minecraft:{key}":{{value:{{dimension:"minecraft:overworld",pos:[I;{x},-60,3]}}}}'         # noqa: E731
+    more = (_villager_data("farmer") + ",Xp:12" + _villager_heard(("trading", 9, "[I;1,2,3,4]"), ("minor_negative", 25, "[I;1,2,3,4]"))
+            + f',Brain:{{memories:{{{place("home", 1)},{place("meeting_point", 5)},{place("potential_job_site", 7)}}}}}')
+    v = _villager(a, more.replace("Brain:{memories:{", 'Brain:{memories:{"minecraft:last_slept":{value:1L},'), how="NoAI:1b")
+    told = _brain(a, v)
+    assert (told["profession"], told["xp"], told["wants_golem"]) == ("minecraft:farmer", 12, True), told
+    names = {line.partition(": ")[0] for line in told["gossips"]}
+    assert len(names) == 1 and sorted(line.partition(": ")[2] for line in told["gossips"]) == ["MINOR_NEGATIVE: 25", "TRADING: 9"], told["gossips"]
+    assert sorted(told["pois"]) == [(1, -60, 3), (5, -60, 3)] and told["potential_pois"] == [(7, -60, 3)], told
+    other = _villager(a, _villager_data("nitwit"), at=f"{SPAWN[0] - 4} {SPAWN[1]} {SPAWN[2]}", how="NoAI:1b")
+    told = _brain(a, other)
+    assert (told["profession"], told["xp"], told["wants_golem"], told["gossips"], told["pois"]) == ("minecraft:nitwit", 0, False, [], []), told

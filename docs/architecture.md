@@ -273,8 +273,8 @@ whole before an entity is made of it; what this server cannot make is refused in
 a young one of a type whose young have no size here (a panda: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
-has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
-(a villager's trades); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
+has a mind (a pig's variant, a vindicator's `PatrolLeader`, a villager's gossip) and of a camel husk, and not of others
+(a witch's `RaidId`); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
 (`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
@@ -383,10 +383,10 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
 camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
-a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
-a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
-`server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
-the coat of a cat, a zombie nautilus's variant.
+a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a witch,
+a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+`server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: the coat of a cat, a zombie nautilus's
+variant.
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
@@ -4919,7 +4919,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, an elder guardian, a piglin - is a body that
+Whatever lives is made. What has no mind here - a witch, a cat, an evoker, a piglin - is a body that
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
@@ -5306,7 +5306,7 @@ None of it is touched unless a command runs.
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: what the
-  classes below those add where a type has no mind here (a slime's `Size`; a villager's `Offers` are, if a tag said them); of a player
+  classes below those add where a type has no mind here (a slime's `Size`); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's

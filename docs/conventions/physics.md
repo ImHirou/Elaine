@@ -120,7 +120,7 @@ long as the server runs. An entity that comes to be wider than its type - a slim
 of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 
 **Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
-(`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
+(`gather_near`; `living_in` for the ones that touch it): an allay is hurt like anybody. It is not thrown:
 `push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
 
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
@@ -250,8 +250,9 @@ and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_co
 and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
 
 What is still a class's own, and no row: a squid's velocity (the tail of its `aiStep`: the hook `after`), a dolphin's leap,
-its moistness and its full breath with `NoAI`, a fish's flop, a guardian's on land. None of this is recorded: it is held by
-`tests/unit/swim_test.cpp`, and by the probe's steps of each of these mobs once they think.
+its moistness and its full breath with `NoAI`, a fish's flop, and a guardian's on land (`mob_guardians.cpp`: the head of its
+`aiStep`, the hook `acts`). None of this is recorded: it is held by `tests/unit/swim_test.cpp`, and by the probe's steps of each of
+these mobs once they think (the guardians: `-k guardians`).
 
 ## A player's velocity
 
