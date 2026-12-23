@@ -58,10 +58,10 @@ const proto::gen::spawning::List* structure_spawns(std::span<const world::Struct
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
-    u8 size = 0;                // AgeableMobGroupData.groupSize
+    u8 size = 0;  // AgeableMobGroupData.groupSize
     // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1; 0: AgeableMobGroupData(false) (mob_animals.cpp)
     float baby_chance = 0.05f;
-    bool baby = false;          // ZombieGroupData.isBaby
+    bool baby = false;  // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;

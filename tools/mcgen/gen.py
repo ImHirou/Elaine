@@ -3554,7 +3554,7 @@ SHOWN_BY_HAND = {
                      "blaze", "snow_golem", "iron_golem", "armadillo", "zoglin", "abstract_horse", "camel", "hoglin", "sniffer", "goat", "ender_dragon",
                      "frog", "tamable_animal", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
                      "salmon", "tropical_fish", "tadpole"], "all"),
-    "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kConverting", "kVillagerData"], "villager": ["kVillagerData"],
+    "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kVillagerData"], "villager": ["kVillagerData"],
     "cat": ["kVariant", "kSoundVariant"], "wolf": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
 }
 # How a serializer's value is written, of those a mob has; and what a default is that is no number in the text of defineSynchedData.

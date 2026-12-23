@@ -15,6 +15,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -283,6 +284,10 @@ class Game {
         // (vehicleLastGoodX), and the tick its client was last told where that is (vehiclePositionLastResetAt).
         entity::Handle steers = 0;
         std::array<double, 3> vehicle_first{}, vehicle_good{};
+        // Entity.computeSpeed: where it was as its last tick looked (x, z), and - of who sits on something - whether that is
+        // elsewhere than the tick before (hasMovedHorizontallyRecently). No number before its first tick: nobody moves in that.
+        std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+        bool went_across = false;
         u32 vehicle_told = 0;
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
@@ -1508,7 +1513,7 @@ class Game {
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1851,6 +1856,7 @@ class Game {
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
+    void both_bred(MobTick& t, u32 partner);
     void mob_ate(u32 row);
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
@@ -2082,28 +2088,12 @@ class Game {
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
-    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
-    struct Curing {
-        entity::Handle who;
-        i32 left;          // villagerConversionTime
-        bool has_starter;  // conversionStarter: the player who gave it the apple
-        Uuid starter;
-    };
-    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    // ---- a villager that a zombie kills (server/mobs/mob_zombie_villager.cpp)
     bool zombie_killed(u32 zombie, u32 row);
-    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
-    void start_curing(u32 row, const Uuid* starter, i32 time);
-    i32 cure_progress(u32 row);
-    void tick_curing();
-    bool finish_curing(u32 row, const Curing& how);
-    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
-    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
-    void finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason);
     // ...and what a villager and a zombie villager are (VillagerDataHolder)
     void draw_trade(u32 row);
     void finalize_villager_kind(u32 row);
     void settle_villager(u32 row, u32 kind);
-    void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
     void villager_hurt(u32 row, u32 by);
     i32 villager_reputation(u32 row, const Uuid& of) const;
@@ -2331,7 +2321,7 @@ class Game {
     bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
     void set_player_created(u32 row, bool created);
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
-    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
+    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); a camel husk is one
     PoseSize camel_size(u32 row) const;
     static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
@@ -3592,6 +3582,8 @@ class Game {
     void stop_locating();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
+    using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
+    bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);
@@ -3654,11 +3646,8 @@ class Game {
         bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         i8 creeper_radius = 3;
-        // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
+        // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
-        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
-        Uuid cure_starter{};
-        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;

@@ -9,9 +9,9 @@ namespace server {
 
 struct WolfOwn {  // Wolf
     NeutralOwn anger;
-    float shake;    // shakeAnim: how far it is through shaking itself, up to two
-    bool wet;       // isWet: it was in water or in the rain, and has not shaken it off
-    bool shaking;   // isShaking
+    float shake;   // shakeAnim: how far it is through shaking itself, up to two
+    bool wet;      // isWet: it was in water or in the rain, and has not shaken it off
+    bool shaking;  // isShaking
 };
 MOBS_OWN(Wolf, WolfOwn)
 

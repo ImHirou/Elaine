@@ -236,7 +236,8 @@ struct ClassCode<Wolf> {
         g.ents_.set_shown(row, ed::wolf::kCollarColor, dye_or(tag, "CollarColor", kDefaultCollar));
     }
     static void write(const Game& g, u32 row, const ai::Mind&, nbt::Writer& w, bool all) {
-        if (const i32 colour = collar(g, row); all || colour != kDefaultCollar) w.put_byte("CollarColor", static_cast<i8>(colour));
+        if (const i32 colour = collar(g, row); all || colour != kDefaultCollar)
+            w.put_byte("CollarColor", static_cast<i8>(colour));
     }
 
     // ---- a hand on it
