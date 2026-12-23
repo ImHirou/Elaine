@@ -1508,7 +1508,7 @@ class Game {
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1851,6 +1851,7 @@ class Game {
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
+    void both_bred(MobTick& t, u32 partner);
     void mob_ate(u32 row);
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);

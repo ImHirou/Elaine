@@ -2671,9 +2671,7 @@ latter, and one cache miss an item was two thirds of the pass.
 ### Compared with vanilla, and what is not there
 
 - In a fluid: a mob without a mind sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
-  jump as chance has it, so a mind - and here they walk on the bottom. The turtle, whose `MoveControl`
-  gives it a speed of its own in water and out of it (it cannot be made to stand still
-  on a vanilla server, so there is nothing to record), is among those that are not moved.
+  jump as chance has it, so a mind - and here they walk on the bottom.
   What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here

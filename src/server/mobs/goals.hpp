@@ -127,6 +127,11 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// BreedGoal, and every class of it (goals_animals.cpp).
+struct BreedState {
+    u64 partner;    // partner: an entity handle
+    i32 love_time;  // loveTime
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -426,7 +431,8 @@ struct Goals {
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);
     static void float_made(ai::Mind& mind, const Row& row);
-    static bool look_for_water(T& t, bool wide, proto::BlockPos& found);
+    static bool look_for_water(T& t, bool wide, proto::BlockPos& found, i32 reach = 5);
+    static bool should_panic(const T& t, const Row& row);
     static bool panic_can_use(T& t, const Row& row, void* state);
     static bool panic_can_continue(T& t, const Row& row, void* state);
     static void panic_start(T& t, const Row& row, void* state);
