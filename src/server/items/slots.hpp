@@ -14,7 +14,9 @@ namespace server {
 
 struct Game::Slots {
     // Stacks as they go from one dimension's game to another (a patch is its thread's own): how many, and each as it is on disk.
-    static void pack(const std::vector<ItemStack>& stacks, std::vector<u8>& out);
+    // False - and `out` empty -: they are more than `most` bytes together. (One may be a mebibyte, and lie in many slots.)
+    static constexpr usize kMostPacked = usize{16} << 20;
+    static bool pack(const std::vector<ItemStack>& stacks, std::vector<u8>& out, usize most = kMostPacked);
     static void unpack(std::span<const u8> bytes, std::vector<ItemStack>& out);  // appended
 
     // Whose they are is found again by its slot in the entity table at every question: what is set may move the rows.
@@ -23,7 +25,7 @@ struct Game::Slots {
         bool has(i32 number) override;
         ItemStack get(i32 number) override;
         bool set(i32 number, ItemStack stack) override;
-        void changed_within(i32 number, ItemStack stack) override;
+        bool changed_within(i32 number, ItemStack stack) override;
 
       private:
         enum Of : u8 {
@@ -61,7 +63,7 @@ struct Game::Slots {
         bool has(i32 number) override;
         ItemStack get(i32 number) override;
         bool set(i32 number, ItemStack stack) override;
-        void changed_within(i32 number, ItemStack stack) override;
+        bool changed_within(i32 number, ItemStack stack) override;
 
       private:
         std::span<ItemStack> stacks(u32& kind, u32& entry);  // empty: it is none any more

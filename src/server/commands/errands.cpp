@@ -140,16 +140,19 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
 }
 
-// ...and, of whom the line takes stacks, what lies in their slots now. (Those of who runs the line - a source's `this` - are not
-// asked for here: a line that does is not run for more than one game.)
+// ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
+// are, of those that are more than one errand brings. (Those of who runs the line - a source's `this` - are not asked for here:
+// where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
     if (!s.from) return;
+    usize left = Slots::kMostPacked;
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
         SlotCollection(*s.from, its, nullptr).copies(stacks);
-        Slots::pack(stacks, n.stacks);
+        if (!Slots::pack(stacks, n.stacks, left)) break;
+        left -= n.stacks.size();
     }
 }
 
@@ -382,7 +385,7 @@ void Game::run_found(Held& held) {
     for (usize i = 0; i < selectors.size(); ++i) {
         const LineSelector& s = selectors[i];
         cmd::NamedList mine;
-        name_here(s, now, mine);
+        name_here(*s.sel, now, s.players_only, mine);
         for (u32 d = 0; d < kDimensionCount; ++d) {
             std::vector<cmd::Named>* from = d == dimension_            ? &mine.all
                                             : i < held.found[d].size() ? &held.found[d][i].all
@@ -409,6 +412,8 @@ void Game::run_found(Held& held) {
         cmd::Invocation in = invocation(now, held.line, parsed, first, selectors, &share);
         if (!line_stacks(in, stacks)) return;
         share.stacks = &stacks;
+        for (cmd::NamedList& list : named)  // (they are in those)
+            for (cmd::Named& n : list.all) n.stacks = {};
     }
     const u32 games = static_cast<u32>(std::popcount(acting));
     const u8 voice = static_cast<u8>(acting & bit(dimension_) ? dimension_ : static_cast<u32>(std::countr_zero(acting)));

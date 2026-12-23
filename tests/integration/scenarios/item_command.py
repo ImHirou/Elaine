@@ -55,8 +55,8 @@ def item_puts_stacks_into_a_players_slots(srv: Server):
         assert _item(a, f"replace entity @s {name} with air") == f"{ok} 1 Alice nothing", name
         assert a.slots[at] is None, (name, a.slots[at])
     # On the head anything; on the chest what is made for it.
-    assert _item(a, "replace entity @s armor.chest with stone") == "! target.failed.known_item stone"
-    assert _item(a, "replace entity @s armor.chest with iron_boots") == "! target.failed.known_item iron_boots"
+    assert _item(a, "replace entity @s armor.chest with stone") == "! target.failed.known_item 1 minecraft:stone"
+    assert _item(a, "replace entity @s armor.chest with iron_boots 1") == "! target.failed.known_item 1 minecraft:iron_boots"
     assert _item(a, "replace entity @s armor.chest with iron_chestplate") == f"{ok} 1 Alice iron_chestplate"
     assert _item(a, "replace entity @s armor.feet with iron_boots") == f"{ok} 1 Alice iron_boots"
     assert (a.slots[6], a.slots[8]) == (plain("kIronChestplate"), plain("kIronBoots")), a.slots[5:9]
@@ -99,6 +99,74 @@ def item_puts_stacks_into_a_players_slots(srv: Server):
     srv.wait_log("Replaced 1 slot(s) on Alice with [Dirt]")
     settle(a)
     assert a.slots[36] == plain("kDirt", 7), a.slots[36]
+
+
+@test()
+def item_changes_what_an_open_screen_shows(srv: Server):
+    """A command behind a screen's back: what it puts into the chest that is open, and into who looks into it, is told as the
+    screen's own slots, each with the next state id - so that a click with the last one is a click and no resync. A donkey whose
+    chest is taken off has another inventory than its screen (AbstractMountInventoryMenu.stillValid): that shuts."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    said = run_command(b, "item replace entity @s weapon with stone")["said"]
+    assert said[0] == failure(tr("command.unknown.command")), said                      # not an operator's
+    x, y, z = (int(v) for v in SPAWN)
+    ok = "entity.replace.success.single.known_item"
+    at = f"{x + 2} {y} {z}"
+    run_command(a, f"setblock {at} chest")
+    click(a, (x + 2, y, z), 1, seq=1)
+    collect(a)
+    window, state, mark = a.window["id"], a.state_id, len(a.menu_log)
+    assert _item(a, f"replace block {at} container.5 with stone 3") == f"block.replace.success.known_item 1 {at} stone*3"
+    assert _item(a, "replace entity @s hotbar.2 with apple") == f"{ok} 1 Alice apple"
+    assert _item(a, "replace entity @s player.cursor with bone") == f"{ok} 1 Alice bone"
+    assert a.menu_log[mark:mark + 2] == [("container_set_slot", 5, plain("kStone", 3)), ("container_set_slot", 27 + 27 + 2, plain("kApple"))], \
+        a.menu_log[mark:]
+    assert a.window["id"] == window and a.cursor == plain("kBone") and a.state_id == state + 2, (a.window["id"], a.cursor, state, a.state_id)
+    mark = len(a.menu_log)
+    menu_click(a, 6, 0, PICKUP, changed={6: plain("kBone")[:2]}, carried=None)
+    settle(a)
+    assert a.menu_log[mark:] == [], a.menu_log[mark:]           # (it was what the client thought it was)
+    assert _entity_tag_of_block(a, at, "Items[1].Slot") == "6b"
+    a.window["slots"][6], a.cursor = plain("kBone"), None
+    close_window(a)
+    settle(a)
+
+    donkey = _mob(a, "kDonkey", f"summon donkey {x + 2} {y} {z + 2} {{{NO_SPEED},Tame:1b,ChestedHorse:1b}}")
+    it = "@e[type=donkey,limit=1]"
+    window = _look_into(a, donkey)
+    assert window and window["columns"] == 5, window
+    assert _item(a, f"replace entity {it} horse.3 with stone 9") == f"{ok} 1 donkey stone*9"
+    assert _item(a, f"replace entity {it} saddle with saddle") == f"{ok} 1 donkey saddle"
+    assert (a.window["slots"][2 + 3], a.window["slots"][0]) == (plain("kStone", 9), plain("kSaddle")), a.window["slots"][:17]
+    mark = len(a.menu_log)
+    assert _item(a, f"replace entity {it} horse.chest with air") == f"{ok} 1 donkey nothing"
+    settle(a)
+    assert a.window is None and "container_close" in [m[0] for m in a.menu_log[mark:]], a.menu_log[mark:]
+    assert _item(a, f"replace entity {it} horse.0 with stone") == "! target.no_such_slot horse.0"
+
+
+@test()
+def item_gives_nobody_more_than_a_client_may_hold(srv: Server):
+    """A stack may be a mebibyte: a player is given of such as many as /give would give it (Game::may_carry) - what goes into none of
+    its slots is not told as if it did. Nor does a stack hold more than that: what did not go in is not counted."""
+    a = wet_start(srv)
+    run_command(a, "item replace entity @s weapon with shulker_box")
+    within = '{type:contents,component:container,slot_source:{type:slot_range,slots:"weapon"}}'
+    ok = "entity.replace.success.single"
+    big = 'stone[custom_data={a:"' + "x" * 3900 + '"}]'          # 256 of them are a little less than a mebibyte
+    assert _item(a, f"fill entity @s {within} with {big}") == f"{ok}.known_item 256 Alice stone"
+    assert _item(a, f"fill entity @s container.* from entity @s weapon") == f"{ok} 8 Alice"
+    assert _item(a, "replace entity @s enderchest.0 from entity @s weapon") == "! target.failed"
+    # A stack within a stack: two of those do not go into one.
+    run_command(a, "item replace entity @s hotbar.8 with crossbow")
+    within = '{type:contents,component:charged_projectiles,slot_source:{type:slot_range,slots:"hotbar.8"}}'
+    assert _item(a, f"fill entity @s {within} from entity @s weapon") == "! target.failed"
+    assert a.slots[44] == plain("kCrossbow"), a.slots[44]
 
 
 @test()
@@ -226,14 +294,14 @@ def item_reaches_what_an_entity_carries(srv: Server):
 
     donkey, it = one("donkey", f"{NO_SPEED},Tame:1b")
     assert _item(a, f"replace entity {it} horse.0 with stone") == "! target.no_such_slot horse.0"        # no chest, no places
-    assert _item(a, f"replace entity {it} horse.chest with stone") == "! target.failed.known_item stone"
+    assert _item(a, f"replace entity {it} horse.chest with stone 7") == "! target.failed.known_item 7 minecraft:stone"
     assert _item(a, f"replace entity {it} horse.chest with chest") == f"{ok} 1 donkey chest"
     step_game(a, 1)
     assert donkey.data[D_CHEST][1], donkey.data
     assert _item(a, f"fill entity {it} horse.* with stone 3") == f"{ok} 15 donkey stone*3"
     assert _entity_tag(a, it, "Items[14].Slot") == "14b" and _entity_tag(a, it, "Items[14].count") == "3"
     assert _item(a, f"replace entity {it} saddle with saddle") == f"{ok} 1 donkey saddle"
-    assert _item(a, f"replace entity {it} saddle with stone") == "! target.failed.known_item stone"
+    assert _item(a, f"replace entity {it} saddle with stone") == "! target.failed.known_item 1 minecraft:stone"
     assert _item(a, f"replace entity {it} horse.chest with air") == f"{ok} 1 donkey nothing"
     step_game(a, 1)
     assert not donkey.data[D_CHEST][1], donkey.data
@@ -303,7 +371,7 @@ def item_says_how_many_it_did_it_to(srv: Server):
     assert _item(a, f"replace entity {all_three} weapon.offhand with stone") == known.format("multiple") + " 2 stone"
     assert _item(a, f"replace entity {all_three} weapon.offhand from entity @s weapon") == "entity.replace.success.multiple 2"
     assert _item(a, f"replace entity {all_three} container.3 with stone") == known.format("single") + " 1 chest_minecart stone"
-    assert _item(a, f"replace entity {all_three} armor.chest with stone") == "! target.failed.known_item stone"
+    assert _item(a, f"replace entity {all_three} armor.chest with stone") == "! target.failed.known_item 1 minecraft:stone"
     assert _item(a, f"replace entity {all_three} horse.chest with stone") == "! target.no_such_slot horse.chest"
     assert _item(a, f"replace entity {all_three} armor.chest from entity @s weapon") == "entity.replace.success.multiple 2"     # (nothing)
     assert _item(a, "replace entity @s weapon with stone") == known.format("single") + " 1 Alice stone"
@@ -400,7 +468,15 @@ def item_reaches_into_another_dimension(srv: Server):
     has(b, 44, plain("kBone", 4))
     # Of none of them: that they have no such slot, and that they did not take it.
     assert across("replace entity @a mob.inventory.0 with bone") == "! target.no_such_slot mob.inventory.0"
-    assert across("replace entity @a armor.chest with bone") == "! target.failed.known_item bone"
+    assert across("replace entity @a armor.chest with bone") == "! target.failed.known_item 1 minecraft:bone"
     assert across(f"replace entity Bob weapon from block {x + 3} {y} {z} contents") == f"! source.not_a_container {x + 3} {y} {z}"
     assert across("replace entity Bob weapon from entity Bob horse.chest").startswith(f"{ok}.single 1 Bob")      # (499: his cursor)
     assert across("replace entity Bob weapon from entity Bob container.40") == "! source.no_such_slot container.40"
+    # The slots of who runs the line (a source's `this`): of all that are here, whoever is elsewhere; to there they do not reach.
+    this = '{type:slot_range,source:this,slots:"container.17"}'
+    run_command(a, f"summon cow {x + 4} {y} {z + 4} {{{NO_SPEED}}}")
+    assert across(f"replace entity @e[type=cow] {this} with bone") == f"{ok}.single.known_item 1 cow bone"
+    has(a, 17, plain("kBone"))
+    assert across(f"replace entity @e[type=cow] weapon from entity @e[type=cow] {this}") == f"{ok}.single 1 cow"
+    assert across(f"replace entity @a {this} with stone").startswith("! The slots of who runs this")
+    assert across(f"replace entity @e[type=cow] weapon from entity Bob {this}").startswith("! The slots of who runs this")
