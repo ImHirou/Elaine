@@ -158,6 +158,7 @@ Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
     h.lure = item::fishing_lure_ticks(held);
     // Projectile.applyOnProjectileSpawned(level, rod): one with flame - by a command - has a hook that burns.
     spawned_of(slot, held);
+    award_stat(pi, stat::used(gen::item::kFishingRod));  // (one that is drawn in again is not counted)
     use_vibration(pi, held, events::kItemInteractStart);
     return Used::kSuccess;
 }

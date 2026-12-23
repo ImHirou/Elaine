@@ -669,7 +669,9 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         kept_off = kept_off + hit::clamp(r.base + r.factor * damage, 0.0f, damage);
     }
     kept_off = hit::clamp(kept_off, 0.0f, damage);
-    // hurtBlockingItem: ItemDamageFunction.apply - nothing for less than its threshold.
+    // hurtBlockingItem: counted as used, whatever it kept off; then ItemDamageFunction.apply - nothing for less than its
+    // threshold.
+    award_stat(pi, stat::used(equipment(pi, slot).item()));
     if (kept_off >= b->wear_threshold) {
         const i32 by = floor_int(static_cast<double>(b->wear_base + b->wear_factor * kept_off));
         if (by > 0) wear(pi, slot, by);

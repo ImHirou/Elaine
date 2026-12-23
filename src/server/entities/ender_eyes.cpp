@@ -18,8 +18,6 @@
 // and a few milliseconds each (find_strongholds); after that a throw is a look at 128 places, in the tick of the click. One that
 // comes sooner waits, its thrower's hand held up, and is thrown at the head of the first loop that knows (throw_waiting_eyes) -
 // by who is still here and has an eye in that hand.
-//
-// What is NOT here: the statistic, and the criterion (USED_ENDER_EYE).
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -28,6 +26,7 @@
 #include "base/log.hpp"
 #include "phys/ender_eye.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -159,10 +158,12 @@ Game::Used Game::launch_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
     // "level.gameEvent(PROJECTILE_SHOOT, eyeOfEnder.position(), GameEvent.Context.of(player))": as it is thrown and by who threw
     // it. (Of its own it says nothing as it flies: it is no Projectile.)
     game_event(events::kProjectileShoot, pos[0], pos[1], pos[2], pi);
+    Criteria::used_ender_eye(*this, pi, {nearest[0], nearest[1], nearest[2]});
     // "float pitch = Mth.lerp(level.getRandom().nextFloat(), 0.33f, 0.5f)"
     play_sound(gen::sound::kEntityEnderEyeLaunch, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f,
                0.33f + random_float() * (0.5f - 0.33f));
     consume(pi, hand);
+    award_stat(pi, stat::used(gen::item::kEnderEye));
     // The last of its stack: LivingEntity.useItem is that stack, which is air now, and the hand stays up with nothing in it for
     // as long as that is so (updatingUsingItem: "ItemStack.isSameItem(getItemInHand(getUsedItemHand()), useItem)").
     Player& p = players_[pi];

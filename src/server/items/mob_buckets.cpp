@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
 
@@ -221,6 +222,9 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
         owe_menu(pi);
         return Used::kSuccess;
     }
+    // BucketItem.use: "if (player instanceof ServerPlayer && content != Fluids.EMPTY) CriteriaTriggers.PLACED_BLOCK.trigger(...)"
+    if (bucket->water) Criteria::placed_block(*this, pi, into, held);
+    award_stat(pi, stat::used(held.item()));
     if (!players_[pi].instabuild()) filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
     return Used::kSuccess;
 }

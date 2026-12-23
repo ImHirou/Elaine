@@ -452,7 +452,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
             award_stat(pi, stat::used(held.item()));
             game_event(events::kBlockChange, pos, pi, world_.block(pos.x, pos.y, pos.z));
             consume(pi, hand);  // itemStack.consume
-            return Used::kSuccess;
+            return of_item(Used::kSuccess);
         }
     }
     // ---- TRY_WITH_EMPTY_HAND: useWithoutItem, which is the main hand's

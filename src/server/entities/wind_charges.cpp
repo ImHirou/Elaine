@@ -21,7 +21,7 @@
 //   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the
 //     way it looks there; here a game reads its own alone, and the charge goes on as it went - and is that one's all the same
 //     (shot_redirects);
-//   * the statistic of a charge thrown, and what a client makes of a charge by itself.
+//   * what a client makes of a charge by itself.
 #include <cmath>
 
 #include "item/food.hpp"
@@ -80,6 +80,7 @@ Game::Used Game::use_wind_charge(u32 pi, const ItemStack& held, u32 hand) {
     play_sound(gen::sound::kEntityWindChargeThrow, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f,
                0.4f / (random_float() * 0.4f + 0.8f));
     const u32 item = held.item();
+    award_stat(pi, stat::used(item));
     consume(pi, hand);
     if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
     return Used::kSuccess;

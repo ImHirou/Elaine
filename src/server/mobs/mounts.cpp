@@ -95,9 +95,14 @@ Game::Used Game::use_food_on_stick(u32 pi, const ItemStack& held, u32 hand) {
     // "new FoodOnAStickItem(EntityTypes.PIG, 7, p)", "new FoodOnAStickItem(EntityTypes.STRIDER, 1, p)" (Items)
     const bool carrot = held.item() == gen::item::kCarrotOnAStick;
     const u32 vehicle = controlled_vehicle(pi);
-    if (vehicle == kNone || ents_.type[vehicle] != (carrot ? entity_type::kPig : entity_type::kStrider)) return Used::kPass;
-    // ItemBasedSteering.boost
-    if (const Steering* s = steering_.find(ents_.slot[vehicle]); s && s->boosting) return Used::kPass;
+    const Steering* const s = vehicle == kNone ? nullptr : steering_.find(ents_.slot[vehicle]);
+    if (vehicle == kNone || ents_.type[vehicle] != (carrot ? entity_type::kPig : entity_type::kStrider) ||
+        (s && s->boosting)) {  // ItemBasedSteering.boost
+        // Vanilla's way round: it is counted where it did nothing - "player.awardStat(ITEM_USED); return PASS" -, and not where
+        // it spurred whom it is for.
+        award_stat(pi, stat::used(held.item()));
+        return Used::kPass;
+    }
     steering_.make(ents_.slot[vehicle]) = {true, 0};
     ents_.set_boost_time(vehicle, static_cast<i32>(random_int(Steering::kDrawn)) + Steering::kLeast);
 

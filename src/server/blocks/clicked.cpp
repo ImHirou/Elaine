@@ -135,7 +135,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
                     award_stat(pi, stat::used(held.item()));
                     consume(pi, hand);
                 }
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             }
             if (!main_hand || level != 8) return Used::kPass;
             take_compost(state, pos, pi);
@@ -147,7 +147,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             if (fuel(held) && charges < 4) {
                 charge_anchor(pos, state, pi);
                 consume(pi, hand);
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             }
             // "PASS": the main hand leaves the click to an off hand that would charge it.
             if (!main_hand || (fuel(p.menu.inv.items[inv::kOffhand]) && charges < 4) || charges == 0) return Used::kPass;

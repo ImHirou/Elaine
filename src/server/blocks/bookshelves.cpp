@@ -104,7 +104,7 @@ Game::Used Game::use_bookshelf(u32 pi, BlockPos pos, BlockState state, const Blo
             bookshelf_slot_changed(pos, slot);
             play_sound(enchanted ? gen::sound::kBlockChiseledBookshelfInsertEnchanted : gen::sound::kBlockChiseledBookshelfInsert,
                        cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
-            return Used::kSuccess;
+            return of_item(Used::kSuccess);
         }
     }
     if (hand != cb::SwingAnimation::kMainHand || !hit) return Used::kPass;

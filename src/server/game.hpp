@@ -5398,6 +5398,13 @@ class Game {
 
     // ---- block entities and the menus on them (server/blocks/block_entities.cpp)
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand, u32 face);
+    // What use_block returns of a block that has both hooks, where it was its useItemOn that took the click (a disc into a
+    // jukebox; the one that is taken out is useWithoutItem's). Of the off hand it is always, and of a block that has only the
+    // one.
+    Used of_item(Used used) {
+        item_took_ = true;
+        return used;
+    }
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_pot(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
@@ -5419,7 +5426,9 @@ class Game {
     bool can_be_replaced(u32 pi, world::BlockState s, const ItemStack& held, const proto::sb::UseItemOn& u, bool clicked) const;
     bool gives_way(world::BlockState s) const;
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
-    void filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative = true);
+    // `left`: what `made` is by then, for who goes on asking it as vanilla does - the stack in the hand or on the ground, but
+    // nothing of one that went into the inventory (Inventory.add takes it all).
+    void filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative = true, ItemStack* left = nullptr);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit, u32 fish_sound = 0);
     bool empty_snow_bucket(proto::BlockPos pos);
@@ -5524,7 +5533,9 @@ class Game {
     // filled when that is known (`spilling`: and what it holds then falls out where it stood).
     // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
     // `by`: the player that opens it or breaks it, whose the maps are that the table makes (MapThrottle); kNone: nobody.
-    bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0, u32 by = kNone);
+    // `finder`: the player of "unpackLootTable(player)", who has found it (CriteriaTriggers.GENERATE_LOOT) - kNone where vanilla
+    // hands it null, which is wherever nobody opens it.
+    bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0, u32 by = kNone, u32 finder = kNone);
     void loot_will_spill(u32 pi, proto::BlockPos pos);
     void begin_waiting_loot();
     Used cannot_watch(u32 pi);
@@ -5695,6 +5706,7 @@ class Game {
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
     void wear_to(u32 row, u32 slot, i32 now);
+    void item_broke(u32 row, u32 slot, u32 item);
     void set_damage(u32 row, u32 slot, i32 value);
     void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
@@ -6062,6 +6074,13 @@ class Game {
     SignEditors sign_editors_;                     // the signs somebody may write on just now (tick_signs)
     const proto::sb::UseItemOn* using_ = nullptr;  // ...and the click itself, while its block is asked (Game::use_block)
     u32 last_use_face_ = 0;                        // the face of the block that is being clicked (BlockHitResult.getDirection)
+    // ...and which of its two hooks took the click (Game::of_item): BlockState.useItemOn, else useWithoutItem. An advancement
+    // asks for the one or the other (ServerPlayerGameMode.useItemOn).
+    bool item_took_ = false;
+    // ...and the stack it was done with, where another lies in that hand by now: used up (a bottle that is full now), or in a
+    // shelf. Vanilla goes on asking the one it began with (CriteriaTriggers.ANY_BLOCK_USE). None: it is in the hand, whatever is
+    // left of it.
+    std::optional<ItemStack> put_out_of_hand_;
     std::vector<BlockEventData> block_events_;
     usize block_events_run_ = 0;  // while they run: how many of them have been
     // CollectingNeighborUpdater: the updates that wait (a stack), those the one that runs has

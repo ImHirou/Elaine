@@ -31,6 +31,31 @@ New files of `src/server/records/` and `tests/unit/records/` are found by CMake 
 - What is awarded is experience, stacks and recipes: **a stack held by reference into an inventory may be another's place after a
   trigger** (a reward goes into the inventory). Read what is needed of it before, or copy it.
 
+## What items and menus say
+
+- **A use on a block is counted in one place**, `Game::on_use_item_on`: `ItemStack.useOn` counts `ITEM_USED` of whatever succeeded, a CONSUME too,
+  and then says `ITEM_USED_ON_BLOCK`. An item's own `use..._on` counts nothing. **A use on no block is counted by each item** (`Item.use` of its
+  class), in its order among sound, wear and consume - an item that is entered anew has to say it itself.
+- **A click that the block took** is told of as `ITEM_USED_ON_BLOCK` where its `useItemOn` took it and as `DEFAULT_BLOCK_USE` where its
+  `useWithoutItem` did. A class that has only the first is in `only_takes_items` (`block_actions.cpp`); one that has both returns
+  `of_item(Used::...)` from the branch that is its `useItemOn`; the rest need nothing. The statistic of such a click is the block's.
+- **Menus say it by effects**: `Effect::kCrafted`, `kPotionTaken` and `kTraded` come out of `Menu::taken_out` - vanilla's `onTake`, whole: what is
+  counted, then `on_take`, which uses up what it was made of - and are said in `Game::apply_effects` once the click is done. It is handed what
+  vanilla's is, which behind a shift-click is what is *left* of the stack: so
+  `crafted: air` by nought is a statistic a client is told of, and is passed on.
+- `removeCount` counts what was asked for, not what came: a result is taken whole by the right button and counted by half. Anvil, grindstone,
+  loom and cartography table count nothing.
+- `Game::wear` says `ITEM_DURABILITY_CHANGED` with the number before it is held to what the stack can take, and `wear_to` counts
+  `ITEM_BROKEN` (`item_broke`). Whoever wears a stack by another way says the trigger itself: a trident that is let go of or lies in no hand, a
+  crossbow's shot.
+- `unpack_loot` has two players: `by`, whose the maps are, and `finder`, whom vanilla hands to `unpackLootTable` - nobody for a hopper, a block
+  that breaks, a creative player's shulker box. It is said of who asks first and in that tick, though a chest that waits for a map is
+  filled later.
+- **What a click hands on is the stack it began with** (`ANY_BLOCK_USE`): who puts another stack into the hand that was used sets
+  `put_out_of_hand_` to what has become of that one (`filled_result` does).
+
+Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_thrown`, `items_told`.
+
 ## Whose it is
 
 `Records` is the player's: no life ends it (`restoreFrom` takes the same `ServerPlayer`'s counters), no dimension keeps it (it moves with the

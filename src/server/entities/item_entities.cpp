@@ -364,7 +364,7 @@ void Game::pick_up_items(u32 pi) {
         // "target == null || target.equals(player.getUUID())"
         if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold && cold->has_taker) && !(cold->taker == p.uuid)) continue;
         ItemStack& stack = ents_.item[row];
-        const u32 count = stack.count();
+        const u32 item = stack.item(), count = stack.count();
         if (!may_carry(p, stack)) continue;  // a heavy stack too many: it stays where it lies
         // Inventory.add: what does not fit stays where it lies - or is gone, into a creative player.
         if (!p.menu.inv.add(-1, stack, p.instabuild())) continue;
@@ -376,6 +376,7 @@ void Game::pick_up_items(u32 pi) {
         // ServerPlayer.take: ...and the menu is synchronised at once, not at the next tick.
         // (Of whatever menu is open: one on a chest shows the inventory too.)
         tell_menu(pi);
+        award_stat(pi, stat::picked_up(item), static_cast<i32>(count));  // (behind take, and by all that lay there)
         dirty_[pi] |= kEquipDirty;
         if (stack.empty()) remove_item(slot);
     }

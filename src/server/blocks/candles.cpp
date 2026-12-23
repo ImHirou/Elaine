@@ -10,6 +10,7 @@
 // What is NOT here:
 //   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "world/shapes.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -97,7 +98,7 @@ Game::Used Game::use_candle(u32 pi, BlockPos pos, BlockState state, const ItemSt
     if (held.item() == gen::item::kFlintAndSteel || held.item() == gen::item::kFireCharge) return Used::kPass;
     if (using_ && static_cast<double>(using_->cursor_y) > 0.5 && held.empty() && candle_lit(state, info)) {
         extinguish_candle(state, pos, pi);
-        return Used::kSuccess;
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
     // "CakeBlock.eat(level, pos, Blocks.CAKE.defaultBlockState(), player)", then "dropResources(state, level, pos)".
@@ -145,6 +146,8 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
         set_block(at, lit);
         // (Of a fire: "gameEvent(player, BLOCK_PLACE, pos)" - at the block that was clicked, not where the fire is.)
         game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
+        // (Of a fire that is made, and by flint and steel alone: FireChargeItem says nothing.)
+        if (!lights) Criteria::placed_block(*this, pi, at, held);
         hurt_and_break(pi, u.hand, 1);
     } else {
         // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - which ServerPlayerGameMode.useItemOn takes back for who

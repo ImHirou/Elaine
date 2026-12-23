@@ -586,7 +586,7 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
         play_sound(gen::sound::kItemBottleFill, cb::Sound::kSourceBlocks, px, py, pz, 1.0f, 1.0f, pi);
         ItemStack honey(gen::item::kHoneyBottle, 1);
         if (stack.empty())
-            stack = std::move(honey);
+            stack = std::move(honey), put_out_of_hand_.emplace();
         else if (!p.menu.inv.add(-1, honey, p.instabuild()) || !honey.empty())
             drop(pi, std::move(honey), false, true);  // Prediction.PREDICTED
         touch_inventory(pi);
