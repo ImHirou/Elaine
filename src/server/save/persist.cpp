@@ -197,6 +197,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kSculkCatalyst) catalyst_freed(data);  // (who hears for it, what spread from it)
         if (kind == block_kind::kBrushable) brushable_freed(data);     // (how far it was brushed)
         if (kind == block_kind::kBeacon) beacon_freed(data);           // (and heard to go out)
+        if (kind == block_kind::kBell) bell_freed(data);
         if (kind == block_kind::kVault) vault_freed(data);
         if (kind == block_kind::kBeehive) hive_freed(data);
         if (kind == block_kind::kCommandBlock) command_block_freed(data);
@@ -303,7 +304,9 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                 command_block_record(be.data, record_scratch_);
             put_counted(out, {record_scratch_.data, record_scratch_.len});
         } else if (gadget_kind(kind)) {
-            out.commit(put_be32(out.reserve(4), static_cast<u32>(gadgets_[be.data].value)));
+            // (A bell's number is this run's alone: vanilla keeps nothing of a ring either.)
+            const i32 value = kind == block_kind::kBell ? 0 : gadgets_[be.data].value;
+            out.commit(put_be32(out.reserve(4), static_cast<u32>(value)));
             kept(gadgets_[be.data].keep);
         } else if (kind == block_kind::kMovingPiston) {  // (PistonMovingBlockEntity.saveAdditional: progressO)
             const MovingPiston& m = moving_[be.data];
@@ -575,7 +578,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (kind == block_kind::kCreakingHeart) show_heart(pos);
                 continue;
             }
-            gadgets_[data].value = value;
+            gadgets_[data].value = kind == block_kind::kBell ? 0 : value;
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (shown_gadget(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
