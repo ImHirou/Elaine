@@ -80,8 +80,8 @@ struct Layout {
         }
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
-            usize at = own_end(static_cast<u32>(t));  // (behind what its classes keep of their own: goals.hpp)
-            if (m.brain != mobs::kNoBrain) at += brain_def(m.brain).size;  // (...and its Brain: behaviors.hpp)
+            usize at = own_end(static_cast<u32>(t));                   // (behind what its classes keep of their own: goals.hpp)
+            if (m.brain != mobs::kNoBrain) at += brain_room(m.brain);  // (...and its Brain: behaviors.hpp)
             const auto lay = [&](u32 first, u32 count) {
                 for (u32 i = first; i < first + count; ++i) {
                     offset[i] = static_cast<u16>(at);

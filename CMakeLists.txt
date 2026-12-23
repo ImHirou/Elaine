@@ -303,6 +303,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_fight.cpp
   src/server/mobs/behaviors_away.cpp
   src/server/mobs/behaviors_jump.cpp
+  src/server/mobs/behaviors_shared.cpp
   src/server/mobs/behaviors_water.cpp
   src/server/mobs/mob_frog.cpp
   src/server/mobs/mob_creaking.cpp

@@ -10,9 +10,9 @@ a family keeps in a module of this package, under these names; every one of them
   SELECTORS      gen_mobs.SELECTORS        NAVIGATIONS, INNER_NAVIGATIONS   gen_mobs's        WALK_VALUES  gen_mobs's
   HELD           {class of the jar: digest}: what else the family's C++ is a port of - a control, a navigation, an ItemUtils:
                  a class that reads otherwise stops `generate`
-  MEMORIES, SENSORS, BEHAVIORS, BRAINS, PREDICATES, FINDERS, STOPS, FORGETS    gen_brains's. The functions of a sensor and of a
-                 behaviour are `kSensorFn<id>` and `const BehaviorOps kBehaviorOps<id>`; what a word of the last four asks is
-                 `kPreFn<word>`, `kFinderFn<word>`, `kStopFn<word>`, `kForgetFn<word>` (server/mobs/behaviors.hpp)
+  MEMORIES, SENSORS, BEHAVIORS, BRAINS, PREDICATES, FINDERS, STOPS, FORGETS, LOOKS    gen_brains's. The functions of a sensor and
+                 of a behaviour are `kSensorFn<id>` and `const BehaviorOps kBehaviorOps<id>`; what a word of the last five asks is
+                 `kPreFn<word>`, `kFinderFn<word>`, `kStopFn<word>`, `kForgetFn<word>`, `kLookFn<word>` (server/mobs/behaviors.hpp)
   emit(j)        returns the family's own tables as C++ text: they stand in `namespace proto::gen::mobs::<module>` of mobs.hpp.
                  `j` (class Jar below) has what gen_mobs.emit is given
 
@@ -96,7 +96,7 @@ def enter(gen_mobs, gen_brains) -> None:
     for name, m in modules():
         where = f"tools/mcgen/mobs/{name}.py: "
         for table, of in (("SELECTORS", gen_mobs), ("NAVIGATIONS", gen_mobs), ("PREDICATES", gen_brains), ("FINDERS", gen_brains), ("STOPS", gen_brains),
-                          ("FORGETS", gen_brains), ("MEMORIES", gen_brains)):
+                          ("FORGETS", gen_brains), ("LOOKS", gen_brains), ("MEMORIES", gen_brains)):
             _put(getattr(of, table), getattr(m, table, {}), where + table, same_twice=True)
         for table, of, theirs in (("CLASSES", gen_mobs, "PORTED_MOBS"), ("GOALS", gen_mobs, "GOALS"), ("SENSORS", gen_brains, "SENSORS"),
                                   ("BEHAVIORS", gen_brains, "BEHAVIORS"), ("BRAINS", gen_brains, "BRAINS")):

@@ -140,6 +140,8 @@ struct ClassHooks {
     // canFallInLove; canMate(partner), of two of a type that are both in love
     bool (*may_love)(const Game& g, u32 row) = nullptr;
     bool (*may_mate)(const Game& g, u32 row, u32 partner) = nullptr;
+    // canBreed: a villager's
+    bool (*can_breed)(const Game& g, u32 row) = nullptr;
     // getBreedOffspring: what the young one of the two is one of. False: there is none. And the young one, once it is made -
     // before anybody is shown it.
     bool (*offspring)(Game& g, u32 row, u32 partner, Game::Offspring& young) = nullptr;
@@ -162,6 +164,8 @@ struct ClassHooks {
     void (*named)(Game& g, u32 row) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
     Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // canPickUpLoot, where it is more than the flag: whether a Brain sends it after an item (GoToWantedItem)
+    bool (*picks_up)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
 };

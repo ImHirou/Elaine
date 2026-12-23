@@ -12,8 +12,7 @@
 // The behaviours are server/mobs/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
 //
 // What is NOT here:
-//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions): the
-//     brains that are built keep none (a List of UUIDs is kept as the entities they are of: ai::HandleList);
+//   * a List of UUIDs as such: it is kept as the entities they are of (ai::HandleList);
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
@@ -71,10 +70,10 @@ struct Layouts {
                 usize size = kBehaviorOps[row.kind].state_size;
                 if (row.shape == mobs::kShapeBehavior) size += sizeof(ai::RunState);
                 if (row.shape == mobs::kShapeNothing) size = sizeof(ai::RunState);
-                if (row.shape == mobs::kShapeGate) size = row.child_count;
+                if (ai::has_order(row.shape)) size = row.child_count;
                 at += (size + 7u) & ~usize{7};
             }
-            if (b.row_count > 64 || at > 0x7FFF) std::abort();  // (a bit a row; a mind's size is sixteen bits)
+            if (b.row_count > 256 || at > 0x7FFF) std::abort();  // (a bit a row; a mind's size is sixteen bits)
             d.size = static_cast<u16>(at);
         }
     }
@@ -141,6 +140,12 @@ struct BrainHost {
 }  // namespace
 
 const ai::BrainDef& brain_def(u32 brain) { return layouts().def[brain]; }
+// The room a mind of the type needs for its Brain: for whichever of those its class makes.
+u32 brain_room(u32 brain) {
+    u32 room = 0;
+    for (u32 i = 0; i < mobs::kBrains[brain].of_class; ++i) room = std::max<u32>(room, brain_def(brain + i).size);
+    return room;
+}
 
 // ---------------------------------------------------------------------------- a brain is made, and ended
 
@@ -157,6 +162,35 @@ void Game::make_brain(ai::Mind& m) {
     ai::brain_init(*brain_of(m), brain_def(type.brain), type.brain, draws);
 }
 
+// A brain as its class makes it (Brain.Provider.makeBrain), with what was kept of the one before it, or in a tag
+// ("brain.setMemoryInternal(type, value, ttl)"; of a type the brain has not, nothing).
+void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept) {
+    ai::Brain& b = *brain_of(mind);
+    const ai::BrainDef& d = brain_def(brain);
+    struct {
+        Game& g;
+        u32 next_int(u32 bound) { return g.random_int(bound); }
+    } draws{*this};
+    ai::brain_init(b, d, static_cast<u16>(brain), draws);
+    for (const SavedMemory& s : kept) {
+        if (mobs::kMemoryValue[s.memory] == mobs::kValuePlaces) {
+            ai::set_places(b, d, s.memory, s.places, s.ttl);
+            continue;
+        }
+        ai::Memory* m = ai::set_memory(b, d, s.memory, s.ttl);
+        if (!m) continue;
+        switch (mobs::kMemoryValue[s.memory]) {
+            case mobs::kValueFlag: m->v.flag = s.value != 0; break;
+            case mobs::kValueNumber: m->v.number = static_cast<i32>(s.value); break;
+            case mobs::kValueUnit: break;  // (it is there: that is all of it)
+            case mobs::kValueGlobal: m->v.global = s.places[0]; break;
+            case mobs::kValuePos: m->v.pos = {s.places[0].pos[0], s.places[0].pos[1], s.places[0].pos[2]}; break;
+            case mobs::kValueUuid: m->v.named = {0, s.id.hi, s.id.lo}; break;
+            default: m->v.time = s.value;
+        }
+    }
+}
+
 void Game::end_brain(ai::Mind& m) {
     if (ai::Brain* b = brain_of(m)) ai::free_lists(*b, brain_def(b->def));
 }
@@ -167,8 +201,11 @@ void Game::end_brain(ai::Mind& m) {
 // (updateActivity) and the rest of its step - which is its mob's file.
 void Game::brain_tick(MobTick& t) {
     BrainHost host{t, *t.brain, *t.def};
+    t.brain->ticking = true;
     ai::brain_tick(*t.brain, *t.def, host);
     if (UNLIKELY(t.row == kNone)) return;
+    t.brain->ticking = false;
+    if (UNLIKELY(t.brain->next != mobs::kNoBrain)) renew_brain(t, t.brain->next);
     if (t.type.classes & mobs::kClassArmadillo)
         armadillo_step(t);
     else if (t.type.classes & mobs::kClassZoglin)
@@ -185,6 +222,65 @@ void Game::brain_tick(MobTick& t) {
         frog_step(t);
     else if (t.type.classes & mobs::kClassCreaking)
         creaking_step(t);
+}
+
+// Villager.refreshBrain, of any class that makes more than one Brain (gen_brains `variant_of`: mobs::kBrain*): "oldBrain
+// .stopAll(level, this); this.brain = makeBrain(oldBrain.pack())" - every behaviour stops, and the brain is one made anew that
+// remembers what a tag would keep. The same brain again is one made anew too. In the middle of its own tick - a behaviour that
+// gives it a trade - it waits until that is over. (Vanilla's goes on with the old brain's list for the rest of that tick, whose
+// behaviours then ask the new brain's memories.)
+void Game::change_brain(u32 row, u32 brain) {
+    ai::Mind* mind = mind_of(ents_.slot[row]);
+    ai::Brain* b = mind ? brain_of(*mind) : nullptr;
+    if (!b) return;
+    if (b->ticking) {
+        b->next = static_cast<u8>(brain);
+        return;
+    }
+    const u32 slot = ents_.slot[row];
+    MobTick t = tick_of(slot, row, *mind, kind_of(slot, row));
+    renew_brain(t, brain);
+}
+void Game::renew_brain(MobTick& t, u32 brain) {
+    ai::Brain& b = *t.brain;
+    const ai::BrainDef& d = *t.def;
+    BrainHost host{t, b, d};
+    ai::brain_stop_all(b, d, host);
+    if (UNLIKELY(t.row == kNone)) return;
+    std::vector<SavedMemory> kept;  // Brain.pack
+    for (const unsigned char memory : mobs::kSavedMemories) {
+        const ai::Memory* m = ai::memory_of(b, d, memory);
+        if (!m) continue;
+        SavedMemory s{memory, 0, m->ttl, {}, {}};
+        switch (mobs::kMemoryValue[memory]) {
+            case mobs::kValueFlag: s.value = m->v.flag; break;
+            case mobs::kValueNumber: s.value = m->v.number; break;
+            case mobs::kValueUnit: break;
+            case mobs::kValueGlobal: s.places.push_back(m->v.global); break;
+            case mobs::kValuePos: s.places.push_back({{m->v.pos.x, m->v.pos.y, m->v.pos.z}, 0}); break;
+            case mobs::kValueUuid: s.id = m->v.named.id(); break;
+            case mobs::kValuePlaces: s.places.assign(m->v.places.items, m->v.places.items + m->v.places.count); break;
+            default: s.value = m->v.time;
+        }
+        kept.push_back(std::move(s));
+    }
+    ai::free_lists(b, d);
+    remake_brain(t.mind, brain, kept);
+    t.def = &brain_def(brain);
+}
+
+// EnvironmentAttributeSystem.getValue of what a brain's schedule is (gen::mobs::kSchedule*), whose timeline runs in every
+// dimension (#universal) and by the overworld's clock: the activity of the last keyframe the day has come to - and before
+// the first of them, the one the day before ended with (its value is a step's: LerpFunction.ofStep). IDLE of none.
+u32 Game::scheduled_activity(u32 schedule) const {
+    std::span<const mobs::ScheduleFrame> frames;
+    if (schedule == mobs::kScheduleVillager) frames = mobs::kScheduleVillagerActivityFrames;
+    if (schedule == mobs::kScheduleBabyVillager) frames = mobs::kScheduleBabyVillagerActivityFrames;
+    const i64 day = (clocks_[reg::world_clock::kOverworld].total_ticks % 24000 + 24000) % 24000;  // Math.floorMod
+    u32 activity = mobs::kActivityIdle;
+    for (const mobs::ScheduleFrame& f : frames)
+        if (day >= f.from) activity = f.activity;
+    return activity;
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -321,8 +417,10 @@ bool Behaviors::targetable(T& t, u32 target) {
     return t.g.can_target(t, target, how);
 }
 // Sensor.isEntityAttackable: the same, of a fight (ATTACK_TARGET_CONDITIONS).
-bool Behaviors::attackable(T& t, u32 target) {
+// `line_of_sight` false: Sensor.isEntityAttackableIgnoringLineOfSight.
+bool Behaviors::attackable(T& t, u32 target, bool line_of_sight) {
     Game::Targeting how;
+    how.line_of_sight = line_of_sight;
     how.range = t.g.sensor_range_;
     how.combat = true;
     const ai::Memory* after = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
@@ -364,7 +462,7 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorNearestAdult: return sense_adult(t);
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
         case mobs::kSensorHoglinSpecificSensor: return sense_hoglins(t);
-        case mobs::kSensorNearestItems: return sense_items(t);  // (mob_goat.cpp)
+        case mobs::kSensorNearestItems: return sense_items(t);  // (behaviors_shared.cpp)
         case mobs::kSensorFrogAttackables: return sense_frog_attackables(t);
         case mobs::kSensorFrogTemptations: return sense_tempting(t);  // (#frog_food: what its Animal says is its food)
         case mobs::kSensorIsInWater: return sense_in_water(t);
@@ -411,6 +509,14 @@ bool named_forget(Game::MobTick& t, i32 forget) {
 #undef MOBS_FORGET
             nullptr};
     return kNamed[forget - mobs::kFirstNamedForget](t);
+}
+bool named_look(const Game& g, i32 look, u32 who) {
+    static constexpr bool (*kNamed[])(const Game&, u32) = {
+#define MOBS_LOOK(word) kLookFn##word,
+        MOBS_LOOKS(MOBS_LOOK)
+#undef MOBS_LOOK
+            nullptr};
+    return kNamed[look - mobs::kFirstNamedLook](g, who);
 }
 
 // NearestLivingEntitySensor.doTick: whatever lives - but itself - and touches its box made wider all round by
@@ -613,14 +719,14 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     // "brain.getRunningBehaviors().stream().map(BehaviorControl::debugString)": a class of Behavior by its simple
     // name, a gate as "RunOne: [<those of its children that run>]".
     for (u32 r = 0; r < d.type->top; ++r) {
-        if (!(b.running >> r & 1)) continue;
+        if (!b.running.has(r)) continue;
         const mobs::BehaviorRow& row_of = d.rows[r];
         std::string told{row_of.name};
         if (row_of.shape == mobs::kShapeGate) {
             told += ": [";
             bool first = true;
             for (u32 i = 0; i < row_of.child_count; ++i) {
-                if (!(b.running >> (row_of.children + i) & 1)) continue;
+                if (!b.running.has(row_of.children + i)) continue;
                 if (!first) told += ", ";
                 told += d.rows[row_of.children + i].name, first = false;
             }
@@ -634,6 +740,10 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     const auto short_of_entity = [&](u64 handle) -> std::string {
         const u32 who = ents_.resolve(handle);
         return who == kNone ? std::string{"-"} : debug_name(who);
+    };
+    const auto referred_name = [&](ai::Named& who) {
+        const u32 row_of = Behaviors::named(*this, who);
+        return row_of == kNone ? std::string{"-"} : debug_name(row_of);
     };
     const auto short_of_block = [](const i32(&pos)[3]) -> std::string {  // Vec3i.toString
         return "BlockPos{x=" + std::to_string(pos[0]) + ", y=" + std::to_string(pos[1]) + ", z=" + std::to_string(pos[2]) + "}";
@@ -676,6 +786,10 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += "]";
                     break;
                 }
+                case mobs::kValueGlobal: line += short_of_block(m->v.global.pos); break;
+                case mobs::kValueUuid:  // (a UUID: who has it in this level)
+                    line += referred_name(m->v.named);
+                    break;
                 case mobs::kValuePlace:  // Vec3.toString
                     line += "(" + base::java_double(m->v.place[0]) + ", " + base::java_double(m->v.place[1]) + ", " +
                             base::java_double(m->v.place[2]) + ")";
@@ -734,8 +848,7 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
     w.begin_compound("memories");
     if (b) {
         const ai::BrainDef& d = brain_def(b->def);
-        for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
-            if (!(mobs::kMemorySaved >> memory & 1)) continue;
+        for (const unsigned char memory : mobs::kSavedMemories) {
             const ai::Memory* m = ai::memory_of(*b, d, memory);
             if (!m) continue;
             char key[longest_memory_key() + 1];  // (on the stack: every mob of a chunk that is written is asked for these)
@@ -756,6 +869,24 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
                         w.end_compound();
                     }
                     break;
+                case mobs::kValueGlobal:  // GlobalPos.CODEC
+                    w.begin_compound("value");
+                    w.put_string("dimension", kDimensions[m->v.global.dimension].name);
+                    w.put_int_array("pos", m->v.global.pos);
+                    w.end_compound();
+                    break;
+                case mobs::kValuePos: {  // BlockPos.CODEC
+                    const i32 pos[3] = {m->v.pos.x, m->v.pos.y, m->v.pos.z};
+                    w.put_int_array("value", pos);
+                    break;
+                }
+                case mobs::kValueUuid: {  // UUIDUtil.CODEC
+                    const ai::Named& who = m->v.named;
+                    const i32 parts[4] = {static_cast<i32>(who.hi >> 32), static_cast<i32>(who.hi),
+                                          static_cast<i32>(who.lo >> 32), static_cast<i32>(who.lo)};
+                    w.put_int_array("value", parts);
+                    break;
+                }
                 default: w.put_long("value", m->v.time);
             }
             if (m->ttl != ai::kNeverExpires) w.put_long("ttl", m->ttl);
@@ -772,8 +903,8 @@ bool Game::has_brain_tag(u32 row) const {
     const ai::Brain* b = mind ? brain_of(*mind) : nullptr;
     if (!b) return false;
     const ai::BrainDef& d = brain_def(b->def);
-    for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory)
-        if ((mobs::kMemorySaved >> memory & 1) && ai::has_memory(*b, d, memory)) return true;
+    for (const unsigned char memory : mobs::kSavedMemories)
+        if (ai::has_memory(*b, d, memory)) return true;
     return false;
 }
 
@@ -799,25 +930,41 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
     if (brain.type != nbt::kCompound) return false;
     const nbt::Tag memories = brain.get("memories");
     if (memories.type != nbt::kCompound) return true;
-    for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
-        if (!(mobs::kMemorySaved >> memory & 1)) continue;
+    for (const unsigned char memory : mobs::kSavedMemories) {
         std::string key{"minecraft:"};
         key += mobs::kMemoryNames[memory];
         const nbt::Tag kept = memories.get(key);
         const nbt::Tag value = kept.type == nbt::kCompound ? kept.get("value") : nbt::Tag{};
         const nbt::Tag ttl = kept.type == nbt::kCompound ? kept.get("ttl") : nbt::Tag{};
-        SavedMemory saved{static_cast<u8>(memory), 0, ttl.numeric() ? ttl.as_long() : ai::kNeverExpires, {}};
+        SavedMemory saved{memory, 0, ttl.numeric() ? ttl.as_long() : ai::kNeverExpires, {}, {}};
         switch (mobs::kMemoryValue[memory]) {
             case mobs::kValueUnit:  // (any map is one: MapCodec.unitCodec)
                 if (value.type != nbt::kCompound) continue;
                 break;
             case mobs::kValuePlaces:
                 if (!value.collection()) continue;
-                // (As many as a sniffer keeps, however many the tag lists: ai::kPlacesMost.)
+                // (As many as a sniffer keeps, or a copper golem and a few more, however many the tag lists.)
                 for (const nbt::Tag e : value.elements()) {
-                    if (saved.places.size() == ai::kPlacesMost) break;
+                    if (saved.places.size() ==
+                        (memory == mobs::kMemorySnifferExploredPositions ? ai::kPlacesMost : ai::kPlacesOfTag))
+                        break;
                     if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
                 }
+                break;
+            case mobs::kValueGlobal:
+                if (ai::Place place; place_of(value, place))
+                    saved.places.push_back(place);
+                else
+                    continue;
+                break;
+            case mobs::kValuePos:
+                if (ai::Place place{}; three_ints(value, place.pos))
+                    saved.places.push_back(place);
+                else
+                    continue;
+                break;
+            case mobs::kValueUuid:
+                if (!uuid_of(value, saved.id)) continue;
                 break;
             case mobs::kValueFlag:  // Codec.BOOL
                 if (!value.numeric()) continue;
@@ -837,34 +984,13 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
 }
 
 // LivingEntity.readAdditionalSaveData: "brain = makeBrain(packedBrain)" - a brain made anew, with what the tag
-// kept of its memories (Brain.Provider.makeBrain: "brain.setMemoryInternal(type, value, ttl)"; of a type the
-// brain has not, nothing).
+// kept of its memories.
 void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
     ai::Mind* mind = mind_of(ents_.slot[row]);
     ai::Brain* b = mind ? brain_of(*mind) : nullptr;
     if (!b) return;
-    const u16 def = b->def;
-    const ai::BrainDef& d = brain_def(def);
-    ai::free_lists(*b, d);
-    struct {
-        Game& g;
-        u32 next_int(u32 bound) { return g.random_int(bound); }
-    } draws{*this};
-    ai::brain_init(*b, d, def, draws);
-    for (const SavedMemory& s : kept) {
-        if (mobs::kMemoryValue[s.memory] == mobs::kValuePlaces) {
-            ai::set_places(*b, d, s.memory, s.places, s.ttl);
-            continue;
-        }
-        ai::Memory* m = ai::set_memory(*b, d, s.memory, s.ttl);
-        if (!m) continue;
-        switch (mobs::kMemoryValue[s.memory]) {
-            case mobs::kValueFlag: m->v.flag = s.value != 0; break;
-            case mobs::kValueNumber: m->v.number = static_cast<i32>(s.value); break;
-            case mobs::kValueUnit: break;  // (it is there: that is all of it)
-            default: m->v.time = s.value;
-        }
-    }
+    ai::free_lists(*b, brain_def(b->def));
+    remake_brain(*mind, b->def, kept);
 }
 
 }  // namespace server

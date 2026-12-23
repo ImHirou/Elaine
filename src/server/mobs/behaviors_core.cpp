@@ -26,6 +26,7 @@
 #include "phys/mth.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_SPAWNING_HPP
 
 namespace server {
 
@@ -263,11 +264,13 @@ void Behaviors::look_around_start(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- RandomStroll, SetWalkTargetFromLookTarget
 
-// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - with no place found it has triggered
-// all the same ("walkTarget.setOrErase(...)", of a memory that had no value).
+// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - of stroll(speedModifier, maxHorizontalDistance,
+// maxVerticalDistance) those two, which are the row's (n) -: with no place found it has triggered all the same
+// ("walkTarget.setOrErase(...)", of a memory that had no value).
 bool Behaviors::stroll_trigger(T& t, const Row& row, void*) {
+    const i32 across = row.n[0] ? row.n[0] : 10, up = row.n[1] ? row.n[1] : 7;
     double pos[3];
-    if (ai::land_random_pos(Goals::pos_ask(t), 10, 7, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
+    if (ai::land_random_pos(Goals::pos_ask(t), across, up, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
         set_walk_target(t, block_tracker({floor_i(pos[0]), floor_i(pos[1]), floor_i(pos[2])}), row.f[0], 0);
     return true;
 }
@@ -454,14 +457,28 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- SetEntityLookTarget
 
-// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
-// "new EntityTracker(mob, true)". Whoever sits on it is not looked at ("&& !body.hasPassenger(mob)").
+namespace {
+
+// The Predicate<LivingEntity> of a SetEntityLookTarget: a class's own is a word of its family's LOOKS (kLookFn<word>).
+bool looked_at(const Game& g, const mobs::BehaviorRow& row, u32 who) {
+    switch (row.n[0]) {
+        // "category.equals(mob.getType().getCategory())"
+        case mobs::kLookCategory: return gen::spawning::kTypes[Behaviors::type_of(g, who)].category == row.n[1];
+        default: return row.n[0] < mobs::kFirstNamedLook || named_look(g, row.n[0], who);
+    }
+}
+
+}  // namespace
+
+// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type - or of the MobCategory, or that its
+// class's predicate takes (gen::mobs::kLook*) - and no further than that - "new EntityTracker(mob, true)". Whoever sits on it is
+// not looked at ("&& !body.hasPassenger(mob)").
 bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far &&
-               !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && looked_at(g, row, who) &&
+               distance_sqr(t, g.ents_, who) <= far && !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));
@@ -595,6 +612,22 @@ const BehaviorOps kBehaviorOpsLongJumpToPreferredBlock = {Behaviors::long_jump_c
                                                           sizeof(PreferredJumpState)};
 const BehaviorOps kBehaviorOpsCreakingSwim = {
     Behaviors::creaking_swim_can_start, nullptr, Behaviors::creaking_swim_can_start, Behaviors::swim_tick, nullptr, 0};
+
+// (behaviors_shared.cpp)
+const BehaviorOps kBehaviorOpsInteractWithDoor = {Behaviors::door_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(DoorState)};
+const BehaviorOps kBehaviorOpsGoToWantedItem = {Behaviors::wanted_item_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsInteractWith = {Behaviors::interact_with_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetLookAndInteract = {Behaviors::look_and_interact_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsGoToTargetLocation = {Behaviors::target_location_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsStopBeingAngryIfTargetDead = {
+    Behaviors::stop_being_angry_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsStrollToPoi = {
+    Behaviors::stroll_to_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsStrollAroundPoi = {
+    Behaviors::stroll_around_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsStrollToPoiList = {
+    Behaviors::stroll_to_poi_list_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsUpdateActivityFromSchedule = {Behaviors::schedule_trigger, nullptr, nullptr, nullptr, nullptr, 0};
 
 // By the id of the kind: the generated list has every one in its place. A gate and a DoNothing have no functions.
 const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
