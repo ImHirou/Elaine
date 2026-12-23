@@ -36,12 +36,6 @@ constexpr float kEatingDistance = 1.75f;                                        
 constexpr i32 kCatchTicks = 6, kTongueTicks = 10, kPathTicks = 10, kLostTicks = 100;  // CATCH_ANIMATION_DURATION ...
 constexpr i32 kCroakTicks = 60;                                                       // Croak.CROAK_TICKS
 
-// The one it is after (ATTACK_TARGET), where that is still somebody. kNone: gone.
-u32 attack_target(Game::MobTick& t, const entity::Store& ents) {
-    const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
-    return m ? ents.resolve(m->v.entity) : kNone;
-}
-
 BlockPos block_of(const entity::Store& ents, u32 row) {
     return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
 }
@@ -118,7 +112,7 @@ void Behaviors::croak_stop(T& t, const Row&, void*) { set_pose(t, pose::kStandin
 // croaks, or could not eat them.
 bool Behaviors::tongue_can_start(T& t, const Row&, void*) {
     Game& g = t.g;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     if (target == kNone) return false;  // (gone in this tick: StopAttackingIfTargetInvalid lets it be, with its next)
     // canPathfindToTarget: "path = getNavigation().createPath(target, 0); path != null && path.getDistToTarget() < 1.75f"
     ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
@@ -140,7 +134,7 @@ bool Behaviors::tongue_can_start(T& t, const Row&, void*) {
 void Behaviors::tongue_start(T& t, const Row&, void* state) {
     ShootTongueState& s = *static_cast<ShootTongueState*>(state);
     Game& g = t.g;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     if (target == kNone) return;
     set_look_target(t, entity_tracker(g, target, true));  // BehaviorUtils.lookAtEntity
     g.ents_.set_tongue_target(t.row, g.ents_.net_id(target));
@@ -178,7 +172,7 @@ void Behaviors::tongue_eat(T& t, u32 target) {
 void Behaviors::tongue_tick(T& t, const Row&, void* state) {
     ShootTongueState& s = *static_cast<ShootTongueState*>(state);
     Game& g = t.g;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     if (target == kNone) return;  // (gone from the world: StopAttackingIfTargetInvalid, asked before this, forgot them)
     g.ents_.set_tongue_target(t.row, g.ents_.net_id(target));
     switch (s.step) {
