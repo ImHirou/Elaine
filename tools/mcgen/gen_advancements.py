@@ -303,7 +303,7 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
     blob, rows, requirements, displays = bytearray(), [], [], []
     for a in data.all:
         n, first = a.number, a.first
-        if a.json.keys() & {"criteria"} != {"criteria"} or not a.criteria:
+        if not a.criteria:
             die(f"advancement {a.id}: no criteria (PlayerAdvancements.checkForAutomaticTriggers)")
         if len(a.criteria) > 64 or len(a.requirements) > 255:
             die(f"advancement {a.id}: {len(a.criteria)} criteria: what is asked of them is a word of 64 bits")
@@ -341,8 +341,7 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
                  "namespace proto::gen::advancements {\n\n"
                  f"inline constexpr unsigned kCount = {len(ids)};           // the advancements there are...\n"
                  f"inline constexpr unsigned kShown = {data.shown};            // ...of which the first so many have a display\n"
-                 f"inline constexpr unsigned kCriteria = {len(names)};        // the criteria of all of them...\n"
-                 f"inline constexpr unsigned kShownCriteria = {data.shown_criteria};    // ...of which the first so many are of those that have one\n"
+                 f"inline constexpr unsigned kCriteria = {len(names)};        // the criteria of all of them\n"
                  f"inline constexpr unsigned kRoots = {len(roots)};              // the trees they are in\n"
                  "\n}  // namespace proto::gen::advancements\n"]
 
