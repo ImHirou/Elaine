@@ -569,6 +569,7 @@ void Game::update_control_flags(u32 row, ai::Mind& m) {
 bool Game::think_at_rest(u32 slot) {
     u32 row = ents_.by_slot(slot);
     ai::Mind& m = *mind_of_slot_[slot];
+    if (UNLIKELY(laid_.slot == slot)) laid_.slot = kNone;  // (its tick begins here)
     if (UNLIKELY(ents_.sleeping(row))) {  // (its bed may be gone: it is up then, and its tick is one in full)
         tick_lying(slot, false);
         if ((row = ents_.by_slot(slot)) == kNone) return false;
@@ -625,7 +626,7 @@ bool Game::think_at_rest(u32 slot) {
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(own_code.turn_body != nullptr) && own_code.turn_body(*this, t.row, m, t.self, t.self.x, t.self.z)) &&
         !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
-        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
+        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move: who lies down or gets up is awake of it)
     store_self(t.row, t.self);
     if (UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has

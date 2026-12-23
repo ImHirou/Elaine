@@ -100,11 +100,13 @@ struct BirthState {  // VillagerMakeLove
 };
 struct ShowTradesState {  // ShowTradesToPlayer
     u16* shown;           // displayItems, as the places of their offers: on the heap, and given back with the brain
+    entity::Handle whose;  // playerItemStack: who had it in the hand...
     u32 count, cap;
     i32 cycle;      // cycleCounter
     i32 index;      // displayIndex
     i32 look_time;  // lookTime
-    u16 held;       // playerItemStack: its item (nought, air, of one that is empty), if it has looked at all
+    u32 moved;      // ...how often that hand's had been put elsewhere by then (Inventory::hand_moved)
+    u16 held;       // ...its item (nought, air, of one that is empty), if it has looked at all
     u8 hand;        // ...and in which place of the hotbar it was
     bool looked;
 };

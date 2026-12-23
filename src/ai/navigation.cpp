@@ -75,10 +75,10 @@ proto::BlockPos surface_position(const world::Dimension& blocks, proto::BlockPos
     Cells cells(blocks);
     const i32 min_y = cells.min_y(), max_y = cells.max_y();
     if (world::is_air(cells.block(pos.x, pos.y, pos.z))) {
-        i32 y = std::min(pos.y - 1, max_y);
+        i32 y = std::min(java_sub(pos.y, 1), max_y);  // (from the lowest there is that is the highest, and so it is in vanilla)
         while (y >= min_y && world::is_air(cells.block(pos.x, y, pos.z))) --y;
         if (y >= min_y) return {pos.x, y + 1, pos.z};
-        y = std::max(pos.y + 1, min_y);
+        y = std::max(java_add(pos.y, 1), min_y);
         while (y <= max_y && world::is_air(cells.block(pos.x, y, pos.z))) ++y;
         pos.y = y;
     }
@@ -521,11 +521,9 @@ void nav_next_pos(const Nav& nav, const Self& self, double out[3]) {
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {
     return (proto::gen::state::kFaceFull[blocks.block(pos.x, pos.y - 1, pos.z)] & proto::gen::state::kSolidRender) != 0;
 }
-namespace {
-// BlockState.entityCanStandOn(level, pos, mob): "Block.isFaceFull(getCollisionShape(level, pos, CollisionContext.of(entity)),
-// Direction.UP)", of what flies at `y`: the top of the shape is whole. Of the two blocks that ask who it is, scaffolding is one
-// to who is above it (ScaffoldingBlock.getCollisionShape: "context.isAbove(Shapes.block(), pos, true)") and powder snow to
-// nobody: none of what flies walks on it. (Of what a piston is moving, whose shape is its block entity's: none.)
+// (Of the two blocks that ask who it is, scaffolding is one to who is above it - ScaffoldingBlock.getCollisionShape:
+// "context.isAbove(Shapes.block(), pos, true)" - and powder snow to nobody: none of who asks here walks on it. Of what a piston
+// is moving, whose shape is its block entity's: none.)
 bool can_stand_on(const world::Dimension& blocks, proto::BlockPos pos, double y) {
     namespace physics = proto::gen::physics;
     const world::BlockState s = blocks.block(pos.x, pos.y, pos.z);
@@ -533,7 +531,6 @@ bool can_stand_on(const world::Dimension& blocks, proto::BlockPos pos, double y)
         return y > static_cast<double>(pos.y) + 1.0 - 9.999999747378752e-6;
     return world::collision_face_full(s, world::kUp);
 }
-}  // namespace
 
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos, double y) {
     if (UNLIKELY(flying(nav)) && nav.kind != mobs::kNavBee) return can_stand_on(blocks, pos, y);

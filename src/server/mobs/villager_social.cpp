@@ -74,9 +74,8 @@ void VillagerMind::barter_start(T& t, const Row&, void* state) {
     });
 }
 
-// tick, once they stand together: they tell each other what they have heard, and of what it has much half a stack goes to the
-// other
-// - food, if it needs any or this is a farmer; a farmer's wheat; and what the other's trade asks for.
+// tick, once they stand together: it is told what the other has heard, and of what it has much half a stack goes to the other -
+// food, if that needs any or this is a farmer; a farmer's wheat; and what the other's trade asks for.
 void VillagerMind::barter_tick(T& t, const Row&, void* state) {
     const BarterState& s = *static_cast<BarterState*>(state);
     Game& g = t.g;
@@ -117,7 +116,8 @@ void VillagerMind::throw_half(T& t, u32 target_slot, Pred&& pred) {
     for (ItemStack& s : Villagers::inventory(g, t.row)) {
         if (s.empty() || !pred(s)) continue;
         const u32 has = s.count(), of = has > s.max_stack() / 2 ? has / 2 : has > 24 ? has - 24 : 0;
-        if (of == 0) continue;
+        if (of == 0 && has <= s.max_stack() / 2) continue;
+        if (of == 0) return;  // (one that does not stack: half of it is nothing, and further it does not look)
         ItemStack thrown = s.with_count(of);
         s.shrink(of);
         Behaviors::throw_item(g, t.slot, std::move(thrown), {g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]});
@@ -257,7 +257,8 @@ constinit const BehaviorOps kBehaviorOpsPlayTagWithOtherKids = {.can_start = Vil
 
 bool VillagerMind::follow_can_start(T& t, const Row&, void*) {
     const u32 pi = t.g.trading_player(t.row);
-    return pi != kNone && t.g.alive(t.row) && !t.self.in_water && t.g.movers_[t.slot].vitals.hurt_time <= 0 &&  // wasHurtRecently
+    // wasHurtRecently: "hurtTime > 0", which the tick counts down ahead of the brain in vanilla and behind it here
+    return pi != kNone && t.g.alive(t.row) && !t.self.in_water && t.g.movers_[t.slot].vitals.hurt_time <= 1 &&
            distance_sqr(t.g, t.row, pi) <= 16.0;
 }
 void VillagerMind::follow(T& t, const Row& row, void*) {  // followPlayer
@@ -289,15 +290,16 @@ void VillagerMind::show(T& t, ItemStack stack, float chance) {
 
 // findItemsToDisplay: when the player holds something else than when it last looked, what it gives for that. (Vanilla keeps the
 // player's stack itself, and one that is used up where it is becomes an empty one without being another: what was shown for it is
-// shown on. So it is here, as long as the player's hand is the same.)
+// shown on. So it is here, if it is the hand it was and nobody took that stack out of it whole.)
 void VillagerMind::look_at_offers(T& t, ShowTradesState& s, u32 target) {
     Game& g = t.g;
     const ItemStack& held = g.equipment(target, kHand);
+    const Inventory& inv = g.players_[target].menu.inv;
     const u16 item = held.empty() ? u16{0} : static_cast<u16>(held.item());
-    const u8 hand = static_cast<u8>(g.players_[target].menu.inv.selected);
-    if (s.looked && s.hand == hand && item == 0) s.held = 0;
+    const entity::Handle whose = g.ents_.handle(target);
+    if (s.looked && item == 0 && s.whose == whose && s.hand == inv.selected && s.moved == inv.hand_moved) s.held = 0;
     if (s.looked && s.held == item) return;
-    s.looked = true, s.held = item, s.hand = hand;
+    s.looked = true, s.held = item, s.whose = whose, s.hand = inv.selected, s.moved = inv.hand_moved;
     s.count = 0;
     if (item == 0) return;
     const item::Offers& offers = *g.offers_of(t.row);
