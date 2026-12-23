@@ -40478,8 +40478,9 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
     /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
-    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) One value is another, as in
-    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it."""
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Two values are others, as in
+    vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, and whether
+    a dolphin, which is made to, picks things up."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40508,6 +40509,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         one, other = _as_made(kind, egg), _as_made(kind, command)
         if "anger_end_time" in one:
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+        if kind == "dolphin":
+            assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
@@ -47277,6 +47280,8 @@ OWN_KEYS = {
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
+    "glow_squid": {"DarkTicksRemaining": "77"},
+    "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
