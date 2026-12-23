@@ -44,7 +44,7 @@ def _piglin_shows(e, what: str) -> bool:
     return e.data.get(PIGLIN_SHOWS[what], (0, False))[1]
 
 
-def _heard_since(a: Client, mark: int, sound: str) -> int:
+def _piglin_heard_since(a: Client, mark: int, sound: str) -> int:
     return [s[0] for s in a.sounds[mark:]].count(mc.SOUND[sound])
 
 
@@ -72,7 +72,7 @@ def test_piglins_give_something_for_gold(srv: Server):
     step_game(a, 1)
     assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == 3, (piglin.equipment, left())
     assert _piglin_is_at(a, piglin) == {"core", "admire_item"} and _memories(a, piglin)["admiring_item"] == "true (ttl)", _brain(a, piglin)
-    assert _heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1, a.sounds[mark:]
     _use_on(a, piglin, None)
     assert left() == 3
     # (ADMIRING_ITEM is there for 119 ticks, and gone in the one behind them - from which it has the time, and not from the second.)
@@ -192,13 +192,13 @@ def test_piglins_let_be_who_wears_gold(srv: Server):
     # from there on with a chance of a thousandth more each tick: not once in two hundred is e to the minus twenty.)
     run_command(a, "give @s gold_ingot")
     mark = len(a.sounds)
-    assert _until(a, lambda: _heard_since(a, mark, "kEntityPiglinJealous"), 300) is not None, _brain(a, piglin)
+    assert _until(a, lambda: _piglin_heard_since(a, mark, "kEntityPiglinJealous"), 300) is not None, _brain(a, piglin)
     run_command(a, "clear @s gold_ingot")
     mark = len(a.sounds)
     run_command(a, "clear @s golden_boots")
     assert _until(a, lambda: _memories(a, piglin)["attack_target"] != "-", 21) is not None, _brain(a, piglin)
     assert _memories(a, piglin)["attack_target"] == "Alice" and _piglin_is_at(a, piglin) == {"core", "fight"}, _brain(a, piglin)
-    assert _heard_since(a, mark, "kEntityPiglinAngry") == 1, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinAngry") == 1, a.sounds[mark:]
     assert piglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4, piglin.data
     step_game(a, 21)
     assert _memories(a, young)["attack_target"] == "-" and _piglin_is_at(a, young) == {"core", "idle"}, _brain(a, young)
@@ -390,7 +390,7 @@ def test_piglins_hunt_and_feast(srv: Server):
             assert memory["hunted_recently"] == "true (ttl)" and memory["angry_at"] == after()[0] + " (ttl)", memory
             assert _piglin_is_at(a, e) == {"core", "fight"}, _brain(a, e)
         assert _memories(a, them[2])["hunted_recently"] == "-"
-        assert _heard_since(a, mark, "kEntityPiglinAngry") == 2, a.sounds[mark:]
+        assert _piglin_heard_since(a, mark, "kEntityPiglinAngry") == 2, a.sounds[mark:]
         return them, hoglin
 
     def feasts(dance: bool) -> list:
@@ -404,7 +404,7 @@ def test_piglins_hunt_and_feast(srv: Server):
             assert _place(a, e, "celebrate_location") == tuple(math.floor(v) for v in hoglin.pos), memory
             assert (memory["attack_target"], memory["angry_at"], memory["dancing"]) == ("-", "-", "true (ttl)" if dance else "-"), memory
             assert _piglin_is_at(a, e) == {"core", "celebrate"} and _piglin_shows(e, "kIsDancing") == dance, (_brain(a, e), e.data)
-        assert _heard_since(a, mark, "kEntityPiglinCelebrate") == 2, a.sounds[mark:]
+        assert _piglin_heard_since(a, mark, "kEntityPiglinCelebrate") == 2, a.sounds[mark:]
         return them
 
     feasts(False)
@@ -441,7 +441,7 @@ def test_piglins_keep_away_from_some(srv: Server):
     assert _memories(a, far)["nearest_visible_zombified"] == _memories(a, near)["nearest_visible_zombified"] != "-", _memories(a, far)
     assert _piglin_is_at(a, near) == {"core", "avoid"} and _memories(a, near)["avoid_target"].endswith(" (ttl)"), _brain(a, near)
     assert _piglin_is_at(a, far) == {"core", "idle"} and _memories(a, far)["avoid_target"] == "-", _brain(a, far)
-    assert _heard_since(a, mark, "kEntityPiglinRetreat") >= 1, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinRetreat") >= 1, a.sounds[mark:]
     # (It flees for five seconds at the least, of which it has had two: that it is at ease within the turns of two sensors is that it
     # has seen that there is nobody.)
     run_command(a, "kill @e[type=zombified_piglin]")
@@ -498,7 +498,7 @@ def test_piglins_flee_when_hoglins_are_more(srv: Server):
         mark = len(a.sounds)
         run_command(a, "damage @e[tag=p0,limit=1] 1 minecraft:mob_attack by @e[tag=h0,limit=1]")
         step_game(a, 1)
-        return them, _heard_since(a, mark, "kEntityPiglinRetreat")
+        return them, _piglin_heard_since(a, mark, "kEntityPiglinRetreat")
 
     # Two hoglins, and two piglins: "hoglinCount > piglinCount + 1" is not so.
     them, heard = hurt_beside(2)
@@ -561,8 +561,8 @@ def test_piglins_become_zombified_outside_the_nether(srv: Server):
     assert set(of_type(a, "kPiglin")) == stay and not of_type(a, "kPiglinBrute"), a.entities
     made = {round(e.pos[2] - z): e for e in of_type(a, "kZombifiedPiglin").values()}
     assert set(made) == {0, 4, -4} and all(e.pos[0] == x for e in made.values()), [e.pos for e in made.values()]
-    assert _heard_since(a, mark, "kEntityPiglinConvertedToZombified") == 2, a.sounds[mark:]
-    assert _heard_since(a, mark, "kEntityPiglinBruteConvertedToZombified") == 1, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinConvertedToZombified") == 2, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinBruteConvertedToZombified") == 1, a.sounds[mark:]
     kept = lambda tag, path: _entity_tag(a, f"@e[tag={tag},limit=1]", path)     # noqa: E731
     assert [kept("grown", key) for key in ("CustomName", "equipment.mainhand.id", "equipment.feet.id", "CanPickUpLoot", "IsBaby")] == \
         ['"Gus"', '"minecraft:golden_sword"', '"minecraft:golden_boots"', "1b", "0b"]
@@ -579,7 +579,7 @@ def test_piglins_become_zombified_outside_the_nether(srv: Server):
     mark = len(a.sounds)
     step_game(a, 4)
     assert set(of_type(a, "kPiglin")) == {calm.id} and not of_type(a, "kZombifiedPiglin") and counted("calm") == ["303"], a.entities
-    assert _heard_since(a, mark, "kEntityPiglinConvertedToZombified") == 0, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kEntityPiglinConvertedToZombified") == 0, a.sounds[mark:]
 
 
 @test()
@@ -650,7 +650,7 @@ def test_piglins_give_up_what_they_cannot_reach(srv: Server):
     run_command(a, f'summon item {x + 4} {y} {z} {{Item:{{id:"minecraft:gold_ingot"}}}}')
     about_it = lambda: "admire_item" in _piglin_is_at(a, piglin)        # noqa: E731
     assert _until(a, about_it, 21) is not None, _brain(a, piglin)
-    assert _heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1 and _memories(a, piglin)["nearest_visible_wanted_item"] != "-", _memories(a, piglin)
+    assert _piglin_heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1 and _memories(a, piglin)["nearest_visible_wanted_item"] != "-", _memories(a, piglin)
     # It counts from nought in the tick behind this one, and has had enough where it finds more than two hundred: in the 203rd. (That it
     # is about it is a memory of 119 ticks, made anew in the tick it is gone in.)
     assert _until(a, lambda: not about_it(), 210) == 203, _memories(a, piglin)
@@ -746,7 +746,7 @@ def test_piglins_shoot_and_step_back(srv: Server):
     assert _until(a, lambda: of_type(a, "kArrow"), 45) is not None, _brain(a, archer)        # ("20 + random.nextInt(20)")
     (arrow,) = of_type(a, "kArrow").values()
     assert arrow.object_data == archer.id and arrow.spawned[1][0] < -1.0, (arrow.object_data, arrow.spawned)
-    assert _heard_since(a, mark, "kItemCrossbowShoot") == 1, a.sounds[mark:]
+    assert _piglin_heard_since(a, mark, "kItemCrossbowShoot") == 1, a.sounds[mark:]
 
     _piglins_gone(a)
     run_command(a, "effect give @s instant_health 1 4")
@@ -786,7 +786,7 @@ def test_piglins_a_brute_is_not_bought(srv: Server):
     change_mode(a, "gamemode survival")
     assert _count_of(a, 36) == 2
     assert _until(a, lambda: _memories(a, brute)["attack_target"] == "Alice", 21) is not None, _brain(a, brute)
-    assert _piglin_is_at(a, brute) == {"core", "fight"} and _heard_since(a, mark, "kEntityPiglinBruteAngry") >= 1, (_brain(a, brute), a.sounds[mark:])
+    assert _piglin_is_at(a, brute) == {"core", "fight"} and _piglin_heard_since(a, mark, "kEntityPiglinBruteAngry") >= 1, (_brain(a, brute), a.sounds[mark:])
     assert _memories(a, piglin)["attack_target"] == "-", _memories(a, piglin)
     settle(a, ticks=12)         # (a blow in the ten ticks behind the last hurts nobody)
     step_game(a, 11)

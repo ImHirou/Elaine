@@ -20,9 +20,7 @@
 // what a bolt's tag says of its fire is not counted down. Whom a storm strikes of several is drawn, and the order they are
 // numbered in is that of a grid's cells.
 //
-// What is NOT here:
-//   * CopperGolem.thunderHit, behind Entity's: a stage less weathered - none weathers here, and none is shown weathered;
-//   * the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE).
+// What is NOT here: the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE).
 #include <algorithm>
 #include <limits>
 
@@ -251,7 +249,6 @@ bool Game::changed_before(u32 row, u32 bolt) {
 void Game::struck_by_lightning(u32 row, u32 bolt) {
     const u32 type = ents_.type[row], slot = ents_.slot[row];
     const entity::Handle who = ents_.handle(row);
-    const DamageSource source = entity::damage_of(dmg::kLightningBolt);  // (nobody's: the bolt is not named, nor whose it is)
     if (const auto fn = hooks_of(type).struck; UNLIKELY(fn != nullptr)) {
         if (fn(*this, row, bolt)) return;
         if ((row = ents_.resolve(who)) == kNone) return;
@@ -266,7 +263,7 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
             take_down(slot, ents_.by_slot(bolt));
             return;
         case entity_type::kTurtle:  // Turtle.thunderHit: "hurtServer(level, damageSources().lightningBolt(), Float.MAX_VALUE)"
-            hurt(row, source, std::numeric_limits<float>::max());
+            hurt(row, entity::damage_of(dmg::kLightningBolt), std::numeric_limits<float>::max());
             return;
         case entity_type::kMooshroom: {  // MushroomCow.thunderHit: of the other colour, once a bolt - and that is all
             if (changed_before(row, bolt)) return;
@@ -286,8 +283,17 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
             break;
         default: break;
     }
-    // Entity.thunderHit: "setRemainingFireTicks(remainingFireTicks + 1); if (remainingFireTicks == 0) igniteForSeconds(8.0f)" - a
-    // tick of fire for whoever has none, for that is nought already; and a player's rest at -20.
+    thunder_hit(row);
+    // Creeper.thunderHit, behind that: it is charged, dead or alive.
+    if (type == entity_type::kCreeper && (row = ents_.resolve(who)) != kNone)
+        ents_.set_monster(row, entity::cold::kPowered, true, ed::creeper::kIsPowered);
+}
+
+// Entity.thunderHit: "setRemainingFireTicks(remainingFireTicks + 1); if (remainingFireTicks == 0) igniteForSeconds(8.0f)" - a
+// tick of fire for whoever has none, for that is nought already; and a player's rest at -20 -, and the blow.
+void Game::thunder_hit(u32 row) {
+    const u32 slot = ents_.slot[row];
+    const entity::Handle who = ents_.handle(row);
     const bool burns_on = slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || row < players_.size());
     // (What has no tick here has nobody to count its fire down: it is as its tag said again behind the blow, which is where
     // vanilla's next tick has it. What it dies of finds it alight: what it leaves is cooked.)
@@ -305,12 +311,9 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
         if (fire == 0) ignite(row, 8.0f);
         wake(slot);
     }
-    hurt(row, source, 5.0f);
+    hurt(row, entity::damage_of(dmg::kLightningBolt), 5.0f);  // (nobody's: the bolt is not named, nor whose it is)
     if (alight)
         if (const u32 now = ents_.resolve(who); now != kNone) ents_.make_cold(now).fire = kept_fire;
-    // Creeper.thunderHit, behind that: it is charged, dead or alive.
-    if (type == entity_type::kCreeper && (row = ents_.resolve(who)) != kNone)
-        ents_.set_monster(row, entity::cold::kPowered, true, ed::creeper::kIsPowered);
 }
 
 // Pig.thunderHit: "convertTo(EntityTypes.ZOMBIFIED_PIGLIN, ConversionParams.single(this, false, true), zp -> {

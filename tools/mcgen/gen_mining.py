@@ -510,6 +510,7 @@ MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact"),
               "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity"),
               "kSnifferDigging": ("minecraft:gameplay/sniffer_digging", "minecraft:gift"),
+              "kPandaSneeze": ("minecraft:gameplay/panda_sneeze", "minecraft:gift"),
               "kTurtleGrow": ("minecraft:gameplay/turtle_grow", "minecraft:gift"),
               "kPiglinBartering": ("minecraft:gameplay/piglin_bartering", "minecraft:barter")}
 # ...and what a fishing rod draws out of the water (FishingHook.retrieve: BuiltInLootTables.FISHING), whose three tables name no
@@ -1113,11 +1114,11 @@ class LootCompiler:
         if "conditions" in e or "functions" in e:
             die(f"{self.where}: the loot table format changed")
         weight = e.get("weight", 1)
-        if not isinstance(weight, int) or not 1 <= weight <= 255:
+        if not isinstance(weight, int) or not 1 <= weight <= 0xFFFF:     # (a panda's sneeze: nothing weighs 699)
             die(f"{self.where}: an entry that weighs {weight}")
         if not isinstance(quality, int) or not -128 <= quality <= 127:
             die(f"{self.where}: an entry of the quality {quality}")
-        weight |= (quality & 0xFF) << 8     # (what an entry weighs, and by how much more for a point of luck: one number of its row)
+        weight |= (quality & 0xFF) << 16     # (what an entry weighs, and by how much more for a point of luck: one number of its row)
         cond = self.cond(e.get("condition"))
         if kind == "minecraft:item":
             self.keys(e, {"type", "name", "condition", "modifier", "weight"}, kind)
@@ -1458,8 +1459,7 @@ struct Func {
 // nothing is not there.
 struct Entry {
     unsigned char kind, n;
-    unsigned short cond, a, refs;
-    unsigned char weight;
+    unsigned short cond, a, refs, weight;
     signed char quality;
 };
 // A pool: from `rolls_min` to `rolls_max` rolls (one draw, unless they are the same) over the `nentries`
@@ -1522,7 +1522,7 @@ struct Chest {
         o.extend(f"    {{func::{k}, {'filter' if k == 'kFiltered' else 'number'}::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
                  for k, how, add, cond, a, b, c in self.funcs)
         o.append(f"}};\ninline constexpr Entry kEntries[{max(len(self.entries), 1)}] = {{\n")
-        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w & 0xFF}, {((w >> 8) ^ 0x80) - 0x80}}},\n"
+        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w & 0xFFFF}, {((w >> 16) ^ 0x80) - 0x80}}},\n"
                  for k, n, cond, a, refs, w in self.entries)
         o.append(f"}};\ninline constexpr Pool kPools[{max(len(self.pools), 1)}] = {{\n")
         o.extend(f"    {{{cond}, {entries}, {funcs}, {ne}, {n}, {lo}, {hi}}},\n" for cond, entries, ne, lo, hi, funcs, n in self.pools)
