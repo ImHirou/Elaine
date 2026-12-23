@@ -114,9 +114,10 @@ void Game::tame_eats(u32 row) {
 // (float) foodProperties.nutrition() : defaultHeal); playEatingSound()"
 void Game::feed_tame(u32 row, u32 pi, u32 hand, float factor, float otherwise) {
     const Player& p = players_[pi];
-    const item::Edible of = item::edible_of(hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]);
+    u32 nutrition = 0;
+    const bool food = item::food_of(hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand], nutrition);
     use_up_food(row, pi, hand);
-    heal(row, of.consumed() && of.food ? factor * static_cast<float>(of.nutrition) : otherwise);
+    heal(row, food ? factor * static_cast<float>(nutrition) : otherwise);
     tame_eats(row);
 }
 

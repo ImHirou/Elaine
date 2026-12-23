@@ -166,13 +166,14 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
-// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
-// ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
+// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and whatever a class of its own says of it
+// (a nautilus).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
+    if (const auto fn = hooks_of(type).can_use_slot; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row, slot); says != Answer::kSuper) return says == Answer::kYes;
     const entity::Cold* c = ents_.cold(row);
     if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
-    if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
         static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
@@ -201,8 +202,9 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
-        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f);
+        u32 sound = equip_sound(type, slot, stack);
+        if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
+        play_sound(sound, gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);

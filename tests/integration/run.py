@@ -40514,7 +40514,9 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
-         "turtle": {"home_pos"}, "phantom": {"anchor_pos"}}      # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+         "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+         # (NautilusAi.initMemories: how long a pufferfish is let be)
+         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
 NO_ANGER_AS_MADE = {"bee"}
@@ -47375,6 +47377,10 @@ OWN_KEYS = {
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
+    # TamableAnimal's and, of the second, ZombieNautilus's
+    "nautilus": {"Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b", "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
+    "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+                        "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
@@ -47405,8 +47411,7 @@ OWN_KEYS = {
                  "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's.
+    # TamableAnimal's and Cat's; Allay's; AbstractPiglin's and Piglin's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47414,8 +47419,6 @@ OWN_KEYS = {
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},
-    "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
-                        "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
     "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",

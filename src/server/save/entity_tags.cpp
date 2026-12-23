@@ -131,12 +131,9 @@ void read_anger(nbt::Tag tag, Tag& out) {
 constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
                                               "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
-constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
 constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
-constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
-                                            "CanJoinRaid",   "RaidId",       "SpellTicks"};
 constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
@@ -148,7 +145,6 @@ constexpr struct {
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kVillager, kVillagerKeys},
-    {entity_type::kZombieNautilus, kNautilusKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
                           [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),

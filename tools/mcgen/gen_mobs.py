@@ -486,6 +486,7 @@ PORTED_MIND = {
 #                 "strider" (lava there; and to one that is in lava nothing else will do: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes ("nothing": null)
+#     food_lines  the lines isFood begins with, of a class whose food goes by what it asks first: its own code has the rest
 #     offspring_lines  the lines getBreedOffspring begins with, of a class that asks its partner first what the two make
 #     branches    {method: {a line that branches: (the method it asks, what that answers)}}: a method that is read past its first
 #                 label, and the question that every class whose goals it adds answers so
@@ -614,7 +615,7 @@ PORTED_MOBS = {
             "getInLoveTime": "ported", "getLoveCause": "ported", "isInLove": "ported",
             "resetLove": "ported", "canMate": "ported",
             "spawnChildFromBreeding": "ported", "finalizeSpawnChildFromBreeding": "ported",
-            "handleEntityEvent": "client", "getDismountLocationForPassenger": "elsewhere",
+            "handleEntityEvent": "client", "getDismountLocationForPassenger": "elsewhere",     # (gen_riding: exit)
         },
     },
     "AbstractCow": {
@@ -1919,8 +1920,12 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             die(f"{where}.{key}: {entry['class']}.{method} reads {first(method)!r}, not {expected!r}")
 
     food = entry.get("food", "#")
-    # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
-    says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
+    if "food_lines" in entry:
+        if methods.get("isFood") != entry["food_lines"]:
+            die(f"{where}.food_lines: {entry['class']}.isFood reads {methods.get('isFood')}")
+    else:
+        # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
+        says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
     young = entry.get("offspring", "")
     if "offspring_lines" in entry:
         if methods.get("getBreedOffspring") != entry["offspring_lines"]:
@@ -1976,8 +1981,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
                                      m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif "baby" in entry and entry["baby"][0] == "scaled":
-        # ("EntityTypes.HORSE.getDimensions().withAttachments(..).scale(0.7f)": where who rides one sits is gen_riding's.)
-        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.withAttachments\(.*\)\.scale\({entry['baby'][1]!r}f\)", m.group(1)):
+        # ("EntityTypes.HORSE.getDimensions().withAttachments(..).scale(0.7f)": where who rides one sits is gen_riding's. A nautilus's
+        # has the two the other way round.)
+        scale, seats = rf"\.scale\({entry['baby'][1]!r}f\)", r"\.withAttachments\(.*\)"
+        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)(?:{seats}{scale}|{scale}{seats})", m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif "baby" in entry and entry["baby"][0] == "half":
         # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
