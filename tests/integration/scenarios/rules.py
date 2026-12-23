@@ -228,28 +228,32 @@ def rules_everybody_is_answerable(srv: Server):
 @test()
 def rules_how_many_may_crowd(srv: Server):
     """max_entity_cramming: three cows in one place are two too many where it is two - each is hurt one tick in four that it has two
-    others in it -, and as many as like where it is nought."""
+    others in it -, and as many as like where it is nought. And it is asked with every tick: of those too who stood there long before
+    somebody changed it."""
     a = wet_start(srv)
     x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
 
-    def crowd() -> int:
-        """How many hits three cows in a hole one block wide take in forty ticks."""
+    def crowd(*rules: str) -> list:
+        """How many hits three cows in a hole one block wide take in forty ticks by each of these."""
         for i in range(3):
             _mob(a, "kCow", f"summon cow {x} {y} {z} {{{NO_SPEED},Health:10f}}")
-        mark = len(a.damage_events)
-        step_game(a, 40)
-        hits = [e for e in a.damage_events[mark:] if e[1] == mc.DAMAGE_TYPE["minecraft:cramming"]]
+        hits = []
+        for rule in rules:
+            _rule(a, "max_entity_cramming", rule)
+            mark = len(a.damage_events)
+            step_game(a, 40)
+            hits.append([e[1] for e in a.damage_events[mark:]].count(mc.DAMAGE_TYPE["minecraft:cramming"]))
         run_command(a, "kill @e[type=cow]")
         step_game(a, 22)
-        return len(hits)
+        return hits
 
     bx, by, bz = math.floor(x), math.floor(y), math.floor(z)
     for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         run_command(a, f"fill {bx + dx} {by} {bz + dz} {bx + dx} {by + 1} {bz + dz} glass")
-    _rule(a, "max_entity_cramming", "0")
-    assert crowd() == 0
-    _rule(a, "max_entity_cramming", "2")
-    assert crowd() > 0
+    assert crowd("0") == [0]
+    assert crowd("2")[0] > 0
+    none, some = crowd("24", "2")
+    assert none == 0 and some > 0, (none, some)
 
 
 @test()

@@ -142,15 +142,15 @@ of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 (`gather_near`; `living_in` for the ones that touch it): a mannequin is hurt like anybody. It is not thrown:
 `push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
 
-One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
-was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
-is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest. And nobody rests who is one of too many
-(`max_entity_cramming`): each of them draws in every tick whether that hurts it, though all stand in one place and push
-nobody. Where a chunk stops ticking whoever rests in it is woken too
-(`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
-behind the boxes, once a chunk) but a horse and its kin, whose own `isPushable` asks nothing of the kind
-(`EntityPhysics::pushed_anyhow`).
+One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`),
+what was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A
+shulker is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at
+rest that it touches - but not for another shulker, or two that touch would never rest. And nobody rests who is one of too
+many (`max_entity_cramming`): each of them draws in every tick whether that hurts it, though all stand in one place and push
+nobody - and everybody is woken when that rule is changed (`put_game_rule`). Where a chunk stops ticking whoever rests in it
+is woken too (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`:
+`push_entities` asks behind the boxes, once a chunk) but a horse and its kin, whose own `isPushable` asks nothing of the
+kind (`EntityPhysics::pushed_anyhow`).
 
 ## What is heard of it
 

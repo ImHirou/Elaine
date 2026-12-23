@@ -61,6 +61,9 @@ void Game::put_game_rule(u32 rule, i32 value) {
     else
         this->*f.number = value;
     if (kGameRules[rule].setting == Setting::kSpawnMonsters) update_mob_spawning_flags();
+    // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)
+    if (kGameRules[rule].setting == Setting::kMaxEntityCramming)
+        for (u32 slot = 0; slot < movers_.size(); ++slot) wake(slot);
 }
 
 }  // namespace server

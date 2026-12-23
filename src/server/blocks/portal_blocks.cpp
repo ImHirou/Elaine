@@ -512,11 +512,10 @@ void Game::tick_gateways() {
 
 // TheEndGatewayBlockEntity.triggerCooldown: "entity.teleportCooldown = 40; level.blockEvent(pos, blockState.getBlock(),
 // 1, 0); setChanged(level, pos, blockState)". The `pos` that entityInside is given is the one BlockPos of the walk over the
-// blocks an entity is in, which goes on from there while the event waits with it: by the time that is run it is the last block of
-// them
-// (`told_at`: phys::Scratch::walk_ends). So of an item, which is in the gateway alone, clients see the beam, and the event sets
-// the forty ticks once more, a tick later: the next is let in after forty-one. Of whoever is in the block above it too - an armor
-// stand, a cow, a player on their feet - there is no gateway at that place, nobody is told, and it is forty.
+// blocks an entity is in, which goes on from there while the event waits with it: by the time that is run it is the last of
+// those blocks (`told_at`: phys::Scratch::walk_ends). So of an item, which is in the gateway alone, clients see the beam, and
+// the event sets the forty ticks once more, a tick later: the next is let in after forty-one. Of whoever is in the block above
+// it too - an armor stand, a cow, a player on their feet - there is no gateway at that place, nobody is told, and it is forty.
 void Game::trigger_cooldown(BlockPos pos, BlockPos told_at) {
     Gateway* g = gateway_at(pos);
     if (!g) return;
