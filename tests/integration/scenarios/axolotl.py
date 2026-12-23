@@ -50,13 +50,24 @@ def test_axolotl_hunts_what_swims_and_then_nobody_for_two_minutes(srv: Server):
     assert "Cod" in memory["visible_mobs"] and "Pig" in memory["visible_mobs"], memory
     assert (memory["nearest_attackable"], memory["attack_target"], memory["has_hunting_cooldown"]) == ("-", "-", "-"), memory
 
-    # The cod in the water: it is after it with its sensors' next turns - and here it may go there. (On the bottom, as it is itself: it
-    # reaches 0.83 of a block to every side, and neither up nor down.)
-    run_command(a, "tp @e[tag=cod,limit=1] 16.5 -60 8.5")
-    run_command(a, "attribute @e[tag=lotl,limit=1] movement_speed base set 1")
+    # The cod in the water: it is after it with its sensors' next turns. (On the bottom, as it is itself: it reaches 0.83 of a block
+    # to every side, and neither up nor down.)
+    run_command(a, "tp @e[tag=cod,limit=1] 15.5 -60 5.5")
     del a.sounds[:]
     assert _until(a, lambda: _memories(a, lotl)["attack_target"] == "Cod", 45) is not None, _brain(a, lotl)
     assert _brain(a, lotl)["activities"] == ["core", "fight"], _brain(a, lotl)
+    # Where it was off to as it idled is drawn, and it goes on to there until it is after somebody - one time in four to the upper of the
+    # two blocks of water. From up there no path goes down to the cod: a cell that touches the ground is a WATER_BORDER, and straight
+    # down only WATER is gone into (AmphibiousNodeEvaluator.isVerticalNeighborValid). It ends over the cod, and there the axolotl swims
+    # rounds, too high to bite. So it stays on the bottom until its walk is to the cod: that is planned anew for a target more than
+    # two blocks from the last (MoveToTargetSink), so the cod is put elsewhere twice, each further off than that from where it was
+    # before. Then it is given its speed: three blocks, 0.32 a tick at the most.
+    for at in ("15.5 -60 11.5", "16.5 -60 8.5"):
+        run_command(a, f"tp @e[tag=cod,limit=1] {at}")
+        step_game(a, 3)
+    step_game(a, 20)
+    assert S["kEntityAxolotlAttack"] not in [sound[0] for sound in a.sounds], a.sounds
+    run_command(a, "attribute @e[tag=lotl,limit=1] movement_speed base set 1")
     bites = lambda: [sound for sound in a.sounds if sound[0] == S["kEntityAxolotlAttack"]]      # noqa: E731
     first = _until(a, lambda: bool(bites()), 120)
     assert first is not None and _entity_tag(a, "@e[tag=cod,limit=1]", "Health") == "1.0f", (lotl.pos, _brain(a, lotl))
@@ -274,15 +285,20 @@ def test_axolotl_out_of_the_water_goes_back_to_it(srv: Server):
     is none it does not know where to."""
     a = brain_start(srv)
     run_command(a, "fill 14 -61 6 17 -61 10 water")
-    lotl = _axolotl(a, 11.5, 8.5, 'Tags:["lotl"]')
-    lost = _axolotl(a, 11.5, 30.5, 'Tags:["lost"],' + NO_SPEED)
+    lotl = _axolotl(a, 13.2, 8.5, 'Tags:["lotl"],Rotation:[-90.0f,0.0f]')
+    # (Six blocks from the pond, and seven.)
+    near, lost = (_axolotl(a, x, 9.5, "Rotation:[-90.0f,0.0f]," + NO_SPEED) for x in (8.5, 7.5))
     wet = lambda e: 14 <= e.pos[0] <= 18 and 6 <= e.pos[2] <= 11 and e.pos[1] < -60.2       # noqa: E731
-    # (It looks in its first tick, and goes three blocks by 0.0124 of one a tick: a speed of 0.15, half of that on land - which is its
-    # input as well as what that is multiplied by, 0.0056 - over what the ground takes of it, 1 - 0.546.)
+    # They look in their first tick.
     step_game(a, 1)
-    assert re.search(r"x=14, y=-61, z=\d+", _memories(a, lotl)["walk_target"]), _memories(a, lotl)
-    assert _until(a, lambda: wet(lotl), 500) is not None, (lotl.pos, _brain(a, lotl))
-    assert not re.search(r"y=-61", _memories(a, lost)["walk_target"]), _memories(a, lost)
+    assert [_memories(a, e)["walk_target"] for e in (lotl, near)] == ["BlockPos{x=14, y=-61, z=8}", "BlockPos{x=14, y=-61, z=9}"]
+    assert "y=-61" not in _memories(a, lost)["walk_target"], _memories(a, lost)
+    # It goes 0.0124 of a block a tick: a speed of 0.15, half of that on land - which is its input as well as what that is multiplied
+    # by, 0.0056 - over what the ground takes of it, 1 - 0.546. So its whole width is over the pond, 0.375 behind the edge, in some
+    # 95 ticks: before its walk may be given up, which is after 150 to 250 (MoveToTargetSink, drawn). One that gives it up with its middle
+    # over the water and its side still on the edge looks for another column than its own (TryFindLiquid: "differsHorizontally"), turns
+    # round to it, and may be hundreds of ticks about it - in vanilla as here.
+    assert _until(a, lambda: wet(lotl), 140) is not None, (lotl.pos, _brain(a, lotl))
 
 
 @test()
