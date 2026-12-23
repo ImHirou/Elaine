@@ -249,7 +249,7 @@ the three strategies, the class's own rules, and the mob made, finished and hear
 `sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
 
 **Cats** (`CatSpawner`): once in 1200 ticks, by one of the players, in a village with over four beds held or in a witch's hut (whose pieces' boxes a
-chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`VillageSiege`): rolled for at the clock's marker
+chunk has: `kSwampHut`). **A siege** (`VillageSiege`): rolled for at the clock's marker
 `roll_village_siege` (`at_marker`), twenty zombies about a player who is in a village (`villages.md`).
 
 ## What a mob costs, and how long somebody lived there
