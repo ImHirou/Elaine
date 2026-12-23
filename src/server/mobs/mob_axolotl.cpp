@@ -188,7 +188,7 @@ struct ClassCode<Axolotl> {
     static void play_dead_start(T& t, const Row&, void*) {
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryWalkTarget);
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryLookTarget);
-        t.g.add_effect(t.row, entity::Effect{kPlayDeadTicks, static_cast<u8>(fx::kRegeneration), 0});
+        t.g.add_own_effect(t.row, entity::Effect{kPlayDeadTicks, static_cast<u8>(fx::kRegeneration), 0});
     }
     static bool play_dead_can_still_use(T& t, const Row&, void*) {
         return t.self.in_water && ai::has_memory(*t.brain, *t.def, mobs::kMemoryPlayDeadTicks);

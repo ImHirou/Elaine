@@ -1098,7 +1098,8 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     // DISCARDED) triggerOnDeathMobEffects(level, reason)" - of one that is discarded no effect does anything -, and what these do
     // may make entities.
     if (UNLIKELY(killed)) effects_of_the_dead(ents_.by_slot(slot), true);
-    unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
+    if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
+    unride(ents_.by_slot(slot), leaves);                              // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
         // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
         // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)

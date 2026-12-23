@@ -90,8 +90,9 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     if (mode != GameType::kSpectator) {
         set_camera(pi, pi);
     } else {
-        stop_riding(pi);  // a spectator rides nothing
-        stop_using(pi);   // ...and uses nothing: "stopUsingItem()"
+        if (UNLIKELY(p.shouldered)) empty_shoulders(pi);  // ...carries nobody
+        stop_riding(pi);                                  // a spectator rides nothing
+        stop_using(pi);                                   // ...and uses nothing: "stopUsingItem()"
     }
     // "EnchantmentHelper.stopLocationBasedEffects(this)" of who is a spectator from now on, runLocationChangedEffects of who was
     // one.
@@ -541,6 +542,8 @@ void Game::tick_players() {
         }
     }
     for (u32 pi = 0; pi < n; ++pi) {
+        // Player.aiStep ends with handleShoulderEntities.
+        if (UNLIKELY(players_[pi].shouldered) && !(ents_.flags[pi] & entity::flag::kGone)) tick_shoulders(pi);
         if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         update_swimming(pi);
         const u8 pose_before = ents_.pose[pi];

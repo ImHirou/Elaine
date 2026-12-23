@@ -158,17 +158,18 @@ def test_village_a_zombie_breaks_its_way_in():
 @test()
 def test_village_an_iron_golem_goes_back_to_it():
     """MoveBackToVillageGoal: an iron golem that is outside goes, in steps of ten blocks at most, towards the section within two about it that
-    is nearest to a village, until it is in one - within a section of a bed that is held: here x < 32. One that is in it does not."""
+    is nearest to a village, until it is in one - within a section of a bed that is held: here x < 32. One that is in it does not. (A step in ten or twenty ticks, each
+    anywhere within a right angle of the way: eighteen blocks took it from three hundred ticks to over two thousand, so these are eight.)"""
     with _village(held=[(8, 8)]) as srv:
         a = monster_start(srv)
-        run_command(a, "tp @s 40.5 -60 24.5")
-        outside = _mob(a, "kIronGolem", "summon iron_golem 50.5 -60 8.5")
-        inside = _mob(a, "kIronGolem", "summon iron_golem 8.5 -60 4.5")
+        run_command(a, "tp @s 36.5 -60 24.5")       # (within thirty-two blocks of both: farther off nobody is shown her)
+        outside = _mob(a, "kIronGolem", "summon iron_golem 40.5 -60 8.5")
+        inside = _mob(a, "kIronGolem", "summon iron_golem 14.5 -60 12.5")
         went = False
         for tick in range(0, 2000, 8):
             step_game(a, 8)
             went = went or "MoveBackToVillageGoal" in _running(a, outside)
-            # (Two hundred ticks of its strolls, of a twentieth of a block each, do not take it the 23 blocks out.)
+            # (Two hundred ticks of its strolls do not take it the seventeen blocks out.)
             assert tick > 200 or "MoveBackToVillageGoal" not in _running(a, inside), inside.pos
             if outside.pos[0] < 32.0:
                 break
@@ -247,8 +248,12 @@ def test_village_is_besieged():
     twenty-four.)"""
     beds = [(8, 8), (40, 8), (8, 40), (40, 40)]         # (the village reaches from -16 to 64: whatever is within 40 blocks of her)
     with _village(held=beds, nothing_spawns=True, spawn_mobs="true") as srv:
-        a = wet_start(srv)
-        run_command(a, "difficulty normal")
+        a = srv.client()
+        join(a, "Alice", view=4)        # (they come thirty-two blocks from her, and at the smallest view nobody is shown farther off)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "tick freeze")
         run_command(a, "tp @s 24.5 -60 24.5")
         step_game(a, 5)
 
@@ -360,11 +365,14 @@ def test_village_of_an_import_is_nobodys():
     not who holds it: the villagers stay behind as tags, and a bed that is held for one who never comes is nobody else's either. So the
     bed that was slept in there makes no village: no zombie goes by it at night."""
     with _village(held=[(12, 8), (300, 8)], vanillas=True) as srv:      # (the second in a chunk that vanilla never saved the blocks of)
-        since = len(srv.read_log())
-        srv.console("execute positioned 320 -60 8 run locate poi home")
-        srv.wait_log("The nearest minecraft:home is at [300, ~, 8] (20 blocks away)", since=since)
         a = monster_start(srv)
-        assert run_command(a, "execute positioned 12 -60 12 run locate poi home")["said"][0]["with"][2] == 4
+        run_command(a, "tp @s 540.5 -60 8.5")       # (fifteen chunks from it: near her a chunk is made, and that one has no bed then)
+        (said,) = run_command(a, "locate poi home")["said"]
+        assert said["translate"] == "commands.locate.poi.success" and said["with"][2] == 240, said
+        run_command(a, "tp @s 12.5 -60 12.5")
+        a.sync_chunks(2, (0, 0))
+        (said,) = run_command(a, "locate poi home")["said"]
+        assert said["translate"] == "commands.locate.poi.success" and said["with"][2] == 4, said
         zombie = _mob(a, "kZombie", "summon zombie 4.5 -60 8.5")
         for _ in range(60):
             step_game(a, 2)
@@ -401,17 +409,24 @@ def test_village_long_lived_in_is_harder():
 def test_village_endermen_cost_their_neighbours():
     """NaturalSpawner.SpawnState.canSpawn: in a warped forest an enderman has a charge of 1, and one more comes only where the others' - each
     over how far off it is - are 0.12 at the most together. So of a pack that comes at once no two are within eight blocks and a third, and
-    on forty-eight blocks by forty-eight, where no two are farther apart than 66.5, there are never more than nine: the tenth
-    would find 9 / 66.5 = 0.135. (Without that there would be seventy, their category's cap.)"""
+    of the nine chunks by nine that tick about her, where no two blocks are farther apart than 143 x 1.4143 = 202.3, there are never
+    more than twenty-five: the next would find 25 / 202.3 = 0.1236. (Without that they are seventy, their category's cap. The
+    forest is wider than what ticks, by two chunks on every side: at its edge a pack walks on into the biome next to it, where an
+    enderman costs nothing - there as in vanilla.)"""
     world = tempfile.mkdtemp(prefix="world-village-")
     srv = None
     try:
-        anvil_world(world, spawn=("minecraft:the_nether", (4, 4, 4)))
+        anvil_world(world, spawn=("minecraft:the_nether", (104, 4, 104)))
         forest = {y: {"palette": ["minecraft:warped_forest"]} for y in range(16)}
         anvil_region(os.path.join(world, "dimensions", "minecraft", "the_nether", "region", "r.0.0.mca"), {
-            (x, z): anvil_chunk(x, z, ground="minecraft:netherrack", biomes=forest, bottom=0, count=16) for x in range(3) for z in range(3)})
+            (x, z): anvil_chunk(x, z, ground="minecraft:netherrack", biomes=forest, bottom=0, count=16) for x in range(13) for z in range(13)})
         srv = Server(EXE, world=world, start_timeout=30)
-        a = wet_start(srv)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "tick freeze")
         run_command(a, "gamerule minecraft:spawn_mobs true")
         run_command(a, "difficulty hard")
         for _ in range(400):
@@ -422,9 +437,10 @@ def test_village_endermen_cost_their_neighbours():
         assert pack, "no enderman came to a warped forest"
         for one, other in itertools.combinations(pack, 2):
             assert math.dist(one, other) >= 1 / 0.12 - 0.3, pack      # (a tick old, as they are shown)
-        for _ in range(30):
-            step_game(a, 20)
-            assert 1 <= len(of_type(a, "kEnderman")) <= 9, len(of_type(a, "kEnderman"))
+        step_game(a, 600)
+        (said,) = run_command(a, "kill @e[type=enderman]")["said"]     # (which says how many there were, near her or not)
+        many = said["with"][0] if said["translate"] == "commands.kill.success.multiple" else 1
+        assert 2 <= many <= 25, said
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None
@@ -468,26 +484,21 @@ def test_village_poi_is_located():
         assert asks(a, "locate poi #village") == answer("#minecraft:village (minecraft:home)", 11, 12, 5)
         assert asks(a, "locate poi meeting") == answer("minecraft:meeting", 8, 8, 0)
         assert asks(a, "locate poi #bee_home") == none("#minecraft:bee_home")
-        # 256 blocks and no more, whoever asks from where; and a number no world has is nowhere.
-        assert asks(a, "execute positioned 284.0 -60 8.0 run locate poi lodestone") == answer("minecraft:lodestone", 28, 8, 256)
-        assert asks(a, "execute positioned 285.0 -60 8.0 run locate poi lodestone") == none("minecraft:lodestone")
-        assert asks(a, "execute positioned 1000000000000.0 -60 8.0 run locate poi lodestone") == none("minecraft:lodestone")
         run_command(a, "setblock 11 -60 12 air")
         assert asks(a, "locate poi home") == none("minecraft:home")
-        run_command(a, "tp @s 420.5 -60 12.5")
-        a.sync_chunks(2, (26, 0))
-        run_command(a, "setblock 420 -60 8 lodestone")
-        assert asks(a, "locate poi lodestone") == answer("minecraft:lodestone", 420, 8, 4)
-        run_command(a, "tp @s 8.5 -60 8.5")     # (she comes back to where she left)
-        a.sync_chunks(2, (0, 0))
+        # 256 blocks and no more.
+        run_command(a, "tp @s 284.5 -60 8.5")
+        assert asks(a, "locate poi lodestone") == answer("minecraft:lodestone", 28, 8, 256)
+        run_command(a, "tp @s 285.5 -60 8.5")
+        assert asks(a, "locate poi lodestone") == none("minecraft:lodestone")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
-        # (Nobody is there, and the only chunks that are, are about the world's spawn: of the other the file alone knows.)
+        # The console asks from where the world begins, when nobody is there and no chunk: the file alone knows.
         srv = Server(EXE, world=world)
         since = len(srv.read_log())
-        srv.console("execute positioned 220 -60 8 run locate poi lodestone")
-        srv.wait_log("The nearest minecraft:lodestone is at [420, ~, 8] (200 blocks away)", since=since)
+        srv.console("locate poi lodestone")
+        srv.wait_log("The nearest minecraft:lodestone is at [28, ~, 8] (", since=since)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None

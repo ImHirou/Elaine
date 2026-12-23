@@ -296,8 +296,8 @@ MOVE_CONTROL = {"Frog": (0.005, 0.0), "AbstractNautilus": (0.005, 0.0), "Drowned
 WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # What is heard of it: the splash as it goes into water (getSwimSplashSound; the one at high speed is a player's
 # alone, who has two: Game::splash), and among which sounds a client counts it (getSoundSource: SoundSource by
-# ordinal - NEUTRAL, but what is hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant
-# nothing here is).
+# ordinal - NEUTRAL, but what is hostile; an item is AMBIENT. What goes by more than its type - a rabbit is HOSTILE as the killer
+# rabbit alone - is asked of its class: ClassHooks::sound_source, Game::sound_source).
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
             "kSplashPlayer", "kSplashDolphin"]                        # entity.player.splash, entity.player.splash.high_speed; entity.dolphin.splash
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer", "Dolphin": "kSplashDolphin"}

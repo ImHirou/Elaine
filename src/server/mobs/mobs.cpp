@@ -103,7 +103,7 @@ const Layout& layout() {
 struct Host {
     Game::MobTick& t;
     u32 first;       // of the selector's rows in gen::mobs::kRows
-    u32 absent = 0;  // the rows that are not there now (Mind::absent, of the goal selector)
+    u32 absent = 0;  // the rows that are not there now (Mind::absent, absent_targets)
     ALWAYS_INLINE const mobs::GoalRow& row(u32 r) const { return mobs::kRows[first + r]; }
     ALWAYS_INLINE void* state(u32 r) const { return t.mind.state() + layout().offset[first + r]; }
     bool can_use(u32 r) {
@@ -193,6 +193,7 @@ void Game::make_mind(u32 slot) {
         ai::nav_set_required_length(m->nav, type.nav_length, static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange)));
     if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
     register_goals(*m);
+    m->absent_targets = ((1u << type.late_targets) - 1u) << (type.target_count - type.late_targets);
     for (u32 i = type.targets; i < type.targets + u32{type.target_count}; ++i)
         if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
     m->index = static_cast<u32>(minds_.size());
@@ -429,7 +430,7 @@ void Game::think(MobTick& t) {
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
         if (count == 0) continue;
-        Host host{t, first, sel ? 0u : m.absent};
+        Host host{t, first, sel ? m.absent_targets : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
         if (looks)
             ai::selector_tick(m.running[sel], m.locked[sel], sel ? u8{0} : m.disabled, rows, host);
@@ -771,7 +772,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
+    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
+    // that is of a raid never goes, and is persistent.)
     if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
@@ -1368,6 +1370,7 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
     hurt_somebody(t.row, ents_.resolve(victim));                         // "setLastHurtMob(target)"
     if (creaking) make_sound(t.row, gen::sound::kEntityCreakingAttack);  // Creaking.playAttackSound (Mob's own is nothing)
+    if (const auto fn = hooks_of(t.mind.type).attack_sound; UNLIKELY(fn != nullptr)) fn(*this, t.row);
     // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
     if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {

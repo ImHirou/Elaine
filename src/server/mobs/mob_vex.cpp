@@ -5,11 +5,16 @@
 //   Vex.VexChargeAttackGoal       now and then at the eyes of whom it is after, and hits as it goes through
 //   Vex.VexRandomMoveGoal         else a way about the block it was called to
 //   Vex.VexCopyOwnerTargetGoal    whom its owner is after, it is after too
-//   Vex.tick                      it falls no more; and what was called has half a minute to two: then it withers, a point a
-//   second Vex.getOwner, setOwner        whose it is, for good: Game::owner_ref, owner_of (tame.cpp) Vex.finalizeSpawn a sword,
-//   which it never leaves Vex.getLightLevelDependentMagicValue    it is its own light - and so never idle for long
-//   (Monster.updateNoActionTime)
-// Its goals are rows (tools/mcgen/mobs/vex.py). What is in its way and is not, and that it flaps: gen_physics.FLIES.
+//   Vex.tick                      it falls no more; what was called has half a minute to two, then withers: a point a second
+//   Vex.getOwner, setOwner        whose it is, for good: Game::owner_ref, owner_of (tame.cpp)
+//   Vex.finalizeSpawn             a sword, which it never leaves
+//   Vex.getLightLevelDependentMagicValue
+//                                 it is its own light, and so never idle for long (Monster.updateNoActionTime)
+// Its goals are rows (tools/mcgen/mobs/vex.py). What is in its way and is not: gen_physics.FLIES. It never flaps where anybody
+// hears it: it has no physics while it moves, and Entity.move is over before processFlappingMovement for what has none.
+//
+// Not as in vanilla: an owner who went to another dimension is nobody here (owner_of), and there somebody still
+// (Level.getEntityInAnyDimension). Vexes left behind copy no target of theirs, and are no illager's friends.
 #include "ai/control.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/vexes.hpp"

@@ -206,7 +206,7 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
         const u32 type = ents_.type[row];
         u32 sound = equip_sound(type, slot, stack);
         if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
-        play_sound(sound, gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+        play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);

@@ -260,7 +260,8 @@ Walker walker_of(const Self& self, const Nav& nav) {
     w.swims = water_bound(nav), w.breaches = nav.kind == mobs::kNavBreaching;  // "new SwimNodeEvaluator(allowBreaching)"
     // WalkNodeEvaluator.getStart asks the mob itself (canStandOnFluid): only a strider says yes, and only it has this navigation.
     w.stands_on_lava = nav.kind == mobs::kNavStrider;
-    w.flies = flying(nav);                                                                      // "new FlyNodeEvaluator()"
+    w.level_steps = nav.kind == mobs::kNavWarden;  // Warden.createNavigation's PathFinder
+    w.flies = flying(nav);                         // "new FlyNodeEvaluator()"
     if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }
@@ -476,6 +477,10 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     const i32 bx = floor_i(at[0]), by = floor_i(at[1]), bz = floor_i(at[2]);
     const double ground = world::is_air(env.blocks.block(bx, by - 1, bz)) ? at[1] : floor_level(env.blocks, bx, by, bz);
     set_wanted_position(to, at[0], ground, at[2], nav.speed_modifier);
+}
+
+void nav_next_pos(const Nav& nav, const Self& self, double out[3]) {
+    entity_pos_at(nav.path->nodes()[nav.path->next], self, out);
 }
 
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {

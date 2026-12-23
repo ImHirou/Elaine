@@ -9,8 +9,8 @@
 // nought it is now is counted from there - a thousand chicks cost a tick nothing until one of them grows, and
 // neither do the two that were bred and are not to be again for five minutes (an age above nought).
 // Vanilla counts a tick of every one, and only where it ticks. So in a chunk that is loaded and does not tick that
-// pass goes along by one with each that goes by (Game::passed_by; of what the passes do not come by, ages_apart_wait), and
-// who is due while it waits there is looked at again with the next (grow_up_due).
+// pass goes along by one with each that goes by (Game::passed_by: whoever ages is moved by something), and who is due while it
+// waits there is looked at again with the next (grow_up_due).
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
 // a tag that asks for one is refused). What is fed to one to grow sooner, what keeps one from growing, and breeding are an
@@ -40,6 +40,13 @@ namespace {
 // Chicken.BABY_DIMENSIONS: "EntityDimensions.scalable(0.3f, 0.4f)".
 constexpr float kChickWidth = 0.3f, kChickHeight = 0.4f;
 constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
+
+// (What nothing moves no pass comes by: its age would go on where its chunk does not tick.)
+static_assert([] {
+    for (u32 type = 0; type < entity_type::kCount; ++type)
+        if (entity_type::kInfo[type].ageable && gp::kEntity[type].mover == gp::kMoverNone) return false;
+    return true;
+}());
 
 }  // namespace
 
@@ -158,7 +165,6 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
-    if (c.grows_at != entity::kNotGrowing) count_apart(row);
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
     if (was && !loaded) grown(row, before);
@@ -202,34 +208,6 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
         }
     }
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
-}
-
-// The ages that count and that no pass comes by: of what nothing moves (a parrot). Few, nearly always none: whatever
-// moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it (passed_by) -, nor
-// is anybody whose age is nought.
-void Game::count_apart(u32 row) {
-    const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone || std::exchange(movers_[slot].ages_apart, true)) return;
-    ages_apart_.push_back(ents_.handle(row));
-}
-
-// ...and they wait like the others' where their chunk does not tick.
-void Game::ages_apart_wait() {
-    usize kept = 0;
-    for (usize i = 0; i < ages_apart_.size(); ++i) {
-        const entity::Handle who = ages_apart_[i];
-        const u32 row = ents_.resolve(who);
-        if (row == kNone) continue;
-        const u32 slot = ents_.slot[row];
-        const entity::Cold* c = ents_.cold(row);
-        if (!c || c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) {
-            movers_[slot].ages_apart = false;  // (it is over)
-            continue;
-        }
-        if (UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
-        ages_apart_[kept++] = who;
-    }
-    ages_apart_.resize(kept);
 }
 
 // The babies whose time has come, as a pass over the entities begins: grown (AgeableMob.aiStep: "setAge(age + 1)"

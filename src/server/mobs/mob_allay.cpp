@@ -194,7 +194,7 @@ struct ClassCode<Allay> {
     // ---------------------------------------------------------------------------- whom it likes
 
     // isLikedPlayer
-    static bool likes(const Game& g, u32 row, u32 other) {
+    static bool likes(Game& g, u32 row, u32 other) {
         if (other == kNone || other >= g.players_.size()) return false;
         const ai::Mind* m = g.mind_of(g.ents_.slot[row]);
         const ai::Memory* liked = m ? remembered(*m, mobs::kMemoryLikedPlayer) : nullptr;

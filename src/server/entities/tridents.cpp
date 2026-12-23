@@ -108,6 +108,7 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     push(pi, thrust[0], thrust[1], thrust[2]);
     // Player.startAutoSpinAttack.
     p.spin = {kSpinTicks, kDamage, static_cast<u8>(at)};
+    if (UNLIKELY(p.shouldered)) empty_shoulders(pi);
     ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] | entity::living_flag::kSpinAttack));
     if (p.own.on_ground) {
         phys::Movement leg{{ents_.x[pi], ents_.y[pi], ents_.z[pi]}, {}, true, false};
@@ -265,7 +266,7 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
         at[0] = (box.min[0] + box.max[0]) / 2.0, at[1] = box.min[1], at[2] = (box.min[2] + box.max[2]) / 2.0;
     };
     look(victim);
-    const u32 heard_as = part == kNone ? u32{gp::kEntity[ents_.type[victim]].sound_source} : u32{cb::Sound::kSourceNeutral};
+    const u32 heard_as = part == kNone ? sound_source(victim) : u32{cb::Sound::kSourceNeutral};
     const entity::Cold* const its = ents_.cold(victim);
     const bool silent = part == kNone && its && (its->bits & entity::cold::kSilent);
     const bool hurt = hurt_part(victim, part, source, damage);
