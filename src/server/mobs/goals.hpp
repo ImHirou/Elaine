@@ -155,8 +155,6 @@ struct CreeperOwn {       // Creeper
 };
 struct SkeletonOwn {     // AbstractSkeleton
     u8 attack_interval;  // RangedBowAttackGoal.attackIntervalMin, as reassessWeaponGoal last set it: by the difficulty then
-    u8 using_hand;       // LivingEntity.useItem is of this hand, while it draws (the living flag says that it does)
-    i32 use_since;       // ...and since this tick of its own: getTicksUsingItem is how many there were since
 };
 // A ConversionTracker: Zombie's drowningTracker (what a husk's eyes under water count to), Skeleton's
 // freezingTracker. Whether it converts now is shown, and is the entity's (cold::kConverting).
@@ -417,6 +415,8 @@ struct Goals {
     static float walk_value(void* ctx, proto::BlockPos pos);
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
+    // Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from (goals_attack.cpp)
+    static void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch);
     static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
@@ -545,6 +545,8 @@ struct Goals {
     static void look_for_player_stop(T& t, const Row& row, void* state);
     static void look_for_player_tick(T& t, const Row& row, void* state);
     static bool reset_anger_can_use(T& t, const Row& row, void* state);
+    static void reset_anger_start(T& t, const Row& row, void* state);
+    static const u16 kResetAngerState;
     static bool anger_inducing(const T& t, u32 pi);
     static bool carries(const T& t, u32 who);  // Entity.hasIndirectPassenger
     static const u16 kFreezeState, kLookForPlayerState;
@@ -690,6 +692,20 @@ struct Goals {
     static bool non_tame_can_continue(T& t, const Row& row, void* state);
     static void tame_panic_tick(T& t, const Row& row, void* state);
     static const u16 kFollowOwnerState;
+    // ---- goals_weapons.cpp: a crossbow, and a spear that is held out
+    static bool crossbow_can_use(T& t, const Row& row, void* state);
+    static bool crossbow_can_continue(T& t, const Row& row, void* state);
+    static void crossbow_stop(T& t, const Row& row, void* state);
+    static void crossbow_tick(T& t, const Row& row, void* state);
+    static float charge_speed(const T& t);  // "getRootVehicle() instanceof Mob m ? m.chargeSpeedModifier() : 1.0f"
+    // KineticWeapon.computeDamageUseDuration, of what is in its main hand; 0: that is no such weapon
+    static i32 damage_use_duration(const T& t);
+    static bool holds_kinetic(const T& t);  // "getMainHandItem().has(DataComponents.KINETIC_WEAPON)"
+    static bool spear_can_use(T& t, const Row& row, void* state);
+    static bool spear_can_continue(T& t, const Row& row, void* state);
+    static void spear_start(T& t, const Row& row, void* state);
+    static void spear_stop(T& t, const Row& row, void* state);
+    static void spear_tick(T& t, const Row& row, void* state);
     static bool target_selected(const T& t, const Row& row, u32 other);  // goals_target.cpp: TargetingConditions.selector
 };
 

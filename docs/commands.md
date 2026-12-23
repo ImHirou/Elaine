@@ -49,7 +49,8 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # everyone who joins is; creative unless it is set)
                                                            # (and `random-tick-speed`, `advance-time`, `advance-weather`, `spawn-mobs`, `spawn-monsters`, `water-source-conversion`,
                                                            # `lava-source-conversion` and `tick-rate`: game rules, and what
-                                                           # `/tick rate` begins at, in vanilla)
+                                                           # `/tick rate` begins at, in vanilla; what `/gamerule` has set is
+                                                           # the world's, and stands over these)
                                                            # (`generation-cache-mb`: how much of what the generator made beyond
                                                            # what was asked for is kept for the chunks beside it - without
                                                            # what is out with the workers)
