@@ -44,6 +44,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -1791,14 +1792,21 @@ void Game::tick_player_body(u32 pi) {
             game_event_of(events::kElytraGlide, pi);
         }
     }
+    // Whether somebody wants to hear what blocks it is in (Criteria::enter_block: one block of the jar's, for whoever has been in
+    // water), and whether it slid down honey.
+    const bool names = Criteria::heard(*this, pi, trigger::kEnterBlock) && alive(pi);
+    bool slid = false;
     {
         phys::World w = phys_world(slot);
         phys::Body& body = movers_[slot].body;
         const std::array<double, 3> known = known_movement(pi);
+        phys_scratch_.entered.clear();
+        w.names_entered = names;
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
         else
             phys::player_travel(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
+        slid = w.slid;
         keep_velocity(pi, m);
     }
     // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is
@@ -1810,6 +1818,12 @@ void Game::tick_player_body(u32 pi) {
         fly_into_wall(pi, p.own.wall);
         if (UNLIKELY(ents_.flags[pi] & flag::kGone)) return;
     }
+    // ServerPlayer.onInsideBlock, and HoneyBlock.maybeDoSlideAchievement: "if (entity.level().getGameTime() % 20L == 0L)". (By
+    // index: what a trigger rewards may ask physics for something.)
+    if (names)
+        for (usize i = 0; i < phys_scratch_.entered.size(); ++i) Criteria::enter_block(*this, pi, phys_scratch_.entered[i]);
+    if (UNLIKELY(slid) && time_ % 20 == 0)
+        Criteria::slide_down_block(*this, pi, static_cast<world::BlockState>(gen::block::kHoneyBlock));
     phys::Body& body = movers_[slot].body;
     p.leg_count = 0;
     p.heard = 0;

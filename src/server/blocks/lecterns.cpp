@@ -13,7 +13,7 @@
 // The book is a Chest's one stack (chest_kind), with the page and the number of pages in Chest::num. No hopper
 // reaches it: LecternBlockEntity is no Container.
 //
-// What is NOT here: statistics; a click on the menu's one slot, which is no slot of its screen
+// What is NOT here: a click on the menu's one slot, which is no slot of its screen
 // (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it. A written book that is laid on it is resolved as one
 // that is opened in a hand (LecternBlockEntity.resolveBook: resolve_book, server/items/books.cpp).
 #include <cmath>
@@ -210,6 +210,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
     p.open_pos = pos;
     p.open_data[0] = ref->data;
     send_menu(pi);
+    if (!p.spectator()) award_stat(pi, stat::gen::kInteractWithLectern);  // openScreen
     return Used::kSuccess;
 }
 

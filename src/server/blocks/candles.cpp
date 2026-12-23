@@ -115,6 +115,7 @@ bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand)
     play_sound(gen::sound::kBlockCakeAddCandle, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     set_block(pos, static_cast<BlockState>(candle.alt[0]));
     game_event(events::kBlockChange, pos, pi);
+    award_stat(pi, stat::used(held.item()));
     return true;
 }
 

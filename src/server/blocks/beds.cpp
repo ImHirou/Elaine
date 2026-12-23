@@ -16,8 +16,7 @@
 // In 26.x a bed has no block entity: its colour is its block.
 //
 // What is NOT here:
-//   * a piston (PushReaction.POPPED);
-//   * the statistics of it but time_since_rest (Player::since_rest: the phantoms come for who does not sleep), the advancement.
+//   * a piston (PushReaction.POPPED).
 #include <cmath>
 #include <limits>
 
@@ -26,6 +25,7 @@
 #include "server/game.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/villager.hpp"
+#include "server/records/criteria.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -217,7 +217,13 @@ const char* Game::start_sleep_in_bed(u32 pi, BlockPos head, BlockState state) {
                 return "block.minecraft.bed.not_safe";
         }
     }
-    if (start_sleeping(pi, head)) players_[pi].sleep_counter = 0;  // Player.startSleepInBed
+    if (start_sleeping(pi, head)) {
+        players_[pi].sleep_counter = 0;  // Player.startSleepInBed
+        // "ifRight(...)": AbstractBedBlock.getSleptInBedStatType, StrawBedBlock's; and a trigger where one may come back to it -
+        // which a bed of straw is not
+        award_stat(pi, info.alt[0] & gen::bed_rule::kStraw ? stat::gen::kSleepInStrawBed : stat::gen::kSleepInBed);
+        if (can_set_spawn) Criteria::slept_in_bed(*this, pi);
+    }
     if (!can_sleep_through_nights()) system_message(pi, text::Text::translatable("sleep.not_possible"), true);
     update_sleeping_player_list();
     return nullptr;

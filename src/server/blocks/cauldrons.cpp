@@ -12,9 +12,6 @@
 // drips into one is a stalactite's to say (server/blocks/speleothems.cpp).
 //
 // When rain or snow falls into one is server/precipitation.cpp's to say.
-//
-// What is NOT here:
-//   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX).
 #include "item/codec.hpp"
 #include "server/game.hpp"
 
@@ -123,9 +120,16 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
     const auto sound = [&](u32 id) {
         play_sound(id, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     };  // (playSound(null, pos, ..))
+    // "player.awardStat(Stats.USE_CAULDRON); player.awardStat(Stats.ITEM_USED.get(itemUsed))", behind setItemInHand: what the
+    // hand held before it.
+    const auto counted = [&](stat::gen::Custom which, u32 used) {
+        award_stat(pi, which);
+        award_stat(pi, stat::used(used));
+    };
     // emptyBucket: the bucket is empty, the cauldron is `full`.
     const auto fill = [&](BlockState full, u32 heard) {
         filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
+        counted(stat::gen::kFillCauldron, item);
         set_block(pos, full);
         sound(heard);
         game_event(events::kFluidPlace, pos);
@@ -135,6 +139,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
     const auto take = [&](bool full, u32 bucket, u32 heard) {
         if (!full) return Used::kPass;
         filled_result(pi, hand, ItemStack(bucket, 1));
+        counted(stat::gen::kUseCauldron, item);
         set_block(pos, kEmptyCauldron);
         sound(heard);
         game_event(events::kFluidPickup, pos);
@@ -151,6 +156,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         case kEmpty:  // a bottle of water: the first level
             if (item != gen::item::kPotion || !item::potion_facts(held).is_water()) return Used::kPass;
             filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
+            counted(stat::gen::kUseCauldron, item);
             set_block(pos, water_cauldron(1));
             sound(gen::sound::kItemBottleEmpty);
             game_event(events::kFluidPlace, pos);
@@ -170,12 +176,14 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         if (item::effective(held, comp::kDyedColor).state != item::Patches::State::kSet) return Used::kPass;
         change_component(in_hand, comp::kDyedColor, nullptr);
         touch_inventory(pi);
+        award_stat(pi, stat::gen::kCleanArmor);
         lower_cauldron(state, pos);
         return Used::kSuccess;
     }
     if (item == gen::item::kBucket) return take(level == 3, gen::item::kWaterBucket, gen::sound::kItemBucketFill);
     if (item == gen::item::kGlassBottle) {
         filled_result(pi, hand, item::water_bottle());
+        counted(stat::gen::kUseCauldron, item);
         lower_cauldron(state, pos);
         sound(gen::sound::kItemBottleFill);
         game_event(events::kFluidPickup, pos);
@@ -184,6 +192,9 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
     if (item == gen::item::kPotion) {
         if (level == 3 || !item::potion_facts(held).is_water()) return Used::kPass;
         filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
+        // "Stats.ITEM_USED.get(itemInHand.getItem())", of this one alone behind createFilledResult, which has taken one from that
+        // very stack: of the last bottle nothing is left, and what is counted is air.
+        counted(stat::gen::kUseCauldron, held.count() == 1 && !p.instabuild() ? gen::item::kAir : item);
         set_block(pos, static_cast<BlockState>(state + 1));  // "state.cycle(LEVEL)"
         sound(gen::sound::kItemBottleEmpty);
         game_event(events::kFluidPlace, pos);
@@ -206,6 +217,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         const std::span<const u8> kept{value.data(), static_cast<usize>(out - value.data())};
         change_component(cleaned, comp::kBannerPatterns, &kept);
         filled_result(pi, hand, std::move(cleaned), false);
+        award_stat(pi, stat::gen::kCleanBanner);
         lower_cauldron(state, pos);
         return Used::kSuccess;
     }
@@ -213,6 +225,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         // shulkerBoxInteraction: "itemInHand.transmuteCopy(Blocks.SHULKER_BOX, 1)" - the plain box, with all it holds
         filled_result(pi, hand, ItemStack(gen::item::kShulkerBox, 1, item::sanitized(gen::item::kShulkerBox, retained(held))),
                       false);
+        award_stat(pi, stat::gen::kCleanShulkerBox);
         lower_cauldron(state, pos);
         return Used::kSuccess;
     }

@@ -523,6 +523,7 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     std::vector<std::array<i32, 3>> melt_past;
     const Body* melts_of = nullptr;
     std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
+    std::vector<world::BlockState> entered;  // World::names_entered's
 };
 struct World {
     const world::Dimension& blocks;
@@ -563,6 +564,13 @@ struct World {
     // ...and whether anything this tick asked found one. What stands on such a wall, or beside it, is not at rest by a tick
     // that left it as it was: nobody would wake it when the wall goes.
     bool walled = false;
+    // Entity.checkInsideBlocks: "this.onInsideBlock(state)", which is a ServerPlayer's alone. Whoever wants to know empties
+    // Scratch::entered and sets this: the states of the blocks the body is in are put there, each once. (Of those there are
+    // where a block that does something to it, or a fluid, is about at all: where none is, no cell is walked - see
+    // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two.)
+    bool names_entered = false;
+    // ...and whether it slid down the side of a honey block (HoneyBlock.isSlidingDown): set here, false before.
+    bool slid = false;
     // Entity.getKnownMovement, of what a player steers: how far that one's client took it. A berry bush asks, of what a client
     // moves (isClientAuthoritative); of all else how far it went in its tick (null).
     const double* known = nullptr;

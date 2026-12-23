@@ -22,7 +22,7 @@
 //
 // What is NOT here:
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
-//     its path against the string's shape); statistics, the note's particle (the client's, by the block event).
+//     its path against the string's shape); the note's particle (the client's, by the block event).
 #include <cmath>
 #include <cstring>
 
