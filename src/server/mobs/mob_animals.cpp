@@ -240,7 +240,8 @@ bool Game::panicking(u32 row) const {
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
         if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
-            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic)
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic ||
+            kind == mobs::kGoalTurtlePanic)
             return true;
     return false;
 }
@@ -316,21 +317,13 @@ void Game::breed(MobTick& t, u32 partner) {
     u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
     if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
-    const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = frog ? Offspring{} : offspring_of(t.row, partner);
     if (UNLIKELY(young.type != ~0u)) {  // (its class's getBreedOffspring says which, or that there is none)
         if (young.type == mobs::kNoOffspring || !can_spawn(young.type)) return;
         type = young.type;
     }
-    // finalizeSpawnChildFromBreeding. (Of the six thousand ticks, this tick's is counted for whichever of the two has
-    // its aiStep still before it in this pass: the one whose goal this is, and the other if it ticks behind it.)
-    set_age(t.row, kParentAge);
-    --ents_.make_cold(t.row).grows_at;
-    set_age(partner, kParentAge);
-    if (movers_[partner_slot].order > movers_[t.slot].order) --ents_.make_cold(partner).grows_at;
-    reset_love(t.row);
-    reset_love(partner);
+    both_bred(t, partner);  // finalizeSpawnChildFromBreeding
     entity_event(t.row, 18);
     if (mob_drops_) spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
     if (lays)
@@ -340,6 +333,19 @@ void Game::breed(MobTick& t, u32 partner) {
     t.row = ents_.by_slot(t.slot);
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
+}
+
+// "setAge(6000); partner.setAge(6000); resetLove(); partner.resetLove()", of the two whose goal this is. (Of the six thousand
+// ticks, this tick's is counted for whichever of the two has its aiStep still before it in this pass: the one whose goal this
+// is, and the other if it ticks behind it.)
+void Game::both_bred(MobTick& t, u32 partner) {
+    const u32 partner_slot = ents_.slot[partner];
+    set_age(t.row, kParentAge);
+    --ents_.make_cold(t.row).grows_at;
+    set_age(partner, kParentAge);
+    if (movers_[partner_slot].order > movers_[t.slot].order) --ents_.make_cold(partner).grows_at;
+    reset_love(t.row);
+    reset_love(partner);
     wake(partner_slot);
 }
 
@@ -506,13 +512,11 @@ void Game::passed_by(u32 slot, u32 row) {
     if (const auto fn = hooks_of(m->type).passed_by; UNLIKELY(fn != nullptr)) fn(*this, slot, row, *m);
 }
 
-// ...of what is kept with the entity and not with a mind: its age, and a camel husk's love.
+// ...of what is kept with the entity and not with a mind: its age.
 void Game::cold_waits(u32 row) {
     const entity::Cold* had = ents_.cold(row);
-    if (!had || (had->grows_at == entity::kNotGrowing && LIKELY(had->love_until <= entity_tick_))) return;
-    entity::Cold& c = ents_.make_cold(row);
-    if (c.grows_at != entity::kNotGrowing) ++c.grows_at;
-    if (c.love_until > entity_tick_) ++c.love_until;
+    if (LIKELY(!had || had->grows_at == entity::kNotGrowing)) return;
+    ++ents_.make_cold(row).grows_at;
 }
 
 // AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is
@@ -675,14 +679,14 @@ void Game::convert_common(u32 old_slot, u32 slot, bool keep_pick_up) {
                                  cold::kLeftHanded | (keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
         // "if (from.isBaby()) to.setBaby(true)": of an AgeableMob an age - and between two of them "setAge(oldAgeable.getAge())"
-        // -, of a zombie, with a mind or without one, its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
+        // -, of a zombie its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
         // to instanceof Zombie) toZombie.setCanBreakDoors(true)".
         if (entity_type::kInfo[type].ageable) {
             const bool aged = entity_type::kInfo[ents_.type[row]].ageable;
             if (const i32 its_age = aged ? age : baby ? baby_start_age(type) : 0; its_age != 0) set_age(made, its_age);
         }
         const u8 mob = mobs::kMobOf[type];
-        if ((mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) || entity::is_zombie_body(type)) {
+        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
             if (baby) set_baby_zombie(made, true);
             if (doors) set_can_break_doors(ents_.by_slot(slot), true);
         }
@@ -756,7 +760,6 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
 // Mob.mobInteract, down the classes of the mob (each "return super.mobInteract(player, hand)" is the next
 // paragraph): what the stack in the hand does to it.
 Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
-    if (UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) return zombie_villager_interact(pi, row, hand);  // (no mind)
     // What is ridden: a rider gets on, a saddle on it - a horse's own (mob_horse.cpp), and a pig's, a strider's, a camel's
     // (mounts.cpp); where that passes, the rest is asked.
     if (const u32 type = ents_.type[row];
@@ -962,13 +965,6 @@ void Game::lock_age(u32 pi, u32 row, u32 hand) {
 }
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
-void Game::animal_hurt(u32 row) {
-    reset_love(row);
-    if (LIKELY(ents_.type[row] != entity_type::kCamelHusk)) return;
-    if (const entity::Cold* c = ents_.cold(row); c && (c->love_until || c->love_below)) {  // (it has no mind to keep it behind)
-        entity::Cold& now = ents_.make_cold(row);
-        now.love_until = 0, now.love_below = 0;
-    }
-}
+void Game::animal_hurt(u32 row) { reset_love(row); }
 
 }  // namespace server

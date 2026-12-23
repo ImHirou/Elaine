@@ -6,8 +6,8 @@
 // structure was made where the structure was placed, and is in the tag (worldgen/mobs.hpp). From then on it is an entity
 // like any other, and its chunk's to save; the chunk forgets the tag in the same breath, so that nobody is made twice.
 //
-// Whatever lives is made: of a type that has no mind here - a villager, a witch, an evoker, an elder guardian - a body that
-// stands and falls as /summon makes it, with what its class would read of its tag kept for the day there is one
+// Whatever lives is made: of a type that has no mind here - a villager, a witch, an evoker - a body that stands and falls as
+// /summon makes it, with what its class would read of its tag kept for the day there is one
 // (entity::Cold::unread). A game rule does not ask about any of them: spawn_mobs is about those who come by themselves.
 // One thing here is not vanilla's: such a body that a block smothers is put beside it (watch_room, make_room).
 //
