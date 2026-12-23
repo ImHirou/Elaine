@@ -225,6 +225,8 @@ struct ClassHooks {
     // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
     std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+    // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
+    Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

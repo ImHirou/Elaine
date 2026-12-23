@@ -15,6 +15,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -283,6 +284,10 @@ class Game {
         // (vehicleLastGoodX), and the tick its client was last told where that is (vehiclePositionLastResetAt).
         entity::Handle steers = 0;
         std::array<double, 3> vehicle_first{}, vehicle_good{};
+        // Entity.computeSpeed: where it was as its last tick looked (x, z), and - of who sits on something - whether that is
+        // elsewhere than the tick before (hasMovedHorizontallyRecently). No number before its first tick: nobody moves in that.
+        std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+        bool went_across = false;
         u32 vehicle_told = 0;
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
@@ -3565,6 +3570,8 @@ class Game {
     void stop_locating();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
+    using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
+    bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);

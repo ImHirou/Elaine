@@ -344,7 +344,7 @@ it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told
 **On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
 only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
 
-Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a squid, a fish: `kMoverNone`) neither pushes a boat
+Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a fish: `kMoverNone`) neither pushes a boat
 nor is pushed by one, as with everybody else.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,

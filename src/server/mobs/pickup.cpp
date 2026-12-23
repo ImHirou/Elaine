@@ -410,6 +410,8 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&
             ents_.horse_flag(row, entity::horse::kTame))
             return true;
+        if (const auto fn = hooks_of(type).dispenser_slot; UNLIKELY(fn != nullptr))
+            if (const Answer says = fn(*this, row, where); says != Answer::kSuper) return says == Answer::kYes;
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

@@ -398,7 +398,7 @@ struct GoalOps {
 };
 // Whom a goal of a family takes and nobody else (its `selector`: a word of the family's SELECTORS): `bool kSelectFn<word>(t,
 // who)`, asked of a type the row names - by a NearestAttackableTargetGoal, a NonTameRandomTargetGoal, an AvoidEntityGoal, a
-// LookAtPlayerGoal.
+// LookAtPlayerGoal; and of who hurt it by a HurtByTargetGoal (toIgnoreDamage: whose hit it does not let be).
 #define MOBS_DECLARE_SELECTOR(word) bool kSelectFn##word(const Game::MobTick& t, u32 who);
 MOBS_SELECTORS(MOBS_DECLARE_SELECTOR)
 #undef MOBS_DECLARE_SELECTOR
