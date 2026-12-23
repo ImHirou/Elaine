@@ -296,8 +296,8 @@ def test_axolotl_out_of_the_water_goes_back_to_it(srv: Server):
     # It goes 0.0124 of a block a tick: a speed of 0.15, half of that on land - which is its input as well as what that is multiplied
     # by, 0.0056 - over what the ground takes of it, 1 - 0.546. So its whole width is over the pond, 0.375 behind the edge, in some
     # 95 ticks: before its walk may be given up, which is after 150 to 250 (MoveToTargetSink, drawn). One that gives it up with its middle
-    # over the water and its side still on the edge looks for another column than its own (TryFindLiquid: "differsHorizontally"), turns
-    # round to it, and may be hundreds of ticks about it - in vanilla as here.
+    # over the water and its side still on the edge looks for another column than its own (TryFindLiquid: "differsHorizontally"), and
+    # its way there begins at the corner it stands on (WalkNodeEvaluator.getStart): it goes back, and may be hundreds of ticks about it.
     assert _until(a, lambda: wet(lotl), 140) is not None, (lotl.pos, _brain(a, lotl))
 
 

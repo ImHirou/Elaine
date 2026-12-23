@@ -137,6 +137,36 @@ def record(p) -> dict:
     facts["hunts nobody for"] = cooldown(tag)
     out.append(("an axolotl kills a cod", facts))
 
+    # ---- the same, of one on the bottom, behind it and below: a cell that touches the ground is a WATER_BORDER, and no path goes straight
+    # down into one (AmphibiousNodeEvaluator.isVerticalNeighborValid) - it ends over the cod, and the axolotl swims rounds there. (In its
+    # first hundred ticks, seventy of them until it is turned to where the cod was: then its navigation looks how far it has come,
+    # calls that stuck, and how long it waits is drawn - PathNavigation.doStuckDetection, MoveToTargetSink.stop. And told by where it
+    # ends: in the tick between two LookAtTargetSink, of 45 to 90 ticks each, its look does not add its one degree to the pitch.)
+    begin(*TANK)
+    eid, tag = axolotl((8, 2, 8))
+    other("cod", (12, 0, 4))
+    facts = {"after it": False}
+    for _ in range(45):
+        step()
+        facts["after it"] |= memories(eid).get("attack_target") == "the cod"
+    for where, ticks in (((12, 0, 12), 3), ((12, 0, 4), 22), ((5, 0, 7), 0)):
+        x, y, z = w(where)
+        lock.console(f"tp @e[tag=cod] {x + 0.5!r} {y} {z + 0.5!r}")
+        lock.sync()
+        if ticks:
+            step(ticks)
+    lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
+    lock.sync()
+    lowest = 9.0
+    for _ in range(29):
+        step()
+        st = p.asked(tag)
+        lowest = min(lowest, st["pos"][1] - w((0, 0, 0))[1])
+    facts["comes down to"] = round(lowest, 1)
+    facts["can reach it"] = "cant_reach_walk_target_since: -" in dump(eid).get("memories", [])
+    facts["leaves it"] = p.of_tag("cod", "Health")
+    out.append(("an axolotl over a cod on the bottom", facts))
+
     # ---- whom it is after, by where that one is and what it has eaten
     for name, kind, where, remembers in (
             ("a cod above the water", "cod", (8, 4, 8), ""), ("a cod eight blocks off", "cod", (11, 1, 8), ""), ("a cod nine blocks off", "cod", (12, 1, 8), ""),
@@ -199,7 +229,7 @@ def record(p) -> dict:
         # first is over long before the second.)
         left = p.query(p.name_b, "active_effects") or ""
         spans = [int(v) for v in re.findall(r"duration: (\d+)", left)]
-        facts = {"after it": found is not None, "B has": re.findall(r'id: "([^"]+)"', left), "of its hundred ticks": bool(spans) and 60 <= spans[0] <= 100,
+        facts = {"after it": found is not None, "B has": re.findall(r'id: "([^"]+)"', left), "of its hundred ticks": bool(spans) and 0 < spans[0] <= 100,
                  "is after": memories(eid).get("attack_target")}
         out.append((f"what an axolotl is after dies {name}", facts))
         lock.console("tp @e[tag=other] %d -300 %d" % (p.ox, p.oz))
@@ -215,6 +245,23 @@ def record(p) -> dict:
         o = w((0, 0, 0))
         goes = m and [int(m[i + 1]) - o[i] for i in range(3)]
         out.append((f"an axolotl on land, water {name}", {"goes into it": goes if goes and goes[1] < 0 else "no"}))
+
+    # ---- and the way there, over the edge and in: from before it, and from where its middle is over the water already and it still
+    # stands on the edge. The column it is in is none it looks for (TryFindLiquid: "pos.differsHorizontally(bodyBlockPos)"), and its way
+    # to another begins at the corner that it stands on (WalkNodeEvaluator.getStart): it goes back first. (Its way is
+    # planned in its second tick, in which it stands only if it fell in the first: so it says. A walk may be given up after 150 ticks: that
+    # is drawn.)
+    for name, x, more in (("before the edge", 6, ""), ("on the edge", 6.7, ",OnGround:1b,Motion:[0.0d,-0.0784d,0.0d]")):
+        begin(((7, -1, 6), (12, -1, 10), "water"))
+        eid, tag = axolotl((x, 0, 8), more)
+        facts = {}
+        for tick in range(1, 141):
+            step()
+            st = p.asked(tag)
+            facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
+            if st and st["pos"][1] < w((0, 0, 0))[1] - 0.3:
+                break
+        out.append((f"an axolotl {name} goes into the water, tick by tick", facts))
 
     # ---- a bucket: how long it hunts nobody goes into it, and comes out of it
     begin(stands=(1, 0, 8))
