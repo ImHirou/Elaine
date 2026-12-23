@@ -32,20 +32,12 @@ namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// The goal objects' fields.
-struct PanicState {
-    double pos[3];  // posX, posY, posZ
-    bool running;   // isRunning
-};
+// The goal objects' fields (PanicState, LookAtState: goals.hpp).
 struct TemptState {
     double p[3];    // px, py, pz: where the player stood as it began
     u64 player;     // the player it follows (an entity handle)
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
-};
-struct LookAtState {
-    u64 look_at;    // lookAt: an entity handle
-    i32 look_time;  // lookTime
 };
 struct LookAroundState {
     double rel_x, rel_z;
@@ -60,12 +52,10 @@ ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, doub
 
 constexpr u32 kNone = entity::kNone;
 
-// ServerLevel.sectionsToVillage(sectionPos): PoiManager's DistanceTracker - how many sections a section is from one
-// that is a village's centre (isVillageCenter: a point of interest of #village there), up to six; seven
-// ("levels.defaultReturnValue(7)") where none is that near. There are no points of interest here - no PoiManager,
-// no beds, bells or job sites that are any -: every section is seven sections from a village.
-constexpr i32 kNoVillageNear = 7;
-ALWAYS_INLINE i32 sections_to_village(i32, i32, i32) { return kNoVillageNear; }
+// Vec3.atBottomCenterOf(pos)
+ALWAYS_INLINE void bottom_center(BlockPos p, double out[3]) {
+    out[0] = static_cast<double>(p.x) + 0.5, out[1] = static_cast<double>(p.y), out[2] = static_cast<double>(p.z) + 0.5;
+}
 
 // RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near: "if (mob.hasControllingPassenger())
 // return false; if (!forceTrigger) { if (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom()
@@ -114,7 +104,7 @@ void Goals::float_made(ai::Mind& mind, const Row&) { ai::nav_set_can_float(mind)
 // are now: a chick, a polar bear's cub floats in water its mother stands in.
 bool Goals::float_can_use(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
-    return body.water_height > phys::fluid_jump_threshold(t.self.eye_height) || t.self.in_lava;
+    return body.water_height > t.jump_threshold() || t.self.in_lava;
 }
 
 void Goals::float_tick(T& t, const Row&, void*) {
@@ -286,7 +276,7 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 
 // RandomStrollGoal.canUse, as WaterAvoidingRandomStrollGoal's above, with its own getPosition: "DefaultRandomPos.getPos(mob,
 // 10, 7)" - in water or out. (Every one that is built checks the mob's no action time; its interval is the row's: the 120 of
-// DEFAULT_INTERVAL, a strider's 60.)
+// DEFAULT_INTERVAL, or what its class says.)
 bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
@@ -299,7 +289,7 @@ bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {
 }
 
 // MoveTowardsRestrictionGoal.canUse: it is not within its home, and goes to a place that lies towards the middle of that. (Of
-// those that are built a blaze has it, which nobody leads: a home is a tag's to give it.)
+// a blaze, which nobody leads, a home is a tag's to give; an elder guardian gives itself one.)
 bool Goals::towards_home_can_use(T& t, const Row&, void* state) {
     if (t.self.within_home(BlockPos{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)})) return false;
     StrollState& s = *static_cast<StrollState*>(state);
@@ -331,21 +321,14 @@ void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.way().nav, t.e
 // sectionPos": none is nearer), and then no place. Where no section is near a village, it draws, and goes nowhere.
 bool Goals::move_back_to_village_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
-    const i32 sx = floor_i(t.self.x) >> 4, sy = floor_i(t.self.y) >> 4, sz = floor_i(t.self.z) >> 4;
-    const i32 here = sections_to_village(sx, sy, sz);
-    if (here <= 1) return false;
+    const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
+    if (t.g.is_village(at)) return false;
     return random_stroll_draws(t, s, 10, row.f[0] != 0.0f, [&] {
-        // "SectionPos.cube(center, radius).filter(s -> level.sectionsToVillage(s) < distToVillage).min(comparingInt(
-        // level::sectionsToVillage)).orElse(center)"
-        i32 best = here, bx = sx, by = sy, bz = sz;
-        for (i32 x = sx - 2; x <= sx + 2; ++x)
-            for (i32 y = sy - 2; y <= sy + 2; ++y)
-                for (i32 z = sz - 2; z <= sz + 2; ++z)
-                    if (const i32 d = sections_to_village(x, y, z); d < best) best = d, bx = x, by = y, bz = z;
-        if (bx == sx && by == sy && bz == sz) return false;
+        const world::poi::SectionPos here = world::poi::section_of(at), best = t.g.poi_.closest_to_village(here, 2);
+        if (best == here) return false;
         // "DefaultRandomPos.getPosTowards(mob, 10, 7, Vec3.atBottomCenterOf(optimalSectionPos.center()), PI / 2)"
-        const double towards[3] = {static_cast<double>(bx * 16 + 8) + 0.5, static_cast<double>(by * 16 + 8),
-                                   static_cast<double>(bz * 16 + 8) + 0.5};
+        double towards[3];
+        bottom_center(world::poi::center_of(best), towards);
         return ai::default_random_pos_towards(pos_ask(t), 10, 7, towards, 1.5707963705062866, s.wanted);
     });
 }
@@ -353,34 +336,48 @@ bool Goals::move_back_to_village_can_use(T& t, const Row& row, void* state) {
 // GolemRandomStrollInVillageGoal (RandomStrollGoal of 240, with no count of the time nobody was near). getPosition, by
 // the level's draws: three times in ten a place anywhere about it ("LandRandomPos.getPos(mob, 10, 7)"); else, seven
 // times in ten, towards a villager within 32 that wants a golem and else a point of interest of a village section
-// about it - the other way round the other three -, and anywhere where there is neither. Neither is here
-// (a villager's brain, sections_to_village): the two draws, and a place anywhere.
+// about it - the other way round the other three -, and anywhere where neither gives a place.
 bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, 240, false, [&] {
+        Game& g = t.g;
         const ai::PosAsk ask = pos_ask(t);
         if (t.next_float() < 0.3f) return ai::land_random_pos(ask, 10, 7, s.wanted);
-        // getPositionTowardsVillagerWhoWantsGolem: "level.getEntities(EntityType.VILLAGER, getBoundingBox().inflate(32),
-        // this::doesVillagerWantGolem)" - one of them by a draw, where there are any. Villager.wantsToSpawnGolem asks its
-        // brain whether it slept within a day (LAST_SLEPT), and a villager has no brain here: none wants one, and
-        // nothing is drawn.
-        const auto villager = [] { return false; };
-        // getPositionTowardsPoi: "SectionPos.cube(SectionPos.of(mob), 2).filter(s -> level.sectionsToVillage(s) == 0)" -
-        // one of them by a draw, where there are any, and a point of interest in it.
-        const auto poi = [&] {
-            const i32 sx = floor_i(t.self.x) >> 4, sy = floor_i(t.self.y) >> 4, sz = floor_i(t.self.z) >> 4;
-            for (i32 x = sx - 2; x <= sx + 2; ++x)
-                for (i32 y = sy - 2; y <= sy + 2; ++y)
-                    for (i32 z = sz - 2; z <= sz + 2; ++z)
-                        if (sections_to_village(x, y, z) == 0) return true;  // (none is)
-            return false;
+        // getPositionTowardsVillagerWhoWantsGolem: "level.getEntities(EntityTypes.VILLAGER, getBoundingBox().inflate(32.0),
+        // this::doesVillagerWantGolem)" - one of them by a draw, where there are any.
+        const auto villager = [&] {
+            static constexpr unsigned short kVillagers[] = {gen::entity_type::kVillager};
+            if (g.count_of_types(kVillagers) == 0) return false;
+            g.entities_in(world::inflated(g.box_of(t.row), 32.0, 32.0, 32.0), g.village_rows_);
+            std::erase_if(g.village_rows_, [&](u32 row) {
+                return g.ents_.type[row] != gen::entity_type::kVillager || !g.villager_wants_golem(row);
+            });
+            if (g.village_rows_.empty()) return false;
+            const u32 one = g.village_rows_[t.next_int(static_cast<u32>(g.village_rows_.size()))];
+            const double towards[3] = {g.ents_.x[one], g.ents_.y[one], g.ents_.z[one]};
+            return ai::land_random_pos_towards(ask, 10, 7, towards, s.wanted);
         };
-        if (t.next_float() < 0.7f) {
-            if (!villager()) poi();
-        } else if (!poi()) {
-            villager();
-        }
-        return ai::land_random_pos(ask, 10, 7, s.wanted);
+        // getPositionTowardsPoi: "SectionPos.cube(SectionPos.of(mob), 2).filter(s -> level.sectionsToVillage(s) == 0)" - one of
+        // them by a draw, where there are any -, and of all that is held within eight blocks of its middle one by another.
+        const auto place = [&] {
+            namespace poi = world::poi;
+            g.poi_.villages_in(poi::section_of({floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)}), 2,
+                               g.village_sections_);
+            if (g.village_sections_.empty()) return false;
+            const BlockPos middle = poi::center_of(g.village_sections_[t.next_int(static_cast<u32>(g.village_sections_.size()))]);
+            const i64 held = g.poi_.count_in_range(poi::kAllTypes, middle, 8, poi::Occupancy::kOccupied);
+            if (held == 0) return false;
+            u32 left = t.next_int(static_cast<u32>(held));
+            double towards[3];
+            g.poi_.in_range(poi::kAllTypes, middle, 8, poi::Occupancy::kOccupied, [&](const poi::Record& r) {
+                if (left-- != 0) return false;
+                bottom_center(r.pos, towards);
+                return true;
+            });
+            return ai::land_random_pos_towards(ask, 10, 7, towards, s.wanted);
+        };
+        const bool found = t.next_float() < 0.7f ? villager() || place() : place() || villager();
+        return found || ai::land_random_pos(ask, 10, 7, s.wanted);
     });
 }
 
@@ -389,8 +386,13 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
 // (Of Player.class - or, kOptMobs, of Mob.class, or of the row's types, a strider's Strider.class: these look through the
 // entities about.)
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
-    LookAtState& s = *static_cast<LookAtState*>(state);
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
+    const u32 found = whom_to_look_at(t, row);
+    static_cast<LookAtState*>(state)->look_at = found == kNone ? 0 : t.g.ents_.handle(found);
+    return found != kNone;
+}
+
+u32 Goals::whom_to_look_at(T& t, const Row& row) {
     // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest one takes its place.)
     // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
     // and nobody that sits on the mob, or on who sits on it ("EntitySelector.notRiding(mob)").
@@ -414,8 +416,7 @@ bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
             return true;
         });
     }
-    s.look_at = found == kNone ? 0 : t.g.ents_.handle(found);
-    return found != kNone;
+    return found;
 }
 
 bool Goals::look_at_player_can_continue(T& t, const Row& row, void* state) {

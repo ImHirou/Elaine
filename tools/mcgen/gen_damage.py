@@ -30,8 +30,8 @@ SOUND_METHODS = ("getHurtSound", "getDeathSound", "getFallSounds", "getSoundVolu
                  "canBreatheUnderwater", "canFreeze", "isSensitiveToWater", "decreaseAirSupply")
 
 # (method, class) -> what it answers here. A string: a field of SoundEvents. ("water", wet, dry): wet while
-# Entity.isInWater(); ("eyes", wet, dry): while isUnderWater(). ("variant", registry path, key): the sound a
-# data-driven sound variant names - the `classic` one, an adult's: nothing here draws a variant.
+# Entity.isInWater(). ("variant", registry path, key): the sound a data-driven sound variant names - the `classic`
+# one, an adult's: nothing here draws a variant.
 SOUND_BY_HAND = {
     ("getHurtSound", "AbstractCow"): ("variant", "cow_sound_variant", "hurt_sound"),
     ("getDeathSound", "AbstractCow"): ("variant", "cow_sound_variant", "death_sound"),
@@ -41,10 +41,10 @@ SOUND_BY_HAND = {
     ("getDeathSound", "Chicken"): ("variant", "chicken_sound_variant", "death_sound"),
     ("getHurtSound", "Cat"): ("variant", "cat_sound_variant", "hurt_sound"),
     ("getDeathSound", "Cat"): ("variant", "cat_sound_variant", "death_sound"),
-    ("getHurtSound", "Wolf"): ("variant", "wolf_sound_variant", "hurt_sound"),      # (no armor that would take the hit)
+    ("getHurtSound", "Wolf"): ("variant", "wolf_sound_variant", "hurt_sound"),      # (its armor's, where that took the hit: server/mobs/mob_wolf.cpp)
     ("getDeathSound", "Wolf"): ("variant", "wolf_sound_variant", "death_sound"),
     ("getHurtSound", "Armadillo"): "ARMADILLO_HURT",                # not scared: that is a brain's
-    ("getHurtSound", "CopperGolem"): "COPPER_GOLEM_HURT",           # WeatherState.UNAFFECTED: nothing weathers a golem here
+    ("getHurtSound", "CopperGolem"): "COPPER_GOLEM_HURT",           # WeatherState.UNAFFECTED; one that has weathered: its hook
     ("getDeathSound", "CopperGolem"): "COPPER_GOLEM_DEATH",
     ("getHurtSound", "Creaking"): None,                             # not bound to a heart: Monster's
     ("getHurtSound", "Drowned"): ("water", "DROWNED_HURT_WATER", "DROWNED_HURT"),
@@ -61,10 +61,11 @@ SOUND_BY_HAND = {
     ("getDeathSound", "Horse"): "HORSE_DEATH",
     ("getHurtSound", "Turtle"): "TURTLE_HURT",
     ("getDeathSound", "Turtle"): "TURTLE_DEATH",
-    ("getHurtSound", "Nautilus"): ("eyes", "NAUTILUS_HURT", "NAUTILUS_HURT_ON_LAND"),
-    ("getDeathSound", "Nautilus"): ("eyes", "NAUTILUS_DEATH", "NAUTILUS_DEATH_ON_LAND"),
-    ("getHurtSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_HURT", "ZOMBIE_NAUTILUS_HURT_ON_LAND"),
-    ("getDeathSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_DEATH", "ZOMBIE_NAUTILUS_DEATH_ON_LAND"),
+    # (By whether it isUnderWater(), and by its age: their class says it, server/mobs/mob_nautilus.cpp.)
+    ("getHurtSound", "Nautilus"): "NAUTILUS_HURT",
+    ("getDeathSound", "Nautilus"): "NAUTILUS_DEATH",
+    ("getHurtSound", "ZombieNautilus"): "ZOMBIE_NAUTILUS_HURT",
+    ("getDeathSound", "ZombieNautilus"): "ZOMBIE_NAUTILUS_DEATH",
     # A cube of size 1: isTiny(). What a larger one is heard with its own code says (ClassHooks::hurt_sound).
     ("getHurtSound", "MagmaCube"): "MAGMA_CUBE_HURT_SMALL",
     ("getDeathSound", "MagmaCube"): "MAGMA_CUBE_DEATH_SMALL",
@@ -86,9 +87,11 @@ VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
 PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchVoice",
          "LivingEntity": "kPitchVoice"}
 PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat"]
-# canBreatheUnderwater / canFreeze beside the tag: a grown happy ghast is Animal's; a sulfur cube without a
-# block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
-BREATHES_AS_TAG = {"HappyGhast", "SulfurCube", "LivingEntity"}
+# canBreatheUnderwater / canFreeze beside the tag: a happy ghast is Animal's once it is grown (YOUNG_BREATHE); a sulfur cube
+# without a block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
+BREATHES_AS_TAG = {"SulfurCube", "LivingEntity"}
+# ...and those whose young breathe water whatever the tag says - "if (isBaby()) return true; return super.canBreatheUnderwater()".
+YOUNG_BREATHE = {"HappyGhast"}
 NEVER_FREEZES = {"Skeleton"}
 FREEZES_AS_TAG = {"SulfurCube", "LivingEntity", "Entity"}
 ENTITY_FLAGS = [
@@ -97,7 +100,6 @@ ENTITY_FLAGS = [
     ("kFreezeImmune", "Entity.canFreeze() is false: #freeze_immune_entity_types, a skeleton"),
     ("kFreezeHurtsExtra", "#freeze_hurts_extra_types: five times the damage"),
     ("kWaterSensitive", "LivingEntity.isSensitiveToWater(): water hurts it"),
-    ("kWetByEyes", "its sounds are the wet ones while isUnderWater(), not isInWater()"),
     ("kUndead", "#undead"),
     ("kKeepsAir", "its decreaseAirSupply gives back what it is given: under water it never loses its breath (IronGolem)"),
 ]
@@ -273,7 +275,7 @@ namespace proto::gen::damage {
         return sounds[name.split(":", 1)[1]]
 
     def answer(method: str, chain: list[str]):
-        """What `method` returns for an entity of this class chain: (wet, dry) sound ids, and whether wet is by the eyes."""
+        """What `method` returns for an entity of this class chain: (wet, dry) sound ids."""
         for c in chain:
             if (c, method) not in declared:
                 continue
@@ -282,15 +284,15 @@ namespace proto::gen::damage {
                 continue                     # as its superclass
             if isinstance(hand, tuple) and hand[0] == "variant":
                 s = variant(hand[1], hand[2])
-                return s, s, False
+                return s, s
             if isinstance(hand, tuple):
-                return sound(hand[1]), sound(hand[2]), hand[0] == "eyes"
+                return sound(hand[1]), sound(hand[2])
             if hand:
-                return sound(hand), sound(hand), False
+                return sound(hand), sound(hand)
             ins = declared[(c, method)]
             if len(ins) == 2 and _field(ins[0]) and ins[1] == "areturn":
                 s = sound(_field(ins[0]))
-                return s, s, False
+                return s, s
             die(f"{c}.{method} computes its sound, and gen_damage.SOUND_BY_HAND has no answer for it: {ins[:6]}")
         die(f"{chain[0]}: no class of it declares {method}")
 
@@ -321,7 +323,12 @@ namespace proto::gen::damage {
     for (c, method) in declared:
         if method == "getVoicePitch" and c not in PITCH:
             die(f"{c}.getVoicePitch: gen_damage.PITCH has no word for it")
-        if method == "canBreatheUnderwater" and c not in BREATHES_AS_TAG:
+        if method == "canBreatheUnderwater" and c in YOUNG_BREATHE:
+            ops = declared[(c, method)]
+            if [op.split()[0] for op in ops] != ["aload_0", "invokevirtual", "ifeq", "iconst_1", "ireturn", "aload_0", "invokespecial",
+                                                 "ireturn"] or "isBaby" not in ops[1]:
+                die(f"{c}.canBreatheUnderwater is not 'if (isBaby()) return true; return super...': {ops} (gen_damage.YOUNG_BREATHE)")
+        elif method == "canBreatheUnderwater" and c not in BREATHES_AS_TAG:
             die(f"{c}.canBreatheUnderwater: read it, then gen_damage.BREATHES_AS_TAG")
         if method == "canFreeze" and c not in FREEZES_AS_TAG | NEVER_FREEZES:
             die(f"{c}.canFreeze: read it, then gen_damage")
@@ -361,10 +368,10 @@ namespace proto::gen::damage {
         f |= flag["kUndead"] if eid in undead else 0
         sensitive = next(declared[(c, "isSensitiveToWater")] for c in chain if (c, "isSensitiveToWater") in declared)
         f |= flag["kWaterSensitive"] if sensitive[0] == "iconst_1" else 0
-        f |= flag["kWetByEyes"] if hurt[2] or death[2] else 0
         f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
         gills = next((GILLS[c][0] for c in chain if c in GILLS), "kGillsNone")
-        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills))
+        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills,
+                           "true" if set(chain) & YOUNG_BREATHE else "false"))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("\n// ---- what an entity type says of being hurt\n")
@@ -385,6 +392,7 @@ namespace proto::gen::damage {
     unsigned char pitch;     // kPitch*
     unsigned char flags;
     unsigned char gills;     // kGills*
+    bool young_breathe;      // a young one breathes water, whatever its flags say (LivingEntity.canBreatheUnderwater: a happy ghast's)
 };
 """)
     o.append("inline constexpr Entity kEntity[entity_type::kCount] = {\n")
@@ -393,7 +401,7 @@ namespace proto::gen::damage {
         if r is None:
             o.append(f"    {{}},  // {name.split(':', 1)[1]}\n")
             continue
-        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}, {r[10]}}},  "
+        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}, {r[10]}, {r[11]}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n")
     # LivingEntity.canFreeze: what is worn of #freeze_immune_wearables keeps the frost off.

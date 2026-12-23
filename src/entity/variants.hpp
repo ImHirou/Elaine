@@ -59,6 +59,10 @@ constexpr Variants variants_of(u32 type) {
             return {ed::cat::kVariant,        ed::serializer::kCatVariant,      reg::cat_variant::kBlack,
                     ed::cat::kSoundVariant,   ed::serializer::kCatSoundVariant, reg::cat_sound_variant::kClassic,
                     reg::cat_variant::kNames, reg::cat_sound_variant::kNames};
+        case et::kWolf:
+            return {ed::wolf::kVariant,        ed::serializer::kWolfVariant,      reg::wolf_variant::kPale,
+                    ed::wolf::kSoundVariant,   ed::serializer::kWolfSoundVariant, reg::wolf_sound_variant::kClassic,
+                    reg::wolf_variant::kNames, reg::wolf_sound_variant::kNames};
         case et::kZombieNautilus:
             return {ed::zombie_nautilus::kVariant,
                     ed::serializer::kZombieNautilusVariant,

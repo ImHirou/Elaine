@@ -110,8 +110,11 @@ TEST(Swim, AWideOneNeedsWaterAllThroughItsBox) {
     const ai::Self self = swimmer(entity_type::kGuardian, 0.5, kMidY, 0.5, 1.2f, 0.85f);  // (its corner is at -0.1: x -1, z -1)
     EXPECT_EQ(neighbours(tank, self, mobs::kNavWaterBound).size(), 10u);
     tank.dim.set_block(1, kMidY, -1, state_of("minecraft:stone"));
-    for (const Cell& c : neighbours(tank, self, mobs::kNavWaterBound))
-        EXPECT_NE(c.x, 0);  // (0 and 1 are the cells of its box there)
+    // It begins at (-1, -1), and with its box at x 0 it is in 0 and 1: the cell to that side is none, and neither is a corner
+    // that is reached by it. The three others beside it, the two above and below and the two corners of the far side are left.
+    const std::vector<Cell> left = neighbours(tank, self, mobs::kNavWaterBound);
+    EXPECT_EQ(left.size(), 7u);
+    for (const Cell& c : left) EXPECT_NE(c.x, 0);
 }
 
 // A cell of air over water is BREACH: to a dolphin a neighbour, eight dearer each time it is looked at; to nobody else.
@@ -400,4 +403,31 @@ TEST(Swim, AGoalMovesItsMobBeforeItsTickDoes) {
     EXPECT_EQ(b.last[0].from[1], static_cast<double>(kMidY));
     EXPECT_EQ(b.last[0].to[1], kMidY + 0.25);
     EXPECT_EQ(b.last[1].to[1], kMidY + 0.5);
+}
+
+// ...and three of them - up for air (BreathAirGoal), behind a boat and behind a nautilus that somebody steers
+// (FollowPlayerRiddenEntityGoal, twice: it has no flag) -: four moves, and none is forgotten (Entity.movementThisTick: a list).
+TEST(Swim, EveryMoveOfATickIsKept) {
+    Tank tank;
+    phys::World world{tank.dim, tank.cells};
+    const phys::Kind dolphin = phys::living_kind(entity_type::kDolphin);
+    phys::Motion m{{0.5, kMidY - 0.5, 0.5}, {0.0, 0.25, 0.0}};
+    phys::Body b;
+    b.keeps_up = true;
+    const phys::Steer steer;
+    ASSERT_EQ(phys::living_begin(world, dolphin, m, b), phys::Fate::kStays);
+    for (u32 goal = 0; goal < 3; ++goal) phys::stroke(world, dolphin, m, b, steer, 0.02f, 0.0f);
+    EXPECT_EQ(b.moves, 3);
+    phys::Steer own;
+    phys::living_move(world, dolphin, m, b, own, 0.0f);
+    ASSERT_EQ(b.finals, 4);
+    for (u32 i = 0; i < 4; ++i) {
+        EXPECT_EQ(b.last[i].from[1], kMidY - 0.5 + 0.25 * i) << i;
+        EXPECT_EQ(b.last[i].to[1], kMidY - 0.25 + 0.25 * i) << i;
+    }
+    // The next tick has one move, in the place of the first.
+    ASSERT_EQ(phys::living_begin(world, dolphin, m, b), phys::Fate::kStays);
+    phys::living_move(world, dolphin, m, b, own, 0.0f);
+    EXPECT_EQ(b.finals, 1);
+    EXPECT_EQ(b.last[0].from[1], kMidY + 0.5);
 }

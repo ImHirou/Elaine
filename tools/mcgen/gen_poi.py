@@ -91,6 +91,8 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, tags: dict[st
         o.append(f"inline constexpr unsigned {name} = {sum(1 << i for i in tags['minecraft:' + tag]):#x};  // #minecraft:{tag}\n")
     order = sorted(professions, key=professions.get)
     o.append("}  // namespace tag\n"
+             "struct Tag {\n    const char* name;\n    unsigned types;\n};\n"
+             "inline constexpr Tag kTags[] = {" + ", ".join(f'{{"minecraft:{t}", tag::{name}}}' for t, name in TAGS.items()) + "};\n"
              "// VillagerProfession.heldJobSite and acquirableJobSite, by minecraft:villager_profession: of what a villager of it may hold\n"
              "// one, and of what it may take one.\n"
              "inline constexpr unsigned kHeldJobSite[] = {" + ", ".join(f"{held[p][0]:#x}" for p in order) + "};\n"

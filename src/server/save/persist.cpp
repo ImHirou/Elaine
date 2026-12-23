@@ -859,8 +859,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
-            type == entity_type::kEndCrystal || entity::is_hull(type) || (shot && shot_tells(slot)) ||
-            (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
+            type == entity_type::kEndCrystal || type == entity_type::kEvokerFangs || entity::is_hull(type) ||
+            (shot && shot_tells(slot)) || (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
@@ -1104,6 +1104,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                      told.empty() && entity::is_frame(type) ? u32{world::kDown} : 3u);
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
+            } else if (type == entity_type::kEvokerFangs) {
+                fangs_made(slot);
             } else if (entity::is_hull(type)) {
                 vehicle_made(slot);
             } else if (type != entity_type::kItem) {
@@ -1121,11 +1123,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew, a cloud, what hangs over a trial spawner's players, and a boat or
         // a cart that was kept before those had a tick - by version 7: it had the flag only because nothing moved it. Nor of a
-        // crystal, or of what hangs on a block, of before they were anything here - its record says nothing of what it shows.)
+        // crystal, an evoker's fangs, or of what hangs on a block, of before they were anything here - its record says nothing of
+        // what it shows.)
         if ((flags & kNoGravity) &&
             !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || is_item_spawner(slot) ||
                                    (version < 8 && entity::is_hull(type)))) &&
-            !((type == entity_type::kEndCrystal || entity::is_attached(type)) && told.empty()))
+            !((type == entity_type::kEndCrystal || type == entity_type::kEvokerFangs || entity::is_attached(type)) &&
+              told.empty()))
             take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an

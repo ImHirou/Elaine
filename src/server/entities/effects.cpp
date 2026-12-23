@@ -204,6 +204,29 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
     return changed;
 }
 
+// MobEffectUtil.addEffectToPlayersAround(level, source, position, radius, effectInstance, displayEffectLimit): of the players in
+// survival or on an adventure ("gameMode.isSurvival()"), none of them of its side (`source`: a row; kNone, "source == null"),
+// and nearer to `at` than that, whoever has none of it, or less of it, or not so many ticks of it left. All of them are found
+// first, and then each is given it. Their rows, until the next that asks.
+std::span<const u32> Game::effect_on_players_around(u32 source, const double at[3], double radius, const entity::Effect& e,
+                                                    i32 limit) {
+    effect_given_.clear();
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        const GameType mode = players_[pi].mode;
+        if ((mode != GameType::kSurvival && mode != GameType::kAdventure) || (ents_.flags[pi] & entity::flag::kGone)) continue;
+        if (source != kNone && allied(source, pi)) continue;
+        const double dx = at[0] - ents_.x[pi], dy = at[1] - ents_.y[pi], dz = at[2] - ents_.z[pi];
+        if (!(dx * dx + dy * dy + dz * dz < radius * radius)) continue;
+        if (const Active* has = ents_.effects.get(ents_.slot[pi], e.effect);
+            has && has->now.amplifier >= e.amplifier && !has->now.ends_within(limit - 1))
+            continue;
+        effect_given_.push_back(pi);
+    }
+    const u32 source_slot = source == kNone ? kNone : ents_.slot[source];
+    for (const u32 pi : effect_given_) add_effect(pi, e, source_slot);
+    return effect_given_;
+}
+
 // MobEffect.onEffectStarted: AbsorptionMobEffect's, which alone does something.
 void Game::effect_started(u32 row, const entity::Effect& e) {
     if (fx::kInfo[e.effect].kind == fx::kKindAbsorption)

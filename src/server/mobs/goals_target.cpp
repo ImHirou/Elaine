@@ -60,9 +60,11 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
-        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
-                                   row.kind == mobs::kGoalLlamaHurtByTarget
+        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on, and of a goal that was told so
+        // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
+        const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
+                                   row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget ||
+                               row.kind == mobs::kGoalBeeHurtByOther || row.kind == mobs::kGoalPandaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))
@@ -135,7 +137,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
             // LivingEntity.class, and "target.attackable()": all of them but an armor stand (ArmorStand.attackable).
             found = g.nearest_where(
                 t, [](u32 type) { return entity_type::kInfo[type].living && type != entity_type::kArmorStand; }, area, how,
-                t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+                t.self.x, t.self.eye_y(), t.self.z, [&](u32 who) { return target_selected(t, row, who); });
         } else {
             found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
                                  [&](u32 other) { return target_selected(t, row, other); });
@@ -201,9 +203,11 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
 // (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be; what is tame is one of whose
 // it is), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther,
-// "!other.isBaby()" - a cub is not called. Of what may be tame: only who is of the same owner ("tamableAnimal.getOwner() !=
-// ((TamableAnimal) other).getOwner()": HurtByTargetGoal's; ZombifiedPiglin's walk has no such test, and none is tame).
-void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only) {
+// "!other.isBaby()" - a cub is not called; `only`: another class's alertOther (a panda's: "panda.isAggressive()"). Of what may be
+// tame: only who is of the same owner ("tamableAnimal.getOwner() != ((TamableAnimal) other).getOwner()": HurtByTargetGoal's;
+// ZombifiedPiglin's walk has no such test, and none is tame).
+void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only,
+                        bool (*only)(const Game& g, u32 other)) {
     if (count_of_types(types) <= 1) return;
     const double within = ents_.attrs.value(t.slot, attr::kFollowRange);
     // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
@@ -222,6 +226,7 @@ void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 w
                             if (!of || !world::intersects(area, box_of(other))) return;
                             if (target_of(other, *mind) != kNone) return;
                             if (grown_only && age_of(other) < 0) return;
+                            if (only && !only(*this, other)) return;
                             if (UNLIKELY(tamable) && (!same_owner(t.row, other) || allied(other, whom))) return;
                             set_target(other, *mind, whom);
                         });

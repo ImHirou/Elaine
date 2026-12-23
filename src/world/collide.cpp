@@ -1056,6 +1056,13 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 
 // ---------------------------------------------------------------------------- explosions
 
+// WitherBoss.canDestroy: "!state.isAir() && !state.is(BlockTags.WITHER_IMMUNE)".
+bool wither_breaks(BlockState state) {
+    if (is_air(state)) return false;
+    const auto& immune = proto::gen::attached::kWitherImmune;
+    return std::find(std::begin(immune), std::end(immune), block_of(state)) == std::end(immune);
+}
+
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
                      BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule) {
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
@@ -1124,6 +1131,8 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                                 resistance = std::max(
                                     resistance,
                                     block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);
+                            if (UNLIKELY(rule == BlastRule::kBlueSkull) && resistance > 0.8f && wither_breaks(state))
+                                resistance = 0.8f;
                             if (UNLIKELY(rule == BlastRule::kSparesRails) && left_alone(state, bx, by, bz))
                                 resistance = resistance < 0 ? kSparedAir : kSpared;
                             else if (UNLIKELY(rule == BlastRule::kSparesPortals) &&

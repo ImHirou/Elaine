@@ -258,7 +258,11 @@ enum class BlastRule : u8 {
     // PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR, of what blows up soon after it came through a portal: a nether portal resists
     // nothing, and stays.
     kSparesPortals,
+    // WitherSkull.getBlockExplosionResistance, of a blue one: "isDangerous() && WitherBoss.canDestroy(block) ? Math.min(0.8f,
+    // resistance) : resistance".
+    kBlueSkull,
 };
+bool wither_breaks(BlockState state);  // WitherBoss.canDestroy
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
                      BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain);
 

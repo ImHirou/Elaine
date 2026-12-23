@@ -271,6 +271,15 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
     horse = _bodies(version, "net.minecraft.world.entity.animal.equine.AbstractHorse")["isWoodSoundType"]
     if set(re.findall(r"SoundType\.(\w+)", " ".join(horse))) != set(HORSE_WOOD):
         problems.append(f"AbstractHorse.isWoodSoundType reads {horse}")
+    # ---- a copper golem's, by how far it has weathered (CopperGolem.playStepSound: getOxidationLevel(getWeatherState()).stepSound())
+    levels = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.entity.animal.golem.CopperGolemOxidationLevels"]),
+                           None, fields=True)
+    green = []
+    for state in ("UNAFFECTED", "EXPOSED", "WEATHERED", "OXIDIZED"):
+        m = re.search(rf"^    {state} = new CopperGolemOxidationLevel\((?:SoundEvents\.\w+, ){{3}}SoundEvents\.(\w+_STEP), ", levels, re.M)
+        if not m:
+            die(f"gen_steps: CopperGolemOxidationLevels.{state} is not made the way it is read here")
+        green.append(sound(m.group(1)))
     # (Game::play_step says how loud a block's step can be, before it looks which block: as loud as the row says, at the most.)
     if max(b["sound"]["volume"] for b in game["blocks"].values()) > 1:
         problems.append("a block's SoundType is louder than 1")
@@ -323,8 +332,8 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                     # (With somebody on it, it gallops: that is no row, but a count of its steps - AbstractHorse.playStepSound.)
                     by.update(how="kHorse", when="kYoung", sound=sound("HORSE_STEP"), other=sound("HORSE_STEP_BABY"), volume=0.15)
                 elif step[0] == "copper":
-                    # (By how far it has weathered: UNAFFECTED - nothing weathers a golem here, as in gen_damage.)
-                    by.update(how="kSound", sound=sound("COPPER_GOLEM_STEP"), volume=1.0)
+                    # (By how far it has weathered: kCopperGolem below.)
+                    by.update(how="kSound", when="kGreen", sound=sound("COPPER_GOLEM_STEP"), volume=1.0)
                 elif step[0] == "cube":
                     by.update(how="kCube", volume=0.15)
             if by["how"] == "kBlock":
@@ -364,6 +373,7 @@ enum : unsigned char {
     kYoung,   // isBaby()
     kOnSand,  // the block is one of kCamelSand
     kInLava,  // isInLava()
+    kGreen,   // of kCopperGolem the one of how far it has weathered (CopperGolem.playStepSound)
 };
 
 struct Row {
@@ -397,11 +407,13 @@ inline constexpr Row kRows[entity_type::kCount] = {
              f"inline constexpr unsigned short kCombinationStep{tag('combination_step_sound_blocks')}\n"
              "// AbstractHorse.isWoodSoundType, by the sound the block is placed with\n"
              f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(w)) for w in wood)}}};\n"
-             f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n\n"
+             f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n"
+             "// CopperGolemOxidationLevels, stepSound: by WeatheringCopper.WeatherState\n"
+             f"inline constexpr unsigned short kCopperGolem[4] = {{{', '.join(str(i) for i in green)}}};\n\n"
              "// Every sound a step or a stroke makes, by name: the rows' and the blocks' (the tests tell them by it).\n"
              "namespace sound {\n")
     names = {i: n.split(":", 1)[1] for n, i in sounds.items()}
-    made = {by[key] for by, _ in rows if by["heard"] for key in ("sound", "other", "swim", "swim_young")} | {sound("HORSE_STEP_WOOD")}
+    made = {by[key] for by, _ in rows if by["heard"] for key in ("sound", "other", "swim", "swim_young")} | {sound("HORSE_STEP_WOOD")} | set(green)
     made |= {sounds[b["sound"]["step"]] for b in game["blocks"].values()}
     made |= {step for registry in ("cow", "pig", "chicken", "wolf") for step in every(f"{registry}_sound_variant")}
     for i in sorted(made - {0}):

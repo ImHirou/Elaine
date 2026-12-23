@@ -56,6 +56,7 @@
 
 #include <array>
 #include <limits>
+#include <span>
 
 #include "world/collide.hpp"
 
@@ -80,7 +81,8 @@ struct Kind {
     bool drifts = false;
     // What it breathes with (gen::damage::kGills*): of what breathes water alone a tick says that it is out of it (kDry).
     u8 gills = 0;
-    double jump_threshold = 0.0;  // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    double jump_threshold = 0.0;   // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    bool shallow_to_eyes = false;  // ...as high as its eyes are (a Breeze)
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
@@ -149,12 +151,12 @@ struct Kind {
     // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
     double box_down = 0.0;
     // ---- of what flies (gen::physics::kFlight has them by type; docs/conventions/physics.md, "What flies")
-    u8 air_travel = 0;        // gen::physics::kAir*: LivingEntity.travel, or travelFlying in its place - no gravity, no drag of a
-                              // fluid's own, nothing it climbs -, and by which speed
-    float air_speed = 0.0f;   // ...where that is a number of its own
-    bool all_ways = false;    // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
-    bool grips = false;       // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something
-    bool never_held = false;  // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
+    u8 air_travel = 0;       // gen::physics::kAir*: LivingEntity.travel, or travelFlying in its place - no gravity, no drag of a
+                             // fluid's own, nothing it climbs -, and by which speed
+    float air_speed = 0.0f;  // ...where that is a number of its own
+    bool all_ways = false;   // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
+    bool grips = false;  // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something (climbs_at)
+    bool never_held = false;    // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
     bool passes_walls = false;  // a Vex: without physics for the length of its tick - but blocks act on it (isAffectedByBlocks)
     double liquid_jump = 0.0;   // jumpInLiquid: what it adds in a fluid (a bee's 0.01), where that is not a Mob's
     double tick_keeps = 1.0;    // what the tail of its tick leaves of how fast it goes up or down (a bat's 0.6: Body::hangs)
@@ -254,6 +256,11 @@ inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a bl
     k.width = k.height = 1.0f;
     return k;
 }();
+inline constexpr Kind kBlueSkull = [] {  // WITHER_SKULL is as a small fireball; a blue one is slower (WitherSkull.getInertia)
+    Kind k = kHurting;
+    k.inertia = 0.73f;
+    return k;
+}();
 // ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
 // as fast in the end as in the beginning: its getInertia is 1, and its getLiquidInertia that).
 inline constexpr Kind kWindCharge = [] {
@@ -287,6 +294,12 @@ inline constexpr Kind kCloud = [] {
     return k;
 }();
 inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
+// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp): a current pushes them no more than a cloud.
+inline constexpr Kind kFangs = [] {
+    Kind k{0.5f, 0.8f, 0.0f, 0.0, 0.500001f, false};
+    k.pushed_by_fluid = false;
+    return k;
+}();
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
@@ -313,14 +326,17 @@ Kind living_kind(u32 type, const AttributeValues& values);
 // ...and with its type's: made once, for every tick of every entity that is what its type is.
 const Kind& living_kind(u32 type);
 // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - to what has its eyes lower than that, no
-// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says and which is never of
-// another size here; a SulfurCube's a fifth of its height, which its class says behind `resize`: ClassHooks::body.)
-constexpr double fluid_jump_threshold(float eye_height) { return static_cast<double>(eye_height) < 0.4 ? 0.0 : 0.4; }
+// fluid is shallow. `to_eyes` (gen::physics::EntityPhysics::shallow_to_eyes): a Breeze's, "(double) getEyeHeight()". (A
+// SulfurCube's, a fifth of its height, its class says behind `resize`: ClassHooks::body.)
+constexpr double fluid_jump_threshold(float eye_height, bool to_eyes = false) {
+    const double eyes = static_cast<double>(eye_height);
+    return to_eyes ? eyes : eyes < 0.4 ? 0.0 : 0.4;
+}
 // The body of one that is of another size now than its type is - it is young, it lies, it is open (Entity.refreshDimensions):
 // its box, its eyes, and what goes by where those are.
 constexpr void resize(Kind& k, float width, float height, float eye_height) {
     k.width = width, k.height = height, k.eye_height = eye_height;
-    k.jump_threshold = fluid_jump_threshold(eye_height);
+    k.jump_threshold = fluid_jump_threshold(eye_height, k.shallow_to_eyes);
 }
 
 // Position and velocity: Entity.position and deltaMovement. Loaded from the entity table's
@@ -397,6 +413,7 @@ struct Body {
     // has health is its keeper's business (an item's health is the game's): told below.
     i32 fire_ticks = 0;         // Entity.remainingFireTicks
     bool fire_immune = false;   // Entity.fireImmune(): its type's - an item's also its stack's
+    bool charged = false;       // (the game's to set) Blaze.isOnFire: "isCharged()", whatever its fire is
     bool shows_fire = false;    // Entity.setSharedFlagOnFire, as its last base tick set it: what its viewers see
     bool burned = false;        // set here, as the next two: a tick of burning that hurts by one (Entity.baseTick)
     bool extinguished = false;  // its fire went out in a block (the hiss: playEntityOnFireExtinguishedSound)
@@ -422,7 +439,8 @@ struct Body {
     // (The game's to set, before the tick and behind the thought.) Drowned.wantsToSwim() of one that has its AI: under water it
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
-    bool swimming = false;            // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
+    bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
+    bool swimming = false;  // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
     bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
@@ -475,9 +493,12 @@ struct Body {
     // only ever holds what move() recorded this tick and is emptied into the second before
     // anything reads either, so one array does: `moves` says that last[0] is this tick's and
     // not yet final, `finals` how many of `last` are the final movements.
+    // (Four: a dolphin that goes up for air beside a boat and a nautilus that are both steered is moved by three goals, and then
+    // by its tick.)
+    static constexpr u32 kMaxMoves = 4;
     u8 moves = 0;
     u8 finals = 0;
-    Movement last[2];
+    Movement last[kMaxMoves];
 };
 
 struct Scratch {  // reused between calls: no allocation once it has grown
@@ -487,6 +508,7 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {
     const world::Dimension& blocks;
@@ -515,6 +537,9 @@ struct World {
     // player that burns already (BaseFireBlock.fireIgnite) - null: it draws nought.
     bool (*rains_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     u32 (*random_int)(void* level, u32 bound) = nullptr;
+    // LivingEntity.onClimbable, of the block the feet are in: whether it is one to hold on to (a trapdoor over a ladder is the
+    // level's to know). Asked where a move has ended, of who grips (Kind::grips). Null: Body::climbs is as it was handed over.
+    bool (*climbs_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     void* level = nullptr;
     // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
     // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
@@ -548,6 +573,15 @@ world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
+// The cells that are not air and that its box was in on its way of this tick, once each and in the order applyEffectsFromBlocks
+// asks them (BlockState.entityInside) - for a block that minds what is of one class and is told of nobody else (a crop, of a
+// ravager): that class's code asks, behind the tick, when Body::last is final.
+// (In the scratch: good until physics is next asked for something.)
+std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
+// panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
+// Body::needs_sync, by which whoever sees it is told.
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 

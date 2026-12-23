@@ -18,6 +18,7 @@ struct ClassCode<Cubes> {
     static i32 size(const Game& g, u32 row);      // getSize, of one that is
     static PoseSize scaled(u32 type, i32 size);   // getDefaultDimensions: of a type, that large
     static PoseSize box(const Game& g, u32 row);  // ...of one that is there
+    static float scale(const Game& g, u32 row);   // ..."scale((float) getSize())"
     static PoseSize size_to_be(u32 type, const nbt::Tag& tag);
     // setSize(size, updateHealth), of its class. `size` is any int (a tag's).
     static void set_size(Game& g, u32 row, i32 size, bool heals);

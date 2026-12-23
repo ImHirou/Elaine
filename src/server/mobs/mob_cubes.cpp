@@ -100,6 +100,7 @@ PoseSize CubeCode::scaled(u32 type, i32 size) {
     return {info.width * scale, info.height * scale, info.eye_height * scale};
 }
 PoseSize CubeCode::box(const Game& g, u32 row) { return scaled(g.ents_.type[row], size(g, row)); }
+float CubeCode::scale(const Game& g, u32 row) { return static_cast<float>(size(g, row)); }
 
 // AbstractCubeMob.setSize, Slime's and MagmaCube's (and SulfurCube.setCubeMobHealth). It stands where it stood, whether or not it
 // fits there (refreshDimensions: "super.refreshDimensions(); setPos(oldX, oldY, oldZ)").
@@ -244,7 +245,7 @@ float CubeCode::volume(const Game& g, u32 row, float volume) { return volume * s
 // random.nextInt(3); if (sizeScale < 2 && random.nextFloat() < 0.5f * difficulty.getSpecialMultiplier()) ++sizeScale; setSize(1
 // << sizeScale, true)".
 void CubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
-    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable, group.young = false;
+    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable, group.baby_chance = 0.0f;
     looks_south(g, slot, reason);
     g.finalize_shared(slot, group, reason);
     const u32 row = g.ents_.by_slot(slot);
@@ -457,6 +458,7 @@ constinit const ClassHooks kHooksAbstractCubeMob = {.move_control = CubeCode::mo
                                                     .made = CubeCode::made,
                                                     .finalize = CubeCode::finalize,
                                                     .size = CubeCode::box,
+                                                    .scale = CubeCode::scale,
                                                     .size_to_be = CubeCode::size_to_be,
                                                     .body = CubeCode::body,
                                                     .loading = CubeCode::loading,

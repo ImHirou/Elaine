@@ -786,6 +786,8 @@ bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
                     const double* moves, bool lands, bool rides_on) {
     if (!spawnable(x, y, z)) return false;
+    if (!rides_on)
+        if (const auto fn = hooks_of(ents_.type[row]).teleports; UNLIKELY(fn != nullptr)) fn(*this, row);
     if (UNLIKELY(!locals_.empty())) forget_exit(row);
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
@@ -839,6 +841,8 @@ void Game::teleport_riders(u32 row, const Transition& t) {
     ents_.riding.indirect(ents_.slot[row], all);
     std::vector<Transition> to;  // (all of them first: each is taken from where they were)
     for (const u32 slot : all) {
+        if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).teleports; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(slot));
         const Seat seat = carried(ents_.by_slot(slot), row);
         const std::array<double, 3> had = known_movement(ents_.by_slot(slot));  // (it sits there still: whoever steers moves it)
         Transition of = t;
@@ -1068,6 +1072,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (type == entity_type::kEndCrystal) {
         crystal_made(slot);  // server/end/crystals.cpp
+    } else if (type == entity_type::kEvokerFangs) {
+        fangs_made(slot);  // server/mobs/evoker_fangs.cpp
     } else if (entity::is_hull(type)) {
         vehicle_made(slot);  // server/entities/vehicles.cpp
     } else if (!entity_type::kInfo[type].living) {
@@ -1108,6 +1114,7 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (is_cloud(slot)) return remove_cloud(slot);
     if (is_item_spawner(slot)) return remove_item_spawner(slot);
     if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
+    if (UNLIKELY(!fangs_.none())) fangs_.drop(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -1120,6 +1127,7 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     else if (UNLIKELY(type == entity_type::kPig || type == entity_type::kStrider))
         mount_gone(slot);
     if (UNLIKELY(merchants_.find(slot) != nullptr)) merchant_gone(slot);
+    if (UNLIKELY(!fights_.none())) fights_.drop(slot);
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);
@@ -2176,10 +2184,12 @@ struct Game::Commands {
         const cmd::Value& asked = *in.value("structure");
         return in.game.locate_structure(in, asked.text, asked.flag);
     }
-    // ---- /locate biome <biome>, /locate poi <poi>
-    static i32 locate_other(Invocation& in) {
-        return in.fail(Text::literal(in.has("biome") ? "This server cannot search for a biome yet"
-                                                     : "This server has no points of interest to search for yet"));
+    // ---- /locate biome <biome>
+    static i32 locate_biome(Invocation& in) { return in.fail(Text::literal("This server cannot search for a biome yet")); }
+    // ---- /locate poi <poi>
+    static i32 locate_poi(Invocation& in) {
+        const cmd::Value& asked = *in.value("poi");
+        return in.game.locate_poi(in, asked.text, asked.flag, static_cast<u32>(asked.integer));
     }
 
     // ---- /list [uuids]
@@ -3173,10 +3183,10 @@ void Game::init_commands() {
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
     r.add("kill [<targets:entities>]", cmd::kGamemasters, &C::kill);
     r.add("list [uuids]", cmd::kAll, &C::list);
-    // LocateCommand. A biome and a point of interest are named as vanilla names them, and refused.
+    // LocateCommand. A biome is named as vanilla names it, and refused.
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
-    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
-    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
+    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_biome);
+    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_poi);
     r.add("msg <targets:players> <message:message>", cmd::kAll, &C::msg);
     r.alias("tell", "msg", cmd::kAll);
     r.alias("w", "msg", cmd::kAll);

@@ -712,13 +712,14 @@ void Hub::on_bar(u32 from, std::span<const u8> record) {
 }
 
 // A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, and - of
-// the one that has any - the weather.
+// the one that has any - the weather, and of the one it comes to when a trader does.
 void Hub::on_world(const WorldState& state) {
     if (state.dimension >= kDimensionCount) return;
     kept_.set_game_time(state.dimension, state.game_time);
     for (u32 clock = 0; clock < kClocks; ++clock)
         if (clock_owner(clock) == state.dimension) kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
+    if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
 }
 

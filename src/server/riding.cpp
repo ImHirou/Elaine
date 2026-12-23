@@ -15,8 +15,10 @@
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -321,7 +323,7 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             // (DIGGING_DIMENSIONS), which says of no point: its top.
             const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
                                 : UNLIKELY(jumps_small(vehicle)) ? 0.7f
-                                                                 : 1.0f;
+                                                                 : scale_by_class(vehicle);
             phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
             const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
             if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
@@ -339,8 +341,8 @@ void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
     if (r.climbs != 0.0 && size_of(vehicle).width <= size_of(row).width)
         own[0] = 0.0, own[1] = r.climbs, own[2] = 0.0;  // Spider, CaveSpider.getVehicleAttachmentPoint
     else
-        phys::vehicle_point(row >= players_.size() && Behaviors::is_baby(*this, row) ? r.young : r.grown, 1.0f, ents_.yaw[row],
-                            own);
+        phys::vehicle_point(row >= players_.size() && Behaviors::is_baby(*this, row) ? r.young : r.grown, scale_by_class(row),
+                            ents_.yaw[row], own);
     for (u32 a = 0; a < 3; ++a) at[a] = at[a] - own[a];
 }
 
@@ -1033,17 +1035,28 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
+            if (open_hold(pi, vehicle)) {
+                game_event_of(events::kContainerOpen, vehicle, pi);
+                piglins::anger_nearby(*this, pi, true);
+            }
+        } else if (const auto fn = hooks_of(ents_.type[vehicle]).open_screen) {
+            fn(*this, vehicle, pi);
         } else {
             open_horse_inventory(pi, vehicle);
         }
         return;
     }
     const u32 vehicle = controlled_vehicle(pi);
-    if (vehicle == kNone || !entity::is_horse(ents_.type[vehicle])) return;
+    if (vehicle == kNone) return;
+    const i32 power = static_cast<i32>(c.data);
+    if (const ClassHooks& own_code = hooks_of(ents_.type[vehicle]); own_code.jump) {
+        if (c.action != sb::PlayerCommand::kStopRidingJump && power > 0 && own_code.can_jump(*this, vehicle))
+            own_code.jump(*this, vehicle, power);
+        return;
+    }
+    if (!entity::is_horse(ents_.type[vehicle])) return;
     const bool camel = entity::is_camel(ents_.type[vehicle]);
     if (c.action == sb::PlayerCommand::kStopRidingJump) return camel ? mount_jump_ends(vehicle) : horse_jump_ends(vehicle);
-    const i32 power = static_cast<i32>(c.data);
     if (power <= 0 || !(camel ? mount_jumps(vehicle) : horse_jumps(vehicle))) return;
     camel ? mount_jump(vehicle, power) : horse_jump(vehicle, power);
 }

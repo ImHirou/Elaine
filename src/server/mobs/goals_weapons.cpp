@@ -187,7 +187,7 @@ void Goals::spear_tick(T& t, const Row& row, void* state) {
     const double charge = static_cast<double>(charge_speed(t));
     const double mount = g.is_passenger(t.row) ? 2.0 : 0.0;  // mountDistance
     const double eyes = at[1] + static_cast<double>(g.size_of(target).eyes);
-    look_at(at[0] - t.self.x, eyes - t.self.eye_y(), at[2] - t.self.z, t.self.yaw, t.self.pitch);
+    look_at(at[0] - t.self.x, eyes - t.self.eye_y(), at[2] - t.self.z, 30.0f, t.self.yaw, t.self.pitch);
     ai::set_look_at(t.mind, at[0], eyes, at[2], 30.0f, 30.0f);
     if (s.engage_time < 0) {                                   // notEngagedYet
         if (far > static_cast<double>(row.f[0] * row.f[0])) {  // approachDistanceSq

@@ -60,6 +60,9 @@ struct ClassHooks {
     void (*move_control)(Game::MobTick& t) = nullptr;
     void (*look_control)(Game::MobTick& t) = nullptr;
     void (*jump_control)(Game::MobTick& t) = nullptr;
+    // updateControlFlags, in the place of Mob's: the flags its goals may not have (ai::kFlag*). `by`: who steers it
+    // (getControllingPassenger; kNone: nobody), `in_boat`: it sits in one. "super." is jockeys::flags_denied.
+    u8 (*controls)(const Game& g, u32 row, u32 by, bool in_boat) = nullptr;
     // A BodyRotationControl of its own: clientTick(). `x0`, `z0`: where its tick began. True: done, and nothing of Mob's.
     bool (*turn_body)(Game& g, u32 row, ai::Mind& m, ai::Self& self, double x0, double z0) = nullptr;
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
@@ -85,16 +88,37 @@ struct ClassHooks {
     // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
     float (*volume)(const Game& g, u32 row, float volume) = nullptr;
 
+    // ---- what it hears (docs/conventions/game-events.md, "A mob that listens")
+    // Its VibrationSystem.Data, in what its class keeps: whoever has this listens, and has the next two; Game::tick_mob_ear(slot,
+    // row, m) is its Ticker.tick, called where its tick() has that. (It is made empty with the mind.)
+    MobEar* (*ear)(ai::Mind& m) = nullptr;
+    // VibrationSystem.User.canReceiveVibration, and onReceiveVibration.
+    bool (*can_hear)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+    void (*heard)(Game& g, u32 row, ai::Mind& m, const Heard& what) = nullptr;
+    // handleGameEvent of a GameEventListener it has beside that, which is told at once (Allay.JukeboxListener: of a jukebox that
+    // begins, or stops). It makes and removes nothing.
+    void (*told)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+
     // ---- a fight
     // canAttack. "super." is asked behind kSuper.
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
+    // canBeSeenAsEnemy, beside LivingEntity's, of whom somebody would be after (Game::can_attack): false, nobody may be.
+    bool (*seen_as_enemy)(const Game& g, u32 row) = nullptr;
     // considersEntityAsAlly, beside its team's (Game::allied).
     bool (*ally)(const Game& g, u32 row, u32 other) = nullptr;
+    // hasLineOfSight, ahead of LivingEntity's: false, it sees nobody now. (Its Sensing asks, and what a target is held to.)
+    bool (*sees)(const Game& g, u32 row) = nullptr;
     // setTarget, before Mob's - which may be given another, or none (kNone) - and behind it, with whom it was given.
     void (*set_target)(Game& g, u32 row, ai::Mind& m, u32& target) = nullptr;
     void (*target_set)(Game& g, u32 row, ai::Mind& m, u32 target) = nullptr;
     // doHurtTarget, in the place of Mob's: Game::hurt_target is "super.". True: the hit came through.
     bool (*attack)(Game::MobTick& t, u32 target) = nullptr;
+    // getAttackBoundingBox, behind Mob's: `box` is that, its reach in it.
+    void (*attack_box)(const Game& g, u32 row, world::Aabb& box) = nullptr;
+    // blockedByItem, in the place of LivingEntity's: `defender`, a player, kept a blow of its off with what it holds up - all of
+    // the `damage` if `fully`. It makes and removes nobody.
+    void (*blocked_by_item)(Game& g, u32 row, u32 defender, const entity::DamageSource& source, float damage,
+                            bool fully) = nullptr;
     // performRangedAttack
     void (*ranged)(Game::MobTick& t, u32 target, float power) = nullptr;
     // canUseNonMeleeWeapon: what it shoots or holds out, and does not hit with (Game::can_use_non_melee).
@@ -126,18 +150,26 @@ struct ClassHooks {
     void (*die)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // killedEntity, of whom it killed. False: nothing more of that one's death happens (it is somebody else now).
     bool (*killed)(Game& g, u32 row, u32 dead, const entity::DamageSource& source) = nullptr;
+    // dropAllDeathLoot, ahead of LivingEntity's: whatever it is - a young one too - before anything it drops is asked for.
+    void (*drops_first)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // dropCustomDeathLoot - while the rule mob_drops holds and of one that is grown (shouldDropLoot): the hook's to ask,
     // `g.mob_drops_` -, dropEquipment - whatever it says -, behind what its table gave and what it wore
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
+    // startSeenByPlayer (`sees`) and stopSeenByPlayer, once that player's client has been told of it. Not of a player that leaves
+    // the server, and not as the mob itself goes: `removed` is asked then.
+    void (*seen)(Game& g, u32 row, u32 pi, bool sees) = nullptr;
     // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
     // unloaded).
     void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;
-    // thunderHit. True: that is all - nothing of Entity's.
+    // thunderHit. True: that is all - nothing of Entity's, which is Game::thunder_hit where a class has something behind it.
     bool (*struck)(Game& g, u32 row, u32 bolt) = nullptr;
 
     // ---- where it is, and who is about it
+    // teleport(transition), ahead of Entity's: it is about to be somewhere else, here or in another dimension - as what is sent
+    // there, or on what is.
+    void (*teleports)(Game& g, u32 row) = nullptr;
     // getWalkTargetValue(pos)
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
     // getLightLevelDependentMagicValue
@@ -152,6 +184,8 @@ struct ClassHooks {
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+    // isSleeping, of what sleeps in no bed: it goes through no portal, nobody pushes it, and no wall smothers it.
+    bool (*sleeps)(const Game& g, u32 row) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;
     // isPushable, in the place of LivingEntity's ("isAlive() && !onClimbable()", which kSuper asks); doPush(entity), whatever it
@@ -171,9 +205,16 @@ struct ClassHooks {
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;
     // populateDefaultEquipmentSlots. False: the mob is gone. (Game::populate_equipment asks.)
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
+    // setBaby, of a class that is no AgeableMob and whose young there are (isBaby is Cold::monster's kBabyZombie of each): an egg
+    // of its kind, used on one, makes a young one by it (Game::egg_on_mob).
+    void (*set_baby)(Game& g, u32 row, bool baby) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
+    // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
+    // (EntityDimensions.scale: "attachments.scale(..)").
+    float (*scale)(const Game& g, u32 row) = nullptr;
     // ...and of what a tag describes and is no entity yet: a spawner looks whether there is room for it.
     PoseSize (*size_to_be)(u32 type, const nbt::Tag& tag) = nullptr;
     // What the physics go by of one that has a size of its own (`size`), behind phys::resize: how it jumps, what is shallow to
@@ -192,6 +233,8 @@ struct ClassHooks {
     // before anybody is shown it.
     bool (*offspring)(Game& g, u32 row, u32 partner, Game::Offspring& young) = nullptr;
     void (*born)(Game& g, u32 row, const Game::Offspring& young) = nullptr;
+    // onOffspringSpawnedFromEgg(spawner, offspring): the egg of its kind, in the hand of the player `pi`, made `young` of it.
+    void (*egg_used)(Game& g, u32 row, u32 pi, u32 young) = nullptr;
     // What readAdditionalSaveData reads **ahead of** "super.readAdditionalSaveData(..)", of the same keys: before the attributes
     // and the health of the tag, which are laid over what this sets.
     void (*loading)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
@@ -203,6 +246,10 @@ struct ClassHooks {
     // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what a key that is
     // missing would not be read as.
     void (*write)(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) = nullptr;
+    // saveToBucketTag and loadFromBucketTag, of what is not the game's already (server/items/mob_buckets.cpp): into the stack's
+    // BUCKET_ENTITY_DATA, and out of it - which is nothing where the stack has none.
+    void (*to_bucket)(const Game& g, u32 row, nbt::Writer& w) = nullptr;
+    void (*from_bucket)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
 
     // ---- what may be tame (TamableAnimal: docs/conventions/taming.md)
     // applyTamingSideEffects, and a setTame of its own ("super.setTame(..); reassessTameGoals()"): behind the flag, which says by
@@ -241,11 +288,41 @@ struct ClassHooks {
     // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
     std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+    // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
+    // `drops`')
+    std::span<const item::ItemStack> (*inventory)(const Game& g, u32 row) = nullptr;
+    // equipmentHasChanged(previous, current), of a slot: false, whoever sees it is told nothing of another stack there, and what
+    // that gives its attributes it has not
+    bool (*other_equipment)(const item::ItemStack& was, const item::ItemStack& now) = nullptr;
     // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
     Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+
+    // ---- what it wears (docs/conventions/riding.md, "What it wears")
+    // canUseSlot. "super.", behind kSuper: any slot.
+    Answer (*can_use_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+    // getEquipSound, of what is put into the slot it is made for: `sound` is "equippable.equipSound()".
+    u32 (*equip_sound)(const Game& g, u32 row, u32 slot, u32 sound) = nullptr;
     // collectEquipmentChanges, ahead of LivingEntity's: what it holds and wears was `before` (null: nothing yet, it has just
     // come) and is `now`, by EquipmentSlot. It sets no equipment, makes and removes nobody.
     void (*equipped)(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now) = nullptr;
+
+    // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
+    // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
+    void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
+    // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.
+    // (handleStopJump is empty in every class that has it.)
+    bool (*can_jump)(const Game& g, u32 row) = nullptr;
+    void (*jump)(Game& g, u32 row, i32 power) = nullptr;
+    // HasCustomInventoryScreen.openCustomInventoryScreen, for the player who sits on it and asks (Game::open_mount_screen)
+    void (*open_screen)(Game& g, u32 row, u32 pi) = nullptr;
+    // canBeLeashed, of a class whose row in gen::leashes says that it goes by what the mob is at (kCanUnlessAngry)
+    bool (*can_be_leashed)(const Game& g, u32 row) = nullptr;
+
+    // ---- what an operator is told of it
+    // registerDebugValues, of the one value its class registers beside Mob's: written into `out` as its codec has it - and which
+    // minecraft:debug_subscription it is of (one of Game::kOwnDebug). It has one always. Asked while somebody has asked for one
+    // of those (Game::tell_minds).
+    u32 (*debug)(const Game& g, u32 row, const ai::Mind& m, base::ByteBuf& out) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

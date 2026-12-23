@@ -231,6 +231,11 @@ bool SulfurCubeCode::pick_up(Game& g, u32 slot, u32 lies) {
 // canDispenserEquipIntoSlot: "slot == EquipmentSlot.BODY" - what is worn there: a block goes into it by `feed`.
 Answer SulfurCubeCode::dispenser_slot(const Game&, u32, u32 slot) { return answer(slot == eq::kBody); }
 
+// canUseSlot: "slot != EquipmentSlot.BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"
+Answer SulfurCubeCode::can_use_slot(const Game& g, u32 row, u32 slot) {
+    return slot != eq::kBody ? Answer::kSuper : answer(!g.dead_or_dying(row) && !young(g, row));
+}
+
 // ---------------------------------------------------------------------------- its fuse
 
 bool SulfurCubeCode::primed(const Game& g, u32 row) {
@@ -685,6 +690,7 @@ constinit const ClassHooks kHooksSulfurCube = {.before = SulfurCubeCode::before,
                                                .can_hold = SulfurCubeCode::can_hold,
                                                .pick_up = SulfurCubeCode::pick_up,
                                                .dispenser_slot = SulfurCubeCode::dispenser_slot,
+                                               .can_use_slot = SulfurCubeCode::can_use_slot,
                                                .equipped = SulfurCubeCode::equipped};
 
 }  // namespace server

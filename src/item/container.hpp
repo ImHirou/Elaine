@@ -12,6 +12,8 @@
 namespace item {
 
 // addItem: onto what is the same already, in the order of the slots, then into the first that is empty. What it had no room for.
+// (An empty slot takes all there is, and keeps a stack of it: "setItem(slot, sourceStack.copyAndClear())", which ends in
+// "itemStack.limitSize(getMaxStackSize(itemStack))" - what a tag says is more than a stack is gone.)
 inline ItemStack add_to(std::span<ItemStack> slots, ItemStack stack) {
     for (ItemStack& s : slots) {
         if (stack.empty()) return {};
@@ -22,7 +24,7 @@ inline ItemStack add_to(std::span<ItemStack> slots, ItemStack stack) {
     }
     if (stack.empty()) return {};
     for (ItemStack& s : slots)
-        if (s.empty()) return s = std::move(stack), ItemStack();
+        if (s.empty()) return s = stack.with_count(std::min(stack.count(), stack.max_stack())), ItemStack();
     return stack;
 }
 

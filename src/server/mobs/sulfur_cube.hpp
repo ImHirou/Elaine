@@ -182,6 +182,7 @@ struct ClassCode<SulfurCube> {
     static Answer can_hold(const Game& g, u32 row, const item::ItemStack& stack);
     static bool pick_up(Game& g, u32 slot, u32 item);
     static Answer dispenser_slot(const Game& g, u32 row, u32 slot);
+    static Answer can_use_slot(const Game& g, u32 row, u32 slot);
     static void equipped(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now);
 
     // ---- its goals

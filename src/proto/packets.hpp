@@ -265,6 +265,7 @@ struct GameEvent {
     static constexpr u8 kWinGame = 4;          // param 0: the client shows the credits, and asks to come back behind them
     static constexpr u8 kRainLevelChange = 7;  // param: Level.rainLevel, 0 to 1
     static constexpr u8 kThunderLevelChange = 8;
+    static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -907,6 +908,24 @@ struct DebugPath {
         return put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
     }
 };
+// ...and the value of bees, DebugBeeInfo: its hive and its flower (optional block positions), for how many ticks it has been on
+// its way to either (a VarInt), and the hives it has given up on (a list of block positions).
+struct DebugBee {
+    const BlockPos *hive, *flower;  // null: it has none
+    i32 travel_ticks;
+    std::span<const BlockPos> blacklist;
+    usize bound() const { return 2 * (1 + 8) + 2 * kVarIntMaxBytes + 8 * blacklist.size(); }
+    u8* encode(u8* p) const {
+        for (const BlockPos* at : {hive, flower}) {
+            p = put_bool(p, at != nullptr);
+            if (at) p = put_be64(p, pack_block_pos(at->x, at->y, at->z));
+        }
+        p = put_varint(p, static_cast<u32>(travel_ticks));
+        p = put_varint(p, static_cast<u32>(blacklist.size()));
+        for (const BlockPos at : blacklist) p = put_be64(p, pack_block_pos(at.x, at.y, at.z));
+        return p;
+    }
+};
 // ...and the value of brains, DebugBrainDump (STREAM_CODEC): the entity's name to a debug screen; a villager's
 // profession and experience (an int); health and the most of it (floats); a villager's inventory; whether it
 // wants a golem; a warden's anger (an int); then four lists of strings - the active activities, the behaviours
@@ -940,6 +959,22 @@ struct DebugBrain {
         p = put_be32(put_bool(p, wants_golem), static_cast<u32>(anger));
         p = put_list(put_list(put_list(p, activities), behaviors), memories);
         return put_varint(put_varint(put_varint(p, 0), 0), 0);  // gossips, pois, potentialPois: none
+    }
+};
+
+// ...and the value of breezes, DebugBreezeInfo: whom it is after (its id: an optional VarInt) and where it means to jump (an
+// optional block position).
+struct DebugBreeze {
+    bool has_target;
+    i32 target;
+    bool jumps;
+    BlockPos to;
+    static constexpr usize bound() { return 1 + 5 + 1 + 8; }
+    u8* encode(u8* p) const {
+        p = put_bool(p, has_target);
+        if (has_target) p = put_varint(p, static_cast<u32>(target));
+        p = put_bool(p, jumps);
+        return jumps ? put_be64(p, pack_block_pos(to.x, to.y, to.z)) : p;
     }
 };
 
@@ -1351,13 +1386,14 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail and of a
-                   // vibration
+    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail, of a
+                   // vibration and of a spell
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
     float speed_x, speed_y, speed_z;
     i32 count;
+    static constexpr u32 kAlternativeWithSpeed = 2;
     u32 randomization = 0;  // RandomizationType: DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED
     // ItemParticleOption (ITEM: its crumbs), behind the particle: an ItemStackTemplate - the item, how many (1), a
     // patch of nothing. 0, which is air: the particle has no such option.
@@ -1374,14 +1410,22 @@ struct LevelParticles {
     };
     const Trail* trail = nullptr;
     // VibrationParticleOption (VIBRATION), in the same place: where it goes - a PositionSource: its type in
-    // minecraft:position_source_type, `block` (0) or `entity`, and that type's own, a block's position as a long - and in how
-    // many ticks it is there (a VarInt).
+    // minecraft:position_source_type, `block` (0) or `entity` (1), and that type's own, a block's position as a long, an entity's
+    // id (a VarInt) and how far over its feet (a float) - and in how many ticks it is there (a VarInt).
     struct Vibration {
         i32 x, y, z;
         u32 ticks;
+        i32 entity = -1;  // EntityPositionSource: of whom - then the block is not told; -1: a BlockPositionSource
+        float up = 0;     // ...yOffset
     };
     const Vibration* vibration = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 2 + 24 + 24 + 5 + 5; }
+    // SpellParticleOption (EFFECT, INSTANT_EFFECT), in the same place: its colour (an int, -1: white) and its power (a float).
+    struct Spell {
+        i32 color;
+        float power;
+    };
+    const Spell* spell = nullptr;
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
@@ -1389,9 +1433,14 @@ struct LevelParticles {
         if (trail)
             p = put_varint(put_be32(put_f64(put_f64(put_f64(p, trail->x), trail->y), trail->z), static_cast<u32>(trail->color)),
                            trail->duration);
-        if (vibration)
-            p = put_varint(put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z)),
-                           vibration->ticks);
+        if (vibration) {
+            if (vibration->entity >= 0)
+                p = put_f32(put_varint(put_varint(p, 1), static_cast<u32>(vibration->entity)), vibration->up);
+            else
+                p = put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z));
+            p = put_varint(p, vibration->ticks);
+        }
+        if (spell) p = put_f32(put_be32(p, static_cast<u32>(spell->color)), spell->power);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);
