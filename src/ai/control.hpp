@@ -4,9 +4,10 @@
 // BodyRotationControl at the tail of LivingEntity.tick. What they write is the mind's Steer (what
 // phys::living_move reads) and the three angles of Self.
 //
-// A class with a control of its own (a rabbit's, a slime's, a fish's) is not moved by these
-// (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog - has SmoothSwimmingMoveControl in
-// MoveControl's place, and what flies FlyingMoveControl.
+// A class with a control of its own (a rabbit's, a slime's, a guardian's) is not moved by these
+// (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog, a dolphin - has SmoothSwimmingMoveControl in
+// MoveControl's place, and most of that SmoothSwimmingLookControl in LookControl's; a fish has AbstractFish.FishMoveControl, and
+// what flies FlyingMoveControl.
 #pragma once
 
 #include "ai/mind.hpp"
@@ -54,14 +55,31 @@ void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim
 // entity's, which everybody is shown, and the body's: Game::fly.
 bool fly_control(Mind& m, Self& self, const proto::gen::mobs::FlyControl& how, double flying_speed, bool no_gravity);
 // Does its move control leave it be? (Game::tick_living: what wants nothing may come to rest.)
-ALWAYS_INLINE bool move_control_idle(const Mind& m, const proto::gen::mobs::SmoothSwim& how) {
-    return UNLIKELY(how.max_turn_y != 0) ? m.nav.done() : m.move_op == kMoveWait;
+// `control`: gen::mobs::Mob::move_control - any other than Mob's never goes back to waiting, and is asked by its path.
+ALWAYS_INLINE bool move_control_idle(const Mind& m, u8 control) {
+    return UNLIKELY(control != proto::gen::mobs::kControlMove) ? m.nav.done() : m.move_op == kMoveWait;
 }
 // LookControl.tick: the pitch is nought again; while it looks (two ticks a wish) the head goes to what
 // it looks at, else back to the body, ten degrees a tick; while a path is followed it stays within
 // getMaxHeadYRot of the body. `keeps_pitch`: resetXRotOnTick says no (a frog's, while its tongue is out). `way`: whose path that
 // is, where it is not its own: of a mob that steers what it sits on ("mob.getNavigation()").
 void look_control(Mind& m, Self& self, bool keeps_pitch = false, const Nav* way = nullptr);
+// SmoothSwimmingLookControl.tick, of a mob whose class makes one (`from_center`: gen::mobs::Mob::smooth_look): the head goes to
+// what it looks at, twenty degrees past it and ten below, by as fast as it was last told to look; with nothing to look at
+// back to the body, and the pitch to nought by five where no path is followed. A head that is further than that from the body
+// turns the body by four. (`way`: look_control's.)
+void smooth_look_control(Mind& m, Self& self, u8 from_center, const Nav* way = nullptr);
+// AbstractFish.FishMoveControl.tick: with its eyes in water it is lifted by 0.005; where it wants to go somewhere and has a
+// path it comes up to its speed by an eighth of the way a tick, rises or sinks by what of the way there is up, and turns by
+// at most ninety. It does not come to rest, and it swims ahead of itself, whichever way it is pitched. `vel`: its mob's.
+void fish_move_control(Mind& m, Self& self, double vel[3]);
+// MoveControl.rotlerp: `a` turned towards `b` by at most `max`, and kept between 0 and 360. And what every control of a
+// swimmer's own is made of: yRot towards the place it is sent to, and the body with it ("setYRot(rotlerp(getYRot(), (float)
+// (Mth.atan2(zd, xd) * 57.2957763671875) - 90.0f, 90.0f)); yBodyRot = getYRot()"), and "setSpeed(Mth.lerp(0.125f, getSpeed(),
+// (float) (speedModifier * getAttributeValue(MOVEMENT_SPEED))))".
+float rotlerp(float a, float b, float max);
+void turn_to(Mind& m, Self& self, double xd, double zd);
+void ease_speed(Mind& m, const Self& self);
 // JumpControl.tick: the wish of this tick is LivingEntity.jumping, and is over.
 ALWAYS_INLINE void jump_control(Mind& m) {
     m.steer.jumping = (m.bits & kJumpWish) != 0;

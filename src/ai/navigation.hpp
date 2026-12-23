@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Following a path: net.minecraft.world.entity.ai.navigation of 26.3 - PathNavigation, and the kind
 // nearly every mob has, GroundPathNavigation, with a spider's WallClimberNavigation, which is that one and three
-// lines, what walks and swims, AmphibiousPathNavigation, with a frog's class of it, and a creaking's class of the ground's
-// (whose search is bound to its heart; that it does not tick while it may not move is Game::think's), what flies,
-// FlyingPathNavigation, with a bee's and a ghastling's class of it - as arithmetic over a
-// mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
-// along it, giving it up. (A goal of a spider's own asks for an entity by moveTo(entity, reach, speed); a skeleton that
-// steers one, by the other, which a spider has a word on: nav_move_to_entity without a reach.)
-// docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
+// lines, what walks and swims, AmphibiousPathNavigation, with a frog's and a turtle's class of it, what only swims,
+// WaterBoundPathNavigation, a creaking's class of the ground's (whose search is bound to its heart; that it does not tick while
+// it may not move is Game::think's), and what flies, FlyingPathNavigation, with a bee's and a ghastling's class of it - as
+// arithmetic over a mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking along it, giving it up. (A
+// goal of a spider's own asks for an entity by moveTo(entity, reach, speed); a skeleton that steers one, by the other, which a
+// spider has a word on: nav_move_to_entity without a reach.) docs/conventions/pathfinding.md, "A path, and whose it is" and
+// "Following one", is the rule of this file.
 //
 // Which path a mob keeps is vanilla's rule and is seen: asked again for where it is already going it is
 // handed the path it has (nav_create_path), and a new path of the same nodes does not start it over
@@ -41,7 +41,20 @@ struct NavEnv {
 };
 // AmphibiousPathNavigation, or a class of it.
 ALWAYS_INLINE bool amphibious(const Nav& nav) {
-    return nav.kind == proto::gen::mobs::kNavAmphibious || nav.kind == proto::gen::mobs::kNavFrog;
+    return nav.kind == proto::gen::mobs::kNavAmphibious || nav.kind == proto::gen::mobs::kNavFrog ||
+           nav.kind == proto::gen::mobs::kNavTurtle;
+}
+// WaterBoundPathNavigation - a dolphin's kNavBreaching: "allowBreaching = mob.is(EntityTypes.DOLPHIN)".
+ALWAYS_INLINE bool water_bound(const Nav& nav) {
+    return nav.kind == proto::gen::mobs::kNavWaterBound || nav.kind == proto::gen::mobs::kNavBreaching;
+}
+// Either of the two: what they have in common is that they are not the ground's (PathNavigation's own createPath, a mob
+// measured from its middle, a node's own height).
+ALWAYS_INLINE bool in_the_water(const Nav& nav) { return nav.kind >= proto::gen::mobs::kNavFirstOfWater; }
+// setCanFloat(true), what making a FloatGoal or a Swim does: of what goes in the water nothing ("setCanFloat(boolean) {}").
+// Whoever calls it says so to its body too (phys::Steer::floats, what Mob.jumpInLiquid asks: canFloat()).
+ALWAYS_INLINE void nav_set_can_float(Mind& m) {
+    if (!in_the_water(m.nav)) m.nav.can_float = m.steer.floats = true;
 }
 
 // FlyingPathNavigation, or a class of it: a bee's (Bee's anonymous one), a ghastling's (HappyGhast.BabyFlyingPathNavigation).
@@ -50,8 +63,8 @@ ALWAYS_INLINE bool flying(const Nav& nav) {
            nav.kind == proto::gen::mobs::kNavGhastling;
 }
 // canNavigateGround(), and GoalUtils.hasGroundPathNavigation(mob): a goal that opens doors, walks through a village or keeps out
-// of the sun is of a mob of which this is so.
-ALWAYS_INLINE bool nav_on_ground(const Nav& nav) { return !flying(nav) && !amphibious(nav); }
+// of the sun is of a mob of which this is so. (What walks and swims says yes: AmphibiousPathNavigation has "return true".)
+ALWAYS_INLINE bool nav_on_ground(const Nav& nav) { return !flying(nav) && !water_bound(nav); }
 
 // What a search is told of the mob (NodeEvaluator's fields): its body, and what its navigation allows.
 Walker walker_of(const Self& self, const Nav& nav);
@@ -80,8 +93,8 @@ ALWAYS_INLINE void nav_set_speed(Nav& nav, double speed_modifier) { nav.speed_mo
 // GroundPathNavigation.createPath(pos, reachRange) - and of an entity: of the block it is in. Null where the
 // target's chunk is not loaded, the mob is below the world, or it cannot ask now (in the air). The path it
 // has, where that is not done and leads there already - else a new one, the caller's to hand to nav_move_to
-// or to drop. (AmphibiousPathNavigation has PathNavigation's: it asks anywhere, of the very block it is given - and so has
-// what flies, which asks wherever it is but on somebody's back.)
+// or to drop. (What goes in the water has PathNavigation's: of the very block it is given, loaded or not - and what only swims
+// can ask in a liquid alone, but a dolphin, anywhere. So has what flies, which asks wherever it is but on somebody's back.)
 Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach);
 // moveTo(path, speedModifier): `path` is the navigation's from here on (or dropped). Null: it has none any more.
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier);
@@ -120,9 +133,9 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves = nullptr);
 // isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
-// ...of the navigation it has: of what walks and swims, and of a bee, "!level.getBlockState(pos.below()).isAir()"; of what else
-// flies "level.getBlockState(pos).entityCanStandOn(level, pos, mob)" - the block itself is one to stand on. `y`: how high that
-// mob is, which scaffolding asks.
+// ...of the navigation it has: of what walks and swims, and of a bee, "!level.getBlockState(pos.below()).isAir()"; of what only
+// swims "!level.getBlockState(pos).isSolidRender()"; of what else flies "level.getBlockState(pos).entityCanStandOn(level, pos,
+// mob)" - the block itself is one to stand on. `y`: how high that mob is, which scaffolding asks.
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos,
                             double y = std::numeric_limits<double>::infinity());
 // PathNavigation.createPath(pos, reachRange, maxPathLength): a path no longer than that - to the block itself:

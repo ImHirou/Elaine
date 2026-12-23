@@ -407,6 +407,9 @@ BEHAVIORS = {
     # ---- a creaking's (mob_creaking.cpp): a Swim that jumps only while it may move
     "CreakingAi$1": {"id": "CreakingSwim", "shape": "behavior", "requires": [], "duration": (60, 60),
                      "digest": {ENTITY + "monster.creaking.CreakingAi$1": "e83063d92d9d", "Swim": "4ede7e56cb1a"}},
+    # ---- out of water, the way back into it (behaviors_water.cpp): an axolotl's. `n` how far it looks, `f` its speed
+    "TryFindLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
+                      "digest": {"TryFindLiquid": "6c0600cfd316"}},
     # ---- what several brains share (behaviors_shared.cpp)
     "InteractWithDoor": {"shape": "oneshot", "requires": [("path", P), ("doors_to_close", R), ("nearest_living_entities", R)],
                          "digest": {"InteractWithDoor": "6e88efc95f7e"}},
@@ -1281,8 +1284,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
              "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/mobs/behaviors_*.cpp has its functions).\n")
     o += [f"inline constexpr unsigned char kBehavior{kind_id(name)} = {i};\n" for i, name in enumerate(kinds)]
     o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n"
-             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of a gate and of DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
-             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
+             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of what the engine runs itself: a gate, triggers, a\n// sequence, DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
+             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing', 'triggers', 'sequence') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
 inline constexpr unsigned char kShapeBehavior = 0;  // a class of Behavior: it runs until it times out or cannot go on
 inline constexpr unsigned char kShapeOneshot = 1;   // BehaviorBuilder.create: memory conditions, then a trigger - over in the tick
 inline constexpr unsigned char kShapeNothing = 2;   // DoNothing: it runs for a time that is drawn, and does nothing
@@ -1327,7 +1330,7 @@ inline constexpr unsigned short kAnyType = 0xFFFF;
              + f"#define MOBS_STOPS(X) {' '.join(f'X({w})' for w in _named(STOPS, 'STOPS', 'kStop'))}\n" + """// A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim, CreakingSwim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
-//       TryFindLandNearLiquid, GoToWantedItem, InteractWith, GoToTargetLocation, StrollToPoi, StrollAroundPoi, StrollToPoiList:
+//       TryFindLandNearLiquid, TryFindLiquid, GoToWantedItem, InteractWith, GoToTargetLocation, StrollToPoi, StrollAroundPoi, StrollToPoiList:
 //       the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
 //       young one and to a grown one. SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch,
 //       maxPitch. (SnifferPanic, SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget:

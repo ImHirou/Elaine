@@ -596,6 +596,8 @@ const BehaviorOps kBehaviorOpsTriggerIf = {Behaviors::trigger_if, nullptr, nullp
 const BehaviorOps kBehaviorOpsRandomSwim = {Behaviors::random_swim_trigger, nullptr, nullptr, nullptr, nullptr, 0};
 const BehaviorOps kBehaviorOpsTryFindLand = {Behaviors::find_land_trigger, nullptr, nullptr, nullptr, nullptr,
                                              sizeof(FindLandState)};
+const BehaviorOps kBehaviorOpsTryFindLiquid = {Behaviors::find_liquid_trigger, nullptr, nullptr, nullptr, nullptr,
+                                               sizeof(FindLandState)};
 const BehaviorOps kBehaviorOpsTryFindLandNearLiquid = {
     Behaviors::find_land_near_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)};
 const BehaviorOps kBehaviorOpsTryLaySpawnOnFluidNearLand = {Behaviors::lay_spawn_trigger, nullptr, nullptr, nullptr, nullptr, 0};

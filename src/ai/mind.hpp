@@ -26,6 +26,7 @@ struct Self {
     double movement_speed;       // getAttributeValue(MOVEMENT_SPEED)
     bool on_ground;              // onGround()
     bool in_water, in_lava;      // isInWater() - which is isInFloatableFluid(): the tag is #water - and isInLava()
+    bool eyes_in_water = false;  // isEyeInFluid(FluidTags.WATER), as its base tick found them
     i32 max_fall;                // Mob.getMaxFallDistance(), of one nobody answers for (NavEnv::max_fall: the game does)
     const float* malus;          // getPathfindingMalus by PathType
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
@@ -88,11 +89,14 @@ struct Nav {
     bool can_float = false, can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool below_surface = false;  // canPathToTargetsBelowSurface
     bool avoid_sun = false;      // GroundPathNavigation.avoidSun: a path ends where the sky is over it (RestrictSunGoal)
-    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, a frog's, a creaking's
-    bool has_path_to = false;    // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
+    u8 kind = 0;  // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, what only swims, a class's own
+    bool has_path_to = false;  // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
     // It walks and swims, and has searched: water costs it nothing from then on, whatever its type's malus says
     // (AmphibiousNodeEvaluator.prepare sets it, and done() gives back the other two alone).
     bool water_free = false;
+    // (kNavTurtle: the turtle's to set.) "turtle.travelPos != null": it is off for a place far away, and stops nowhere but in a
+    // block of water (Turtle.TurtlePathNavigation.isStableDestination).
+    bool only_water = false;
     // ---- following one
     double speed_modifier = 0;
     i32 last_stuck_check = 0;              // lastStuckCheck

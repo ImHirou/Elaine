@@ -259,11 +259,28 @@ LIVING_DECLARES = {
 # LAVA_WALKERS.
 # Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -
 # of a sniffer's mind alone (phys::Steer::pushes_off, which server/mobs/mob_sniffer.cpp sets): no OWN_MOVEMENT.
-# Turtle: its MoveControl gives it a speed that is not its attribute's, in water and out of it - a turtle on a
-# vanilla server cannot be made to stand still, so there is no recording to hold a port to: OWN_MOVEMENT.
-NOT_PUSHED_BY_FLUID = {"Axolotl", "Frog", "AbstractNautilus", "AgeableWaterCreature", "WaterAnimal"}
-WATER_TRAVEL = {"Axolotl": "kWaterGlide", "Frog": "kWaterGlide", "AbstractNautilus": "kWaterGlide"}
-WATER_TRAVELS = ["kWaterDefault", "kWaterGlide"]
+# (docs/conventions/physics.md, "What swims": who has which, and what the game says of a body as it goes.)
+NOT_PUSHED_BY_FLUID = {"Axolotl", "Frog", "AbstractNautilus", "AgeableWaterCreature", "WaterAnimal", "Turtle"}
+#   travelInWater, of a class that glides: how hard it pushes on by its input ("moveRelative(x, input)": None is getSpeed()), and
+#   what it then sinks by where nothing keeps it up ("if (getTarget() == null) setDeltaMovement(getDeltaMovement().add(0.0,
+#   -0.005, 0.0))" and its like: phys::Body::keeps_up is the other answer). A drowned goes so only while it swims
+#   (`kWaterSwims`: "isUnderWater() && wantsToSwim()"), and as LivingEntity does the rest of the time.
+WATER_TRAVEL = {
+    "Axolotl": ("kWaterGlide", None, 0.0), "Frog": ("kWaterGlide", None, 0.0), "AbstractNautilus": ("kWaterGlide", None, 0.0),
+    "AbstractFish": ("kWaterGlide", 0.01, 0.005), "Dolphin": ("kWaterGlide", None, 0.005),
+    "Guardian": ("kWaterGlide", 0.1, 0.005), "Turtle": ("kWaterGlide", 0.1, 0.005),
+    "Drowned": ("kWaterSwims", 0.01, 0.0),
+}
+WATER_TRAVELS = ["kWaterDefault", "kWaterGlide", "kWaterSwims"]
+# ...each held to the lines it was read from: moveRelative's first argument, and the last line that sets its velocity.
+WATER_TRAVEL_LINES = {
+    "Axolotl": ("this.getSpeed()", None), "Frog": ("this.getSpeed()", None), "AbstractNautilus": ("speed", None),
+    "AbstractFish": ("0.01f", "-0.005d"), "Dolphin": ("this.getSpeed()", "-0.005d"), "Guardian": ("0.1f", "-0.005d"),
+    "Turtle": ("0.1f", "-0.005d"), "Drowned": ("0.01f", None),
+}
+# Squid.travel: "move(MoverType.SELF, getDeltaMovement())" and no more - no input, no drag, no fall, in water or out of it: what
+# becomes of its velocity is the tail of its aiStep (server/mobs, a squid's own).
+DRIFTS = {"Squid"}
 # What a mob's MoveControl adds to its velocity every tick, whatever the mob wants - before it travels
 # (Mob.serverAiStep). Not a brain: it is how the mob sinks and floats. (up while it is in water, down while
 # it is not on the ground):
@@ -271,7 +288,8 @@ WATER_TRAVELS = ["kWaterDefault", "kWaterGlide"]
 #   Drowned.DrownedMoveControl: 0.008 down off the ground, in the air too, for as long as it does not want to
 #   swim (which takes a target, or the search for land: a brain)
 # The recording shows them (physics_probe.py: fluid_frog_*, fluid_nautilus_pool, fluid_drowned_*).
-MOVE_CONTROL = {"Frog": (0.005, 0.0), "AbstractNautilus": (0.005, 0.0), "Drowned": (0.0, -0.008)}
+MOVE_CONTROL = {"Frog": (0.005, 0.0), "AbstractNautilus": (0.005, 0.0), "Drowned": (0.0, -0.008), "Dolphin": (0.005, 0.0),
+                "Tadpole": (0.005, 0.0)}
 WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # What is heard of it: the splash as it goes into water (getSwimSplashSound; the one at high speed is a player's
 # alone, who has two: Game::splash), and among which sounds a client counts it (getSoundSource: SoundSource by
@@ -287,7 +305,9 @@ EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop).
-# Their types are left where they are put, as before there was physics. (What flies is FLIES, below.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
+# Their types are left where they are put, as before there was physics - **until they think**: a type is moved from the day every
+# class of it is entered in gen_mobs.PORTED_MOBS, and what they do to its body has its row in the tables of this file by then.
+# (What flies is FLIES, below: likewise.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
 # (server/end/dragon.cpp, phys/dragon.hpp).
 # (Creaking.isPushable and push, "only while canMove()": Game::creaking_frozen, which Game::push and push_entities ask - it is ported
 # with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
@@ -404,6 +424,22 @@ def simulation_declarations(version: str) -> set[str]:
         elif current and re.search(r"\bgetMoveSimulationType\(", line):
             out.add(current)
     return out
+
+
+def check_water_travel(version: str) -> None:
+    """WATER_TRAVEL against each class's travelInWater, as `pseudo` prints it."""
+    if set(WATER_TRAVEL) != set(WATER_TRAVEL_LINES) or {c for c, m in LIVING_DECLARES.items() if "travelInWater" in m} != set(WATER_TRAVEL):
+        die("gen_physics.WATER_TRAVEL is not the classes that declare travelInWater")
+    with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        named = [n[:-6].replace("/", ".") for n in z.namelist() if n.startswith("net/minecraft/world/entity/") and n.endswith(".class")]
+    for short, (push, sink) in WATER_TRAVEL_LINES.items():
+        full = next(n for n in named if n.rsplit(".", 1)[1] == short)
+        text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [full]), None, fields=False)
+        body = re.search(r"^  protected void travelInWater\(.*?^  }$", text, re.M | re.S).group(0)
+        lines = [f"this.moveRelative({push}, input);", "this.setDeltaMovement(this.getDeltaMovement().scale(0.9d));"]
+        sinks = re.findall(r"getDeltaMovement\(\)\.add\(0, (\S+), 0\)", body)
+        if any(line not in body for line in lines) or sinks != ([sink] if sink else []):
+            die(f"{full}.travelInWater reads\n{body}\n       gen_physics.WATER_TRAVEL was written against another: read it, then change both tables")
 
 
 def living_declarations(version: str, classes: set[str]) -> dict[str, set[str]]:
@@ -752,9 +788,16 @@ struct Shape {
         changed = sorted(c for c in set(declared) | set(LIVING_DECLARES) if declared.get(c) != LIVING_DECLARES.get(c))
         die(f"living entity classes declare other movement methods than the physics port was written against: "
             f"{[(c, sorted(declared.get(c, ()))) for c in changed]} - read them, then update gen_physics.LIVING_DECLARES / OWN_MOVEMENT")
+    import gen_mobs     # (which imports this module: at the head of the file neither would find the other)
+
+    def unmoved(chain: list[str]) -> bool:
+        """Whether nothing moves a type: it goes in a way of its own, and does not think yet."""
+        return bool(set(chain) & (OWN_MOVEMENT | set(FLIES))) and not (
+            "Mob" in chain and all(c in gen_mobs.PORTED_MOBS for c in chain[:chain.index("Mob")]))
     missing = (OWN_MOVEMENT | set(FLIES)) - living_classes
     if missing:
         die(f"gen_physics.OWN_MOVEMENT names classes no living entity type has any more: {sorted(missing)}")
+    check_water_travel(version)
     simulating = simulation_declarations(version)
     if simulating != SIMULATION_DECLARES:
         die(f"other entity classes declare getMoveSimulationType than gen_physics.SIMULATION_DECLARES says: "
@@ -769,8 +812,6 @@ struct Shape {
         die(f"the classes of what flies declare other movement methods than the port was written against: "
             f"{[(c, sorted(shot_declared.get(c, ()))) for c in changed]} - read them, then update gen_physics.SHOT_DECLARES")
     check_flight(version)
-    import gen_mobs     # (which imports this module: by now it is there)
-    waits = {c for c in FLIES if c not in gen_mobs.PORTED_MOBS}
     rows = {}
     flight = {}
     for name, t in types.items():
@@ -800,7 +841,7 @@ struct Shape {
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"
-            elif not set(chain) & (OWN_MOVEMENT | waits):
+            elif not unmoved(chain):
                 mover = "kMoverLiving"
             elif "EnderDragon" in chain:
                 mover = "kMoverDragon"          # (Game::tick_dragon)
@@ -821,12 +862,12 @@ struct Shape {
             for c in chain:
                 if declared.get(c, set()) & fluid_methods and c not in (
                         NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
-                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS):
+                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS | DRIFTS):
                     die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
             die(f"{name}: gamedata/entities.json has no eye_height / fire_immune for it - run: mcgen.py gamedata")
-        water = next((WATER_TRAVEL[c] for c in chain if c in WATER_TRAVEL), "kWaterDefault")
+        water, push, sink = next((WATER_TRAVEL[c] for c in chain if c in WATER_TRAVEL), ("kWaterDefault", None, 0.0))
         slow = next((WATER_SLOW_DOWN[c] for c in chain if c in WATER_SLOW_DOWN), 0.8)
         # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height
         threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
@@ -841,7 +882,7 @@ struct Shape {
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
-                                                   bool(set(chain) & LAVA_WALKERS))
+                                                   bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -873,6 +914,9 @@ struct Shape {
     bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
     bool pushed_anyhow;    // an AbstractHorse: its isPushable asks neither whether it lives nor whether its chunk ticks
     bool lava_walker;      // a Strider: lava is a floor to it (canStandOnFluid), and no fall
+    float water_push;      // of one that glides, or swims: what its travelInWater gives moveRelative; 0: its own speed
+    double water_sink;     // ...and what it sinks by, a tick, unless something keeps it up (phys::Body::keeps_up)
+    bool drifts;           // a Squid: its travel is a move by its velocity, and no more
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -880,10 +924,12 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow, on_lava = rows[i]
+        (name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow,
+         on_lava, push, sink, drifts) = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, "
+                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
              "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"

@@ -211,10 +211,47 @@ Left out, and why:
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot, a fox that stalks), `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
+  ocelot, a fox that stalks), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.
+
+## What swims
+
+A class that moves in a way of its own (`OWN_MOVEMENT`) is left where it is put until **every class of it is in
+`gen_mobs.PORTED_MOBS`**: from then on `gen_physics` gives its type `kMoverLiving`, and nothing is to be taken out of that set by hand. What
+its classes say of how it goes in water is a row by then, each held to the lines of the jar it was read from:
+
+| What | Where | Who |
+|---|---|---|
+| `travelInWater`: pushed on by a number of its own or its speed, nine tenths left, no gravity | `WATER_TRAVEL` -> `Kind::water_travel`, `water_push` | axolotl, frog, nautiluses, dolphin (their speed); fish (0.01), guardians and turtle (0.1) |
+| ...and it sinks by 0.005 a tick unless something keeps it up | `Kind::water_sink`, `Body::keeps_up` | fish, dolphin, guardians, turtle |
+| ...only while it swims: `isUnderWater() && wantsToSwim()`; as a zombie the rest of the time | `kWaterSwims`, `Body::wants_to_swim`, `Body::swimming` | drowned (0.01, does not sink) |
+| `travel` is `move(getDeltaMovement())` and no more: no input, no drag, no fall, in water or out | `DRIFTS` -> `Kind::drifts` | squids |
+| no current carries it (`isPushedByFluid`) | `NOT_PUSHED_BY_FLUID` | all of them but the guardians - and a drowned while it swims |
+| the air it has out of water, and what hurts it when that is gone | `gen_damage.GILLS` -> `Kind::gills`, `phys::kDry`, `Game::gasp` | fish, squids (drown); axolotl (rain will do), nautilus (dry out) - these two not with `NoAI`. A dolphin holds its breath, and has all of it back at once |
+
+**What only its mind knows the game says of the body behind the thought**, before it moves (`Game::swims_on`,
+`server/mobs/swimming.cpp`): `keeps_up` is "it is after somebody"; a class that asks more has the hook `swims`
+(`class_hooks.hpp`) and changes it there - a guardian that is moving sets `b.keeps_up`, a turtle on its way home `b.has_berth` and
+`b.berth` (`false` again once it is not): whether it is within twenty blocks of there is asked where its move ends. A drowned's `wantsToSwim` is the
+hook `wants_to_swim`, asked twice a tick: as it begins (`updateSwimming`, which is also what its viewers see, and by which a current carries it or not
+from the next tick on) and as it moves.
+
+**Its controls** (`src/ai/control.hpp`), from its constructor: `"smooth_swim"` and `"smooth_look"` in its entry are the numbers of a
+`SmoothSwimmingMoveControl` and a `SmoothSwimmingLookControl`, and `Game::think` ticks them; `AbstractFish.FishMoveControl` is
+`"move_control": "AbstractFish$FishMoveControl"`. Any other - a turtle's, a guardian's, a drowned's - ticks in the hook `move_control`, over
+`ai::turn_to` (the turn to where it goes, and the body with it), `ai::ease_speed` (an eighth of the way to its speed) and
+`ai::set_speed`; what it adds to the velocity it adds to `ents_.vx/vy/vz` of its row. One that never goes back to waiting is entered as `"move_control"` too: it
+could not come to rest else. A class of a smooth one that sometimes does nothing (an axolotl that plays dead) enters both the numbers
+and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_control`.
+
+**A goal that moves its mob itself** (`BreathAirGoal.tick`: `moveRelative`, then `move`) does so by `Game::stroke`: two moves in a tick,
+and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
+
+What is still a class's own, and no row: a squid's velocity (the tail of its `aiStep`: the hook `after`), a dolphin's leap,
+its moistness and its full breath with `NoAI`, a fish's flop, a guardian's on land. None of this is recorded: it is held by
+`tests/unit/swim_test.cpp`, and by the probe's steps of each of these mobs once they think.
 
 ## A player's velocity
 

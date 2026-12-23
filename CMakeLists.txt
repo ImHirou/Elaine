@@ -435,6 +435,7 @@ add_library(core STATIC
   src/phys/riding.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
+  src/ai/swim_nodes.cpp
   src/ai/walk_nodes.cpp
   src/ai/fly_nodes.cpp
   src/ai/navigation.cpp
@@ -598,6 +599,7 @@ if(MC_TESTS)
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
+      tests/unit/swim_test.cpp
       tests/unit/fly_test.cpp
       tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp

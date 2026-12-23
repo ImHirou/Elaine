@@ -122,6 +122,11 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
     return found;
 }
 
+// RandomStrollGoal, and every class of it: where it wants to go (a RandomSwimmingGoal's class elsewhere keeps the same).
+struct StrollState {
+    double wanted[3];
+    bool force_trigger;
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -428,6 +433,7 @@ struct Goals {
     static void tempt_tick(T& t, const Row& row, void* state);
     static bool stroll_can_use(T& t, const Row& row, void* state);
     static bool random_stroll_can_use(T& t, const Row& row, void* state);
+    static bool random_swim_can_use(T& t, const Row& row, void* state);  // (RandomSwimmingGoal.canUse)
     static bool towards_home_can_use(T& t, const Row& row, void* state);
     static bool towards_home_can_continue(T& t, const Row& row, void* state);
     static bool stroll_can_continue(T& t, const Row& row, void* state);
@@ -442,6 +448,12 @@ struct Goals {
     static bool look_around_can_continue(T& t, const Row& row, void* state);
     static void look_around_start(T& t, const Row& row, void* state);
     static void look_around_tick(T& t, const Row& row, void* state);
+    // ---- goals_water.cpp: what swims
+    static bool find_liquid_can_use(T& t, const Row& row, void* state);
+    static void find_liquid_start(T& t, const Row& row, void* state);
+    static bool breath_air_can_use(T& t, const Row& row, void* state);
+    static void breath_air_start(T& t, const Row& row, void* state);
+    static void breath_air_tick(T& t, const Row& row, void* state);
     // ---- goals_animals.cpp: what an animal does for being one
     static bool breed_can_use(T& t, const Row& row, void* state);
     static bool breed_can_continue(T& t, const Row& row, void* state);

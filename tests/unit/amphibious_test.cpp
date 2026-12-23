@@ -247,11 +247,11 @@ TEST(Amphibious, TheSmoothControlTurnsAndSwims) {
     EXPECT_EQ(mind.steer.zza, 0.0f);
     EXPECT_EQ(mind.steer.speed, 0.0f);
     EXPECT_EQ(mind.move_op, ai::kMoveTo);
-    EXPECT_TRUE(ai::move_control_idle(mind, kFrogs));
-    EXPECT_FALSE(ai::move_control_idle(mind, mobs::SmoothSwim{}));  // (a MoveControl that has somewhere to go)
+    EXPECT_TRUE(ai::move_control_idle(mind, mobs::kControlSmooth));
+    EXPECT_FALSE(ai::move_control_idle(mind, mobs::kControlMove));  // (a MoveControl that has somewhere to go)
 
     mind.nav.path = pool.make(2);
-    EXPECT_FALSE(ai::move_control_idle(mind, kFrogs));
+    EXPECT_FALSE(ai::move_control_idle(mind, mobs::kControlSmooth));
     // On land, a quarter turn from where it goes: ten degrees of it a tick, head and body with it, and not a step while
     // more than sixty are left.
     ai::smooth_swim_control(mind, self, kFrogs);

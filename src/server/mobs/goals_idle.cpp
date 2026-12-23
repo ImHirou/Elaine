@@ -5,6 +5,7 @@
 //   TemptGoal                         it follows a player who holds what it likes
 //   WaterAvoidingRandomStrollGoal     now and then it walks somewhere (RandomStrollGoal), on land
 //   RandomStrollGoal                  ...wherever, water or land
+//   RandomSwimmingGoal                ...wherever it can swim
 //   LookAtPlayerGoal                  now and then it looks at a player who is near
 //   RandomLookAroundGoal              ...or just about
 //   ClimbOnTopOfPowderSnowGoal        what walks on powder snow and is in it jumps until it is on top
@@ -41,10 +42,6 @@ struct TemptState {
     u64 player;     // the player it follows (an entity handle)
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
-};
-struct StrollState {
-    double wanted[3];
-    bool force_trigger;
 };
 struct LookAtState {
     u64 look_at;    // lookAt: an entity handle
@@ -110,10 +107,8 @@ ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.r
 
 // ---------------------------------------------------------------------------- FloatGoal
 
-void Goals::float_made(ai::Mind& mind, const Row&) {
-    mind.nav.can_float = true;  // "mob.getNavigation().setCanFloat(true)"
-    mind.steer.floats = true;   // (what Mob.jumpInLiquid asks: phys::Steer)
-}
+// "mob.getNavigation().setCanFloat(true)" - and what Mob.jumpInLiquid asks (phys::Steer)
+void Goals::float_made(ai::Mind& mind, const Row&) { ai::nav_set_can_float(mind); }
 
 // "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()" - by where its eyes
 // are now: a chick, a polar bear's cub floats in water its mother stands in.
@@ -291,6 +286,12 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
+}
+
+// RandomSwimmingGoal: RandomStrollGoal's, with a getPosition of its own - "BehaviorUtils.getRandomSwimmablePos(mob, 10, 7)".
+bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    return random_stroll_draws(t, s, row.n, true, [&] { return ai::random_swimmable_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
 // MoveTowardsRestrictionGoal.canUse: it is not within its home, and goes to a place that lies towards the middle of that. (Of
@@ -680,6 +681,11 @@ const GoalOps kGoalOpsRandomStroll = {Goals::random_stroll_can_use,
                                       nullptr,
                                       sizeof(StrollState),
                                       nullptr};
+const GoalOps kGoalOpsRandomSwimming = {.can_use = Goals::random_swim_can_use,
+                                        .can_continue = Goals::stroll_can_continue,
+                                        .start = Goals::stroll_start,
+                                        .stop = Goals::stroll_stop,
+                                        .state_size = sizeof(StrollState)};
 // (mob_polar_bear.cpp: a polar bear's - its MeleeAttackGoal is MeleeAttackGoal's functions, which ask the row's kind)
 const GoalOps kGoalOpsPolarBearMeleeAttack = {Goals::melee_can_use,
                                               Goals::melee_can_continue,

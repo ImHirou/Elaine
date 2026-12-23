@@ -34,6 +34,9 @@ bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, co
 // places that lie towards `towards` - within `radians` of the way from the mob to it.
 bool default_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double radians,
                                 double out[3]);
+// BehaviorUtils.getRandomSwimmablePos(body, horizontalDist, verticalDist): DefaultRandomPos.getPos - and ten times more at the
+// most, for as long as it finds a place and what is there is nothing to swim in.
+bool random_swimmable_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);
 // LandRandomPos.getPos(mob, horizontalDist, verticalDist): likewise, but a place inside solid blocks is the
 // first cell over them, and none in water.
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);

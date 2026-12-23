@@ -77,7 +77,8 @@ struct Layout {
     Layout() {
         for (usize i = 0; i < kRows; ++i) {
             const mobs::GoalRow& r = mobs::kRows[i];
-            rows[i] = {r.priority, r.flags, (r.bits & mobs::kRowEveryTick) != 0, true, (r.bits & mobs::kRowLeftOut) != 0};
+            rows[i] = {r.priority, r.flags, (r.bits & mobs::kRowEveryTick) != 0, (r.bits & mobs::kRowKept) == 0,
+                       (r.bits & mobs::kRowLeftOut) != 0};
         }
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
@@ -244,7 +245,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.follow_range = static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange));
     s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
     s.on_ground = mv.body.on_ground;
-    s.in_water = mv.body.in_water;
+    s.in_water = mv.body.in_water, s.eyes_in_water = mv.body.eyes_in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) s.malus = malus_of(row, mind_of(slot));
@@ -407,7 +408,7 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(own_code.move_control != nullptr)) {
         own_code.move_control(t);
         if (UNLIKELY(t.row == kNone)) return;
-    } else if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
+    } else if (UNLIKELY(t.type.move_control == mobs::kControlSmooth)) {
         // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
         // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
         if (t.type.smooth.gravity && t.self.in_water) {
@@ -416,6 +417,10 @@ void Game::think(MobTick& t) {
             ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
         }
         ai::smooth_swim_control(m, t.self, t.type.smooth);
+    } else if (UNLIKELY(t.type.move_control == mobs::kControlFish)) {
+        double vel[3] = {ents_.vx[t.row], ents_.vy[t.row], ents_.vz[t.row]};
+        ai::fish_move_control(m, t.self, vel);
+        ents_.vx[t.row] = vel[0], ents_.vy[t.row] = vel[1], ents_.vz[t.row] = vel[2];
     } else if (UNLIKELY(t.type.fly.max_turn != 0)) {
         fly(t, t.type.fly);
     } else if (LIKELY(!frozen)) {
@@ -425,6 +430,8 @@ void Game::think(MobTick& t) {
         ;
     else if (UNLIKELY(own_code.look_control != nullptr))
         own_code.look_control(t);
+    else if (UNLIKELY(t.type.smooth_look != 0))
+        ai::smooth_look_control(m, t.self, t.type.smooth_look, &t.way().nav);  // SmoothSwimmingLookControl
     else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
     else if (LIKELY(!(t.type.classes & mobs::kClassCamel) || !ents_.mounted(t.row) || controlling_passenger(t.row) == kNone))
@@ -543,7 +550,7 @@ bool Game::think_at_rest(u32 slot) {
     // woke it while it thought - a blow that threw it back.)
     // (A creaking that may not move rests on its way: what its MoveControl still wants is for later.)
     bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 ||
-                 (!ai::move_control_idle(m, t.type.smooth) && !creaking_frozen(t.row)) ||
+                 (!ai::move_control_idle(m, t.type.move_control) && !creaking_frozen(t.row)) || movers_[slot].body.stroked ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(own_code.turn_body != nullptr) && own_code.turn_body(*this, t.row, m, t.self, t.self.x, t.self.z)) &&

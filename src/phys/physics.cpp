@@ -12,6 +12,7 @@
 #include "world/rail.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STEPS_HPP
 
@@ -20,6 +21,7 @@ namespace phys {
 namespace {
 
 namespace gp = proto::gen::physics;
+namespace gd = proto::gen::damage;
 using world::Aabb;
 using world::BlockState;
 
@@ -175,6 +177,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
     // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
     const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
+    const bool carried = k.pushed_by_fluid && LIKELY(!b.swimming);  // isPushedByFluid (a drowned's: "!isSwimming()")
     if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
         Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
@@ -207,7 +210,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
                         if (!(eye_y > static_cast<double>(y) + static_cast<double>(camera))) b.eyes_in_water = true;
                     }
                     height[tag] = std::max(top - feet, height[tag]);
-                    if (!k.pushed_by_fluid) continue;
+                    if (!carried) continue;
                     double flow[3];
                     world::fluid_flow(w.blocks, f, x, y, z, flow);
                     Current& c = current[tag];
@@ -234,7 +237,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
         }
     }
     b.in_water = in_water;
-    if (!k.pushed_by_fluid || !any) return any;
+    if (!carried || !any) return any;
     const double scale[2] = {0.014, w.lava_flow_scale};  // Entity.WATER_FLOW_SCALE, LAVA_SLOW / FAST_FLOW_SCALE
     for (const u32 tag : {static_cast<u32>(world::fluid::kWaterFamily), static_cast<u32>(world::fluid::kLavaFamily)}) {
         const Current& c = current[tag];
@@ -268,7 +271,9 @@ ALWAYS_INLINE bool in_lava(const Body& b) { return !b.first_tick && b.lava_heigh
 // over.
 ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     b.in_powder_snow = false;  // "wasInPowderSnow = isInPowderSnow; isInPowderSnow = false"
+    b.was_eyes_in_water = b.eyes_in_water;
     update_fluids(w, k, m, b, kSplashedBefore);
+    if (UNLIKELY(k.water_travel == gp::kWaterSwims)) b.swimming = b.wants_to_swim && under_water(b);  // Drowned.updateSwimming
     if (UNLIKELY(b.fire_ticks > 0)) {
         if (b.fire_immune) {
             b.fire_ticks = 0;  // clearFire
@@ -1001,8 +1006,8 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 // is played: Game::play_player_step.)
 // A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
 // for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat, an ocelot and a fox that
-// stalk, none of which has a mind here, "isSwimming()" of a drowned that wants to, a cat or an ocelot that sprints under
-// water: a mind that brings one of them brings its question here.
+// stalk, none of which has a mind here, "isSwimming()" of a cat or an ocelot that sprints under water: a mind that brings one
+// of them brings its question here. (A drowned's is Body::swimming.)
 NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, double up) {
     const BlockXyz under = on_pos(w, m, b, 1.0e-5f);
     const BlockState standing = block_at(w, under);
@@ -1012,7 +1017,7 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
     // Entity.vibrationAndSoundEffectsFromBlock
     const auto walks_on = [&](BlockState s) {
         return !world::is_air(s) && (b.on_ground || climbable(s) || (UNLIKELY(k.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
-               LIKELY(!k.swims);
+               LIKELY(!k.swims && !b.swimming);
     };
     // Entity.waterSwimSound, in floats where vanilla is: how loud, by the velocity the move left it.
     const auto stroke = [&] {
@@ -1159,7 +1164,9 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
                                   m.pos[2] + mv[2] / length * check};
             if (world::clip_hits_fall_resetting(w.blocks, m.pos, to)) b.fall_distance = 0;
         }
-        Movement& rec = b.last[0];
+        // (The second of a tick only where its thought moved it before: any other move is the tick's one.)
+        const bool second = UNLIKELY(b.stroked) && b.moves == 1;
+        Movement& rec = b.last[second ? 1 : 0];
         for (u32 a = 0; a < 3; ++a) {
             rec.from[a] = m.pos[a];
             m.pos[a] = m.pos[a] + mv[a];
@@ -1167,7 +1174,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
         }
         rec.ordered = true;
         rec.z_first = std::fabs(dx) < std::fabs(dz);
-        b.moves = 1;
+        b.moves = second ? 2 : 1;
     }
     const bool x_hit = !mth_equal(dx, mv[0]), z_hit = !mth_equal(dz, mv[2]);
     b.horizontal_collision = x_hit || z_hit;
@@ -1233,12 +1240,13 @@ bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, c
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
     b.finals = b.moves;  // what move() recorded this tick is final now
     b.moves = 0;
+    b.stroked = false;
     if (b.finals == 0) {
         Movement& f = b.last[0];
         for (u32 a = 0; a < 3; ++a) f.from[a] = old_pos[a], f.to[a] = m.pos[a];
         f.ordered = false;
         b.finals = 1;
-    } else {
+    } else if (LIKELY(b.finals == 1)) {  // (of two it ends where it is: nothing takes it further between a move and this)
         const double* to = b.last[0].to;
         const double dx = to[0] - m.pos[0], dy = to[1] - m.pos[1], dz = to[2] - m.pos[2];
         if (dx * dx + dy * dy + dz * dz > 9.999999439624929e-11) {
@@ -1903,6 +1911,13 @@ ALWAYS_INLINE void move_relative(Motion& m, const Steer* s, float speed, float y
     m.vel[2] = m.vel[2] + (in[2] * cos + in[0] * sin);
 }
 
+// Vec3i.closerToCenterThan(position(), 20.0), of the block a turtle goes home to.
+bool near_berth(const Motion& m, const Body& b) {
+    const double dx = static_cast<double>(b.berth[0]) + 0.5 - m.pos[0], dy = static_cast<double>(b.berth[1]) + 0.5 - m.pos[1],
+                 dz = static_cast<double>(b.berth[2]) + 0.5 - m.pos[2];
+    return dx * dx + dy * dy + dz * dz < 20.0 * 20.0;
+}
+
 // LivingEntity.travelInFluid: travelInWater - or what its class has in its place - and travelInLava.
 void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     const bool falling = !(m.vel[1] > 0);
@@ -1922,12 +1937,15 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
             speed += ((s ? s->speed : 0.0f) - speed) * water_walker;
         }
         if (UNLIKELY(b.dolphins_grace)) slow_down = 0.96f;  // "if (hasEffect(MobEffects.DOLPHINS_GRACE)) slowDown = 0.96f"
-        if (k.water_travel != gp::kWaterDefault) {
-            // Axolotl, Frog, AbstractNautilus: "moveRelative(getSpeed(), input); move(...)" - and nine tenths of
-            // it is left, and that is all.
-            move_relative(m, s, s ? s->speed : 0.0f, yaw);
+        if (k.water_travel == gp::kWaterGlide ||
+            (UNLIKELY(k.water_travel == gp::kWaterSwims) && under_water(b) && b.wants_to_swim)) {
+            // What swims (gen_physics.WATER_TRAVEL): "moveRelative(getSpeed(), input); move(...)" - of some a number in the place
+            // of its speed -, nine tenths of it is left, and one that is after nobody sinks: "add(0.0, -0.005, 0.0)".
+            move_relative(m, s, k.water_push != 0.0f ? k.water_push : s ? s->speed : 0.0f, yaw);
             move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
             m.vel[0] = m.vel[0] * 0.9, m.vel[1] = m.vel[1] * 0.9, m.vel[2] = m.vel[2] * 0.9;
+            if (k.water_sink != 0.0 && !b.keeps_up && !(UNLIKELY(b.has_berth) && near_berth(m, b)))
+                m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -k.water_sink, m.vel[2] = m.vel[2] + 0.0;
             return;
         }
         move_relative(m, s, speed, yaw);
@@ -2032,6 +2050,8 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     }
     // "if (hasEffect(MobEffects.SLOW_FALLING) || hasEffect(MobEffects.LEVITATION)) resetFallDistance()", before it travels.
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
+    // Squid.travel: whatever holds it, it goes by its velocity, and that stays as it was.
+    if (UNLIKELY(k.drifts)) return move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     if (UNLIKELY(k.air_travel != gp::kAirLiving)) return travel_flying(w, k, m, b, s, yaw);
 
     // travel: in a fluid - LivingEntity.shouldTravelInFluid: "isInLiquid() && isAffectedByFluids() && !canStandOnFluid(
@@ -2143,6 +2163,10 @@ ALWAYS_INLINE Fate base_of_living(World& w, const Kind& k, Motion& m, Body& b) {
     // the look at the fluids just now found them (what follows looks again, where it has moved to).
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
     if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    // handleAirSupply, of what breathes water: "isAlive() && !isInWater()" - an axolotl's: "!isInWaterOrRain()".
+    if (UNLIKELY(k.gills != gd::kGillsNone && k.gills != gd::kLungsAtOnce) && !b.in_water &&
+        !(k.gills == gd::kGillsRain && w.rains_at != nullptr && in_rain(w, k, m)))
+        b.hurts |= kDry;
     return Fate::kStays;
 }
 
@@ -2185,12 +2209,19 @@ void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float ya
     jump(w, k, m, b, s, yaw);
     // What it reads was looked at for the velocity it had: a jump and an input reach further.
     Motion reach = m;
-    const double more = static_cast<double>(std::fabs(s.speed)) + 0.02;
+    const double more = static_cast<double>(std::fabs(s.speed) + k.water_push) + 0.02;
     reach.vel[0] = std::fabs(reach.vel[0]) + more, reach.vel[1] = std::fabs(reach.vel[1]) + more;
     reach.vel[2] = std::fabs(reach.vel[2]) + more;
     look_around(w, k, reach);
     travel(w, k, m, b, &s, yaw);
     flutter(k, m, b);
+}
+
+void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float speed, float yaw) {
+    move_relative(m, &s, speed, yaw);
+    look_around(w, k, m);
+    move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    b.stroked = true;
 }
 
 void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
@@ -2522,6 +2553,10 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.wall_climber = how.wall_climber;
     k.never_moves = how.never_moves;
     k.lava_walker = how.lava_walker;
+    k.water_push = how.water_push;
+    k.water_sink = how.water_sink;
+    k.drifts = how.drifts;
+    k.gills = gd::kEntity[type].gills;
     k.friction_modifier = v.friction_modifier;
     k.air_drag_modifier = v.air_drag_modifier;
     k.bounciness = v.bounciness;
@@ -2576,8 +2611,9 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
         x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire || x.happened != y.happened ||
         x.flap_speed != y.flap_speed)
         return false;
-    // (Its eyes in water are a state it may rest in - whether it holds its breath there is its keeper's to say.)
-    if (((x.hurts ^ y.hurts) & ~kEyesInWater) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
+    // (Its eyes in water are a state it may rest in, and to be dry another - whether it holds its breath there, or gasps, is its
+    // keeper's to say.)
+    if (((x.hurts ^ y.hurts) & ~(kEyesInWater | kDry)) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
         x.in_powder_snow != y.in_powder_snow)
         return false;
     if (x.has_support && (x.support[0] != y.support[0] || x.support[1] != y.support[1] || x.support[2] != y.support[2]))

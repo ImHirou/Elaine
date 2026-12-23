@@ -254,7 +254,9 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
     // NodeEvaluator.prepare: how many cells the mob is wide and tall.
     detail::Search q{Cells(blocks), who, s, static_cast<i32>(std::floor(who.width + 1.0f)),
                      static_cast<i32>(std::floor(who.height + 1.0f))};
-    const u32 from = UNLIKELY(who.flies) ? detail::fly_start(q) : detail::walk_start(q);
+    const u32 from = UNLIKELY(who.flies)   ? detail::fly_start(q)
+                     : UNLIKELY(who.swims) ? detail::swim_start(q)
+                                           : detail::walk_start(q);
 
     // "targets.stream().collect(toMap(pos -> nodeEvaluator.getTarget(pos), identity()))": a Target is made of the
     // map's node at its cell - which is then there, for whatever asks for that key - and the targets are walked
@@ -320,8 +322,9 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
         if (any_reached) break;
         if (debug) closed.push_back(current);
         if (!(distance(cx, cy, cz, fx, fy, fz) < ask.max_length)) continue;
-        const u32 n =
-            UNLIKELY(who.flies) ? detail::fly_neighbors(q, current, neighbors) : detail::walk_neighbors(q, current, neighbors);
+        const u32 n = UNLIKELY(who.flies)   ? detail::fly_neighbors(q, current, neighbors)
+                      : UNLIKELY(who.swims) ? detail::swim_neighbors(q, current, neighbors)
+                                            : detail::walk_neighbors(q, current, neighbors);
         for (u32 i = 0; i < n; ++i) {
             const u32 neighbor = neighbors[i];
             Node& to = s.nodes[neighbor];

@@ -29,6 +29,10 @@ class Writer;
 
 namespace server {
 
+// A family's own code: `template <> struct ClassCode<Wolf> { static ... };` (a friend of Game, which only names it).
+template <class Family>
+struct ClassCode;
+
 // An answer that a class may leave to its super.
 enum class Answer : u8 { kSuper, kNo, kYes };
 constexpr Answer answer(bool yes) { return yes ? Answer::kYes : Answer::kNo; }
@@ -57,6 +61,13 @@ struct ClassHooks {
     bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
     // Where its chunk does not tick nothing of it counts: what it keeps as a pass over the entities goes along (Game::passed_by).
     void (*passed_by)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+
+    // ---- how it swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")
+    // travelInWater, of a class that sinks: what it asks beside "getTarget() == null", which `b.keeps_up` answers as it comes -
+    // "isMoving()" of a guardian -, and a turtle's home on its way there (`b.has_berth`, `b.berth`).
+    void (*swims)(const Game& g, u32 row, const ai::Mind& m, phys::Body& b) = nullptr;
+    // wantsToSwim (a drowned's), of one that has its AI: asked as its tick begins (updateSwimming) and as it moves.
+    bool (*wants_to_swim)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
 
     // ---- what is heard of it
     // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
