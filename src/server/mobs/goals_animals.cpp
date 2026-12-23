@@ -103,8 +103,11 @@ void Goals::breed_tick(T& t, const Row& row, void* state) {
     ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, row.speed);
     ++s.love_time;
     if (s.love_time >= ai::adjusted_tick_delay(60, (row.bits & mobs::kRowEveryTick) != 0) &&
-        distance_sqr(t.self, px, py, pz) < 9.0)
-        g.breed(t, partner);  // breed: "animal.spawnChildFromBreeding(level, partner)"
+        distance_sqr(t.self, px, py, pz) < 9.0) {
+        // breed: "animal.spawnChildFromBreeding(level, partner)" - or what its class's own goal has there
+        if (const auto fn = hooks_of(t.mind.type).bred; UNLIKELY(fn != nullptr)) return fn(t, partner);
+        g.breed(t, partner);
+    }
 }
 
 // ---------------------------------------------------------------------------- FollowParentGoal

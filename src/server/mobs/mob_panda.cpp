@@ -360,10 +360,7 @@ struct ClassCode<Panda> {
     }
 
     // canDispenserEquipIntoSlot: "slot == EquipmentSlot.MAINHAND && canPickUpLoot()"
-    static bool dispensed(const Game& g, u32 row, u32 slot) {
-        const entity::Cold* c = g.ents_.cold(row);
-        return slot == eq::kMainhand && c && (c->bits & entity::cold::kPickUpLoot);
-    }
+    static Answer dispenser_slot(const Game&, u32, u32 slot) { return slot == eq::kMainhand ? Answer::kSuper : Answer::kNo; }
     // pickUpItem: bamboo or cake, the whole of what lies there, with nothing in its paws.
     static bool pick_up(Game& g, u32 slot, u32 lies) {
         u32 row = g.ents_.by_slot(slot);
@@ -570,8 +567,8 @@ constinit const ClassHooks kHooksPanda = {
     .loaded = PandaCode::loaded,
     .write = PandaCode::write,
     .interact = PandaCode::interact,
-    .dispensed = PandaCode::dispensed,
     .pick_up = PandaCode::pick_up,
+    .dispenser_slot = PandaCode::dispenser_slot,
 };
 
 constinit const GoalOps kGoalOpsPandaPanic = {.can_use = Goals::panic_can_use,

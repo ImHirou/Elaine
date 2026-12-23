@@ -314,10 +314,7 @@ struct ClassCode<Fox> {
     // ------------------------------------------------------------------------ what is in its mouth
 
     // canDispenserEquipIntoSlot: "slot == EquipmentSlot.MAINHAND && canPickUpLoot()"
-    static bool dispensed(const Game& g, u32 row, u32 slot) {
-        const entity::Cold* c = g.ents_.cold(row);
-        return slot == eq::kMainhand && c && (c->bits & entity::cold::kPickUpLoot);
-    }
+    static Answer dispenser_slot(const Game&, u32, u32 slot) { return slot == eq::kMainhand ? Answer::kSuper : Answer::kNo; }
     // canHoldItem
     static Answer can_hold(const Game& g, u32 row, const ItemStack& stack) {
         const ItemStack& held = g.equipment(row, eq::kMainhand);
@@ -874,8 +871,8 @@ constinit const ClassHooks kHooksFox = {
     .write = FoxCode::write,
     .eats = FoxCode::eats,
     .can_hold = FoxCode::can_hold,
-    .dispensed = FoxCode::dispensed,
     .pick_up = FoxCode::pick_up,
+    .dispenser_slot = FoxCode::dispenser_slot,
 };
 
 bool kSelectFnFoxShuns(const Game::MobTick& t, u32 who) { return FoxCode::shuns(t, who); }
