@@ -75,12 +75,6 @@ struct ClassCode<Breeze> {
     static void forget(T& t, u32 memory) { ai::erase_memory(*t.brain, *t.def, memory); }
     static void remember(T& t, u32 memory, i64 ticks) { ai::set_unit(*t.brain, *t.def, memory, ticks); }
     static u8 pose_of(const T& t) { return t.g.ents_.pose[t.row]; }
-    // ATTACK_TARGET, where that is still somebody. kNone: nobody. (Who is gone is let be at the head of every tick of its fight:
-    // StopAttackingIfTargetInvalid.)
-    static u32 target_of(const T& t) {
-        const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
-        return m ? t.g.ents_.resolve(m->v.entity) : kNone;
-    }
     // "LivingEntity.lookAt(EntityAnchorArgument.Anchor.EYES, pos)": all of it is turned there at once, its body too.
     static void look_at(T& t, double x, double y, double z) {
         const double xd = x - t.self.x, yd = y - t.self.eye_y(), zd = z - t.self.z;
@@ -150,7 +144,7 @@ struct ClassCode<Breeze> {
         // "isInFluidDeeperThan(getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || isInLava()"
         if (g.movers_[t.slot].body.water_height > t.jump_threshold() || t.self.in_lava) return false;
         if (has(t, mobs::kMemoryBreezeJumpTarget)) return true;
-        const u32 target = target_of(t);
+        const u32 target = Behaviors::attack_target(t);
         if (target == kNone) return false;
         // outOfAggroRange: "!attackTarget.closerThan(breeze, FOLLOW_RANGE)"
         const double range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
@@ -248,14 +242,14 @@ struct ClassCode<Breeze> {
     // checkExtraStartConditions: it stands, and whom it is after is within sixteen blocks - further off it thinks no more of it.
     static bool shoot_can_start(T& t, const Row&, void*) {
         if (pose_of(t) != pose::kStanding) return false;
-        const u32 target = target_of(t);
+        const u32 target = Behaviors::attack_target(t);
         if (target == kNone) return false;
         if (distance_sqr(t, target) < kShootRangeSqr) return true;
         forget(t, mobs::kMemoryBreezeShoot);
         return false;
     }
     static void shoot_start(T& t, const Row&, void*) {
-        if (target_of(t) != kNone) Behaviors::set_pose(t, pose::kShooting);
+        if (Behaviors::attack_target(t) != kNone) Behaviors::set_pose(t, pose::kShooting);
         remember(t, mobs::kMemoryBreezeShootCharging, kAimTicks);
         t.g.mob_play_sound(t.row, gen::sound::kEntityBreezeInhale, 1.0f, 1.0f);
     }
@@ -266,7 +260,7 @@ struct ClassCode<Breeze> {
     // something, the straighter the harder the game is.
     static void shoot_tick(T& t, const Row&, void*) {
         Game& g = t.g;
-        const u32 target = target_of(t);
+        const u32 target = Behaviors::attack_target(t);
         if (target == kNone) return;
         const double tx = g.ents_.x[target], ty = g.ents_.y[target], tz = g.ents_.z[target];
         look_at(t, tx, ty, tz);
@@ -306,7 +300,7 @@ struct ClassCode<Breeze> {
     // are.
     static void slide_start(T& t, const Row&, void*) {
         Game& g = t.g;
-        const u32 enemy = target_of(t);
+        const u32 enemy = Behaviors::attack_target(t);
         if (enemy == kNone) return;
         const double at[3] = {g.ents_.x[enemy], g.ents_.y[enemy], g.ents_.z[enemy]};
         // "target.closerThan(Vec3.atCenterOf(blockPosition()), 4.0, 10.0)"
