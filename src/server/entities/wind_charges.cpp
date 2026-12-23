@@ -18,8 +18,6 @@
 // Game::cause_fall_damage asks.
 //
 // What is NOT here:
-//   * the breeze, which shoots none: it has no mind yet (a charge of its is summoned, or was hit back by somebody). A ghast's
-//     fireball: server/mobs/mob_ghast.cpp;
 //   * the bees that a burst at their hive angers (BeehiveBlock.onExplosionHit): a bee has no mind yet;
 //   * whom its thrower hit last (onHitEntity: "owner.setLastHurtMob(entity)", which OwnerHurtTargetGoal and a fox ask of an
 //     owner): nothing here keeps it, of any hit;
@@ -56,13 +54,13 @@ constexpr double kOffTheBlock = 0.25;                         // AbstractWindCha
 
 // ---------------------------------------------------------------------------- thrown
 
-// WindCharge's constructors for what is thrown, and Projectile.spawnProjectile: one that is `owner`'s (a row; kNone: nobody's),
-// that moves and is turned as `m` and `rot` say and speeds up by nothing ("this.accelerationPower = 0.0"). `stack`: what it was
-// thrown out of (applyOnProjectileSpawned: with flame in it, it burns). Returns its slot.
-u32 Game::make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner) {
+// WindCharge's constructors for what is thrown, BreezeWindCharge's (`type`), and Projectile.spawnProjectile: one that is
+// `owner`'s (a row; kNone: nobody's), that moves and is turned as `m` and `rot` say and speeds up by nothing
+// ("this.accelerationPower = 0.0"). `stack`: what it was thrown out of (applyOnProjectileSpawned: with flame in it, it burns).
+// Returns its slot.
+u32 Game::make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner, u32 type) {
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-    const u32 slot =
-        add_shot(entity_type::kWindCharge, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], ItemStack{}, owner);
+    const u32 slot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], ItemStack{}, owner);
     const u32 row = ents_.by_slot(slot);
     ents_.make_cold(row).power = 0.0;
     ents_.flags[row] |= flag::kNeedsSync;  // Projectile.shoot: "needsSync = true"
@@ -91,15 +89,16 @@ Game::Used Game::use_wind_charge(u32 pi, const ItemStack& held, u32 hand) {
 }
 
 // Projectile.spawnProjectileUsingShoot of a wind charge (Game::shoot_stack: a dispenser's, or one that hung over a trial's
-// players): made at `at`, nobody's, and shot along `way`. (asProjectile draws a way for it first, which Projectile.shoot then
-// writes over: here that one is not drawn.) Its slot.
-u32 Game::shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty) {
+// players, both nobody's; a breeze's own: Shoot.tick, server/mobs/mob_breeze.cpp): made at `at`, and shot along `way`.
+// (asProjectile draws a way for it first, which Projectile.shoot then writes over: here that one is not drawn.) Its slot.
+u32 Game::shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty,
+                            u32 type, u32 owner) {
     phys::Motion m{{at[0], at[1], at[2]}, {0, 0, 0}};
     float rot[2] = {0, 0};
     double drawn[6];
     for (double& d : drawn) d = random_double();
     phys::shoot(m, rot, way[0], way[1], way[2], power, uncertainty, drawn);
-    return make_wind_charge(m, rot, stack, kNone);
+    return make_wind_charge(m, rot, stack, owner, type);
 }
 
 // ---------------------------------------------------------------------------- the tick, and what it hits

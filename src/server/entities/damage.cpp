@@ -30,8 +30,9 @@
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
-//     they are in a new vanilla world - teams, statistics, advancements, vibrations.
+//   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
+//     they are in a new vanilla world - teams, statistics, advancements;
+//   * of a mob that has a name what LivingEntity.die writes into the log ("Named entity {} died: {}").
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -646,11 +647,14 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
-        if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
+        const bool fully = kept_off >= damage;
+        if (const auto fn = hooks_of(ents_.type[direct]).blocked_by_item; UNLIKELY(fn != nullptr)) {
+            fn(*this, direct, pi, source, damage, fully);
+        } else if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
             if (!baby_zombie(direct)) hoglin_throw(direct, pi);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
             if (age_of(direct) >= 0) hoglin_throw(direct, pi);
-        } else if (!(kept_off >= damage)) {
+        } else if (!fully) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
@@ -1023,9 +1027,12 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, and a cart of TNT goes off:
+            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
+            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
             // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row])) && !carefully)
+            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
+                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
+                !carefully)
                 cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
@@ -1200,8 +1207,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
     }
-    // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
-    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
+    // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
+    // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
+    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished || (ignited && ents_.frozen(row) > 0)))
+        hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;

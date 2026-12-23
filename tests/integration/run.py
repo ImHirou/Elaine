@@ -1141,10 +1141,11 @@ def a_ship_of_the_end_and_a_bastion_have_their_keepers():
         shutil.rmtree(world, ignore_errors=True)
 
 
-def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overworld") -> None:
+def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overworld", whole: bool = False) -> None:
     """A chunk of a world that no server has open, by its bytes (world/region.hpp: a table of 1024 x (first sector of 512, bytes,
     bytes inflated, crc32) behind sixteen bytes, and the chunks deflated in whole sectors): `change` is given what the file holds
-    of it and answers what it is to hold, which goes to the file's end."""
+    of it and answers what it is to hold, which goes to the file's end. How long players were near it stands behind all its parts,
+    where there is anything to say (a flag, 32, and an i64): that is taken off first, unless the bytes are asked for `whole`."""
     import zlib
     path = os.path.join(world, "chunks", "minecraft", dimension, f"r.{cx >> 5}.{cz >> 5}.rgn")
     with open(path, "rb") as f:
@@ -1155,6 +1156,8 @@ def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overwo
     assert sector and zlib.crc32(stored) == crc, (cx, cz, sector)
     raw = zlib.decompress(stored, -15)
     assert len(raw) == inflated
+    if raw[1] & 32 and not whole:
+        raw = raw[:1] + bytes([raw[1] & ~32]) + raw[2:-8]
     raw = change(raw)
     packer = zlib.compressobj(wbits=-15)
     stored = packer.compress(raw) + packer.flush()
@@ -10921,7 +10924,15 @@ def command_tree_and_operators(srv: Server):
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
     assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
-    assert run_command(a, "locate poi minecraft:home")["said"] == [failure("This server has no points of interest to search for yet")]
+    # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
+    assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
+    assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]
+    line = "locate poi village"
+    assert run_command(a, line)["said"] == [
+        failure(tr("argument.resource.not_found", "minecraft:village", "minecraft:point_of_interest_type")), here(line, 18)]
+    line = "locate poi #home"
+    assert run_command(a, line)["said"] == [
+        failure(tr("argument.resource_tag.not_found", "minecraft:home", "minecraft:point_of_interest_type")), here(line, 16)]
     a.send("command_suggestion", mc.varint(7) + mc.mc_str("/locate structure #minecraft:o"))
     r = a.expect("command_suggestions")
     assert (r.varint(), r.varint(), r.varint()) == (7, 18, 12)       # the id, and what is replaced: from 18, 12 long
@@ -15807,11 +15818,11 @@ def a_hook_pulls_whom_it_is_in(srv: Server):
     # ---- a breeze is hit by nothing that flies: the hook is sent back, half as fast, and is in nobody.
     run_command(a, "kill @e[type=item]")
     run_command(a, f"summon breeze {bx + 4} {by} {bz} {{NoAI:1b}}")
-    heard, wear = len(a.sounds), worn()
+    heard, wear = len(a.entity_sounds), worn()
     press()
     for _ in range(8):
         step_game(a, 1)
-        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.sounds[heard:]]:
+        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.entity_sounds[heard:]]:
             break
     else:
         raise AssertionError("it never came to the breeze")
@@ -38012,7 +38023,7 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager")      # (...ten, five and five of the plain's 515: one, some nights)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager", "kWitch")      # (...ten and three times five of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
@@ -38022,7 +38033,7 @@ def mobs_spawn_by_themselves(srv: Server):
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
     reaches it may overshoot by a pack or two; by day none does, and on one tick in four
     hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
-    entered: the slimes and witches of the list are drawn and make nothing. The game rules spawn_mobs
+    entered: the slimes of the list are drawn and make nothing. The game rules spawn_mobs
     and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
     a = srv.client()
     join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
@@ -40446,6 +40457,8 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
+         "evoker": {"PatrolLeader"},
+         "pillager": {"PatrolLeader", "equipment"},
          "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
          # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
          # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
@@ -40459,7 +40472,8 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
-                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
+                 "evoker": {"equipment", "drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
 
 
@@ -47313,13 +47327,21 @@ OWN_KEYS = {
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
-    # PatrollingMonster's, Raider's, Vindicator's
+    # PatrollingMonster's, Raider's, Vindicator's; SpellcasterIllager's; and of what an evoker calls
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    **{kind: {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "SpellTicks": "5"}
+       for kind in ("evoker", "illusioner")},
+    "vex": {"bound_pos": "[I; 1, -2, 3]", "life_ticks": "500", "owner": "[I; 5, 6, 7, 8]"},
+    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b"},
+    "ravager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                "AttackTick": "3", "StunTick": "-4", "RoarTick": "5"},
+    "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                 "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
+    # Piglin's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47335,9 +47357,6 @@ OWN_KEYS = {
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
     "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
-    "evoker": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4",
-               "SpellTicks": "5"},
-    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
 # powder snow, is -1 of one that is not.

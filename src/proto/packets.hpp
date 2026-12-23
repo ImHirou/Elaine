@@ -943,6 +943,22 @@ struct DebugBrain {
     }
 };
 
+// ...and the value of breezes, DebugBreezeInfo: whom it is after (its id: an optional VarInt) and where it means to jump (an
+// optional block position).
+struct DebugBreeze {
+    bool has_target;
+    i32 target;
+    bool jumps;
+    BlockPos to;
+    static constexpr usize bound() { return 1 + 5 + 1 + 8; }
+    u8* encode(u8* p) const {
+        p = put_bool(p, has_target);
+        if (has_target) p = put_varint(p, static_cast<u32>(target));
+        p = put_bool(p, jumps);
+        return jumps ? put_be64(p, pack_block_pos(to.x, to.y, to.z)) : p;
+    }
+};
+
 struct RotateHead {
     static constexpr u32 kId = ids::play::cb::kRotateHead;
     i32 id;
@@ -1351,13 +1367,14 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail and of a
-                   // vibration
+    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail, of a
+                   // vibration and of a spell
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
     float speed_x, speed_y, speed_z;
     i32 count;
+    static constexpr u32 kAlternativeWithSpeed = 2;
     u32 randomization = 0;  // RandomizationType: DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED
     // ItemParticleOption (ITEM: its crumbs), behind the particle: an ItemStackTemplate - the item, how many (1), a
     // patch of nothing. 0, which is air: the particle has no such option.
@@ -1381,7 +1398,13 @@ struct LevelParticles {
         u32 ticks;
     };
     const Vibration* vibration = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 2 + 24 + 24 + 5 + 5; }
+    // SpellParticleOption (EFFECT, INSTANT_EFFECT), in the same place: its colour (an int, -1: white) and its power (a float).
+    struct Spell {
+        i32 color;
+        float power;
+    };
+    const Spell* spell = nullptr;
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
@@ -1392,6 +1415,7 @@ struct LevelParticles {
         if (vibration)
             p = put_varint(put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z)),
                            vibration->ticks);
+        if (spell) p = put_f32(put_be32(p, static_cast<u32>(spell->color)), spell->power);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);
