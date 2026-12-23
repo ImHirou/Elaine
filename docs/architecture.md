@@ -2911,7 +2911,7 @@ told that somebody glides, and when it is over.
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
 `DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size -, which is
 as the mob is made; who lit a TNT; the world
-border, a warden's own; statistics and advancements.
+border; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
