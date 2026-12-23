@@ -128,10 +128,13 @@ natural caps make of them is vanilla's: a mob that is to stay is not counted, a 
 a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made of stays in the chunk and is asked
 about again when it next begins to tick; a chunk that has nothing left costs nothing.
 
-**Who comes to stand in a block walks out of it by itself**, as in vanilla: some of a village's people come to stand on a bed that they
-are over by a fiftieth, with their eyes in the ceiling, and the first hurt sends them off, by their brain. A third of a snowy village's
-villagers have their box in a block as they are made, most by a fiftieth of a side wall or under a ceiling that they fall out of, and
-stand where vanilla has them. Nobody is moved (there was a time when those without a mind were, and that is over).
+**Who comes to stand in a block is left there**, as in vanilla. Some of a village's people come down in a room two blocks high on a log, a
+door or a bed that they are over by a fiftieth, with their eyes in the ceiling. The first hurt has them panic, and they find no way: it
+would begin in the block over the floor (`WalkNodeEvaluator.getStart`), which the ceiling is in, so it is that one node. They stand and
+are dead in tick 191, there as here (`mob_probe -k villager_own`: a slab, a log) - but for about every second one on a bed, which throws
+them up again, and from the air there is a way. A third of a snowy village's villagers have their box in a block as they are made, most by
+a fiftieth of a side wall or under a ceiling that they fall out of, and stand where vanilla has them. Nobody is moved (there was a time
+when those without a mind were, and that is over).
 
 **Then its herds.** `ChunkStatus.SPAWN`: `spawnMobsForChunkGeneration` puts animals where the light lets them be, and a chunk is lit in
 the world - so a generated chunk is marked (`Chunk::spawn_pending`, kept in its file's flags) and the game makes its
