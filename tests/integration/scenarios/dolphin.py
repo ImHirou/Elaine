@@ -230,14 +230,14 @@ def test_dolphin_plays_with_what_floats(srv: Server):
     run_command(a, "summon item 23.5 -58.5 2.5 " + stick)
     assert _entity_tag(a, _by_uuid(shy), "CanPickUpLoot") == "0b"
     (lies,) = items_of(a, "kStick")
-    nearest = 6.0
+    nearest, plays = 6.0, False
     for _ in range(60):
         step_game(a, 5)
         nearest = min(nearest, _flat_distance(shy, lies.pos[0], lies.pos[2]))
-        if nearest < 1.5:
+        plays = mc.SOUND["kEntityDolphinPlay"] in [s[0] for s in a.sounds]
+        if nearest < 1.5 and plays:     # (one that only strolls, which comes before play, may pass it by)
             break
-    assert nearest < 1.5, (nearest, shy.pos, lies.pos)
-    assert mc.SOUND["kEntityDolphinPlay"] in [s[0] for s in a.sounds], a.sounds
+    assert nearest < 1.5 and plays, (nearest, shy.pos, lies.pos, a.sounds)
     step_game(a, 10)
     assert shy.equipment == {} and items_of(a, "kStick") == [lies], shy.equipment
     run_command(a, "kill @e[type=item]")
