@@ -2737,6 +2737,7 @@ class Game {
     item::Offers* offers_of(u32 row);
     bool offers_due(u32 row) const;
     bool offers_ready(u32 pi, u32 row, u32 hand);
+    u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
     // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
     // new ones made.
@@ -2744,8 +2745,8 @@ class Game {
     void add_offers(u32 row, u32 set);
     void set_offers(u32 row, item::Offers offers);
     void drop_offers(u32 row);
-    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade, which its class hears of (trading_stopped);
-    // the screen of who traded is shut by the next look at it (AbstractVillager.stillValid).
+    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade: the screen of who traded is shut by the next
+    // look at it (AbstractVillager.stillValid).
     u32 trading_player(u32 row) const;
     bool is_trading(u32 row) const { return trading_player(row) != kNone; }
     void set_trading_player(u32 row, u32 pi);
