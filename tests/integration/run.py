@@ -34041,10 +34041,13 @@ def a_detector_rail_feels_a_cart_and_reads_it(srv: Server):
     assert "'text': '5'" in tag_of(a, comparator, "OutputSignal"), tag_of(a, comparator, "OutputSignal")
     assert rail_at not in step_game(a, 25)
     run_command(a, "kill @e[type=chest_minecart]")
-    assert shows(step_game(a, 26), {rail_at: up, lamp: LAMP_OFF})
-    assert "'text': '0'" in tag_of(a, comparator, "OutputSignal")
+    since = step_game(a, 1)
     settle(a)
-    assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kStone")) == 9 * 64   # (what it held lies there)
+    # What it held lies there. (Asked before ten ticks are over: then she takes up what was thrown her way.)
+    held = [e.data[D_ITEM][1][1] for e in items_of(a, "kStone")]
+    assert sum(held) == 9 * 64, held
+    assert shows(since | step_game(a, 25), {rail_at: up, lamp: LAMP_OFF})
+    assert "'text': '0'" in tag_of(a, comparator, "OutputSignal")
 
 
 @test()
