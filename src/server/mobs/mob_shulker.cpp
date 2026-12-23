@@ -6,7 +6,7 @@
 //     makeBoundingBox, getProgressAabb, getProgressDeltaAabb, getPhysicalPeek, getDefaultDimensions, updatePeekAmount,
 //     onPeekAmountChange, setRawPeekAmount, hurtServer, hitByShulkerBullet, getHurtSound, playAmbientSound, move,
 //     add / readAdditionalSaveData), Shulker.ShulkerLookControl, ShulkerBodyRotationControl,
-//   Shulker.ShulkerAttackGoal, ShulkerPeekGoal, ShulkerNearestAttackGoal;
+//   Shulker.ShulkerAttackGoal, ShulkerPeekGoal, ShulkerNearestAttackGoal, ShulkerDefenseAttackGoal;
 //   ShulkerBullet (the constructor, selectNextMoveDirection, checkDespawn, tick, onHitEntity, onHitBlock, onHit,
 //     hurtServer, add / readAdditionalSaveData), ProjectileUtil.rotateTowardsMovement.
 //
@@ -18,7 +18,6 @@
 // stood on, walked into and lain on, and its lid lifts who stands on it.
 //
 // What is NOT here:
-//   * Shulker.ShulkerDefenseAttackGoal: its canUse asks for the shulker's team, and there are no teams;
 //   * a world border to hold a teleport within;
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
 //     that stands on its place (a fluid, a fire);
@@ -506,6 +505,13 @@ void Goals::shulker_peek_tick(T&, const Row&, void* state) { --static_cast<PeekS
 // EntityGetter.getNearestPlayer goes by the range.)
 bool Goals::shulker_nearest_can_use(T& t, const Row& row, void* state) {
     if (t.g.difficulty_ == Difficulty::kPeaceful) return false;
+    return nearest_target_can_use(t, row, state);
+}
+
+// ---- Shulker.ShulkerDefenseAttackGoal: "if (this.mob.getTeam() == null) return false; return super.canUse()" - of one that is
+// of a team, whatever is an Enemy, but its own side (TargetingConditions: isAlliedTo).
+bool Goals::shulker_defense_can_use(T& t, const Row& row, void* state) {
+    if (LIKELY(t.g.team_of(t.row) == 0)) return false;
     return nearest_target_can_use(t, row, state);
 }
 

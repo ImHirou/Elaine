@@ -21,7 +21,6 @@
 //   * /setblock, /fill: only blocks the server can simulate (rule 9: the placeable ones, air,
 //     water and lava); no particles or sound of a destroyed block;
 //   * /tp: "^" coordinates use the processor's sine, not Mth's table;
-//   * /teammsg: there are no teams, so it answers what vanilla answers someone who is in none;
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -41,6 +40,9 @@
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
+#include "server/records/teams.hpp"
+#include "text/component.hpp"
 #include "text/nbt_text.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -229,7 +231,7 @@ void Game::command_message(const cmd::Source& source, const Text& message) {
 // kDeepInLine compounds and lists in one another: with those of the text around it a client might find more than 512, and
 // closes its connection over that (NbtAccounter.pushDepth). (Vanilla says it all, and if a death's line fits no packet, another.)
 constexpr u32 kDeepInLine = 256;
-static bool fits_a_line(std::span<const u8> tag, usize most) {
+bool fits_a_line(std::span<const u8> tag, usize most) {
     if (tag.size() > most) return false;
     if (tag.size() < 4 * kDeepInLine) return true;  // (one level of a tag is four bytes at the least)
     nbt::Doc doc;
@@ -238,20 +240,21 @@ static bool fits_a_line(std::span<const u8> tag, usize most) {
 // (Fifty letters, which is what an anvil gives a name, each in a colour of its own, are a kilobyte and a half.)
 constexpr usize kMostName = item::kHeavyPatchBytes;
 
-// Player.getDisplayName, of one that is here or of the roster's row of one that is elsewhere: a click suggests a whisper.
-Text Game::player_display_name(const std::string& name, const Uuid& uuid) {
-    return Text::literal(name)
+// Player.getDisplayName, of one that is here or of the roster's row of one that is elsewhere: as its team shows it
+// (PlayerTeam.formatNameForTeam), and a click suggests a whisper.
+Text Game::player_display_name(const std::string& name, const Uuid& uuid) const {
+    return name_in_team(team_at(team_of_player(name)), Text::literal(name))
         .suggest_command("/tell " + name + " ")
         .hover_entity("minecraft:player", uuid, Text::literal(name))
         .insertion(name);
 }
 
-// Entity.getDisplayName: the name with what a click on it does. A player's suggests a whisper;
-// anything else shows what it is.
-Text Game::display_name(u32 row) const {
-    const Uuid uuid = ents_.uuid[row];
+// Entity.getName: its custom name, if a tag gave it one, or what its type is called.
+Text Game::entity_name(u32 row) const {
+    if (row < players_.size()) return Text::literal(players_[row].name);
+    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty() && fits_a_line(c->name, kMostName))
+        return Text::encoded(c->name);
     const std::string_view type = world::entity_type_name(ents_.type[row]);
-    if (row < players_.size()) return player_display_name(players_[row].name, uuid);
     // EntityType.getDescription: "entity.minecraft.zombie"; an item entity is named after its stack.
     std::string key;
     if (ents_.type[row] == entity_type::kItem) {
@@ -275,11 +278,18 @@ Text Game::display_name(u32 row) const {
         std::replace(block.begin(), block.end(), ':', '.');
         name = tr("entity.minecraft.falling_block_type").arg(tr(block));
     }
-    // Entity.getName: its custom name, if a tag gave it one.
-    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty() && fits_a_line(c->name, kMostName))
-        name = Text::encoded(c->name);
-    Text shown = name;
-    return std::move(shown).hover_entity(type, uuid, std::move(name)).insertion(text::uuid_string(uuid));
+    return name;
+}
+
+// Entity.getDisplayName: the name as its team shows it, with what a click on it does. A player's suggests a whisper; anything
+// else shows what it is.
+Text Game::display_name(u32 row) const {
+    const Uuid uuid = ents_.uuid[row];
+    if (row < players_.size()) return player_display_name(players_[row].name, uuid);
+    Text name = entity_name(row);
+    return name_in_team(team_at(team_of(row)), name)
+        .hover_entity(world::entity_type_name(ents_.type[row]), uuid, name)
+        .insertion(text::uuid_string(uuid));
 }
 
 // ItemStack.getHoverName: the custom name - a written book's title is one - or the item's (Item.getName:
@@ -587,7 +597,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
             bool is = true;
             switch (t.kind) {
                 case cmd::Selector::Test::kName:  // Entity.getPlainTextName
-                    is = is_player ? players_[row].name == t.text : display_name(row).plain() == t.text;
+                    is = is_player ? players_[row].name == t.text : entity_name(row).plain() == t.text;
                     break;
                 case cmd::Selector::Test::kType: is = type == t.id; break;
                 case cmd::Selector::Test::kTypeTag: is = std::find(t.ids.begin(), t.ids.end(), type) != t.ids.end(); break;
@@ -602,8 +612,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                                         : c && std::find(c->tags.begin(), c->tags.end(), t.text) != c->tags.end();
                     break;
                 }
-                // Nothing has a team: an empty name asks for exactly that.
-                case cmd::Selector::Test::kTeam: is = t.text.empty(); break;
+                // team=x: its team's name is that; team=: it is of none ("current == null ? "" : current.getName()").
+                case cmd::Selector::Test::kTeam: is = team_name(team_of(row)) == t.text; break;
                 case cmd::Selector::Test::kAlive: is = alive(row) && !(ents_.flags[row] & entity::flag::kGone); break;
                 case cmd::Selector::Test::kNbt: {  // NbtUtils.compareNbt(tag, what the entity saves as, true)
                     base::ByteBuf saved;
@@ -644,7 +654,10 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     };
     if (sel.current_entity) {  // @s
         const u32 row = players ? player_of(source) : entity_of(source);
-        if (row != kNone && matches(row)) slots.push_back(ents_.slot[row]);
+        if (row == kNone || !matches(row)) return;
+        std::vector<u32> only{row};
+        if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, only);
+        if (!only.empty()) slots.push_back(ents_.slot[row]);
         return;
     }
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": a selector that looks around a place
@@ -654,7 +667,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     std::vector<u32>& rows = select_scratch_;
     rows.clear();
     // getResultLimit: an unordered search stops when it has enough.
-    const u32 limit = sel.order == cmd::Selector::kArbitrary ? static_cast<u32>(sel.max_results) : ~0u;
+    // (Whose scores are asked for is asked of all that are left at once, below: until then nobody knows who is one too many.)
+    const u32 limit = sel.order == cmd::Selector::kArbitrary && sel.scores.empty() ? static_cast<u32>(sel.max_results) : ~0u;
     // (`unsorted`: everybody it names, for a list that is shuffled as one with the other dimensions' - Game::choose.)
     if (players && !sel.world_limited && np > 1) {
         // "for (ServerPlayer player : sender.getServer().getPlayerList().getPlayers())": players that are looked for
@@ -678,6 +692,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
             if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
     }
+    if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, rows);
     // sortAndLimit
     if (unsorted) {
         for (const u32 row : rows) slots.push_back(ents_.slot[row]);
@@ -1111,11 +1126,14 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     // AbstractBoat.remove, behind that: "if (reason.shouldDestroy() && isLeashed()) dropLeash()". (A mob has no such thing: its
     // lead is gone with it, but where it dies - which is not at once.)
     if (UNLIKELY(!ents_.leads.none()) && !leaves && entity::is_boat(ents_.type[ents_.by_slot(slot)])) let_go(slot, true);
-    if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
-    if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
-    if (is_shot(slot)) return remove_shot(slot);
-    if (is_cloud(slot)) return remove_cloud(slot);
-    if (is_item_spawner(slot)) return remove_item_spawner(slot);
+    // "levelCallback.onRemove(reason)": EntityCallbacks.onDestroyed - behind what the class does of it, so the parts of a cube
+    // are of its team before it is none's. (One that leaves with its chunk, or for another dimension, is of its team still.)
+    if (!leaves) Scores::gone(*this, ents_.by_slot(slot));
+    if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot, true);
+    if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot, true);
+    if (is_shot(slot)) return remove_shot(slot, true);
+    if (is_cloud(slot)) return remove_cloud(slot, true);
+    if (is_item_spawner(slot)) return remove_item_spawner(slot, true);
     if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
     if (UNLIKELY(!fangs_.none())) fangs_.drop(slot);
     std::erase(tnt_, slot);
@@ -2229,7 +2247,7 @@ struct Game::Commands {
         std::vector<Listed> listed;
         const auto shown = [&](const std::string& name, Uuid uuid) {
             if (uuids) return tr("commands.list.nameAndId").arg(Text::literal(name)).arg(text::uuid_string(uuid));
-            return player_display_name(name, uuid);
+            return g.player_display_name(name, uuid);
         };
         for (u32 pi = 0; pi < g.players_.size(); ++pi)
             listed.push_back({g.players_[pi].listed_ns, g.ents_.slot[pi], shown(g.players_[pi].name, g.players_[pi].uuid)});
@@ -2345,11 +2363,24 @@ struct Game::Commands {
         }
         return static_cast<i32>(slots.size());
     }
-    // There are no teams: the source is an entity that is in none, or no entity at all.
+    // TeamMsgCommand: whoever runs it is an entity that is of a team (Teams::message says who reads it, and how).
     static i32 teammsg(Invocation& in) {
+        Game& g = in.game;
         u32 slot;
         if (!self(in, slot)) return 0;
-        return in.fail(tr("commands.teammsg.failed.noteam"));
+        const u32 row = g.ents_.by_slot(slot);
+        if (g.team_of(row) == 0) return in.fail(tr("commands.teammsg.failed.noteam"));
+        return Teams::message(g, row, chat_message(in, "message"), source_name(in));
+    }
+    // ---- /team (server/commands/team.cpp)
+    static i32 team(Invocation& in) {
+        u32 slot = kNone;
+        // `join <team>`: "Collections.singleton(source.getEntityOrException())", behind the team ("TeamArgument.getTeam").
+        if (in.has("join") && !in.has("members")) {
+            Team joins;
+            if (!Teams::named(in, "team", joins) || !self(in, slot)) return 0;
+        }
+        return Teams::command(in, slot);
     }
 
     // ---- /time (TimeCommand): about a world clock - the one of the source's dimension, or the
@@ -2624,15 +2655,18 @@ struct Game::Commands {
     }
 
     // ---- /tellraw <targets> <message>
-    // (ComponentUtils.resolve fills in what a component asks the server for - selectors, scores,
-    // NBT; a component that holds such is not read here, so there is nothing to fill in.)
+    // (ComponentUtils.resolve fills in what a component asks the server for: a score. One that holds a selector or NBT is not
+    // read here, so there is nothing of those to fill in.)
     static i32 tellraw(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
-        const std::vector<u8>& message = in.value("message")->tag;
+        const std::vector<u8>& written = in.value("message")->tag;
+        std::vector<u8> message = written;
         for (const u32 slot : slots) {
             const u32 pi = g.ents_.by_slot(slot);
+            // getResolvedComponent(context, "message", player): each has a score of its own where it says "*"
+            if (UNLIKELY(text::holds_score(written)) && !Scores::resolved(in, "message", message, pi)) return 0;
             if (g.chat_visibility_[pi] != sb::ClientInformation::kChatHidden)  // ServerPlayer.sendSystemMessage
                 try_write_packet(g.out(pi), g.players_[pi].threshold,
                                  cb::SystemChatComponent{{message.data(), static_cast<u32>(message.size())}, false});
@@ -3363,6 +3397,13 @@ struct Game::Commands {
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
 
+    // ---- /scoreboard, /trigger (server/commands/scoreboard.cpp)
+    static i32 scoreboard(Invocation& in) { return Scores::scoreboard(in); }
+    static i32 trigger(Invocation& in) {
+        u32 slot;  // getPlayerOrException, before anything of the line is asked
+        return self(in, slot, true) ? Scores::trigger(in, in.game.ents_.by_slot(slot)) : 0;
+    }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3520,6 +3561,33 @@ void Game::init_commands() {
     r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
+    {  // ScoreboardCommand: addNumberFormats' three, and its own end, stand under two of them
+        const auto board = [&](const std::string& line) { r.add("scoreboard " + line, cmd::kGamemasters, &C::scoreboard); };
+        const auto formats = [&](const std::string& line) {
+            for (const char* format : {" blank", " fixed <contents:component>", " styled <style:style>", ""})
+                board(line + format);
+        };
+        board("objectives list");
+        board("objectives add <objective:word> <criteria:criteria> [<displayName:component>]");
+        board("objectives modify <objective:objective> displayname <displayName:component>");
+        board("objectives modify <objective:objective> rendertype (integer|hearts)");
+        board("objectives modify <objective:objective> displayautoupdate <value:bool>");
+        formats("objectives modify <objective:objective> numberformat");
+        board("objectives remove <objective:objective>");
+        board("objectives setdisplay <slot:display_slot> [<objective:objective>]");
+        board("players list [<target:score_holder>]");
+        board("players set <targets:score_holders> <objective:objective> <score:int>");
+        board("players get <target:score_holder> <objective:objective>");
+        board("players add <targets:score_holders> <objective:objective> <score:int(0)>");
+        board("players remove <targets:score_holders> <objective:objective> <score:int(0)>");
+        board("players reset <targets:score_holders> [<objective:objective>]");
+        board("players enable <targets:score_holders> <objective:trigger_objective>");
+        board("players display name <targets:score_holders> <objective:objective> [<name:component>]");
+        formats("players display numberformat <targets:score_holders> <objective:objective>");
+        board(
+            "players operation <targets:score_holders> <targetObjective:objective> <operation:operation> <source:score_holders> "
+            "<sourceObjective:objective>");
+    }
     r.add("seed", cmd::kGamemasters, &C::seed);        // (a dedicated server's: on a client's own world anyone may ask)
     r.add("version", cmd::kGamemasters, &C::version);  // (...as of this one)
     r.add("setblock <pos:block_pos> <block:block_state> [(destroy|keep|replace|strict)]", cmd::kGamemasters, &C::setblock);
@@ -3529,6 +3597,18 @@ void Game::init_commands() {
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);
+    // TeamCommand (each of its subcommands under the name of `team`, in that class's order)
+    for (const std::string_view what :
+         {"list [<team:team>]", "add <team:word> [<displayName:component>]", "remove <team:team>", "empty <team:team>",
+          "join <team:team> [<members:score_holders>]", "leave <members:score_holders>",
+          "modify <team:team> displayName <displayName:component>", "modify <team:team> color reset",
+          "modify <team:team> color <value:team_color>", "modify <team:team> friendlyFire <allowed:bool>",
+          "modify <team:team> seeFriendlyInvisibles <allowed:bool>",
+          "modify <team:team> nametagVisibility (never|hideForOtherTeams|hideForOwnTeam|always)",
+          "modify <team:team> deathMessageVisibility (never|hideForOtherTeams|hideForOwnTeam|always)",
+          "modify <team:team> collisionRule (never|pushOwnTeam|pushOtherTeams|always)",
+          "modify <team:team> prefix <prefix:component>", "modify <team:team> suffix <suffix:component>"})
+        r.add("team " + std::string(what), cmd::kGamemasters, &C::team);
     r.add("teammsg <message:message>", cmd::kAll, &C::teammsg);
     r.alias("tm", "teammsg", cmd::kAll);
     r.add("teleport <location:vec3>", cmd::kGamemasters, &C::teleport_cmd);
@@ -3563,6 +3643,8 @@ void Game::init_commands() {
         r.add(at + " query <timeline:timeline> [repetition]", cmd::kGamemasters, &C::time_query_timeline);
         if (at == "time") r.add("time query gametime", cmd::kGamemasters, &C::time_query_gametime);
     }
+    r.add("trigger <objective:trigger_objective>", cmd::kAll, &C::trigger);
+    r.add("trigger <objective:trigger_objective> (add|set) <value:int>", cmd::kAll, &C::trigger);
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);

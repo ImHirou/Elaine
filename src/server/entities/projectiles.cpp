@@ -27,6 +27,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -207,7 +208,8 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
 }
 
 // Entity.discard.
-void Game::remove_shot(u32 slot) {
+void Game::remove_shot(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     unride(ents_.by_slot(slot));
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);
@@ -438,12 +440,12 @@ void Game::keep_shot_cells(bool keep) {
 }
 
 // Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it, nor what that one sits on and who
-// sits there too, until it is clear of them all, and no player by a player's arrow where players may not hurt players
-// (Player.canHarmPlayer: the game rule; there are no teams).
+// sits there too, until it is clear of them all, and no player by a player's arrow where that one may not hurt them
+// (Player.canHarmPlayer: the game rule, and their teams).
 bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     const Shot& s = shots_[slot];
     const u32 np = static_cast<u32>(players_.size());
-    if (arrow_kind(s.kind) && target < np && owner != kNone && owner < np && !pvp_) return false;
+    if (arrow_kind(s.kind) && target < np && owner != kNone && owner < np && !can_harm_player(owner, target)) return false;
     if (!can_be_hit(target)) return false;
     // "piercingIgnoreEntityIds == null || !piercingIgnoreEntityIds.contains(entity.getId())": whom it has gone through.
     if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;

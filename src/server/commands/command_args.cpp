@@ -6,11 +6,11 @@
 // What is NOT read, and answered with an error of this server's own instead of vanilla's
 // "expected ...":
 //   * a block's `{...}`, and the `[...]` of an item predicate (an item's own is read);
-//   * the selector options that ask what does not exist here: scores, predicate.
-// A selector's `tag` and `team` are read and compared with what every entity has: none.
+//   * the selector option that asks what is not here: predicate.
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <functional>
 #include <map>
 
 #include "item/codec.hpp"
@@ -284,14 +284,27 @@ struct TagTable {
 
 }  // namespace
 
-bool tag_members(std::string_view registry, std::string_view tag, std::vector<u16>& out) {
+namespace {
+
+const TagTable& tag_table() {
     static const TagTable table;
-    for (const TagTable::Tag& t : table.tags) {
+    return table;
+}
+
+}  // namespace
+
+bool tag_members(std::string_view registry, std::string_view tag, std::vector<u16>& out) {
+    for (const TagTable::Tag& t : tag_table().tags) {
         if (t.registry != registry || t.name != tag) continue;
         out = t.ids;
         return true;
     }
     return false;
+}
+
+void each_tag(std::string_view registry, const std::function<void(std::string_view)>& fn) {
+    for (const TagTable::Tag& t : tag_table().tags)
+        if (t.registry == registry) fn(t.name);
 }
 
 // ---------------------------------------------------------------------------- entity selectors
@@ -379,7 +392,20 @@ struct SelectorParser {
     Reader& r;
     Selector& sel;
     Invertable name, gamemode, team, type;
-    bool limited = false, sorted = false, advancements = false;
+    bool limited = false, sorted = false, scored = false, advancements = false;
+    // EntitySelectorParser.suggestions: what could stand where the reader stopped.
+    enum Suggests : u8 {
+        kNothing,
+        kNameOrSelector,
+        kName,
+        kSelector,
+        kOpenOptions,
+        kOptionsKey,
+        kNextOrClose,
+        kSortValue,
+        kGamemodeValue,
+        kTypeValue
+    } suggests = kNameOrSelector;
 
     // EntitySelectorParser.shouldInvertValue / isTag
     bool eat(char c) {
@@ -390,6 +416,7 @@ struct SelectorParser {
         return true;
     }
 
+    bool usable(std::string_view key) const;
     bool option(std::string_view key, u32 key_start, Error& err);
     bool options(Error& err);
     bool selector(Error& err);
@@ -397,6 +424,29 @@ struct SelectorParser {
 };
 
 constexpr std::string_view kGameModes[] = {"survival", "creative", "adventure", "spectator"};  // GameType, by id
+constexpr std::string_view kOptions[] = {
+    "name",  "distance", "level",    "x",    "y",    "z",   "dx",  "dy",     "dz",           "x_rotation", "y_rotation",
+    "limit", "sort",     "gamemode", "team", "type", "tag", "nbt", "scores", "advancements", "predicate"};
+
+// EntitySelectorOptions.Option.canUse: whether the option may come (again).
+bool SelectorParser::usable(std::string_view key) const {
+    static constexpr std::string_view kAxes[] = {"x", "y", "z", "dx", "dy", "dz"};
+    const u32 axis = static_cast<u32>(std::find(std::begin(kAxes), std::end(kAxes), key) - std::begin(kAxes));
+    return axis < 3              ? !sel.has_pos[axis]
+           : axis < 6            ? !sel.has_delta[axis - 3]
+           : key == "name"       ? name.can_parse_any()
+           : key == "distance"   ? !sel.has_distance
+           : key == "level"      ? !sel.has_level
+           : key == "x_rotation" ? !sel.has_rot_x
+           : key == "y_rotation" ? !sel.has_rot_y
+           : key == "limit"      ? !sel.current_entity && !limited
+           : key == "sort"       ? !sel.current_entity && !sorted
+           : key == "gamemode"   ? gamemode.can_parse_any()
+           : key == "team"       ? team.can_parse_any()
+           : key == "type"       ? type.can_parse_any()
+           : key == "scores"     ? !scored
+                                 : key != "advancements" || !advancements;
+}
 
 // EntitySelectorOptions.get, then the option's handler.
 bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
@@ -407,27 +457,12 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
     static constexpr std::string_view kAxes[] = {"x", "y", "z", "dx", "dy", "dz"};
     const u32 axis = static_cast<u32>(std::find(std::begin(kAxes), std::end(kAxes), key) - std::begin(kAxes));
     bool* const axis_set = axis < 3 ? &sel.has_pos[axis] : axis < 6 ? &sel.has_delta[axis - 3] : nullptr;
-    const bool known = key == "name" || key == "distance" || key == "level" || key == "x_rotation" || key == "y_rotation" ||
-                       key == "limit" || key == "sort" || key == "gamemode" || key == "team" || key == "type" || key == "tag" ||
-                       key == "nbt" || key == "scores" || key == "advancements" || key == "predicate" || axis_set;
-    if (!known) {
+    if (std::find(std::begin(kOptions), std::end(kOptions), key) == std::end(kOptions)) {
         err = at(key_start, tr("argument.entity.options.unknown").arg(key));
         return false;
     }
     // Whether the option may come (again) is decided before its '=' is asked for.
-    const bool usable = axis_set              ? !*axis_set
-                        : key == "name"       ? name.can_parse_any()
-                        : key == "distance"   ? !sel.has_distance
-                        : key == "level"      ? !sel.has_level
-                        : key == "x_rotation" ? !sel.has_rot_x
-                        : key == "y_rotation" ? !sel.has_rot_y
-                        : key == "limit"      ? !sel.current_entity && !limited
-                        : key == "sort"       ? !sel.current_entity && !sorted
-                        : key == "gamemode"   ? gamemode.can_parse_any()
-                        : key == "team"       ? team.can_parse_any()
-                        : key == "type"       ? type.can_parse_any()
-                                              : key != "advancements" || !advancements;
-    if (!usable) return inapplicable(key_start);
+    if (!usable(key)) return inapplicable(key_start);
     // parseOptions: the key, then '='.
     r.skip_whitespace();
     if (!r.can_read() || r.peek() != '=') {
@@ -436,6 +471,7 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
     }
     ++r.at;
     r.skip_whitespace();
+    suggests = key == "sort" ? kSortValue : key == "gamemode" ? kGamemodeValue : key == "type" ? kTypeValue : kNothing;
 
     const u32 start = r.at;
     if (axis_set) {
@@ -542,6 +578,30 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         Selector::Test test{Selector::Test::kNbt, inverted, 0, {}, {}, {}};
         if (!parse_nbt(r.s, r.at, true, test.nbt, err)) return false;
         sel.tests.push_back(std::move(test));
+    } else if (key == "scores") {          // {foo=10,bar=1..5}
+        const auto expect = [&](char c) {  // StringReader.expect
+            if (r.can_read() && r.peek() == c) return ++r.at, true;
+            err = here(r, tr("parsing.expected").arg(std::string_view(&c, 1)));
+            return false;
+        };
+        if (!expect('{')) return false;
+        r.skip_whitespace();
+        while (r.can_read() && r.peek() != '}') {
+            r.skip_whitespace();
+            const std::string objective(read_unquoted(r));
+            r.skip_whitespace();
+            if (!expect('=')) return false;
+            r.skip_whitespace();
+            Range range;
+            if (!read_range(r, true, false, range, err)) return false;
+            // ("expected.put(name, value)": of an objective that is named twice the later range)
+            std::erase_if(sel.scores, [&](const auto& s) { return s.first == objective; });
+            sel.scores.emplace_back(objective, range);
+            r.skip_whitespace();
+            if (r.can_read() && r.peek() == ',') ++r.at;
+        }
+        if (!expect('}')) return false;
+        scored = true;
     } else if (key == "advancements") {
         // {<advancement>=<bool>, <advancement>={<criterion>=<bool>, ...}, ...}: a map of each, so of what is named twice the last
         // word holds; and the commas may be left out ("if (reader.canRead() && reader.peek() == ',') reader.skip()").
@@ -620,7 +680,7 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         }
         sel.tests.push_back(std::move(test));
         sel.includes_entities = false;
-    } else {  // scores, predicate
+    } else {  // predicate
         std::string what = "Selectors with '";
         what += key;
         what += "'";
@@ -632,6 +692,7 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
 
 // EntitySelectorParser.parseOptions: after the '['
 bool SelectorParser::options(Error& err) {
+    suggests = kOptionsKey;
     r.skip_whitespace();
     while (r.can_read() && r.peek() != ']') {
         r.skip_whitespace();
@@ -640,9 +701,11 @@ bool SelectorParser::options(Error& err) {
         if (!read_string(r, key, err)) return false;
         if (!option(key, start, err)) return false;
         r.skip_whitespace();
+        suggests = kNextOrClose;
         if (!r.can_read()) continue;
         if (r.peek() == ',') {
             ++r.at;
+            suggests = kOptionsKey;
         } else if (r.peek() != ']') {
             err = here(r, tr("argument.entity.options.unterminated"));
             return false;
@@ -653,12 +716,14 @@ bool SelectorParser::options(Error& err) {
         return false;
     }
     ++r.at;
+    suggests = kNothing;
     return true;
 }
 
 // EntitySelectorParser.parseSelector: after the '@'
 bool SelectorParser::selector(Error& err) {
     sel.uses_selector = true;
+    suggests = kSelector;
     if (!r.can_read()) {
         err = here(r, tr("argument.entity.selector.missing"));
         err.kind = Error::kNoSelectorType;
@@ -698,6 +763,7 @@ bool SelectorParser::selector(Error& err) {
             return false;
         }
     }
+    suggests = kOpenOptions;
     if (r.can_read() && r.peek() == '[') {
         ++r.at;
         return options(err);
@@ -707,6 +773,7 @@ bool SelectorParser::selector(Error& err) {
 
 // EntitySelectorParser.parseNameOrUUID
 bool SelectorParser::name_or_uuid(Error& err) {
+    if (r.can_read()) suggests = kName;
     const u32 start = r.at;
     std::string word;
     if (!read_string(r, word, err)) return false;
@@ -768,6 +835,127 @@ bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_se
     }
     cursor = r.at;
     return true;
+}
+
+// ScoreHolderArgument.parse: a selector, or anything at all up to the next space - "*", which stands for everybody who has a
+// score; what begins with a '#', which is nobody's name; a UUID, which is an entity's wherever there is one of it; a name.
+bool parse_score_holder(std::string_view line, u32& cursor, bool multiple, bool allow_selectors, std::string& text, Selector& out,
+                        Error& err) {
+    if (cursor < line.size() && line[cursor] == '@') {
+        if (!parse_selector(line, cursor, Type::kEntities, allow_selectors, out, err)) return false;
+        if (!multiple && out.max_results > 1) {
+            err = at(cursor, tr("argument.entity.toomany"));  // (behind the selector: nothing puts the cursor back)
+            return false;
+        }
+        text = "@";
+        return true;
+    }
+    out = {};
+    const usize end = std::min(line.find(' ', cursor), line.size());
+    text.assign(line.substr(cursor, end - cursor));
+    cursor = static_cast<u32>(end);
+    if (text == "*" || text.starts_with('#')) return true;
+    out.max_results = 1;
+    if (parse_uuid(text, out.uuid)) {
+        out.by_uuid = true;
+        out.includes_entities = true;
+    } else {
+        out.by_name = true;
+        out.name = text;
+    }
+    return true;
+}
+
+// EntitySelectorParser.fillSuggestions, behind what stands at line[from]: what could come where its reader stops.
+void suggest_selector(std::string_view line, u32 from, bool allow_selectors, const std::function<void(u32)>& names,
+                      const std::function<void(u32, std::string_view, std::string_view)>& offer) {
+    using P = SelectorParser;
+    Reader r{line, from};
+    Selector sel;
+    SelectorParser parser{r, sel, {}, {}, {}, {}};
+    Error err;
+    bool ok = false;
+    if (!r.can_read() || r.peek() != '@') {
+        ok = parser.name_or_uuid(err);
+    } else if (allow_selectors) {
+        ++r.at;
+        ok = parser.selector(err);
+    } else {
+        err.cursor = static_cast<i32>(r.at);
+    }
+    const u32 at = !ok && err.cursor >= 0 ? static_cast<u32>(err.cursor) : r.at;  // (where the reader was as it threw)
+    const auto lower = [](std::string_view s) {
+        std::string out(s);
+        for (char& c : out)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+        return out;
+    };
+    const std::string typed = lower(line.substr(at));
+    const auto selectors = [&](u32 where) {  // fillSelectorSuggestions
+        offer(where, "@p", "argument.entity.selector.nearestPlayer");
+        offer(where, "@a", "argument.entity.selector.allPlayers");
+        offer(where, "@r", "argument.entity.selector.randomPlayer");
+        offer(where, "@s", "argument.entity.selector.self");
+        offer(where, "@e", "argument.entity.selector.allEntities");
+        offer(where, "@n", "argument.entity.selector.nearestEntity");
+    };
+    switch (parser.suggests) {
+        case P::kNothing: break;
+        case P::kNameOrSelector:
+            names(at);
+            if (allow_selectors) selectors(at);
+            break;
+        case P::kName: names(from); break;
+        case P::kSelector: selectors(at - 1); break;
+        case P::kOpenOptions: offer(at, "[", {}); break;
+        case P::kOptionsKey:  // EntitySelectorOptions.suggestNames
+            for (const std::string_view key : kOptions)
+                if (parser.usable(key) && key.starts_with(typed))
+                    offer(at, std::string(key) + "=", "argument.entity.options." + std::string(key) + ".description");
+            break;
+        case P::kNextOrClose:
+            offer(at, ",", {});
+            offer(at, "]", {});
+            break;
+        case P::kSortValue:
+            for (const std::string_view how : {"nearest", "furthest", "random", "arbitrary"})
+                if (how.starts_with(typed)) offer(at, how, {});
+            break;
+        case P::kGamemodeValue: {
+            const bool negated = typed.starts_with('!');
+            const std::string_view prefix = std::string_view(typed).substr(negated ? 1 : 0);
+            for (const std::string_view mode : kGameModes) {
+                if (!mode.starts_with(prefix)) continue;
+                if ((typed.empty() || negated) && parser.gamemode.can_parse(true)) offer(at, "!" + std::string(mode), {});
+                if (!negated && parser.gamemode.can_parse(false)) offer(at, mode, {});
+            }
+            break;
+        }
+        case P::kTypeValue: {  // SharedSuggestionProvider.suggestResource(names, builder, prefix)
+            const auto each = [&](std::string_view prefix, auto&& all) {
+                // filterResources: behind what is typed of the prefix ("Strings.commonPrefix"); of one that is not begun, nothing
+                usize common = 0;
+                while (common < typed.size() && common < prefix.size() && typed[common] == prefix[common]) ++common;
+                if (!typed.empty() && !prefix.empty() && common == 0) return;
+                const std::string_view rest = std::string_view(typed).substr(common);
+                all([&](std::string_view id) {
+                    if (suggests_resource(rest, id)) offer(at, std::string(prefix) + std::string(id), {});
+                });
+            };
+            const auto types = [&](auto&& fn) {
+                for (u32 t = 0; t < proto::gen::entity_type::kCount; ++t) fn(world::entity_type_name(t));
+            };
+            const auto tags = [&](auto&& fn) {
+                each_tag("minecraft:entity_type", [&](std::string_view id) {
+                    if (std::find(parser.type.tags.begin(), parser.type.tags.end(), id) == parser.type.tags.end()) fn(id);
+                });
+            };
+            if (parser.type.can_parse(true)) each("!", types);
+            if (parser.type.can_parse(false)) each("", types);
+            if (parser.type.state != Invertable::kSingle) each("#", tags), each("!#", tags);
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------- blocks and items

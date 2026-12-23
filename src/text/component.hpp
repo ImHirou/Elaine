@@ -10,16 +10,20 @@
 // vanilla server sends for it (compound entries in the order of its HashMap included). So
 // equal texts become equal bytes, and nothing a client spelled reaches another client.
 //
-// Read: plain text, translatable (with fallback and arguments), keybind; children ("extra");
+// Read: plain text, translatable (with fallback and arguments), keybind, score; children ("extra");
 // the whole style - colour (named or #RRGGBB), shadow colour, bold, italic, underlined,
 // strikethrough, obfuscated, insertion, font - with click events open_url, run_command,
 // suggest_command, change_page, copy_to_clipboard and the hover events show_text, show_entity
 // and show_item (its stack's components through the item layer: set_item_components).
-// Not read, and answered kUnsupported: score, selector, nbt and object contents; the click
+// Not read, and answered kUnsupported: selector, nbt and object contents; the click
 // events show_dialog and custom; a show_item whose stack has a component the item layer does
 // not read; a show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats;
 // a URL that is not plainly one (Java's URI parser decides those).
 #pragma once
+
+#include <functional>
+#include <span>
+#include <string>
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
@@ -37,6 +41,19 @@ enum class Result : u8 {
 // The scratch space is the thread's own (thread_local); a show_item's components are read as a
 // patch of the thread's store (item::patches()), so a thread with one only.
 Result transcode(nbt::Tag tag, base::ByteBuf& out);
+
+// The same of a style by itself (Style.Serializer.CODEC): a compound of its fields, which may be none.
+Result transcode_style(nbt::Tag tag, base::ByteBuf& out);
+
+// A score among a component's contents is for the server to fill in: a client shows nothing for it. What stands for one is
+// said by whoever has the scoreboard: a component's tag (type, payload), appended - of whom (as it is written: a name, "*", a
+// selector) and of which objective.
+using ScoreText = std::function<void(const std::string& of, const std::string& objective, base::ByteBuf& out)>;
+// ComponentUtils.resolve, of a component that holds scores: transcode() with something else in their places - in its children,
+// its arguments and the text it shows under the mouse too, each with the style laid over it that the score had.
+Result resolve_scores(nbt::Tag tag, const ScoreText& scores, base::ByteBuf& out);
+// Whether a component, as transcode wrote it, may hold one: what holds none needs no resolving.
+bool holds_score(std::span<const u8> component);
 
 // The components of the stack a hover event shows (show_item) are read by the item layer, which
 // sits above this one: it hands over what reads `components` as DataComponentPatch.CODEC does

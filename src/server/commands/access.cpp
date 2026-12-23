@@ -251,7 +251,7 @@ i32 Game::Gate::ban_ip(Invocation& in, const std::string* reason) {
     if (!players.empty()) {
         Text names;  // EntitySelector.joinNames
         for (usize i = 0; i < players.size(); ++i) {
-            Text name = player_display_name(players[i]->name, players[i]->uuid);
+            Text name = g.player_display_name(players[i]->name, players[i]->uuid);
             if (players.size() == 1) {
                 names = std::move(name);
                 break;

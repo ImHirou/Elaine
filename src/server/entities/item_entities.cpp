@@ -19,6 +19,7 @@
 // What is NOT here: water and lava (an item floats in one and burns in the other), hoppers.
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/save/persist.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -129,7 +130,8 @@ u32 Game::item_expires(u32 k) const {
 }
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
-void Game::remove_item(u32 slot) {
+void Game::remove_item(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     unride(ents_.by_slot(slot));
     const u32 k = item_of_slot_[slot], last = static_cast<u32>(item_slot_.size()) - 1;
     DCHECK(k != kNone);
@@ -366,7 +368,7 @@ void Game::pick_up_items(u32 pi) {
         if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold && cold->has_taker) && !(cold->taker == p.uuid)) continue;
         ItemStack& stack = ents_.item[row];
         const u32 item = stack.item(), count = stack.count();
-        if (!may_carry(p, stack)) continue;  // a heavy stack too many: it stays where it lies
+        if (!may_carry(p, stack)) continue;      // a heavy stack too many: it stays where it lies
         const u32 thrower = item_thrower(slot);  // (ItemEntity.getOwner: of what fell out of a block nobody)
         const ItemStack thrown = UNLIKELY(thrower != kNone) ? stack : ItemStack{};
         // Inventory.add: what does not fit stays where it lies - or is gone, into a creative player.

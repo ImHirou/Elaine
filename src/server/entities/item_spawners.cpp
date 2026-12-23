@@ -12,6 +12,7 @@
 
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -53,7 +54,8 @@ void Game::spawn_item_spawner(double x, double y, double z, const ItemStack& sta
 }
 
 // Entity.discard.
-void Game::remove_item_spawner(u32 slot) {
+void Game::remove_item_spawner(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     DCHECK(is_item_spawner(slot));
     const u32 at = item_spawner_of_slot_[slot];
     item_spawners_[at] = item_spawners_.back();

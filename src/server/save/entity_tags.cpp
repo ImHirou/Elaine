@@ -24,6 +24,7 @@
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
+#include "server/records/teams.hpp"
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
@@ -201,6 +202,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             base::each_once(c.tags);  // ("this.tags" is a set)
         }
     }
+    if (const nbt::Tag team = tag.get("Team"); team.type == nbt::kString) out.team = nbt::to_utf8(team.str());
     if (const nbt::Tag data = tag.get("data"); data.type == nbt::kCompound && data.size()) {  // CustomData.CODEC
         c.data.push_back(nbt::kCompound);
         c.data.insert(c.data.end(), data.bytes().begin(), data.bytes().end());
@@ -668,6 +670,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (UNLIKELY(ents_.type[row] == entity_type::kEvokerFangs)) load_fangs(slot, t.fangs);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
+    // Entity.load, of its `Team`: "success = team != null && scoreboard.addPlayerToTeam(getStringUUID(), team); if (!success)
+    // LOGGER.warn(...)". (No entity is written with one: whose it is the team knows.)
+    if (UNLIKELY(t.team.has_value()) && !Teams::join(*this, row, *t.team))
+        LOG_WARN("Unable to add entity to team \"%.*s\" (that team probably doesn't exist)",
+                 static_cast<int>(std::min<usize>(t.team->size(), 64)), t.team->c_str());
     if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
     if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) {
         movers_[slot].body.fall_distance = t.fall_distance;

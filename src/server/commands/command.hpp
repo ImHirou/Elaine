@@ -40,6 +40,7 @@
 // (Game::on_chat_command) - and allocates as it pleases. Tick thread only.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -125,6 +126,19 @@ enum class Type : u8 {
     // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
     // `modifier`.
     kLootModifier,
+    // ---- the scoreboard's (server/commands/scoreboard.cpp)
+    kObjective,         // objective: the name of one, as it is read; the server suggests those there are
+    kTriggerObjective,  // trigger_objective: the same, but that those are suggested which `/trigger` could write
+    kCriteria,          // criteria: what an objective counts (ObjectiveCriteria), its number (criterion::Id) in `integer`
+    kOperation,         // operation: =, +=, ... - its place among kOperations in `integer`
+    kDisplaySlot,       // display_slot: where one is shown (DisplaySlot), its id in `integer`
+    kStyle,             // style: a style as SNBT - {color:"red",bold:true}: `tag`
+    // score_holder, score_holders: whose score - a selector, or any name there is or is not (server/records/score_holders.hpp,
+    // which is how a command asks who they are). `text`, `selector`. The server suggests who is online.
+    kScoreHolder,
+    kScoreHolders,
+    kTeam,       // team: the name of a team (TeamArgument); whether there is one is asked when the line runs
+    kTeamColor,  // team_color: one of TeamColor's sixteen, by its name in `text`, its id in `integer` (TeamColorArgument)
     // recipe: the id of a recipe (ResourceKeyArgument over minecraft:recipe): an identifier as it is read - whether there is one
     // of that name that can be learnt is asked when the line runs. The server suggests them (a client has no list of recipes).
     kRecipe,
@@ -134,6 +148,8 @@ enum class Type : u8 {
     kAdvancement,
     kCriterion,
 };
+
+inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the
 // game's to act on, before the command at the end of the chain runs (Game::run_command).
@@ -194,6 +210,9 @@ struct Selector {
     bool has_pos[3] = {false, false, false}, has_delta[3] = {false, false, false};
     double pos[3] = {0, 0, 0}, delta[3] = {0, 0, 0};
     std::vector<Test> tests;
+    // scores={foo=10,bar=1..5}: of each objective a score, and within that - asked of the scoreboard once for all whom the rest
+    // of the selector names (Game::with_scores).
+    std::vector<std::pair<std::string, Range>> scores;
 };
 
 // BlockStateParser's result: a block and the properties that were spelled out - or, for a
@@ -223,10 +242,12 @@ struct ItemArg {
     bool test(u32 item_id) const;
 };
 
-// MessageArgument.Part: a selector inside a message, and where it stands in the text.
+// MessageArgument.Part: a selector inside a message, and where it stands in the text. Or one that stands for the holder of a
+// score in a text component: `text`, as it is written there (ScoreContents).
 struct MessagePart {
     u32 start = 0, end = 0;
     Selector selector;
+    std::string text;
 };
 
 struct Value {
@@ -240,7 +261,7 @@ struct Value {
     Selector selector;
     BlockArg block;
     ItemArg item;
-    std::vector<MessagePart> parts;  // a message's selectors, for a source that may use them
+    std::vector<MessagePart> parts;  // a message's selectors, for a source that may use them; a component's scores'
     // A tag in the network form (type, payload): what an nbt argument read, and a component as
     // text::transcode wrote it.
     std::vector<u8> tag;
@@ -284,7 +305,7 @@ struct Source {
     // The game its player, its block, the console is of - the one that carries out what it is answered
     // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
     // travels with its line (server/commands/errand.hpp) names it, and then says who it is without being looked up:
-    // its player's UUID and its name as it is shown (CommandSourceStack.getDisplayName).
+    // its player's UUID, or its cart's, and its name as it is shown (CommandSourceStack.getDisplayName).
     static constexpr u8 kHere = 0xFF;
     u8 home = kHere;
     Uuid uuid{};
@@ -304,6 +325,7 @@ struct Named {
     float yaw = 0, pitch = 0;
     float eyes = 0;         // Entity.getEyeHeight
     u32 type = 0;           // its entity type
+    std::string name;       // a player: its profile's name
     std::vector<u8> shown;  // Entity.getDisplayName, as it is sent
     // Of whom a line takes stacks (`/item ... from entity`): those that lie where it says, as Game::Slots::pack writes them.
     std::vector<u8> stacks;
@@ -466,11 +488,12 @@ class Registry {
         std::string_view typed;
         std::string_view list{};  // "=@banned": which list of the game's; what is typed is held against each of its texts here
     };
-    // Appends the identifiers the argument offers ("minecraft:day").
+    // Appends the identifiers the argument offers ("minecraft:day"); of an objective, a score holder: the names there are.
     using Ask = void (*)(void* ctx, const Asked& asked, std::vector<std::string>& out);
     struct Suggestions {
         u32 start = 0, length = 0;       // the part of the line every text would replace, in bytes
         std::vector<std::string> texts;  // sorted, each one once
+        std::vector<std::string> tips;   // ...and what is said of each (a translation's key), or nothing; empty: of none
     };
     void suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const;
 
@@ -512,6 +535,14 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
 bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_selectors, Selector& out, Error& err);
 bool parse_block(std::string_view line, u32& cursor, bool predicate, BlockArg& out, Error& err);
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err);
+// ScoreHolderArgument.parse. `text`: what stands there, "@" for a selector. What is neither "*" nor begins with a '#' is read
+// as a selector too: a name, a UUID.
+bool parse_score_holder(std::string_view line, u32& cursor, bool multiple, bool allow_selectors, std::string& text, Selector& out,
+                        Error& err);
+// EntitySelectorParser.fillSuggestions: what could stand in line[from ..], a selector or a name. `names(where)`: who is to be
+// offered there is the caller's to say; `offer(where, text, tip)`.
+void suggest_selector(std::string_view line, u32 from, bool allow_selectors, const std::function<void(u32)>& names,
+                      const std::function<void(u32, std::string_view, std::string_view)>& offer);
 // NbtPathArgument.parse: up to the next space.
 bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& err);
 // SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.
@@ -530,6 +561,8 @@ bool suggests_word(std::string_view typed, std::string_view word);
 // The members of a tag of the registry ("minecraft:block", "#minecraft:logs" without the '#'),
 // as the ids the client was sent (update_tags). False if there is no such tag.
 bool tag_members(std::string_view registry, std::string_view tag, std::vector<u16>& out);
+// The tags there are of it, by their names.
+void each_tag(std::string_view registry, const std::function<void(std::string_view)>& fn);
 
 }  // namespace cmd
 }  // namespace server

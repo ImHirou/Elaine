@@ -236,8 +236,11 @@ GOALS = {
                                          "digest": {ENTITY_ + "monster.Shulker$ShulkerNearestAttackGoal": "01789ef6c0c4",
                                                     "target.NearestAttackableTargetGoal": "038d5a069099",
                                                     "target.TargetGoal": "49958e882dbb"}},
-    # ---- rows that are there and never run
-    "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
+    # (...and its defence of its team, of one that has any: whatever is an Enemy, out of a box that is flat along its face.)
+    "Shulker$ShulkerDefenseAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                         "digest": {ENTITY_ + "monster.Shulker$ShulkerDefenseAttackGoal": "0c517f6e4516",
+                                                    "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                    "target.TargetGoal": "49958e882dbb"}},
     # ---- and one of a village (goals_village.cpp)
     "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                "digest": {"MoveThroughVillageGoal": "74c25943001a"},
@@ -780,7 +783,8 @@ PORTED_MOBS = {
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             ("target", 1, "HurtByTargetGoal", "this.getClass() .setAlertOthers()", {"alert": True, "ignores_own": True}),
             ("target", 2, "Shulker$ShulkerNearestAttackGoal", "this", {"target": "Player", "must_see": True}),
-            ("target", 3, "Shulker$ShulkerDefenseAttackGoal", "", {}),
+            # ("LivingEntity.class", of whom "e instanceof Enemy" are taken: all of those are Mobs)
+            ("target", 3, "Shulker$ShulkerDefenseAttackGoal", "", {"target": "Mob", "must_see": True, "of": "Enemy"}),
         ],
         "declares": {
             "registerGoals": "ported", "getMovementEmission": "elsewhere", "getSoundSource": "elsewhere",

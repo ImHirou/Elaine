@@ -15,8 +15,7 @@
 // Whether it may move, is after somebody, falls to pieces and has a home are four bits of Cold::state (entity::creaking).
 //
 // What is NOT here:
-//   * attackAnimationRemainingTicks, its eyes that glow and flicker, its animations: a client's (entity events 4 and 66);
-//   * isAlliedTo: nobody is of a team.
+//   * attackAnimationRemainingTicks, its eyes that glow and flicker, its animations: a client's (entity events 4 and 66).
 #include <algorithm>
 
 #include "server/mobs/behaviors.hpp"
@@ -94,7 +93,7 @@ bool Game::creaking_can_move(MobTick& t) {
     bool potential = false;
     for (u32 i = 0, n = players ? players->v.list.count : 0; i < n; ++i) {
         const u32 pi = ents_.resolve(players->v.list.items[i]);
-        if (pi == kNone || !can_attack(t.row, pi)) continue;
+        if (pi == kNone || !can_attack(t.row, pi) || UNLIKELY(allied(t.row, pi))) continue;
         potential = true;
         // LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM
         if (active)

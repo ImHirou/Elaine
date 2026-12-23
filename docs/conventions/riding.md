@@ -160,7 +160,8 @@ Who sits on the same thing (`same_vehicle(a, b)`) is not pushed, not hit by what
 not pushed (`!isVehicle()`). A rider is, and pushes, but has none of it: its next tick begins with no velocity. It crams nobody. A boat and
 a cart push and are pushed whoever sits in them: `push_by(who, by)` is `who.push(by)` of its class (`boat_pushed`,
 `cart_pushed`; `push_apart` of none's own), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
-the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, pushableBy(but))`. A boat and a cart are stopped by
+the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, Entity::isPushable)`, without who is a spectator; `pushables_by(slot, box, slots)` is
+`getEntities(it, box, pushableBy(it))`, which asks the teams of both too. A boat and a cart are stopped by
 whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by who moves: give `phys_world` the slot of the one that does.
 An armor stand pushes a cart, once a tick, from the cart's side (`stands_push`): a stand that nothing moves has no tick here.
 

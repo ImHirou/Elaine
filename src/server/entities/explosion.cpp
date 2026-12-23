@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -120,7 +121,9 @@ void Game::tick_tnt(u32 slot, u32 row) {
     const double x = m.pos[0], z = m.pos[2];
     const double y = m.pos[1] + static_cast<double>(entity_type::kInfo[entity_type::kTnt].height) * 0.0625;
     // (Here the other way round: what it hurts is told what blew up, which is this entity still.
-    // It is no part of its own explosion either way - Level.getEntities(source, ...).)
+    // It is no part of its own explosion either way - Level.getEntities(source, ...). But of its team it is no more, and spares
+    // nobody of it: Scoreboard.entityRemoved.)
+    Scores::gone(*this, row);
     if (tnt_explodes_) explode(x, y, z, kPower, slot);
     remove_entity(slot);
 }
@@ -235,6 +238,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool triggers = mob_griefing_ || !breezes;
     // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
     const bool spares_hulls = spared_by_rule(culprit);
+    // "source == null || source.doTeamsAllowDamage(entity)": whom it does not hurt, for they are of the team of what blew up, and
+    // that lets its own be - and pushes all the same. (0: everybody is hurt.)
+    const u32 side = blew_up != kNone && teams_spare(blew_up, blew_up) ? team_of(blew_up) : 0;
+    const auto spared = [&](u32 row) { return UNLIKELY(side != 0) && team_of(row) == side; };
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -303,7 +310,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                           ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
         if (!h.in_reach) continue;
         push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-        ents_.flags[row] |= entity::flag::kSyncVelocity;
+        if (!spared(row)) ents_.flags[row] |= entity::flag::kSyncVelocity;
     }
     // What flies, but the charge that bursts: thrown likewise - but an arrow that is in the ground (AbstractArrow.push), and a
     // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
@@ -317,7 +324,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (!h.in_reach) return;
         const u8 flies = shots_[slot].kind;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-        if (kind.damages && !hurting_kind(flies) && flies != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
+        // (EyeOfEnder.hurtServer: "return false", no markHurt)
+        if (kind.damages && !hurting_kind(flies) && flies != kShotEye && !spared(row))
             ents_.flags[row] |= entity::flag::kSyncVelocity;
         if (UNLIKELY(redirectable_kind(flies))) {
             const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
@@ -353,7 +361,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                               ents_.z[row], ents_.y[row] + static_cast<double>(0.25f * 0.85f));
             if (!h.in_reach) continue;
             push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-            if (kind.damages) hurt(row, blast, h.damage);
+            if (kind.damages && !spared(row)) hurt(row, blast, h.damage);
         }
     }
     // Experience orbs: thrown likewise, and hurt (ExperienceOrb.hurtServer: five points of health, and gone with them).
@@ -369,7 +377,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                               ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
             if (!h.in_reach) continue;
             push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-            if (kind.damages) hurt_orb(row, blast, h.damage);
+            if (kind.damages && !spared(row)) hurt_orb(row, blast, h.damage);
         }
     }
     // The living: thrown from where their eyes are, and hurt below - an armor stand is broken by it there
@@ -432,8 +440,15 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
         }
     }
+    // (Asked here: a cube that is killed below hands its team on, and the teams are counted anew.)
+    if (UNLIKELY(side != 0))
+        std::erase_if(struck, [&](const auto& who) {
+            const u32 row = ents_.resolve(who.first);
+            return row != kNone && spared(row);
+        });
     // ...and a dragon once more for each of its parts that are there (Level.getEntities: they are entities too): of all these
-    // hits its cooldown leaves the hardest. (What a part is thrown by moves nobody.)
+    // hits its cooldown leaves the hardest. (What a part is thrown by moves nobody. And no part is of a team, whatever its
+    // dragon is of.)
     const usize whole = struck.size();
     if (UNLIKELY(!dragons_.empty()) && kind.damages) {
         parts_in(area, [&](u32 row, u32 part) {

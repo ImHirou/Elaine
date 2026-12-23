@@ -427,6 +427,66 @@ TEST(TextComponent, HoverEvents) {
     EXPECT_EQ(hover({s("action", "show_entity"), s("id", "minecraft:pig"), s("uuid", "1-2-3-4-5")}), kUnsupported);
 }
 
+// ScoreContents: whose score, of which objective. It is kept as it is written; resolved, something else stands in its place, with
+// the style over it that it had, and what stood behind it behind it.
+TEST(TextComponent, AScoreIsKeptAndIsResolved) {
+    const Bytes score = c("score", {s("name", "x"), s("objective", "y")});
+    EXPECT_EQ(transcode(record({score})), ok(record({score})));
+    EXPECT_EQ(transcode(record({s("type", "score"), c("score", {s("objective", "y"), s("name", "x")})})), ok(record({score})));
+    EXPECT_EQ(transcode(record({c("score", {s("name", "x")})})), kInvalid);
+    EXPECT_EQ(transcode(record({c("score", {i("name", 1), s("objective", "y")})})), kInvalid);
+    EXPECT_EQ(transcode(record({s("text", "a"), score})), ok(plain("a")));  // the first of its contents that can be read
+
+    std::vector<std::string> asked;
+    const auto resolved = [&](const Bytes& tag, const Bytes& is) {
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless), nbt::Error::kNone);
+        base::ByteBuf out;
+        const text::Result r = text::resolve_scores(
+            doc.root(),
+            [&](const std::string& of, const std::string& objective, base::ByteBuf& to) {
+                asked.push_back(of + "/" + objective);
+                to.append(is.data(), is.size());
+            },
+            out);
+        EXPECT_EQ(r, text::Result::kOk);
+        return Bytes(out.data, out.data + out.len);
+    };
+    EXPECT_EQ(resolved(record({score}), plain("7")), plain("7"));
+    EXPECT_EQ(asked, (std::vector<std::string>{"x/y"}));
+    // Its own style is laid over that of what is shown (a styled format), and its children come behind it.
+    const Bytes red = record({s("text", "7"), s("color", "red")});
+    EXPECT_EQ(resolved(record({score, b("bold", 1)}), red),
+              resolved(record({s("text", "7"), s("color", "red"), b("bold", 1)}), {}));
+    EXPECT_EQ(resolved(record({score, s("color", "blue")}), red), resolved(record({s("text", "7"), s("color", "blue")}), {}));
+    EXPECT_EQ(resolved(record({score, l("extra", 8, {str("!")})}), plain("7")),
+              resolved(record({s("text", "7"), l("extra", 8, {str("!")})}), {}));
+    // One in an argument, in a child, under the mouse: each; one that a format brings is left alone.
+    asked.clear();
+    const Bytes inner = compound({score});
+    const Bytes three = record({s("translate", "k"), l("with", 10, {inner}), l("extra", 10, {inner}),
+                                c("hover_event", {s("action", "show_text"), entry(10, "value", inner)})});
+    EXPECT_EQ(ok(resolved(three, record({score}))), transcode(three));
+    EXPECT_EQ(asked.size(), 3u);
+    EXPECT_TRUE(text::holds_score(record({score})));
+    EXPECT_FALSE(text::holds_score(record({s("text", "sco"), s("color", "red")})));
+}
+
+// Style.Serializer.CODEC, of a style by itself.
+TEST(TextComponent, AStyleByItself) {
+    const auto style = [](const Bytes& tag) {
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless), nbt::Error::kNone);
+        base::ByteBuf out;
+        return std::pair(text::transcode_style(doc.root(), out), Bytes(out.data, out.data + out.len));
+    };
+    EXPECT_EQ(style(record({})), std::pair(text::Result::kOk, record({})));
+    EXPECT_EQ(style(record({s("color", "red")})), std::pair(text::Result::kOk, record({s("color", "red")})));
+    EXPECT_EQ(style(record({s("text", "a"), b("bold", 1)})), std::pair(text::Result::kOk, record({b("bold", 1)})));
+    EXPECT_EQ(style(record({s("color", "mauve")})).first, text::Result::kInvalid);
+    EXPECT_EQ(style(plain("red")).first, text::Result::kInvalid);
+}
+
 TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     EXPECT_EQ(transcode(root(3, be32(5))), kInvalid);
     EXPECT_EQ(transcode(root(1, {1})), kInvalid);
@@ -435,7 +495,6 @@ TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     EXPECT_EQ(transcode(record({s("text", "a"), l("extra", 3, {be32(1)})})), kInvalid);
     // The contents this server does not read: unsupported - unless something it does read fits first.
     EXPECT_EQ(transcode(record({s("selector", "@a")})), kUnsupported);
-    EXPECT_EQ(transcode(record({c("score", {s("name", "x"), s("objective", "y")})})), kUnsupported);
     EXPECT_EQ(transcode(record({s("nbt", "a.b"), s("entity", "@s")})), kUnsupported);
     EXPECT_EQ(transcode(record({s("object", "atlas"), s("sprite", "x")})), kUnsupported);
     EXPECT_EQ(transcode(record({s("sprite", "x")})), kUnsupported);

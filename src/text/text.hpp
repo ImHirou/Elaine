@@ -69,6 +69,9 @@ class Text {
         return t;
     }
 
+    // Whether it is what Text() is: nothing at all.
+    bool empty() const { return !translate_ && text_.empty() && raw_.empty() && extra_.empty(); }
+
     // ---- the arguments of a translatable, in order. Numbers and strings stay what they are
     // (TranslatableContents: an Integer travels as an int tag, a Long as a long).
     Text& arg(std::string_view s) & { return add_arg({Arg::kString, 0, 0, std::string(s), {}}); }

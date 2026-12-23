@@ -655,7 +655,13 @@ const GoalOps kGoalOpsShulkerNearestAttack = {Goals::shulker_nearest_can_use,
                                               nullptr,
                                               Goals::kTargetState,
                                               nullptr};
-// (rows that are there and never run: gen_mobs.GOALS, `left_out`)
+const GoalOps kGoalOpsShulkerDefenseAttack = {Goals::shulker_defense_can_use,
+                                              Goals::target_can_continue,
+                                              Goals::nearest_target_start,
+                                              Goals::target_stop,
+                                              nullptr,
+                                              Goals::kTargetState,
+                                              nullptr};
 // (goals_blocks.cpp)
 const GoalOps kGoalOpsZombieAttackTurtleEgg = {Goals::trample_can_use,
                                                Goals::trample_can_continue,

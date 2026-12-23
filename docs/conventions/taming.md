@@ -34,7 +34,7 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   (`item::food_of`: a fish in a bucket too, which nobody eats) - and what is used up on any animal goes through
   `use_up_food` (`Mob.usePlayerItem`), which leaves what the stack leaves (a stew's bowl); never `consume` for a food.
 - **Whom it goes after**: `can_attack` is never its owner (for every tamable type), `can_target` of a fight is never an ally of it
-  (`allied`: `isAlliedTo` with no teams - its owner, whom its owner sides with), and the class's `wants_to_attack` (`wantsToAttack`) is asked by
+  (`allied`: `isAlliedTo` - its owner, whom its owner sides with, who is of its team, which is its owner's where it has none of its own), and the class's `wants_to_attack` (`wantsToAttack`) is asked by
   the two goals that go by the owner alone. A pack that is called (`alert_others`) is who has the same owner, nobody's among them
   (`same_owner`).
 - **Whom somebody hurt last** (`getLastHurtMob`, its tick) is `last_hurt_mob` and `last_hurt_mob_tick`, of anybody that lives, set by

@@ -311,7 +311,7 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   twenty ticks (`recalculate`: `shouldRecalculatePath`, a fox's and a turtle's too) and goes into the block and not on it
   (`itself`: `getMoveToTarget`). `wait` is `nextStartTick` where that is no draw (a cat's: forty looks). What another class overrides
   besides becomes a field of `BlockGoal` with it.
-- **A goal left out** is entered as left out, with why (`"left_out": "no entity is of a team yet"`: a shulker's defence): its row is there and
+- **A goal left out** is entered as left out, with why (`"left_out": "<why>"`; there is none at present): its row is there and
   never runs, `roadmap.py` stops unless `site_areas.MOBS_MAY_LACK` names it with why, and nothing is
   silently missing.
 
@@ -334,8 +334,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
 - **Whether it may be a target** is one function for everybody (`Game::can_target`: `TargetingConditions.test`): the
   range times `getVisibilityPercent` (sneaking, invisible, a head that is worn - a skull to a skeleton, a zombie's head,
   a creeper's, a piglin's to a piglin and a brute) and never under 2, line of sight; of a fight (`Targeting::combat`) also `can_attack`. An armor stand that
-  is invisible or a marker is nobody's (`canBeSeenByAnyone`). There are no teams, and an illager is an illager's ally
-  without one (`AbstractIllager.considersEntityAsAlly`: `gen::mobs::kIllagers`).
+  is invisible or a marker is nobody's (`canBeSeenByAnyone`). An ally is none (`Game::allied`: its team's, whose it is, and an illager is an illager's
+  where neither is of a team, `AbstractIllager.considersEntityAsAlly`: `gen::mobs::kIllagers`; `records.md`, "Teams").
 - **The living of a class** - whom a `NearestAttackableTargetGoal` of `IronGolem.class` is after, whom an
   `AvoidEntityGoal` keeps away from, whom a `HurtByTargetGoal` calls - are a row's `types`: the entity types of that
   class, from the jar's chains (`gen::mobs::kTypes`). `Game::nearest_of` is `getNearestEntity` over
@@ -649,7 +649,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
 - **A method that is ported in part** is entered `left out: <what is missing>`, and the type is "in part". `roadmap.py` stops for one that
-  `site_areas.MOBS_MAY_LACK` does not name: every mob is done, and what is left is what nobody could notice, or a team's.
+  `site_areas.MOBS_MAY_LACK` does not name: every mob is done, and what is left is what nobody could notice.
 - **A mob that carries stacks of its own** (`getSlot` from 300 on) gives them by the hook `slots`; `Game::Slots` (`server/items/slots.cpp`)
   does the rest, and `getSlot` is entered `ported`.
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->

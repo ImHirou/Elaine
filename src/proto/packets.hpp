@@ -360,15 +360,22 @@ struct CommandSuggestions {
     u32 id;
     u32 start, length;
     std::span<const std::string> texts;
+    // Entry.tooltip: a component's tag for each, or nothing; none at all: nothing for any.
+    std::span<const std::vector<u8>> tips = {};
     usize bound() const {
         usize n = 4 * kVarIntMaxBytes;
         for (const std::string& t : texts) n += str_bound(t) + 1;
+        for (const std::vector<u8>& t : tips) n += t.size();
         return n;
     }
     u8* encode(u8* p) const {
         p = put_varint(put_varint(put_varint(p, id), start), length);
         p = put_varint(p, static_cast<u32>(texts.size()));
-        for (const std::string& t : texts) p = put_bool(put_str(p, t), false);
+        for (usize i = 0; i < texts.size(); ++i) {
+            const bool tip = i < tips.size() && !tips[i].empty();
+            p = put_bool(put_str(p, texts[i]), tip);
+            if (tip) p = put_bytes(p, tips[i].data(), tips[i].size());
+        }
         return p;
     }
 };
@@ -1728,6 +1735,106 @@ struct BossEvent {
         return p;
     }
 };
+// ---- the scoreboard (docs/conventions/records.md, "The scoreboard")
+// NumberFormat: how a number is shown. NumberFormatTypes.OPTIONAL_STREAM_CODEC: whether there is one, its type's id
+// (minecraft:number_format_type), and what that keeps - a style's tag (Style.Serializer.TRUSTED_STREAM_CODEC), a component's.
+struct NumberFormatView {
+    enum Kind : u8 { kBlank, kStyled, kFixed, kNone };
+    Kind kind = kNone;
+    std::span<const u8> tag;
+    usize bound() const { return 1 + 5 + tag.size(); }
+    u8* encode(u8* p) const {
+        if (kind == kNone) return put_u8(p, 0);
+        p = put_varint(put_u8(p, 1), kind);
+        return kind == kBlank ? p : put_bytes(p, tag.data(), tag.size());
+    }
+};
+// ClientboundSetObjectivePacket: an objective is there, is no more, is shown otherwise.
+struct SetObjective {
+    static constexpr u32 kId = ids::play::cb::kSetObjective;
+    enum Method : u8 { kAdd, kRemove, kChange };
+    std::string_view name;
+    Method method;
+    std::span<const u8> title;
+    bool hearts = false;  // ObjectiveCriteria.RenderType: INTEGER, HEARTS
+    NumberFormatView format;
+    usize bound() const { return str_bound(name) + 1 + title.size() + 5 + format.bound(); }
+    u8* encode(u8* p) const {
+        p = put_u8(put_str(p, name), method);
+        if (method == kRemove) return p;
+        return format.encode(put_varint(put_bytes(p, title.data(), title.size()), hearts));
+    }
+};
+// ClientboundSetDisplayObjectivePacket: what is shown in a DisplaySlot; an empty name: nothing.
+struct SetDisplayObjective {
+    static constexpr u32 kId = ids::play::cb::kSetDisplayObjective;
+    u32 slot;
+    std::string_view objective;
+    usize bound() const { return 5 + str_bound(objective); }
+    u8* encode(u8* p) const { return put_str(put_varint(p, slot), objective); }
+};
+// ClientboundSetScorePacket. `display`: the name it is shown under, a component's tag; none: its owner's.
+struct SetScore {
+    static constexpr u32 kId = ids::play::cb::kSetScore;
+    std::string_view owner, objective;
+    i32 score;
+    std::span<const u8> display;
+    NumberFormatView format;
+    usize bound() const { return str_bound(owner) + str_bound(objective) + 5 + 1 + display.size() + format.bound(); }
+    u8* encode(u8* p) const {
+        p = put_varint(put_str(put_str(p, owner), objective), static_cast<u32>(score));
+        p = put_u8(p, !display.empty());
+        return format.encode(put_bytes(p, display.data(), display.size()));
+    }
+};
+// ClientboundResetScorePacket: an owner's score of an objective is gone - or, without one, all of its scores.
+struct ResetScore {
+    static constexpr u32 kId = ids::play::cb::kResetScore;
+    std::string_view owner;
+    bool has_objective = false;
+    std::string_view objective;
+    usize bound() const { return str_bound(owner) + 1 + str_bound(objective); }
+    u8* encode(u8* p) const {
+        p = put_u8(put_str(p, owner), has_objective);
+        return has_objective ? put_str(p, objective) : p;
+    }
+};
+// ClientboundSetPlayerTeamPacket: a team is made (with who is of it), is no more, is another; somebody joins it, leaves it.
+struct SetPlayerTeam {
+    static constexpr u32 kId = ids::play::cb::kSetPlayerTeam;
+    enum Method : u8 { kAdd, kRemove, kChange, kJoin, kLeave };
+    static constexpr u8 kFriendlyFire = 1, kSeeInvisibles = 2;  // PlayerTeam.packOptions
+    static constexpr u8 kNoColor = 0xFF;
+    std::string_view name;
+    Method method;
+    std::span<const u8> title, prefix, suffix;  // Parameters, of kAdd and kChange: components' tags...
+    u8 name_tags = 0, collision = 0;            // ...Team.Visibility, Team.CollisionRule, by id
+    u8 color = kNoColor;                        // ...Optional<TeamColor>
+    u8 options = 0;
+    std::span<const std::string_view> players;  // of kAdd, kJoin, kLeave
+    usize bound() const {
+        usize n = str_bound(name) + 1 + title.size() + prefix.size() + suffix.size() + 5 + 5 + 1 + 5 + 1 + 5;
+        for (const std::string_view p : players) n += str_bound(p);
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_u8(put_str(p, name), method);
+        if (method == kAdd || method == kChange) {
+            p = put_bytes(p, title.data(), title.size());
+            p = put_bytes(p, prefix.data(), prefix.size());
+            p = put_bytes(p, suffix.data(), suffix.size());
+            p = put_varint(put_varint(p, name_tags), collision);
+            p = put_u8(p, color != kNoColor);
+            if (color != kNoColor) p = put_varint(p, color);
+            p = put_u8(p, options);
+        }
+        if (method == kRemove || method == kChange) return p;
+        p = put_varint(p, static_cast<u32>(players.size()));
+        for (const std::string_view who : players) p = put_str(p, who);
+        return p;
+    }
+};
+
 // One of a menu's numbers (ContainerData): for a furnace, how long the fire still burns and how
 // far the cooking is. Both the index and the value are shorts.
 struct ContainerSetData {
