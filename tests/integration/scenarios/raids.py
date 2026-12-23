@@ -7,7 +7,7 @@
 # join: a raid goes on while the chunk of its centre is there, so one that a scenario writes into raids.bin itself waits until she comes -
 # in a game that stands by then, and is stepped.
 
-import contextlib
+from contextlib import contextmanager as _raid_manager      # (a name of its own: run.py refuses one that is taken again)
 
 RAID_BED = (136, -60, 8)        # the head of a bed; its foot is south of it
 RAID_STATUS = ("ongoing", "victory", "loss", "stopped")
@@ -99,7 +99,7 @@ class RaidVillage:
             return _raids_read(f.read())
 
 
-@contextlib.contextmanager
+@_raid_manager
 def _raid_village(raids: list = (), beds: tuple = (RAID_BED,), **settings):
     """A village of these beds, all of them held, with these raids going on in it, and a server that runs it."""
     world = tempfile.mkdtemp(prefix="world-raid-")
@@ -173,8 +173,9 @@ def test_raids_a_bad_omen_brings_one():
     is a raid of what is held within 64 blocks of where the bad omen ended, wherever its holder is by then (Raids.createOrExtendRaid,
     ServerPlayer.raidOmenPosition); one that a command gives comes of no place, and there is none. Whoever is within 96 blocks of it is shown its bar, asked once a
     second (Raid.updatePlayers), and that fills while the first wave is waited for, three hundred ticks. All of it is there when the
-    server starts again. Another omen makes it stronger, five at most: then a bad one stays what it is. Without the rule `raids` it is
-    over, and none comes of an omen."""
+    server starts again. Another omen makes it stronger, five at most: then a bad one stays what it is. The first wave is four pillagers,
+    and one more and a vindicator by a draw each; the first of them leads. Without the rule `raids` it is over, and none comes of an
+    omen."""
     BAD, OMEN = mc.EFFECT["kBadOmen"], mc.EFFECT["kRaidOmen"]
     other = (RAID_BED[0] + 16, RAID_BED[1], RAID_BED[2] + 16)
     with _raid_village(beds=(RAID_BED, other)) as v:
@@ -245,6 +246,17 @@ def test_raids_a_bad_omen_brings_one():
         assert drinks(4) == [("update", BAD), ("update", OMEN), ("remove", BAD)], a.effect_log
         omen_ends(4)
         assert drinks(0) == [("update", BAD)], a.effect_log
+
+        # (By what a command finds: a wave comes from further off than she sees.)
+        run_command(a, "tick rate 1000")
+        step_game(a, 218)
+        assert _many(a, "#minecraft:raiders", "{}") == 0
+        step_game(a, 1)
+        pillagers = _many(a, "pillager", '{RaidId:2,Wave:1,CanJoinRaid:1b,equipment:{mainhand:{id:"minecraft:crossbow"}}}')
+        others = _many(a, "vindicator", "{RaidId:2,Wave:1,CanJoinRaid:1b}")
+        assert pillagers in (4, 5) and others in (0, 1) and _many(a, "#minecraft:raiders", "{}") == pillagers + others, (pillagers, others)
+        leads = '{PatrolLeader:1b,equipment:{head:{id:"minecraft:white_banner"}}}'
+        assert _many(a, "vindicator" if others else "pillager", leads) == _many(a, "#minecraft:raiders", leads) == 1
 
         # ---- the rule: it is over in its next tick - her bad omen has a village without a raid then -, and none begins.
         mark = len(a.effect_log)
@@ -339,7 +351,9 @@ def test_raids_a_wave_comes_and_is_beaten():
 def test_raids_the_last_wave_comes_with_its_riders():
     """Raid.spawnGroup, of the seventh wave of a hard raid - in a game that is no longer hard: how many come is by what there is of each
     kind and by the difficulty as it is -: five vindicators, two evokers, two pillagers, a witch and two ravagers, and one more vindicator,
-    pillager and witch by a draw each; the first ravager carries another evoker, the second another vindicator."""
+    pillager and witch by a draw each; the first ravager carries another evoker, the second another vindicator. Every one of them is of
+    the raid: there however far everybody is, and counted until it dies. With the last of them it is won, for there is no eighth without
+    a stronger omen."""
     with _raid_village([_raid(ticks_active=15, groups=7, spawned=6, cooldown=5, health=0.0)]) as v:
         a = monster_start(v.srv)
         _raid_come(a)
@@ -349,6 +363,23 @@ def test_raids_the_last_wave_comes_with_its_riders():
         assert n["kRavager"] == 2 and n["kEvoker"] == 3 and n["kVindicator"] in (6, 7) and n["kPillager"] in (2, 3) and n["kWitch"] in (1, 2), n
         ridden = [[a.entities[rider].type for rider in ravager.passengers] for ravager in come["kRavager"]]
         assert sorted(ridden) == sorted([[mc.ENTITY_TYPE["kEvoker"]], [mc.ENTITY_TYPE["kVindicator"]]]), ridden
+
+        def of_the_raid() -> dict:
+            return {kind: _many(a, kind[1:].lower(), "{RaidId:4,Wave:7,CanJoinRaid:1b}") for kind in RAIDERS}
+
+        assert of_the_raid() == n
+        run_command(a, "tp @s ~ 110 ~")
+        step_game(a, 2)
+        assert of_the_raid() == n
+        run_command(a, "tp @s ~ -60 ~")
+        left = sum(n.values())
+        for e in [e for of in come.values() for e in of]:
+            assert bars_of(a)[0]["progress"] > 0.0, (left, bars_of(a))
+            _raid_hit(a, e, 1000)
+            left -= 1
+        assert left == 0 and bars_of(a)[0]["progress"] == 0.0, bars_of(a)
+        step_game(a, 41)
+        assert a.effects[a.entity_id][mc.EFFECT["kHeroOfTheVillage"]] == (0, 48000, 4), a.effects
 
 
 @test()
@@ -489,6 +520,45 @@ def test_raids_a_captain_leaves_a_bottle():
         assert not a.bars and _no_tag(a, "@e[tag=p148,limit=1]", "RaidId")
         assert leaves("p150") == 0
         assert leaves("p148") == 1
+
+
+@test()
+def test_raids_a_witch_heals_her_own():
+    """NearestHealableRaiderTargetGoal: a witch of a raid that goes on takes a raider that is none for her target, hurt or whole, once in
+    a hundred ticks. Sixty ticks later it is thrown what heals it (Witch.performRangedAttack): healing, if it has four points or less,
+    else regeneration - and then she has no target any more. A witch of no raid lets them be."""
+    HURT = "@e[type=vindicator,limit=1]"
+    with _raid_village([_raid()]) as v:
+        a = monster_start(v.srv)
+        _raid_come(a)
+        run_command(a, "tick rate 1000")
+        _mob(a, "kVindicator", f"summon vindicator 151.5 -60 4.5 {{RaidId:4,Wave:1,CanJoinRaid:1b,Health:3f,{NO_SPEED}}}")
+        _mob(a, "kWitch", f"summon witch 146.5 -60 4.5 {{CanJoinRaid:0b,{NO_SPEED}}}")
+        heard = len(a.sounds)
+        step_game(a, 200)
+        assert mc.SOUND["kEntityWitchThrow"] not in [s[0] for s in a.sounds[heard:]] and _entity_tag(a, HURT, "Health") == "3.0f"
+        run_command(a, "kill @e[type=witch]")
+        step_game(a, 21)
+
+        witch = _mob(a, "kWitch", f"summon witch 146.5 -60 4.5 {{RaidId:4,Wave:1,CanJoinRaid:1b,{NO_SPEED}}}")
+
+        def throws(ticks: int) -> str:
+            assert _until(a, lambda: of_type(a, "kSplashPotion"), ticks), _running(a, witch)
+            potion = _entity_tag(a, "@e[type=splash_potion,limit=1]", 'Item.components."minecraft:potion_contents".potion')
+            step_game(a, 3)         # (her selector looks every other tick)
+            assert "NearestHealableRaiderTargetGoal" not in _running(a, witch), _running(a, witch)
+            return potion.strip('"')
+
+        # (One look in two, every other tick: none of twenty finds it once in a million.)
+        assert _until(a, lambda: "NearestHealableRaiderTargetGoal" in _running(a, witch), 40), _running(a, witch)
+        assert throws(66) == "minecraft:healing"
+        # Four points where it breaks, and two at the least two blocks from there.
+        assert _until(a, lambda: _entity_tag(a, HURT, "Health") != "3.0f", 30)
+        has = float(_entity_tag(a, HURT, "Health").rstrip("f"))
+        assert 4.0 < has <= 7.0, has
+        assert throws(200) == "minecraft:regeneration"
+        assert _until(a, lambda: not _no_tag(a, HURT, "active_effects"), 30)
+        assert _entity_tag(a, HURT, "active_effects[0].id") == '"minecraft:regeneration"'
 
 
 @test()

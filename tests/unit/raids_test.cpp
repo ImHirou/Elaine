@@ -6,6 +6,8 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <string_view>
+#include <utility>
 
 #include "nbt_bytes.hpp"
 #include "server/mobs/raids.hpp"
@@ -93,6 +95,30 @@ TEST(Raids, WhoLeadsAndHowTheyAreArmed) {
     EXPECT_EQ(raider_row(type::kZombie), nullptr);
     const float odds[] = {0.0f, 0.0f, 0.1f, 0.25f, 0.5f, 0.75f, 0.0f};
     for (i32 level = 0; level < 7; ++level) EXPECT_EQ(raid_enchant_odds(level), odds[level]) << level;
+}
+
+// Every one of them thinks, and first of all what Raider.registerGoals has it think, behind PatrollingMonster's: whom a wave
+// sends comes for somebody. What the game does for who is of a raid it asks by the class, which nobody else has.
+TEST(Raids, EveryOneOfThemThinks) {
+    namespace mobs = proto::gen::mobs;
+    const std::pair<u32, std::string_view> first[] = {{4, "LongDistancePatrolGoal"},
+                                                      {1, "ObtainRaidLeaderBannerGoal"},
+                                                      {3, "PathfindToRaidGoal"},
+                                                      {4, "RaiderMoveThroughVillageGoal"},
+                                                      {5, "RaiderCelebration"}};
+    for (const raids::RaiderRow& r : raids::kRaiderRows) {
+        ASSERT_NE(mobs::kMobOf[r.type], mobs::kNoMob) << r.type;
+        const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[r.type]];
+        EXPECT_TRUE(mob.classes & mobs::kClassRaider) << r.type;
+        ASSERT_GE(mob.goal_count, std::size(first)) << r.type;
+        for (u32 i = 0; i < std::size(first); ++i) {
+            const mobs::GoalRow& goal = mobs::kRows[mob.goals + i];
+            EXPECT_TRUE(goal.priority == first[i].first && goal.name == first[i].second) << r.type << ' ' << goal.name;
+        }
+    }
+    u32 raiders = 0;
+    for (const mobs::Mob& mob : mobs::kMobs) raiders += mob.classes & mobs::kClassRaider ? 1 : 0;
+    EXPECT_EQ(raiders, std::size(raids::kRaiderRows));
 }
 
 // The questions of Raid that hang on counts: when a wave comes, and when none does any more.
@@ -219,13 +245,13 @@ TEST(Raids, AFileThatIsNoneIsRefused) {
         return !read_raids(bytes_of(k), -64, 319, back);
     };
     EXPECT_FALSE(refused([](KeptRaids&) {}));
-    EXPECT_TRUE(refused([](KeptRaids& k) { k.next_id = 4; }));          // (one of them has an id that was not given yet)
+    EXPECT_TRUE(refused([](KeptRaids& k) { k.next_id = 4; }));  // (one of them has an id that was not given yet)
     EXPECT_TRUE(refused([](KeptRaids& k) { k.next_id = std::numeric_limits<i32>::max(); }));  // (there is no next one)
     EXPECT_FALSE(
         refused([](KeptRaids& k) { k.tick = std::numeric_limits<i32>::max(); }));  // (Raids.tick: an int that goes round)
-    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[1].id = 3; }));      // two of one id
-    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].id = 0; }));      // (nought is "none")
-    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].groups = 8; }));  // Raid$RaiderType has no such wave
+    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[1].id = 3; }));                 // two of one id
+    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].id = 0; }));                 // (nought is "none")
+    EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].groups = 8; }));             // Raid$RaiderType has no such wave
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].groups_spawned = 9; }));
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].groups_spawned = -1; }));
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].omen_level = 6; }));
