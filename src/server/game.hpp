@@ -4876,7 +4876,7 @@ class Game {
     bool hive_bees_component(proto::BlockPos pos, base::ByteBuf& out) const;
     void hive_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
     void hive_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
-    void hive_exploded(proto::BlockPos pos, world::BlockState state, u32 source);
+    void hive_broken_by(proto::BlockPos pos, world::BlockState state, u32 source);
     // BeehiveBlockEntity.loadAdditional / saveAdditional: its bees and the flower it knows, as vanilla's tag.
     static bool read_hive_tag(nbt::Tag tag, Hive& out);
     void write_hive(const Hive& hive, nbt::Writer& w) const;
@@ -5452,7 +5452,7 @@ class Game {
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
         // What blows up lives, and is its own cause (Explosion.getIndirectSourceEntity of a LivingEntity: itself): the
-        // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's.
+        // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's, a wither's.
         bool by_source = false;
         u32 cause = kNone;  // ...or somebody else is behind it, by slot (an end crystal's: who destroyed it)
         // Level.ExplosionInteraction.NONE: what it would have taken of the blocks is worked out and told, and left where it is.

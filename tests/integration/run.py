@@ -45357,6 +45357,8 @@ def a_wind_charge_works_what_it_does_not_break(srv: Server):
     setblock(a, flower, "chorus_flower")
     _charge(a, (flower[0] - 0.5, y + 1.5, flower[2] + 0.5), "1.0d,0.0d,0.0d")
     assert shows(step_game(a, 1), {flower: 0})
+    settle(a)
+    assert len(items_of(a, "kChorusFlower")) == 1, of_type(a, "kItem")      # (its table asks who broke it: the charge did)
 
     # ---- "getBlockY() > level().getMaxY() + 30": 319 is the top of this world.
     for tag, height in (("low", 349.5), ("high", 350.5)):
