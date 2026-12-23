@@ -7716,6 +7716,20 @@ def step_game(c: Client, ticks: int) -> dict:
     return got["blocks"]
 
 
+def clear_mobs(c: Client) -> None:
+    """In a game that stands still and where mobs come by themselves: none does from here on (spawn_mobs is off), every entity but
+    the players is gone, and what they left lying. (A slime that is killed leaves others behind, unless it is the smallest: peace just
+    takes it, Mob.checkDespawn. And whether monsters come is asked of the rule as the difficulty is set, not as the rule is: so the
+    difficulty first, and who turns the rule on again has them all.)"""
+    run_command(c, "difficulty peaceful")
+    step_game(c, 1)
+    run_command(c, "difficulty normal")
+    run_command(c, "gamerule spawn_mobs false")
+    for _ in range(2):
+        run_command(c, "kill @e[type=!player]")
+        step_game(c, 21)
+
+
 def ring(centre: tuple, d: int) -> list:
     """The cells `d` steps from `centre` on its level: where a fluid is after d of its steps."""
     x, y, z = centre
@@ -38498,9 +38512,7 @@ def mobs_spawn_no_further_than_the_view(srv: Server):
     settle(a)
     make_op(srv, a, "Alice")
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
-    run_command(a, "gamerule spawn_mobs false")
-    run_command(a, "kill @e[type=!player]")
-    step_game(a, 24)
+    clear_mobs(a)
     run_command(a, "time set 18000")
     assert run_command(a, "fill -32 -61 -32 47 -61 47 glass")["said"] == [tr("commands.fill.success", 6400)]
     run_command(a, "gamerule spawn_mobs true")
