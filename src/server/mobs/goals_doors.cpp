@@ -23,6 +23,12 @@ using namespace proto;
 namespace cold = entity::cold;
 namespace block_kind = proto::gen::block_kind;
 
+// DoorBlock.isWoodenDoor: "block instanceof DoorBlock door && door.type().canOpenByHand()" - copper's too.
+bool wooden_door(world::BlockState state) {
+    const world::BlockInfo& info = world::block_info_of(state);
+    return info.kind == block_kind::kDoor && (info.alt[2] & gen::kOpensByHand);
+}
+
 namespace {
 
 // What BreakDoorGoal.tick has heard and seen (LevelEvent): a blow on the door, the door giving way.
@@ -36,12 +42,6 @@ struct BreakDoorState : DoorState {
     i32 break_time;  // breakTime: the ticks it has been at it
     i32 shown;       // lastBreakProgress and one: the stage of the cracks that was last told; nought (-1) as a goal is made
 };
-
-// DoorBlock.isWoodenDoor: "block instanceof DoorBlock door && door.type().canOpenByHand()" - copper's too.
-bool wooden_door(world::BlockState state) {
-    const world::BlockInfo& info = world::block_info_of(state);
-    return info.kind == block_kind::kDoor && (info.alt[2] & gen::kOpensByHand);
-}
 
 // DoorInteractGoal.canUse, of one that walks on the ground: it runs against something on its way, and a door is at one
 // of the nodes of its path up to the one behind the next - "mob.distanceToSqr(doorPos.getX(), mob.getY(),

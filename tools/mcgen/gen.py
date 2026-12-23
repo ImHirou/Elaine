@@ -2260,7 +2260,7 @@ namespace proto::gen {
             overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "DecoratedPotBlock")]
             # (BeehiveBlock.getDrops lets the bees out when what blew it up was TNT, a creeper, a wither or its skull, a
             # minecart of TNT - Game::explode - and drops what its table says; its onExplosionHit is Block's, then the
-            # bees about it angered: bees with a mind, of which there are none.)
+            # bees about it are angered - Game::anger_bees_near.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
                                                                                 ("onExplosionHit", "BeehiveBlock"))]
             # (CreakingHeartBlock.onExplosionHit is Block's too, behind its own: the creaking it made is gone, and a player who
@@ -2601,9 +2601,10 @@ namespace proto::gen {
         die("#supports_frogspawn is not minecraft:water alone, of the fluids, and no block: read FrogspawnBlock.mayPlaceOn again")
     for cname, tag in (("kLilyPadBlocks", "supports_lily_pad"), ("kNoSnowLayer", "cannot_support_snow_layer"),
                        ("kSnowLayerOverride", "support_override_snow_layer"),
-                       # ...what a sniffer's egg hatches sooner on, what a turtle's egg hatches on, what a wither is built of
+                       # ...what a sniffer's egg hatches sooner on, what a turtle's egg hatches on, what a wither is built of, and
+                       # what neither it nor a blue skull of its breaks
                        ("kSnifferEggBoost", "sniffer_egg_hatch_boost"), ("kSand", "sand"),
-                       ("kWitherBase", "wither_summon_base_blocks")):
+                       ("kWitherBase", "wither_summon_base_blocks"), ("kWitherImmune", "wither_immune")):
         members = sorted(by_id[i]["name"] for i in tagged(tag))
         meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
                           ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
@@ -3493,6 +3494,8 @@ ENTITY_DATA_CLASSES = [
     ("thrown_trident", "net.minecraft.world.entity.projectile.arrow.ThrownTrident", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A wither's skull: whether it is a blue one, which is slower and breaks what resists.
+    ("wither_skull", "net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull", "entity"),
     # A fishing hook: whom it is in, and whether something bites.
     ("fishing_hook", "net.minecraft.world.entity.projectile.FishingHook", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.
@@ -3602,10 +3605,8 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# An EnderDragon no portal ever takes ("return false"), nor a FishingHook. A Creaking's: "!isHeartBound() &&
+# An EnderDragon no portal ever takes ("return false"), nor a WitherBoss, nor a FishingHook. A Creaking's: "!isHeartBound() &&
 # super.canUsePortal(ignorePassenger)" - can_use_portal asks for its heart.
-# FOR WHOEVER PORTS IT - the last of them has no tick here yet, so nobody asks: a WitherBoss no portal takes either.
-# can_use_portal has to say so before one moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 

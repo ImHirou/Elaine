@@ -296,6 +296,7 @@ void Game::explosion_hit(BlockState state, BlockPos pos) {
         case block_kind::kCandle:
         case block_kind::kCandleCake: candle_blown(state, pos); break;  // AbstractCandleBlock.onExplosionHit
         case block_kind::kBell: ring_bell(pos, kNone); break;           // BellBlock.onExplosionHit (server/blocks/bells.cpp)
+        case block_kind::kBeehive: anger_bees_near(pos); break;         // BeehiveBlock.onExplosionHit (server/blocks/hives.cpp)
         default: redstone_explosion_hit(state, info, pos); break;       // server/redstone/switches.cpp
     }
 }

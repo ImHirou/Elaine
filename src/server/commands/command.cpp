@@ -20,6 +20,7 @@
 #include "server/dimensions.hpp"
 #include "server/game_mode.hpp"
 #include "text/component.hpp"
+#include "world/poi.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -619,9 +620,22 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
         case Type::kNbtPath: ok = parse_nbt_path(line, r.at, out.path, err); break;
+        case Type::kPoiOrTag: {  // ResourceOrTagArgument.parse over minecraft:point_of_interest_type: `integer` is the types
+            out.flag = r.can_read() && r.peek() == '#';
+            if (out.flag) ++r.at;
+            if (!read_identifier(r, out.text, err)) return false;
+            const world::poi::Types types = world::poi::types_named(out.text, out.flag);
+            if (types == 0) {  // (told behind the name, a tag's too: the cursor vanilla then moves back is the reader's)
+                err = error_at(r, Text::translatable(out.flag ? "argument.resource_tag.not_found" : "argument.resource.not_found")
+                                      .arg(out.text)
+                                      .arg("minecraft:point_of_interest_type"));
+                return false;
+            }
+            out.integer = static_cast<i32>(types);
+            break;
+        }
         case Type::kStructure:
-        case Type::kBiomeOrTag:
-        case Type::kPoiOrTag: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
+        case Type::kBiomeOrTag: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
             out.flag = r.can_read() && r.peek() == '#';

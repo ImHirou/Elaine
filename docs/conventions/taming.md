@@ -1,10 +1,9 @@
 # Taming
 
 Whose a mob is and what it does for being somebody's: `OwnableEntity` and `TamableAnimal` - a wolf, a cat, a parrot, a nautilus and
-its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and its temper are `mob_horse.cpp`'s; `owner_of` knows it.
-The jar's third `OwnableEntity` is a vex, whose owner is behind its mind as a horse's is: `ownable`, `owner_ref` and `owner_of` in
-`tame.cpp` name each of the three, and `is_tame`, `owned_by` are a `TamableAnimal`'s alone.) The first that is whole is the wolf,
-`mob_wolf.cpp`: read it before writing another.
+its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and its temper are `mob_horse.cpp`'s; and a vex is the evoker's
+that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all three; `is_tame` and `owned_by` are a
+`TamableAnimal`'s alone.) The first that is whole is the wolf, `mob_wolf.cpp`: read it before writing another.
 
 ## Where things are
 

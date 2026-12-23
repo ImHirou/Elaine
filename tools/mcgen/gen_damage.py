@@ -86,9 +86,11 @@ VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
 PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchVoice",
          "LivingEntity": "kPitchVoice"}
 PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat"]
-# canBreatheUnderwater / canFreeze beside the tag: a grown happy ghast is Animal's; a sulfur cube without a
-# block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
-BREATHES_AS_TAG = {"HappyGhast", "SulfurCube", "LivingEntity"}
+# canBreatheUnderwater / canFreeze beside the tag: a happy ghast is Animal's once it is grown (YOUNG_BREATHE); a sulfur cube
+# without a block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
+BREATHES_AS_TAG = {"SulfurCube", "LivingEntity"}
+# ...and those whose young breathe water whatever the tag says - "if (isBaby()) return true; return super.canBreatheUnderwater()".
+YOUNG_BREATHE = {"HappyGhast"}
 NEVER_FREEZES = {"Skeleton"}
 FREEZES_AS_TAG = {"SulfurCube", "LivingEntity", "Entity"}
 ENTITY_FLAGS = [
@@ -321,7 +323,12 @@ namespace proto::gen::damage {
     for (c, method) in declared:
         if method == "getVoicePitch" and c not in PITCH:
             die(f"{c}.getVoicePitch: gen_damage.PITCH has no word for it")
-        if method == "canBreatheUnderwater" and c not in BREATHES_AS_TAG:
+        if method == "canBreatheUnderwater" and c in YOUNG_BREATHE:
+            ops = declared[(c, method)]
+            if [op.split()[0] for op in ops] != ["aload_0", "invokevirtual", "ifeq", "iconst_1", "ireturn", "aload_0", "invokespecial",
+                                                 "ireturn"] or "isBaby" not in ops[1]:
+                die(f"{c}.canBreatheUnderwater is not 'if (isBaby()) return true; return super...': {ops} (gen_damage.YOUNG_BREATHE)")
+        elif method == "canBreatheUnderwater" and c not in BREATHES_AS_TAG:
             die(f"{c}.canBreatheUnderwater: read it, then gen_damage.BREATHES_AS_TAG")
         if method == "canFreeze" and c not in FREEZES_AS_TAG | NEVER_FREEZES:
             die(f"{c}.canFreeze: read it, then gen_damage")
@@ -364,7 +371,8 @@ namespace proto::gen::damage {
         f |= flag["kWetByEyes"] if hurt[2] or death[2] else 0
         f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
         gills = next((GILLS[c][0] for c in chain if c in GILLS), "kGillsNone")
-        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills))
+        rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills,
+                           "true" if set(chain) & YOUNG_BREATHE else "false"))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("\n// ---- what an entity type says of being hurt\n")
@@ -385,6 +393,7 @@ namespace proto::gen::damage {
     unsigned char pitch;     // kPitch*
     unsigned char flags;
     unsigned char gills;     // kGills*
+    bool young_breathe;      // a young one breathes water, whatever its flags say (LivingEntity.canBreatheUnderwater: a happy ghast's)
 };
 """)
     o.append("inline constexpr Entity kEntity[entity_type::kCount] = {\n")
@@ -393,7 +402,7 @@ namespace proto::gen::damage {
         if r is None:
             o.append(f"    {{}},  // {name.split(':', 1)[1]}\n")
             continue
-        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}, {r[10]}}},  "
+        o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}, {r[10]}, {r[11]}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n")
     # LivingEntity.canFreeze: what is worn of #freeze_immune_wearables keeps the frost off.

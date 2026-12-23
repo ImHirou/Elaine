@@ -633,6 +633,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // (When it was hurt last is by the other game's clock.)
     if (c.vitals.has_last_damage) mv.vitals.last_damage_stamp = c.vitals.last_damage_stamp - c.time + time_;
     if (c.vitals.arrows != 0) ents_.make_cold(pi).arrows = c.vitals.arrows;  // (...what whoever sees it is shown of them)
+    if (c.vitals.stingers != 0) ents_.make_cold(pi).stingers = c.vitals.stingers;
     mv.born = entity_tick_ - c.age;
     // How it walks: on from where it was. And it is no new entity, whose first look at the water it is in makes no splash
     // (Entity.firstTick).
