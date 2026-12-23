@@ -250,9 +250,11 @@ and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_co
 and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
 
 What is still a class's own, and no row: a squid's velocity (the tail of its `aiStep`: the hook `after`), a dolphin's leap,
-its moistness and its full breath with `NoAI`, a fish's flop, and a guardian's on land (`mob_guardians.cpp`: the head of its
-`aiStep`, the hook `acts`). None of this is recorded: it is held by `tests/unit/swim_test.cpp`, and by the probe's steps of each of
-these mobs once they think (the guardians: `-k guardians`).
+its moistness and its full breath with `NoAI`. **What a class does to its body ahead of `super.aiStep()`** is the hook
+`acts`: behind the base tick, ahead of the thought and the move, on the `Motion` and the `Body` the rest of the tick goes by - a fish
+that lies on land and jumps (`AbstractFish.aiStep`), a guardian that does (`mob_guardians.cpp`). A row at rest has no such tick: what `acts`
+waits for has to keep one from resting, as the fish's fall to the ground and its collision do. None of this is recorded: it is held by
+`tests/unit/swim_test.cpp`, and by the probe's steps of each of these mobs once they think (the fish: `-k fish`; the guardians: `-k guardians`).
 
 ## A player's velocity
 

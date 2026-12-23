@@ -194,14 +194,12 @@ void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
     if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, group);  // (server/mobs/mob_horse.cpp)
     finalize_animal(row, group);
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
-    finalize_bucketed(row, false);                     // (a salmon's size: server/items/mob_buckets.cpp)
     finalize_raider(row, reason);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/raids.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
     if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed
         ents_.make_cold(row).bits |= entity::cold::kLeftHanded;
         ents_.dirty[row] |= 1u << gen::entity_data::mob::kMobFlags;
     }
-    finalize_bucketed(row, true);  // (...and what a tropical fish is, behind Mob's)
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
     if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, group, reason);
 }

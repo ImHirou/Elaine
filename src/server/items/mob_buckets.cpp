@@ -94,22 +94,6 @@ void Game::set_from_bucket(u32 row) {
     ents_.dirty[row] |= 1u << of.from_bucket;
 }
 
-// The finalizeSpawn of the class, of one that comes by itself: Salmon's before Mob's, TropicalFish's `behind` it. (An axolotl's:
-// server/mobs/mob_axolotl.cpp.)
-void Game::finalize_bucketed(u32 row, bool behind) {
-    switch (ents_.type[row]) {
-        case entity_type::kSalmon:
-            if (!behind) set_figure(row, entity::salmon_drawn(random_int(95)));
-            return;
-        case entity_type::kTropicalFish:
-            if (behind)
-                set_figure(row, entity::tropical_fish_drawn([this] { return random_float(); },
-                                                            [this](u32 bound) { return random_int(bound); }));
-            return;
-        default: return;
-    }
-}
-
 // applyImplicitComponents of the seven: what a stack - an egg, a bucket - says its mob is.
 void Game::take_bucketed_components(u32 row, const ItemStack& stack) {
     const auto value = [&](u32 component, i32 otherwise) -> i32 {  // (an enum's id: held to its constants when it was decoded)
@@ -146,18 +130,6 @@ void Game::take_bucketed_components(u32 row, const ItemStack& stack) {
             ents_.make_cold(row).drop_chance[item::equip::kBody] = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE
             return;
         }
-        default: return;
-    }
-}
-
-// Mob.playAmbientSound of those of them that say anything: of one that thinks, its mind's (one that has just been made has not
-// looked yet whether it is in water, and is in none).
-void Game::play_bucketed_ambient(u32 row) {
-    if (const ai::Mind* m = mind_of(ents_.slot[row])) return play_ambient_sound(row, *m);
-    switch (ents_.type[row]) {
-        case entity_type::kCod: return make_sound(row, gen::sound::kEntityCodAmbient);
-        case entity_type::kSalmon: return make_sound(row, gen::sound::kEntitySalmonAmbient);
-        case entity_type::kTropicalFish: return make_sound(row, gen::sound::kEntityTropicalFishAmbient);
         default: return;
     }
 }
@@ -296,7 +268,7 @@ bool Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
         load_from_bucket(row, tag);
         set_from_bucket(row);
         if (const auto fn = hooks_of(type).from_bucket; fn != nullptr) fn(*this, row, tag);
-        play_bucketed_ambient(row);
+        if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);  // (it has not looked yet whether it is in water)
         wake(slot);
     }
     game_event(events::kEntityPlace, at, pi);
