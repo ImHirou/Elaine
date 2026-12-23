@@ -80,6 +80,9 @@ What `ServerPlayer`, `Player` and `LivingEntity` say of a player's body, where i
   `mob_kills` / `player_kills` and `PLAYER_KILLED_ENTITY` by `Tracks::award_kill_score`, from `Game::die` and from `player_dies`; whoever *dealt the
   last blow* has `killed` by `Game::killed_entity`, which no player's death comes to. A mob whose class ends some other way than by `Game::die` is
   credited to nobody: give it that one.
+- **Who is credited may be dying**: `kill_credit` asks for nobody's health, and is not `last_hurt_by_mob`, which answers a goal. The wither's rose is
+  by the same one.
+- **Whoever lit a TNT** (`tnt_owner`: `PrimedTnt.owner`) is behind its blast and behind the TNT that sets off; `prime_tnt` is told who.
 - **How far a player has gone** is asked of the places in `Player::deeds` (`records/deeds.hpp`), and those are `Game::Tracks`' alone
   (`records/tracks.hpp`). `Tracks::tick` is what of `ServerPlayer.tick` looks at them. Whatever is added there must do nothing to a player
   who stands: it runs for everybody in every tick.

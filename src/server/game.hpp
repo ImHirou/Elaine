@@ -3408,7 +3408,7 @@ class Game {
     void kill_entity(u32 row, u32 by);
     void ignite(u32 row, float seconds);
     void die(u32 row, const DamageSource& source);
-    void create_wither_rose(u32 row);  // (server/mobs/mob_wither.cpp)
+    void create_wither_rose(u32 row, u32 killer);  // (server/mobs/mob_wither.cpp)
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
@@ -3932,7 +3932,8 @@ class Game {
         i32 item_age = 0, pickup_delay = 0, item_health = 5;
         Uuid item_thrower{};                                            // {}: nobody's
         i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;  // an experience orb's: Value, Count, Age, Health
-        i32 fuse = 80;                                                  // a primed TNT's
+        i32 fuse = 80;                                                  // a primed TNT's...
+        entity::Ref lit_by;                                             // ...and its `owner`
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
         bool has_falling = false, drop_item = true, cancel_drop = false;
         i32 falling_time = 0;
@@ -6111,6 +6112,8 @@ class Game {
 
     // Primed TNT, by slot: what an explosion looks through for others to push.
     std::vector<u32> tnt_;
+    entity::BySlot<entity::Ref> tnt_lit_;  // PrimedTnt.owner: who lit it, of one that somebody did
+    u32 tnt_owner(u32 slot);               // getOwner: that one's row, if it lives and is here
 
     // Everything that ticks, in the order it was created (EntityTickList): entity slots, kNone
     // where one was removed. movers_ is by entity slot.

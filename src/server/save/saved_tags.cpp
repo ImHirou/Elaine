@@ -1706,6 +1706,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+        if (const entity::Ref* const lit = tnt_lit_.find(slot)) put_uuid(w, "owner", lit->id);
     } else if (entity::is_attached(type)) {  // ---- BlockAttachedEntity, ItemFrame, Painting, Cushion
         write_hung_tag(row, w);
     } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal

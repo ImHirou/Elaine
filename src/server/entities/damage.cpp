@@ -922,7 +922,11 @@ void Game::die(u32 row, const DamageSource& source) {
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
     // LivingEntity.die: "LivingEntity killer = getKillCredit(); if (killer != null) killer.awardKillScore(this, source)" -
     // whoever is to be credited, which need not be who dealt this hit.
-    if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) Tracks::award_kill_score(*this, killer, row, source);
+    entity::Handle credited = 0;
+    if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) {
+        credited = ents_.handle(killer);
+        Tracks::award_kill_score(*this, killer, row, source);
+    }
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
         get_up(row);
@@ -968,7 +972,7 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
-    create_wither_rose(row);
+    if (credited != 0) create_wither_rose(row, ents_.resolve(credited));
     if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
@@ -1625,8 +1629,8 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
     if (const u32 killer = Tracks::kill_credit(*this, pi); killer != kNone) {
         award_stat(pi, stat::killed_by(ents_.type[killer]));
         Tracks::award_kill_score(*this, killer, pi, source);
+        create_wither_rose(pi, killer);
     }
-    create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     award_stat(pi, stat::gen::kDeaths);
     reset_stat(pi, stat::custom(stat::gen::kTimeSinceDeath));

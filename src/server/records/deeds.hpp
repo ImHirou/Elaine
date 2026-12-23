@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a player is in the middle of, for the triggers that ask how far it went: ServerPlayer's startingToFallPosition,
 // levitationStartPos, enteredNetherPosition, enteredLavaOnVehiclePosition, currentExplosionImpactPos and what goes with them
-// (docs/conventions/records.md, "What a body says").
+// (docs/conventions/records.md, "What a body, a fight and a death say").
 //
 // A few places and one count of the player's own ticks (Player::ticks): no row, no handle and no tick of a game, so it goes
 // along to another dimension as it is. Written and asked by Game::Tracks alone (server/records/tracks.hpp).

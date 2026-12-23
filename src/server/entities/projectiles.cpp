@@ -1303,7 +1303,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         // (The hit may have made entities: rows are asked for again. And "entity instanceof LivingEntity": a part is none, no
         // arrow sticks in it, and it takes no potion.)
         if (LIKELY(part == kNone)) arrow_hurt(slot, target);
-        if (victim_lives && owner < players_.size()) arrow_killed(slot, owner, target, victim_type);
+        if (victim_lives) arrow_killed(slot, owner, target, victim_type);
         if (!silent) play_sound(sound, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (!pierces && is_shot(slot)) remove_shot(slot);
         return;
@@ -1377,9 +1377,9 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
     }
 }
 
-// ...and, of a player's arrow, the last of it: "if (!entity.isAlive() && piercedAndKilledEntities != null)
-// piercedAndKilledEntities.add(mob)", then KILLED_BY_ARROW - of one that pierces with all it has killed so far, whatever came of
-// this hit, of any other with the one it killed. `type`: what it hit was, which may be gone.
+// ...and the last of it: "if (!entity.isAlive() && piercedAndKilledEntities != null) piercedAndKilledEntities.add(mob)", whoever
+// shot it, then "if (currentOwner instanceof ServerPlayer player)" KILLED_BY_ARROW - of one that pierces with all it has killed
+// so far, whatever came of this hit, of any other with the one it killed. `type`: what it hit was, which may be gone.
 void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
     if (!is_shot(slot)) return;
     const Shot& s = shots_[slot];
@@ -1387,7 +1387,7 @@ void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
     const bool killed = victim == kNone || !alive(victim);
     const bool pierces = UNLIKELY(s.pierced != kNone);
     if (killed && pierces) pierced_[s.pierced].killed = type;  // (this one: the last that was entered)
-    if (!(killed || pierces) || !Criteria::heard(*this, owner, trigger::kKilledByArrow)) return;
+    if (!(killed || pierces) || owner >= players_.size() || !Criteria::heard(*this, owner, trigger::kKilledByArrow)) return;
     std::vector<u32> victims;
     if (pierces) {
         for (u32 i = s.pierced; i != kNone; i = pierced_[i].next)

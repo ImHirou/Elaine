@@ -17,6 +17,7 @@ def _sites_body_counts(c: Client) -> dict:
             if n and (name in _SITES_BODY_OF_A_FIGHT or name.startswith(("killed/", "killed_by/")))}
 
 
+# (The scenarios of an axolotl ask by it as well: axolotl.py.)
 def _sites_body_done(c: Client, name: str) -> bool:
     """(One that is too far from anything its player has done is not sent at all: AdvancementVisibilityEvaluator.)"""
     return f"minecraft:{name}" in c.advancements and c.advancement_done(f"minecraft:{name}")
@@ -123,6 +124,13 @@ def test_sites_body_who_is_credited_with_a_death(srv: Server):
         a.send("player_loaded")
         settle(a, b, ticks=6)
 
+    # ---- the bite of a wolf that is his (LivingEntity.resolvePlayerResponsibleForDamage): he is credited, and it dealt the blow.
+    run_command(a, f'summon wolf {SPAWN[0]} {SPAWN[1]} {SPAWN[2] + 6} {{NoAI:1b,Tags:["wolf"],Owner:{_sites_body_uuid(mc.offline_uuid("Bob"))}}}')
+    run_command(a, 'summon pig {} {} {} {{{},Tags:["three"]}}'.format(*PIG_AT, NO_SPEED))
+    run_command(a, "damage @e[tag=three,limit=1] 100 minecraft:mob_attack by @e[tag=wolf,limit=1]")
+    settle(a, b, ticks=4)
+    assert _sites_body_counts(b) == {"damage_dealt": 10, "mob_kills": 3, "killed/pig": 1}
+
     # ---- a player, by a mob.
     x, y, z = SPAWN
     run_command(a, f'summon husk {x} {y} {z + 4} {{NoAI:1b,Tags:["husk"]}}')
@@ -135,7 +143,7 @@ def test_sites_body_who_is_credited_with_a_death(srv: Server):
     # ---- by him: a player killed, which is no mob, and not `killed`.
     run_command(a, "damage Alice 100 minecraft:player_attack by Bob")
     until(b, lambda _: a.death_message is not None, others=(a,))
-    assert _sites_body_counts(b) == {"damage_dealt": 10, "mob_kills": 2, "killed/pig": 1, "player_kills": 1}
+    assert _sites_body_counts(b) == {"damage_dealt": 10, "mob_kills": 3, "killed/pig": 1, "player_kills": 1}
     assert _sites_body_counts(a) == {"deaths": 2, "damage_taken": 2000, "killed_by/husk": 1, "killed_by/player": 1}
     rises()
     # ---- of nothing. (Whoever comes back remembers nobody's hit.)
@@ -143,6 +151,66 @@ def test_sites_body_who_is_credited_with_a_death(srv: Server):
     until(b, lambda _: a.death_message is not None, others=(a,))
     assert _sites_body_counts(a) == {"deaths": 3, "damage_taken": 3000, "killed_by/husk": 1, "killed_by/player": 1}
     assert _sites_body_counts(b)["player_kills"] == 1
+
+
+@test()
+def test_sites_body_who_is_dying_kills_all_the_same(srv: Server):
+    """LivingEntity.getKillCredit asks for nobody's health: a skeleton that has died a tick before its arrow lands is there for twenty
+    ticks more, and is who killed her - for her statistics (ENTITY_KILLED_BY) and for ENTITY_KILLED_PLAYER."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "time set 18000")
+    run_command(a, "difficulty normal")
+    change_mode(a, "gamemode survival")
+    skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 6} {y} {z + 3} {{NoAI:1b}}")
+    run_command(a, f"summon arrow {x + 2.6} {y + 1} {z} {{Motion:[-1.5d,0.0d,0.0d],NoGravity:1b,damage:40.0d,Owner:{_sites_body_uuid(skeleton.uuid)}}}")
+    run_command(a, "kill @e[type=skeleton]")
+    assert a.death_message is None and not _sites_body_done(a, "adventure/root")
+    run_command(a, "tick step 3", ticks=8)      # (its death is a line of the chat as well: not step_game's)
+    assert a.death_message is not None, a.health
+    assert skeleton.id in a.entities, "it is falling over still"
+    counts = _sites_body_counts(a)
+    assert (counts["deaths"], counts.get("killed_by/skeleton")) == (1, 1), counts
+    assert _sites_body_done(a, "adventure/root")
+
+
+@test()
+def test_sites_body_who_lit_a_tnt_is_behind_what_it_does(srv: Server):
+    """PrimedTnt.getOwner, Explosion.getIndirectSourceEntity: whoever lights a TNT kills what it kills, and what the TNT kills that it sets
+    off (TntBlock.wasExploded); the owner is in its tag. One that nobody lit kills for nobody."""
+    a = wet_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+
+    def pig(px: int, pz: int) -> None:
+        run_command(a, f"summon pig {px + 0.5} {y} {pz + 0.5} {{NoAI:1b,Health:5f}}")
+
+    # ---- one of a command's; and one that a tag says is hers.
+    pig(x + 2, z + 14)
+    run_command(a, f"summon tnt {x + 0.5} {y} {z + 14.5} {{fuse:1}}")
+    step_game(a, 24)
+    assert not of_type(a, "kPig") and _sites_body_counts(a) == {}
+    hers = _sites_body_uuid(mc.offline_uuid("Alice"))
+    pig(x + 2, z - 14)
+    run_command(a, f"summon tnt {x + 0.5} {y} {z - 13.5} {{fuse:20,owner:{hers}}}")
+    assert _entity_tag(a, "@e[type=tnt,limit=1]", "owner").replace(" ", "") == hers
+    step_game(a, 44)
+    assert not of_type(a, "kPig") and _sites_body_counts(a) == {"mob_kills": 1, "killed/pig": 1}
+
+    run_command(a, f"fill {x + 1} {y - 1} {z - 3} {x + 14} {y - 1} {z + 4} obsidian")    # (no crater: what is set off stays up here)
+    # ---- flint and steel. A pig beside it; and one nine blocks away, out of its reach and in that of the TNT it sets off.
+    run_command(a, f"setblock {x + 3} {y} {z} tnt")
+    run_command(a, f"setblock {x + 6} {y} {z} tnt")
+    pig(x + 3, z + 2)
+    pig(x + 12, z)
+    give(a, 36, I["kFlintAndSteel"])
+    hold(a, 0)
+    click(a, (x + 3, y, z), 1, seq=1)
+    collect(a)
+    assert len(of_type(a, "kTnt")) == 1
+    step_game(a, 81)
+    assert _sites_body_counts(a) == {"mob_kills": 2, "killed/pig": 2} and len(of_type(a, "kTnt")) == 1
+    step_game(a, 52)
+    assert _sites_body_counts(a) == {"mob_kills": 3, "killed/pig": 3} and not of_type(a, "kPig")
 
 
 @test(gamemode="survival")
@@ -312,7 +380,7 @@ def test_sites_body_every_change_of_its_effects_is_told(srv: Server):
 def test_sites_body_how_far_it_rose_and_fell(srv: Server):
     """ServerPlayer.tick and resetFallDistance: LEVITATION every tick it levitates, from where it began to; FALL_FROM_HEIGHT as a fall ends, from
     where a tick found it falling. Fifty blocks up are an advancement, and forty-five none; from the top of the world to its bottom is
-    one, and from twenty blocks lower none."""
+    one, and from twenty blocks lower none - on the ground, and as well in water, which ends a fall with no landing."""
     a = wet_start(srv)
     x, y, z = SPAWN
 
@@ -343,6 +411,16 @@ def test_sites_body_how_far_it_rose_and_fell(srv: Server):
         assert not _sites_body_done(a, "adventure/fall_from_world_height")
         goes(y, True)
         assert _sites_body_done(a, "adventure/fall_from_world_height") == done, top
+
+    # ---- another, into water.
+    b = _rider_joins(srv, a, "Bob")
+    run_command(a, f"setblock {int(x) + 4} {int(y)} {int(z)} water")
+    run_command(a, f"tp Bob {x + 4} 320 {z}")
+    run_command(b, "list")                      # (his client takes the teleport)
+    for to in (319.5, y):
+        b.go(x + 4, to, z, ground=False)
+        settle(a, b)
+        assert _sites_body_done(b, "adventure/fall_from_world_height") == (to == y), to
 
 
 @test(gamemode="survival")
@@ -382,6 +460,24 @@ def test_sites_body_a_charge_throws_it_and_it_falls(srv: Server):
     bursts_at_his_feet(501)
     up_and_down(8.0)
     assert _sites_body_done(b, ROCKETS)
+    # ---- thrown, he leaves in the air; and is back there, and falls from where he was thrown all the same.
+    settle(a, b, ticks=45)
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    settle(a, b)
+    bursts_at_his_feet(502)
+    b.send("move_player_pos", struct.pack(">dddB", bx, by + 8.0, bz, 0))
+    settle(a, b, ticks=2)
+    was = _entity_tag(a, "Bob", "current_explosion_impact_pos")
+    assert was == f"[{bx}d, {by}d, {bz}d]"
+    a.ignore |= {"player_info_update", "player_info_remove"}
+    b.close()
+    srv.wait_log("Bob left the game")
+    b = srv.client()
+    join(b, "Bob")
+    b.ignore = a.ignore
+    b.send("player_loaded")
+    settle(b)
+    assert _entity_tag(a, "Bob", "current_explosion_impact_pos") == was
 
 
 @test()

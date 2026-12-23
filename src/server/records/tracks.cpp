@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a player is in the middle of, and who is credited with a death (docs/conventions/records.md, "What a body says").
+// What a player is in the middle of, and who is credited with a death (docs/conventions/records.md, "What a body, a fight and a
+// death say").
 #include "server/records/tracks.hpp"
 
 #include "server/dimensions.hpp"
@@ -101,6 +102,15 @@ u32 Game::Tracks::kill_credit(Game& g, u32 row) {
     if (entity::Ref& by = g.vitals_of(row).by_player; by.some) {
         const u32 player = g.referred(by);
         return player < g.players_.size() ? player : kNone;
+    }
+    // "if (lastHurtByMob != null) return lastHurtByMob.getEntity(level(), LivingEntity.class)": whoever is not removed yet, for
+    // twenty ticks after its own death too - an arrow kills for the skeleton that is falling over. What forgets one that is dead
+    // is the next tick of whom it hurt (baseTick), and that is all last_hurt_by_mob answers for: so a hit of this very tick is
+    // asked for here.
+    entity::Vitals& v = g.vitals_of(row);
+    if (v.by_mob.some && v.by_mob_tick == g.tick_count(row)) {
+        const u32 by = g.referred(v.by_mob);
+        return by != kNone && g.living(by) ? by : kNone;
     }
     return g.last_hurt_by_mob(row);
 }
