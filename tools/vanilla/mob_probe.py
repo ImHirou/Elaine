@@ -2015,12 +2015,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         """`/data get entity <selector> <path>` as an operator is answered: the tag, printed."""
         mark = len(a.log)
         a.c.send("chat_command", mc.mc_str(f"data get entity {selector} {path}".rstrip()))
-        lock.sync()
-        for kind, data in a.log[mark:]:
-            if kind == "system_chat":
-                said = mc.Reader(bytes.fromhex(data)).nbt()
+        for _ in range(50):     # (it is always answered - on a busy machine behind the ping that sync() waits for: the next question had that answer)
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                said = mc.Reader(bytes.fromhex(data)).nbt() if kind == "system_chat" else None
                 if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
                     return _plain(said["with"][-1])
+                if isinstance(said, dict) and said.get("color") == "red":       # (CommandSourceStack.sendFailure: nothing there, or nobody)
+                    return None
         return None
 
     def of_tag(tag: str, path: str) -> str | None:
