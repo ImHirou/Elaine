@@ -103,8 +103,8 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // ---------------------------------------------------------------------------- NeutralMob
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
-// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whoever says it by a hook, as a wolf does. (Each is
-// in forgive_dead_player's list, too.)
+// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whose class says so by its hook `neutral`: a wolf, a
+// bee. (Each is in forgive_dead_player's list, too.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;

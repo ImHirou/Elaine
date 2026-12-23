@@ -446,7 +446,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
-            if (LIKELY(triggers)) explosion_hit(state, pos);
+            if (LIKELY(triggers))
+                explosion_hit(state, pos);
+            else if (world::block_info_of(state).kind == block_kind::kBeehive)
+                anger_bees_near(pos);  // (BeehiveBlock.onExplosionHit does not ask canTriggerBlocks)
             continue;
         }
         if (state == world::kAir || world::is_air(state)) continue;
