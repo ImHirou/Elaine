@@ -161,15 +161,15 @@ void Game::apply_darkness_around(double x, double y, double z, double radius) {
 // whether there is room for it: and one that is called up is heard as it is finished (Warden.finalizeSpawn: WARDEN_AGITATED, at
 // five - eighty blocks about). So each floor without room is a voice, and nobody. (Game::try_spawn_mob is this for everybody
 // else: it asks first, and nothing is heard of what it finds no room for.)
-//
-// But for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing stands beyond the blocks there
-// are.
 bool Game::summon_warden(BlockPos start) {
     constexpr i32 kAttempts = 20, kRangeXz = 5, kRangeY = 6;
     for (i32 i = 0; i < kAttempts; ++i) {
         const auto within = [&] { return static_cast<i32>(random_int(2 * kRangeXz + 1)) - kRangeXz; };
         BlockPos at{start.x + within(), start.y + kRangeY, 0};
         at.z = start.z + within();
+        // WorldBorder.isWithinBounds, of the one this server has (portals.cpp)
+        constexpr i32 kBorder = 29999984;
+        if (at.x < -kBorder || at.x >= kBorder || at.z < -kBorder || at.z >= kBorder) continue;
         // moveToPossibleSpawnPosition: down to the first block with a whole top under one nothing runs into
         const auto nothing_there = [&](i32 y) {
             bool dynamic = false;
