@@ -546,7 +546,6 @@ bool Game::think_at_rest(u32 slot) {
         phys::resize(own, size.width, size.height, size.eyes);
     }
     ambient_sound(at, m);
-    const double vel[3] = {ents_.vx[at], ents_.vy[at], ents_.vz[at]};
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
     MobTick t = tick_of(slot, at, m, *kind);
     const float yaw = t.self.yaw;
