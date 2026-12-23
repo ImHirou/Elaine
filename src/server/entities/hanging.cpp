@@ -327,12 +327,13 @@ void Game::kill_hung(u32 row, u32 by) {
 }
 
 // It goes, and what it is lies there: kill (`killed`; or discard) and dropItem(level, causedBy) - `by`: who did it, by its row, a
-// player or whatever else, kNone where nobody did. (The rule entity_drops as it is made: on.)
+// player or whatever else, kNone where nobody did. With the rule entity_drops off nothing lies there - and a painting, which
+// asks that first, is not heard to break either.
 void Game::take_down(u32 slot, u32 by, bool killed) {
     const u32 row = ents_.by_slot(slot), type = ents_.type[row], dir = ents_.hung_dir(row);
     const Hung h = hung_[hung_of_slot_[slot]];
     const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
-    const bool frame = entity::is_frame(type), keeps = by < players_.size() && players_[by].instabuild();
+    const bool frame = entity::is_frame(type), keeps = !entity_drops_ || (by < players_.size() && players_[by].instabuild());
     const entity::Handle who = by == kNone ? entity::Handle{} : ents_.handle(by);  // (what goes, and what it drops, move rows)
     const bool cushion = is_cushion(row), struck = by != kNone && ents_.type[by] == entity_type::kLightningBolt;
     const u32 color = cushion ? static_cast<u32>(ents_.fuse[row]) : 0;
@@ -358,7 +359,7 @@ void Game::take_down(u32 slot, u32 by, bool killed) {
             keep_safe(ents_.by_slot(item), 20);  // "itemEntity.setInvulnerableTime(20)", of a LightningBolt
         return;
     }
-    if (!silent)
+    if (!silent && (frame || entity_drops_))
         play_sound(frame ? frame_sounds(type).breaks : gen::sound::kEntityPaintingBreak, cb::Sound::kSourceNeutral, at[0], at[1],
                    at[2], 1.0f, 1.0f);
     if (!frame) {
@@ -391,7 +392,8 @@ void Game::set_framed(u32 row, ItemStack stack) {
 }
 
 // hurtServer, of a frame and of a painting: whatever hurts it, and however little, takes it down - but a frame that holds
-// something loses that first, unless a blast hits it. (The rule mob_griefing as it is made: a mob does it as well.)
+// something loses that first, unless a blast hits it. Not by a mob, but for what a frame holds, where the rule mob_griefing is
+// off (BlockAttachedEntity.hurtServer, which ItemFrame's comes to behind that).
 bool Game::hurt_hung(u32 row, const DamageSource& source) {
     const u32 slot = ents_.slot[row], np = static_cast<u32>(players_.size());
     const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);  // source.getEntity()
@@ -410,13 +412,15 @@ bool Game::hurt_hung(u32 row, const DamageSource& source) {
         ItemStack framed = ents_.item[row];
         const entity::Handle self = ents_.handle(row), who = cause == kNone ? entity::Handle{} : ents_.handle(cause);
         set_framed(row, {});
-        if (!(by != kNone && players_[by].instabuild()) && random_float() < chance) drop_before(at, dir, std::move(framed));
+        if (entity_drops_ && !(by != kNone && players_[by].instabuild()) && random_float() < chance)
+            drop_before(at, dir, std::move(framed));
         if (const u32 now = ents_.resolve(self); now != kNone) {
             game_event_of(events::kBlockChange, now, cause == kNone ? kNone : ents_.resolve(who));
             hung_sound(now, frame_sounds(ents_.type[now]).remove);
         }
         return true;
     }
+    if (spared_by_rule(source)) return false;
     take_down(slot, cause);
     return true;
 }

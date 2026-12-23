@@ -145,6 +145,7 @@ void Game::destroy_bed_on_use(BlockPos head, BlockState state) {
     blast.damage_type = gen::damage::kBadRespawnPoint;
     blast.from_centre = true;
     blast.fire = true;
+    blast.interaction = Blast::kBlock;
     explode(head.x + 0.5, head.y + 0.5, head.z + 0.5, 5.0f, kNone, &blast);
 }
 

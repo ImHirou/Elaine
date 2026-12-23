@@ -16,7 +16,6 @@
 // (entity::Cold::monster's kCreepy and kStaredAt, Cold::carried).
 //
 // What is NOT here:
-//   * the game rules mob_griefing, universal_anger and forgive_dead_players: as they are made - on, off, on;
 //   * a world border to hold a teleport within;
 //   * the stare's sound: a client plays it by itself, of the two flags it is told.
 #include <algorithm>
@@ -121,19 +120,42 @@ const NeutralOwn* Game::neutral_of(const ai::Mind& m) const {
 
 // NeutralMob.isAngryAt(entity, level): "if (!canAttack(entity)) return false; if (isValidPlayerTarget(entity) &&
 // isAngryAtAllPlayers(level)) return true; return persistentAngerTarget != null && persistentAngerTarget.matches(entity)"
-// - isAngryAtAllPlayers asks the rule universal_anger, which is off. (Not whether it is angry still: whom it was
-// last angry at.)
+// - isAngryAtAllPlayers: "getGameRules().get(UNIVERSAL_ANGER) && isAngry() && getPersistentAngerTarget() == null". (Of whom it
+// was last angry at it is not asked whether it is angry still.)
 // (Whom it is angry at is asked first, can_attack after: the answer is the same, and the cheap test is the one that
 // fails for nearly everybody a target goal asks of.)
 bool Game::angry_at(u32 row, const ai::Mind& m, u32 target) const {
     const NeutralOwn* n = neutral_of(m);
-    if (!n || !n->has_angry_at || ents_.uuid[target] != n->angry_at) return false;
+    if (!n) return false;
+    if (UNLIKELY(universal_anger_) && !n->has_angry_at) {
+        if (!valid_player_target(target) || !angry(*n)) return false;
+    } else if (!n->has_angry_at || ents_.uuid[target] != n->angry_at) {
+        return false;
+    }
     return can_attack(row, target);
+}
+
+// NeutralMob.isValidPlayerTarget
+bool Game::valid_player_target(u32 who) const {
+    return who < players_.size() && !players_[who].instabuild() && !players_[who].spectator() &&
+           difficulty_ != Difficulty::kPeaceful;
+}
+
+// startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" - the class's own, and every class's
+// is TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), Mth.randomBetweenInclusive.
+void Game::start_anger_timer(u32 row, NeutralOwn& n) {
+    set_anger_end(row, n, static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381)));
 }
 
 // NeutralMob.isAngry: "endTime > 0 && endTime - level().getGameTime() > 0" (an end from a tag is above nought before
 // the time is taken from it: no sum wraps).
 bool Game::angry(const NeutralOwn& n) const { return n.anger_end > 0 && n.anger_end - static_cast<i64>(time_) > 0; }
+
+// NeutralMob.setPersistentAngerEndTime - which is a value that others are shown, of some (a wolf's, a bee's).
+void Game::set_anger_end(u32 row, NeutralOwn& n, i64 end) {
+    n.anger_end = end;
+    if (const auto fn = hooks_of(ents_.type[row]).anger_ends; UNLIKELY(fn != nullptr)) fn(*this, row, end);
+}
 
 // NeutralMob.stopBeingAngry: "setLastHurtByMob(null); setPersistentAngerTarget(null); setTarget(null);
 // setPersistentAngerEndTime(-1)".
@@ -147,7 +169,7 @@ void Game::stop_being_angry(u32 row, ai::Mind& m) {
     }
     n->has_angry_at = false, n->angry_row = 0;
     set_target(row, m, kNone);
-    n->anger_end = -1;
+    set_anger_end(row, *n, -1);
 }
 
 // NeutralMob.updatePersistentAnger(level, stayAngryIfTargetPresent), at the head of its class's aiStep: whom it is
@@ -171,15 +193,9 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
     if (target != kNone) {
         const bool another = !had || !(ents_.uuid[target] == was);
         if (another) n.angry_at = ents_.uuid[target], n.angry_row = ents_.handle(target), n.has_angry_at = true;
-        // startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" - the class's own,
-        // and both classes' is TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), Mth.randomBetweenInclusive.
-        if (another || stay_angry) n.anger_end = static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381));
+        if (another || stay_angry) start_anger_timer(row, n);
     }
-    const auto valid_player = [&](u32 who) {  // NeutralMob.isValidPlayerTarget
-        return who < players_.size() && !players_[who].instabuild() && !players_[who].spectator() &&
-               difficulty_ != Difficulty::kPeaceful;
-    };
-    if (had && !angry(n) && !(target != kNone && valid_player(target) && stay_angry)) stop_being_angry(row, m);
+    if (had && !angry(n) && !(target != kNone && valid_player_target(target) && stay_angry)) stop_being_angry(row, m);
     // "EntityReference.getLivingEntity(persistentAngerTarget, level)", of whom it was angry at as this began - one who left
     // and came back is the one -, which matters of a player alone.
     if (!had) return;
@@ -193,11 +209,16 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
 
 // ServerPlayer.tellNeutralMobsThatIDied: "level().getEntitiesOfClass(Mob.class, new AABB(blockPosition()).inflate(32.0,
 // 10.0, 32.0), EntitySelector.NO_SPECTATORS).stream().filter(mob -> mob instanceof NeutralMob).forEach(mob ->
-// mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (as it is made): what was
+// mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (the caller's to ask): what was
 // angry at that player is angry no more.
 void Game::forgive_dead_player(u32 pi) {
-    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
-                                                  entity_type::kIronGolem};
+    static const std::vector<unsigned short> kNeutral = [] {
+        std::vector<unsigned short> types{entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
+                                          entity_type::kIronGolem};
+        for (u32 type = 0; type < entity_type::kCount; ++type)
+            if (hooks_of(type).neutral) types.push_back(static_cast<unsigned short>(type));
+        return types;
+    }();
     if (LIKELY(count_of_types(kNeutral) == 0)) return;
     const double bx = std::floor(ents_.x[pi]), by = std::floor(ents_.y[pi]), bz = std::floor(ents_.z[pi]);
     const world::Aabb area{{bx - 32.0, by - 10.0, bz - 32.0}, {bx + 1.0 + 32.0, by + 1.0 + 10.0, bz + 1.0 + 32.0}};
@@ -481,11 +502,11 @@ void Goals::freeze_tick(T& t, const Row&, void* state) {
 
 // ---------------------------------------------------------------------------- EndermanLeaveBlockGoal, EndermanTakeBlockGoal
 
-// One look in a thousand of one that carries a block (the rule mob_griefing is as it is made: on) - and in the tick
+// One look in a thousand of one that carries a block, while the rule mob_griefing holds - and in the tick
 // it starts in it tries one place beside it: air over what is no air, no bedrock and a whole block, where the block
 // may be and nothing else stands.
 bool Goals::leave_block_can_use(T& t, const Row&, void*) {
-    if (LIKELY(t.g.ents_.carried(t.row) == 0)) return false;
+    if (LIKELY(t.g.ents_.carried(t.row) == 0) || !t.g.mob_griefing_) return false;
     return t.next_int(static_cast<u32>(ai::reduced_tick_delay(2000))) == 0;
 }
 
@@ -520,7 +541,7 @@ void Goals::leave_block_tick(T& t, const Row&, void*) {
 // One look in ten of one that carries nothing - and in the tick it starts in it looks at one block near it, and
 // takes it up if it is one it holds (#enderman_holdable) and nothing is in the way from the middle of its column.
 bool Goals::take_block_can_use(T& t, const Row&, void*) {
-    if (t.g.ents_.carried(t.row) != 0) return false;
+    if (t.g.ents_.carried(t.row) != 0 || !t.g.mob_griefing_) return false;
     return t.next_int(static_cast<u32>(ai::reduced_tick_delay(20))) == 0;
 }
 
@@ -642,9 +663,57 @@ void Goals::look_for_player_tick(T& t, const Row& row, void* state) {
     moved(t, g.ents_);
 }
 
-// ResetUniversalAngerTargetGoal.canUse: "getGameRules().get(GameRules.UNIVERSAL_ANGER) && wasHurtByPlayer()" - the
-// rule is as it is made, off.
-bool Goals::reset_anger_can_use(T&, const Row&, void*) { return false; }
+// NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger: "stopBeingAngry(); startPersistentAngerTimer()" - angry, and at nobody:
+// at every player (Game::angry_at).
+void Game::refresh_universal_anger(u32 row, ai::Mind& m) {
+    NeutralOwn* n = neutral_of(m);
+    if (!n) return;
+    stop_being_angry(row, m);
+    start_anger_timer(row, *n);
+    wake(ents_.slot[row]);
+}
+
+struct ResetAngerState {
+    i32 player_timestamp;  // lastHurtByPlayerTimestamp
+};
+const u16 Goals::kResetAngerState = sizeof(ResetAngerState);
+
+// ResetUniversalAngerTargetGoal.canUse: "getGameRules().get(GameRules.UNIVERSAL_ANGER) && wasHurtByPlayer()": hit by one since it
+// last asked. (It goes on for as long as canUse says so: not a second time.)
+bool Goals::reset_anger_can_use(T& t, const Row&, void* state) {
+    Game& g = t.g;
+    if (LIKELY(!g.universal_anger_)) return false;
+    if (g.movers_[t.slot].vitals.by_mob_tick <= static_cast<const ResetAngerState*>(state)->player_timestamp) return false;
+    const u32 by = g.last_hurt_by_mob(t.row);
+    return by != kNone && by < g.players_.size();
+}
+
+// start: it, and - of a goal made to (`alertOthersOfSameType`: the row's kOptAlert) - whoever of its class is within its follow
+// range, ten blocks up and down, is angry at every player.
+void Goals::reset_anger_start(T& t, const Row& row, void* state) {
+    Game& g = t.g;
+    static_cast<ResetAngerState*>(state)->player_timestamp = g.movers_[t.slot].vitals.by_mob_tick;
+    g.refresh_universal_anger(t.row, t.mind);
+    if (!(row.opts & mobs::kOptAlert)) return;
+    const std::span<const unsigned short> types{mobs::kTypes + row.types, row.type_count};
+    if (g.count_of_types(types) <= 1) return;
+    const double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
+    const world::Aabb area{{t.self.x - within, t.self.y - 10.0, t.self.z - within},
+                           {t.self.x + 1.0 + within, t.self.y + 1.0 + 10.0, t.self.z + 1.0 + within}};
+    const double reach = static_cast<double>(g.push_half_width_);
+    // (Gathered first: whoever is woken may change what is walked here.)
+    std::vector<u32> others;
+    g.push_grid_.for_each(Game::push_cell_of(area.min[0] - reach), Game::push_cell_of(area.min[2] - reach),
+                          Game::push_cell_of(area.max[0] + reach), Game::push_cell_of(area.max[2] + reach), [&](u32 slot) {
+                              const u32 other = g.ents_.by_slot(slot);
+                              if (slot == t.slot || other == kNone) return;
+                              if (std::ranges::find(types, g.ents_.type[other]) == types.end()) return;
+                              if (world::intersects(area, g.box_of(other))) others.push_back(slot);
+                          });
+    for (const u32 slot : others)
+        if (ai::Mind* mind = g.mind_of(slot)) g.refresh_universal_anger(g.ents_.by_slot(slot), *mind);
+}
 
 // ---------------------------------------------------------------------------- what is kept
 
@@ -677,9 +746,10 @@ void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 // that one, and is after nobody. (Its class's setTarget is asked: a zombified piglin's draws.)
 void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
     NeutralOwn& n = *neutral_of(m);
-    n.anger_end = tag.has_anger_end    ? tag.anger_end
+    set_anger_end(row, n,
+                  tag.has_anger_end    ? tag.anger_end
                   : tag.has_anger_time ? static_cast<i64>(time_) + static_cast<i64>(tag.anger_time)
-                                       : -1;
+                                       : -1);
     n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
     u32 whom = tag.has_angry_at ? entity_with(tag.angry_at) : kNone;
     if (whom == row || whom >= read_from_ || !living(whom)) whom = kNone;  // (kNone is no less than any)
@@ -700,10 +770,8 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
-    // ...and what its class makes of a tag with none of its keys, which is not always what it is made as: a bat that is made
-    // hangs, and one that was loaded without "BatFlags" flies.
-    if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) fn(*this, row, *m, nbt::Tag{});
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});
+    if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) fn(*this, row, *m, nbt::Tag{});
 }
 
 }  // namespace server

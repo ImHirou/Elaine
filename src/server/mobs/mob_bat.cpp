@@ -107,7 +107,7 @@ struct ClassCode<Bat> {
 
     // hurtServer: what hurts it wakes it - and nothing that does not (isInvulnerableTo, which is asked first).
     static bool hurt(Game& g, u32 row, const entity::DamageSource& source, float damage) {
-        if (g.invulnerable_to_base(row, source) || g.immune_to(row, source)) return false;
+        if (g.invulnerable_to(row, source)) return false;
         if (resting(g, row)) set_resting(g, row, false);
         return g.hurt_living(row, source, damage);
     }

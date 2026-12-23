@@ -949,8 +949,10 @@ std::array<double, 3> Game::known_movement(u32 row) const {
 }
 
 // KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
-// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has how far it came in its
-// last tick: Entity.computeSpeed) - but a cart, whose velocity may be many times what its rail lets it go.
+// them all. Of what lives and no player moves that is how far it came in the tick before its last (Entity.computeSpeed, the head
+// of its baseTick: note_known_speed) - nothing, where it rests. What else there is has its velocity here, which on the ground is
+// not falling - but a cart, whose velocity may be many times what its rail lets it go -, and so has whoever nobody noted yet: in
+// the first tick in which a spear is held out.
 std::array<double, 3> Game::known_speed(u32 row) const {
     if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
     const u32 by = moves_as(row);
@@ -961,7 +963,40 @@ std::array<double, 3> Game::known_speed(u32 row) const {
         const Cart& cart = *carts_.find(slot);
         return {cart.went[0], cart.went[1], cart.went[2]};
     }
+    if (const u32 slot = ents_.slot[by]; speeds_until_ != 0 && slot < known_speeds_.size()) {
+        const KnownSpeed& k = known_speeds_[slot];
+        if (k.who == ents_.handle(by) && k.pass >= speeds_from_) {
+            // (Not in this pass nor in the one before it: it had no tick of its own then, for it rests - or stands where nothing
+            // ticks.)
+            if (movers_[slot].asleep || k.pass + 1 < entity_tick_) return {};
+            return {k.speed[0], k.speed[1], k.speed[2]};
+        }
+    }
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
+}
+
+// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more).
+void Game::ask_known_speeds() {
+    if (speeds_until_ == 0 || speeds_until_ < entity_tick_) speeds_from_ = std::max<u64>(entity_tick_, 1);
+    speeds_until_ = entity_tick_ + 2;
+}
+
+// Entity.computeSpeed, as the tick of something that lives begins: "lastKnownSpeed = position().subtract(lastKnownPosition);
+// lastKnownPosition = position()". Of one that was not noted before - nobody asked then - it is what it moves by.
+void Game::note_known_speed(u32 slot, u32 row) {
+    if (slot >= known_speeds_.size()) known_speeds_.resize(std::max<usize>(ents_.slot_count(), slot + 1), KnownSpeed{});
+    KnownSpeed& k = known_speeds_[slot];
+    const entity::Handle who = ents_.handle(row);
+    const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+    if (k.who == who && k.pass >= speeds_from_) {
+        for (u32 a = 0; a < 3; ++a) k.speed[a] = at[a] - k.at[a];
+    } else {
+        k.speed[0] = ents_.vx[row], k.speed[1] = (ents_.flags[row] & flag::kOnGround) ? 0.0 : ents_.vy[row];
+        k.speed[2] = ents_.vz[row];
+    }
+    for (u32 a = 0; a < 3; ++a) k.at[a] = at[a];
+    k.who = who;
+    k.pass = entity_tick_;
 }
 
 // Entity.waterSwimSound, doWaterSplashEffect: "Entity entity = requireNonNullElse(getControllingPassenger(), this)" - what

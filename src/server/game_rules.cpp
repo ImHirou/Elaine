@@ -40,7 +40,7 @@ constinit const Game::RuleField Game::kRuleFields[kGameRuleCount] = {
     {&Game::tnt_explodes_},
     {&Game::projectiles_can_break_blocks_},
     {&Game::show_death_messages_},
-    {&Game::raids_allowed_},
+    {&Game::raids_on_},
     {&Game::spawn_patrols_},
     {&Game::spawn_phantoms_},
     {&Game::spawn_wandering_traders_},
