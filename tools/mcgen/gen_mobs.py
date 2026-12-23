@@ -337,6 +337,24 @@ GOALS = {
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
     "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    # ---- what is tame (server/mobs/goals_tame.cpp; docs/conventions/taming.md): it sits where it was told to; it follows whose it
+    # is, or is there at once; whoever hurt that one, or was hurt by them, is its target; what is wild hunts; and one that panics
+    # does not lose whose it is
+    "SitWhenOrderedToGoal": {"flags": "MOVE JUMP", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                             "digest": {"SitWhenOrderedToGoal": "a8e70e697050"}},
+    "FollowOwnerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                        "digest": {"FollowOwnerGoal": "e48859609cf9"}},
+    "OwnerHurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                              "digest": {"target.OwnerHurtByTargetGoal": "0d29dbd07ac9", "target.TargetGoal": "49958e882dbb"}},
+    "OwnerHurtTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                            "digest": {"target.OwnerHurtTargetGoal": "71856f7f6227", "target.TargetGoal": "49958e882dbb"}},
+    "NonTameRandomTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                "digest": {"target.NonTameRandomTargetGoal": "58fc0b92a146",
+                                           "target.NearestAttackableTargetGoal": "038d5a069099",
+                                           "target.TargetGoal": "49958e882dbb"}},
+    "TamableAnimal$TamableAnimalPanicGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                                             "digest": {ENTITY_ + "TamableAnimal$TamableAnimalPanicGoal": "de81f1f50eb3",
+                                                        "PanicGoal": "8038361f7b17"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -384,6 +402,9 @@ PORTED_MIND = {
     "net.minecraft.world.entity.ai.sensing.Sensing": "18ac0b1d465c",
     # ...and the anger of what is neutral - an enderman (server/mobs/mob_enderman.cpp)
     "net.minecraft.world.entity.NeutralMob": "4834fc8614ee",
+    # ...and whose a mob is (server/mobs/tame.cpp)
+    "net.minecraft.world.entity.OwnableEntity": "58b052566b06",
+    "net.minecraft.world.entity.EntityReference": "4e1c44c0b162",
     # ...and how a hoglin and a zoglin hit (server/mobs/mob_hoglins.cpp)
     "net.minecraft.world.entity.monster.hoglin.HoglinBase": "5988db80d3f6",
 }
@@ -1644,6 +1665,22 @@ PORTED_MOBS = {
             "setIsActive": "ported", "isActive": "ported", "getWalkTargetValue": "engine",
         },
     },
+    # server/mobs/tame.cpp: an animal that may be somebody's - a wolf, a cat, a parrot, a nautilus (docs/conventions/taming.md).
+    # What a class below it says otherwise is its server::TameClass.
+    "TamableAnimal": {
+        "class": ENTITY + "TamableAnimal",
+        "declares": {
+            "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "canBeLeashed": "elsewhere", "spawnTamingParticles": "client", "handleEntityEvent": "client", "isTame": "ported",
+            "setTame": "ported", "applyTamingSideEffects": "ported", "feed": "ported", "isInSittingPose": "ported",
+            "setInSittingPose": "ported", "getOwnerReference": "ported", "setOwner": "ported", "setOwnerReference": "ported",
+            "tame": "ported", "canAttack": "ported", "isOwnedBy": "ported", "wantsToAttack": "ported",
+            "getTeam": "elsewhere", "considersEntityAsAlly": "ported", "die": "ported", "isOrderedToSit": "ported",
+            "setOrderedToSit": "ported", "tryToTeleportToOwner": "ported", "shouldTryTeleportToOwner": "ported",
+            "teleportToAroundBlockPos": "ported", "maybeTeleportTo": "ported", "canTeleportTo": "ported",
+            "unableToMoveToOwner": "ported", "canFlyToOwner": "ported",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -2376,6 +2413,7 @@ inline constexpr unsigned char kFloor[] = {
 
     raiders = sorted(entity_ids[n] for n in of_class("Raider", "a HurtByTargetGoal of Raider.class"))
     zombies = sorted(entity_ids[n] for n in of_class("Zombie", "Zombie.killedEntity"))
+    tamables = sorted(entity_ids[n] for n in of_class("TamableAnimal", "TamableAnimal"))
     illagers = sorted(entity_ids[n] for n in of_class("AbstractIllager", "AbstractIllager.considersEntityAsAlly"))
     if illagers != sorted(entity_ids[n] for n in tagged_types("illager_friends", "AbstractIllager.considersEntityAsAlly")):
         die("the entity type tag #illager_friends is not the types of class AbstractIllager any more: Game::can_target asks "
@@ -2470,8 +2508,14 @@ inline constexpr unsigned char kFloor[] = {
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
                    "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal", "RunAroundLikeCrazyGoal",
-                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal") or melee:
+                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal", "FollowOwnerGoal",
+                   "TamableAnimal$TamableAnimalPanicGoal") or melee:
             speed = params["speed"]
+        if cls == "FollowOwnerGoal":
+            f[0], f[1] = params["start"], params["stop"]    # FollowOwnerGoal(mob, speedModifier, startDistance, stopDistance)
+        if cls == "TamableAnimal$TamableAnimalPanicGoal":
+            # (mob, speedModifier, panicCausingDamageTypes = PANIC_CAUSES): f[1] is 1 where it is PANIC_ENVIRONMENTAL_CAUSES.
+            f[1] = {"PANIC_CAUSES": 0.0, "PANIC_ENVIRONMENTAL_CAUSES": 1.0}[params.get("causes", "PANIC_CAUSES")]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)
         if cls == "MoveBackToVillageGoal":
@@ -2516,6 +2560,12 @@ inline constexpr unsigned char kFloor[] = {
                 # ...and that is not of a class it names ("!(target instanceof Creeper)").
                 if "not" in params:
                     members = [name for name in members if params["not"] not in chains[name]]
+                # ...and a selector that asks for nothing but types it names (a wolf's PREY_SELECTOR: "target.is(EntityTypes.SHEEP)
+                # || ..."): those, each of which has to be of the class.
+                if "only" in params:
+                    if set(params["only"]) - set(members):
+                        die(f"{t['name']}: {sorted(set(params['only']) - set(members))} are no {params['target']}")
+                    members = list(params["only"])
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
@@ -2807,6 +2857,8 @@ inline constexpr unsigned short kGolemPushes[] = {""" + ", ".join(str(t) for t i
 // are those of class AbstractIllager: whom an illager takes for its ally (AbstractIllager.considersEntityAsAlly).
 inline constexpr unsigned short kRaiders[] = {""" + ", ".join(str(t) for t in raiders) + """};
 inline constexpr unsigned short kIllagers[] = {""" + ", ".join(str(t) for t in illagers) + """};
+// "extends TamableAnimal": who may be tame (entity::is_tamable says the same of a type).
+inline constexpr unsigned short kTamables[] = {""" + ", ".join(str(t) for t in tamables) + """};
 // EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
 // kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
 inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;

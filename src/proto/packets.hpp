@@ -1026,6 +1026,14 @@ ALWAYS_INLINE u8* put_entity_optional_block_pos(u8* p, u32 accessor, bool presen
     p[2] = present ? 1 : 0;
     return present ? put_be64(p + 3, packed) : p + 3;
 }
+// OPTIONAL_LIVING_ENTITY_REFERENCE (TamableAnimal.DATA_OWNERUUID_ID): "EntityReference.streamCodec().apply(ByteBufCodecs::
+// optional)" - whether there is anybody, and then who: a UUID. Nineteen bytes at most.
+ALWAYS_INLINE u8* put_entity_optional_reference(u8* p, u32 accessor, bool present, const Uuid& who) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kOptionalLivingEntityReference);
+    p[2] = present ? 1 : 0;
+    return present ? put_uuid(p + 3, who) : p + 3;
+}
 // PARTICLES (LivingEntity.DATA_EFFECT_PARTICLES): "ParticleTypes.STREAM_CODEC.apply(ByteBufCodecs.list())" -
 // how many, and of each its type and that type's options: none for a SimpleParticleType, the colour
 // as an int (ARGB) for a ColorParticleOption - which `coloured` is the one type of here. An element

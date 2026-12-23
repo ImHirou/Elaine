@@ -255,6 +255,9 @@ struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
     bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
 };
+struct TamableOwn {   // TamableAnimal (whose it is, and whether it sits, are the entity's: Cold::owner, tame)
+    bool water_free;  // its FollowOwnerGoal runs: "setPathfindingMalus(PathType.WATER, 0.0f)" (Game::malus_of)
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -283,7 +286,8 @@ inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(Ageabl
                                           // (server/mobs/mob_horse.cpp, mob_llama.cpp)
                                           {mobs::kClassSkeletonHorse, sizeof(SkeletonHorseOwn)},
                                           {mobs::kClassLlama, sizeof(LlamaOwn)},
-                                          {mobs::kClassTraderLlama, sizeof(TraderLlamaOwn)}};
+                                          {mobs::kClassTraderLlama, sizeof(TraderLlamaOwn)},
+                                          {mobs::kClassTamableAnimal, sizeof(TamableOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -560,6 +564,29 @@ struct Goals {
     static bool to_lava_can_continue(T& t, const Row& row, void* state);
     static void to_lava_start(T& t, const Row& row, void* state);
     static void to_lava_tick(T& t, const Row& row, void* state);
+    // ---- goals_tame.cpp: what is tame (a NonTameRandomTargetGoal is a NearestAttackableTargetGoal, a TamableAnimalPanicGoal a
+    // PanicGoal: their functions, with what is their own)
+    static bool sit_can_use(T& t, const Row& row, void* state);
+    static bool sit_can_continue(T& t, const Row& row, void* state);
+    static void sit_start(T& t, const Row& row, void* state);
+    static void sit_stop(T& t, const Row& row, void* state);
+    static bool follow_owner_can_use(T& t, const Row& row, void* state);
+    static bool follow_owner_can_continue(T& t, const Row& row, void* state);
+    static void follow_owner_start(T& t, const Row& row, void* state);
+    static void follow_owner_stop(T& t, const Row& row, void* state);
+    static void follow_owner_tick(T& t, const Row& row, void* state);
+    static void place_of(T& t, u64 who, double at[4]);
+    static void wade(T& t, bool freely);
+    static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
+    static void owner_hurt_by_start(T& t, const Row& row, void* state);
+    static bool owner_hurt_can_use(T& t, const Row& row, void* state);
+    static void owner_hurt_start(T& t, const Row& row, void* state);
+    static bool non_tame_can_use(T& t, const Row& row, void* state);
+    static bool non_tame_can_continue(T& t, const Row& row, void* state);
+    static void tame_panic_tick(T& t, const Row& row, void* state);
+    static const u16 kFollowOwnerState;
+    static bool target_selected(const T& t, const Row& row, u32 other);  // goals_target.cpp: TargetingConditions.selector
 };
 
 }  // namespace server

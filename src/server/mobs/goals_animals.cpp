@@ -74,6 +74,7 @@ bool Goals::breed_can_use(T& t, const Row&, void* state) {
                               if (other == kNone || other == t.row || !Game::may_mate(t.mind.type, g.ents_.type[other])) return;
                               if (!world::intersects(box, g.box_of(other)) || !g.can_target(t, other, how)) return;
                               if (!g.in_love(other) || g.panicking(other)) return;
+                              if (UNLIKELY(t.type.classes & mobs::kClassTamableAnimal) && !g.tame_pair(t.row, other)) return;
                               if (UNLIKELY(entity::is_horse(t.mind.type)) && !(g.can_parent(t.row) && g.can_parent(other)))
                                   return;
                               const double d = distance_sqr(t.self, g.ents_.x[other], g.ents_.y[other], g.ents_.z[other]);

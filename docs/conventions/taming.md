@@ -1,0 +1,61 @@
+# Taming
+
+Whose a mob is and what it does for being somebody's: `OwnableEntity` and `TamableAnimal` - a wolf, a cat, a parrot, a nautilus and
+its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and its temper are `mob_horse.cpp`'s; `owner_of` knows it.)
+
+## Where things are
+
+| Where | What |
+|---|---|
+| `entity::Cold::tame`, `owner`, `told_to_sit` | `DATA_FLAGS_ID` as it is (`tame::kSits`, `kTame`), `DATA_OWNERUUID_ID` (an `entity::Ref`), `orderedToSit`, which nobody is told. The entity's and not the mind's: a cat that does not think has them, shown and kept. Written by `Store::set_tame_flag` and `set_owner`, and by the game's functions below |
+| `src/server/mobs/tame.cpp` | everything the game does about them, a function a method of `TamableAnimal` |
+| `src/server/mobs/tame.hpp` | `Game::TameClass`: what a class below `TamableAnimal` says of itself |
+| `src/server/mobs/goals_tame.cpp` | the six goals: `SitWhenOrderedToGoal`, `FollowOwnerGoal`, `OwnerHurtByTargetGoal`, `OwnerHurtTargetGoal`, `NonTameRandomTargetGoal`, `TamableAnimal$TamableAnimalPanicGoal` |
+| `entity::is_tamable(type)`, `mobs::kClassTamableAnimal` | "instanceof TamableAnimal": of a type, whether it thinks or not; of a mind |
+
+## The rules
+
+- **Tame, and whose** are two things in vanilla and here: `is_tame(row)`, and `owner_of(row)` (`getOwner`: the row of who that is, if
+  that one is here and lives), `owner_ref(row)` (`getOwnerReference`: the UUID, for ever), `owned_by(row, who)` (`isOwnedBy`: no
+  lookup). `isTame()` in the jar is the first, `getOwner() != null` the second: a dog whose player is not on the server is tame and
+  has no owner.
+- **`told_to_sit` is what it was told, `sits` what is seen**: a hand calls `tell_to_sit`, and `SitWhenOrderedToGoal` alone calls
+  `set_sits`.
+- **One becomes somebody's by `tame_by(row, pi)`** (`tame(player)`), a young one by `Offspring::owner` (`tame_offspring`, which
+  `offspring_of` runs for every tamable class; an egg used on a tame one goes the same way), one that is read by its tag.
+  All of them end in `set_tame`, which runs `TameClass::tamed`: a class changes what goes with it - a wolf's health, a cat's goal
+  of keeping away - there and nowhere else. It may be run for one that is so already.
+- **`try_to_tame(row, pi, one_in)`** is what every `tryToTame` begins with: the draw, then hearts (event 7) or smoke (6). What a class
+  does beside - it stops, forgets whom it is after, sits down - stands behind it, where it answers true.
+- **What is fed** - `feed_tame(row, pi, hand, factor, otherwise)`: `feed` - and what is used up on any animal goes through
+  `use_up_food` (`Mob.usePlayerItem`), which leaves what the stack leaves (a stew's bowl); never `consume` for a food.
+- **Whom it goes after**: `can_attack` is never its owner (for every tamable type), `can_target` of a fight is never an ally of it
+  (`allied`: `isAlliedTo` with no teams - its owner, whom its owner sides with), and `TameClass::wants` (`wantsToAttack`) is asked by
+  the two goals that go by the owner alone. A pack that is called (`alert_others`) is who has the same owner, nobody's among them
+  (`same_owner`).
+- **Whom somebody hurt last** (`getLastHurtMob`, its tick) is `last_hurt_mob` and `last_hurt_mob_tick`, of anybody that lives, set by
+  `hurt_somebody` where vanilla calls `setLastHurtMob`: a player's blow and stab, a mob's (`mob_attack` - a class with a blow of its own
+  that ends in `Mob.doHurtTarget` calls it itself), an arrow and a burst of wind, hurt or not. What hurt it, within so many ticks, is
+  `last_damage(row, ticks)`.
+- **While it follows, water costs it nothing** (`FollowOwnerGoal` sets the malus): `TamableOwn::water_free`, which `self_of` asks by
+  `malus_of`. A class that writes the malus of water at another time does it there too.
+- **An owner who is elsewhere** - in another dimension - is nobody to `owner_of`, where vanilla's `getOwner` finds them (`owner_elsewhere`
+  says that they are). Its animal sits down in both; in water or in the air vanilla's makes for the place in its own dimension that
+  has the owner's coordinates, and here it stays about.
+- **One that nobody told to sit and whose owner is away** starts its goal anew with every look in vanilla, and whoever sees it is
+  told the same flags ten times a second; here it goes on (`sit_can_continue`).
+
+## A class that may be tame
+
+1. Its chain in `gen_mobs.PORTED_MOBS`: `TamableAnimal` is there. Its goals, as the bytecode has them, with what the port makes of
+   them: `("goal", 2, "SitWhenOrderedToGoal", "", {})`,
+   `("goal", 6, "FollowOwnerGoal", "1, 10.0f, 2", {"speed": 1.0, "start": 10.0, "stop": 2.0})`,
+   `("goal", 1, "TamableAnimal$TamableAnimalPanicGoal", "1.5d", {"speed": 1.5})` - with a tag of its own, `"causes":
+   "PANIC_ENVIRONMENTAL_CAUSES"` -, `("target", 1, "OwnerHurtByTargetGoal", "", {})`, `("target", 2, "OwnerHurtTargetGoal", "", {})`,
+   `("target", 1, "NonTameRandomTargetGoal", "Turtle.class, 0, Turtle.BABY_ON_LAND_SELECTOR", {"target": "Turtle", "must_see": False,
+   "selector": "Turtle.BABY_ON_LAND_SELECTOR"})`; a selector that asks for nothing but types is `"only": ["sheep", ...]`.
+2. Its row in `Game::tame_class` (tame.cpp), with whatever of `flies`, `tamed`, `wants`, `mates`, `uses`, `eats` it has of its own.
+3. Its hand (`mobInteract`): what it does with the functions above, before `Animal`'s.
+4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
+   among the keys kept unread (`kUnread`, entity_tags.cpp).
+5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.

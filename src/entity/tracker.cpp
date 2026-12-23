@@ -486,6 +486,9 @@ u32 Tracker::non_default(u32 e) const {
                     if (c->llama_strength) mask |= bit_of(ed::llama::kStrength);
                     if (c->horse_variant) mask |= bit_of(ed::llama::kVariant);
                 }
+            } else if (UNLIKELY(is_tamable(s_.type[e]))) {
+                if (c->tame) mask |= bit_of(ed::tamable_animal::kFlags);
+                if (c->owner.some) mask |= bit_of(ed::tamable_animal::kOwneruuid);
             } else if (UNLIKELY(c->boost_time | c->mount)) {  // (a pig, a strider)
                 if (c->boost_time) mask |= bit_of(ed::pig::kBoostTime);
                 if (c->mount & mount::kSuffocating) mask |= bit_of(ed::strider::kSuffocating);
@@ -796,6 +799,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                     if (mask & bit_of(ed::camel::kLastPoseChangeTick))
                         p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
                 }
+            }
+            // What may be tame: TamableAnimal.DATA_FLAGS_ID - it sits, it is somebody's -, and whose it is.
+            if (UNLIKELY(is_tamable(s_.type[e]))) {
+                if (mask & bit_of(ed::tamable_animal::kFlags)) p = cb::put_entity_byte(p, ed::tamable_animal::kFlags, c->tame);
+                if (mask & bit_of(ed::tamable_animal::kOwneruuid))
+                    p = cb::put_entity_optional_reference(p, ed::tamable_animal::kOwneruuid, c->owner.some, c->owner.id);
             }
             if ((mask & bit_of(ed::horse::kIdTypeVariant)) && s_.type[e] == entity_type::kHorse)
                 p = cb::put_entity_varint(p, ed::horse::kIdTypeVariant, ed::serializer::kInt, static_cast<u32>(c->horse_variant));

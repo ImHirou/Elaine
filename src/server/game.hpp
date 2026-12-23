@@ -1804,6 +1804,8 @@ class Game {
         double traits[3] = {0, 0, 0};
         bool has_traits = false;
         u8 strength = 0;  // ...a llama's (Llama.getBreedOffspring)
+        entity::Ref owner;  // Of what may be tame: whose it is from its birth, if anybody's (tame_offspring)
+        bool tame = false;
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1921,6 +1923,8 @@ class Game {
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
     bool can_attack(u32 row, u32 target) const;
     u32 last_hurt_by_mob(u32 row);
+    bool back_since(u32 pi, u32 row,
+                    i32 ago) const;  // it is a player that has come back from its death within `ago` ticks of `row`
     void hurt_by_mob(u32 row, const entity::DamageSource& source);
     void write_hurt_by(u32 row, nbt::Writer& w) const;
     bool sees(MobTick& t, u32 target);
@@ -2411,6 +2415,56 @@ class Game {
     void set_suffocating(u32 row, bool on);
     bool strider_quiet(u32 row, const ai::Mind& m) const;
     void finalize_strider(u32& row, SpawnGroup& group);
+
+    // ---- whose it is, and what is tame (server/mobs/tame.cpp; docs/conventions/taming.md): OwnableEntity, TamableAnimal - whose
+    // flags and owner are the entity's (entity::Cold::tame, owner), so that a type without a mind has them too. By row; none of
+    // these makes or removes an entity but `tame_by`, `set_tame` and `feed_tame`, whose class may (its row again by slot).
+    struct TameClass;                              // what a class below TamableAnimal says of itself (server/mobs/tame.hpp)
+    static const TameClass& tame_class(u32 type);  // (of a type whose class says nothing: all nothing)
+    bool is_tame(u32 row) const { return ents_.tame_flag(row, entity::tame::kTame); }  // isTame
+    bool sits(u32 row) const { return ents_.tame_flag(row, entity::tame::kSits); }     // isInSittingPose
+    void set_sits(u32 row, bool on) { ents_.set_tame_flag(row, entity::tame::kSits, on); }
+    bool told_to_sit(u32 row) const {  // isOrderedToSit
+        const entity::Cold* c = ents_.cold(row);
+        return c && c->told_to_sit;
+    }
+    void tell_to_sit(u32 row, bool on);                    // setOrderedToSit
+    void set_tame(u32 row, bool tame, bool side_effects);  // setTame
+    void tame_by(u32 row, u32 pi);                         // tame(player)
+    bool try_to_tame(u32 row, u32 pi, u32 one_in);         // tryToTame: the draw, the hearts or the smoke; true: it is that one's
+    void feed_tame(u32 row, u32 pi, u32 hand, float factor, float otherwise);  // feed
+    void tame_eats(u32 row);                                                   // playEatingSound, of what may be tame
+    void use_up_food(u32 row, u32 pi, u32 hand);  // Mob.usePlayerItem: with what the stack leaves behind (USE_REMAINDER)
+    // ...who that is. owner_of: getOwner, of a horse too - where that one is here and lives; owned_by: isOwnedBy; elsewhere: it
+    // is a player in another dimension (EntityReference.getEntity looks through all of them: docs/conventions/taming.md)
+    entity::Ref owner_ref(u32 row) const;  // getOwnerReference
+    u32 owner_of(u32 row);
+    bool owned_by(u32 row, u32 who) const;
+    bool owner_elsewhere(u32 row) const;
+    u32 root_owner(u32 row);              // getRootOwner
+    bool same_owner(u32 row, u32 other);  // "a.getOwner() == b.getOwner()": nobody's are the same, too
+    bool allied(u32 row, u32 other);      // Entity.isAlliedTo, with no teams
+    bool considers_ally(u32 row, u32 other);
+    bool wants_to_attack(u32 row, u32 target, u32 owner);
+    // ...how it keeps with them: unableToMoveToOwner, shouldTryTeleportToOwner, tryToTeleportToOwner
+    bool kept_from_owner(u32 row);
+    bool far_from_owner(u32 row);
+    void teleport_to_owner(MobTick& t);
+    bool can_teleport_to(const MobTick& t, proto::BlockPos pos) const;
+    const float* malus_of(u32 row, const ai::Mind* mind) const;  // getPathfindingMalus: water is nothing while it follows
+    // ...canMate, of two of one class that may be tame; whose their young is ("if (isTame()) { baby.setOwnerReference(..); baby.
+    // setTame(true, true); }"), and DyeColor.getMixedColor
+    bool tame_pair(u32 row, u32 partner) const;
+    void tame_offspring(u32 row, Offspring& young) const;
+    u8 mixed_dye(u8 one, u8 other);
+    static void read_tame_tag(nbt::Tag tag, entity::Cold& c);
+    void tame_loaded(u32 row);
+    void write_tame_tag(u32 row, nbt::Writer& w, bool all) const;
+    // LivingEntity.setLastHurtMob, getLastHurtMob, getLastHurtMobTimestamp; getLastDamageSource(ticks), of its type alone
+    void hurt_somebody(u32 row, u32 target);
+    u32 last_hurt_mob(u32 row);
+    i32 last_hurt_mob_tick(u32 row) const;
+    const proto::gen::damage::Type* last_damage(u32 row, u64 within) const;
 
     // ---- horses (server/mobs/mob_horse.cpp): AbstractHorse and its classes (entity::is_horse, of a type), but a camel's own.
     // (What the class keeps beside its goals: HorseOwn, server/mobs/goals.hpp.) horse_made: one is in the table, before its tag

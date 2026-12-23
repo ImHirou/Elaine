@@ -238,7 +238,7 @@ bool Game::panicking(u32 row) const {
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
         if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
-            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic)
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic)
             return true;
     return false;
 }
@@ -265,14 +265,13 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
     } else if (mob.classes & mobs::kClassSheep) {
         // "sheep.setColor(DyeColor.getMixedColor(level, parent1DyeColor, parent2DyeColor))": what a recipe makes of
         // the two dyes, else one of the two.
-        const u8 a = mine ? mine->wool & kWoolColor : 0, b = theirs ? theirs->wool & kWoolColor : 0;
-        const u8 mixed = mobs::kDyeMix[a][b];
-        young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
+        young.wool = mixed_dye(mine ? mine->wool & kWoolColor : 0, theirs ? theirs->wool & kWoolColor : 0);
     } else if (mob.classes & mobs::kClassGoat) {
         goat_offspring(row, partner, young);
     } else if (mob.classes & mobs::kClassAbstractHorse) {
         horse_offspring(row, partner, young);  // (server/mobs/mob_horse.cpp)
     }
+    if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) tame_offspring(row, young);  // (server/mobs/tame.cpp)
     return young;
 }
 
@@ -290,6 +289,10 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
     if (UNLIKELY(entity::is_horse(type))) horse_born(baby, young);  // (its coat, and what its parents gave it)
     set_age(baby, baby_start_age(type));
+    if (UNLIKELY(young.tame)) {
+        ents_.set_owner(baby, young.owner);
+        set_tame(baby, true, true);
+    }
     return slot;
 }
 
@@ -833,6 +836,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // stack, which is no food any more.)
     const auto eats = [&](u32 who) {
         if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
+        if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) return tame_eats(who);  // (server/mobs/tame.cpp)
         if (UNLIKELY(mob.classes & mobs::kClassStrider)) {
             // Strider.mobInteract, behind Animal's: "if (hasFood && !isSilent()) level().playSound(null, getX(), getY(), getZ(),
             // STRIDER_EAT, getSoundSource(), 1.0f, 1.0f + (random.nextFloat() - random.nextFloat()) * 0.2f)"
@@ -858,13 +862,13 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         // ZombieHorse's: "return false")
         if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row)) &&
             !(mob.classes & mobs::kClassZombieHorse)) {
-            consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
+            use_up_food(row, pi, hand);  // usePlayerItem (a wolf's rabbit stew leaves its bowl)
             set_in_love(row, pi);
             eats(row);
             return Used::kSuccessServer;
         }
         if (can_age_up(row)) {
-            consume(pi, hand);
+            use_up_food(row, pi, hand);
             // "ageUp(getSpeedUpSecondsWhenFeeding(-age), true)": "(int) ((float) (ticksUntilAdult / 20) * 0.1f)"
             age_up(row, static_cast<i32>(static_cast<float>(java_sub(0, age) / 20) * 0.1f), true);
             if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;

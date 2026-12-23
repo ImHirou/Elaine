@@ -163,11 +163,13 @@ bool Goals::panic_can_use(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
     // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(panicCausingDamageTypes.apply(mob))" - what
     // hurt it within the last forty ticks, of the tag PANIC_CAUSES; of a polar bear's (the row's first float) a grown
-    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES").
+    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES") - and of a goal that was
+    // given that tag (the second: a wolf's), whatever its age.
     const entity::Vitals& v = t.g.movers_[t.slot].vitals;
     if (!v.has_last_damage || t.g.time_ - v.last_damage_stamp > 40) return false;
-    const u64 causes =
-        UNLIKELY(row.f[0] != 0.0f) && t.g.age_of(t.row) >= 0 ? dmg::kTagPanicEnvironmentalCauses : dmg::kTagPanicCauses;
+    const u64 causes = UNLIKELY(row.f[1] != 0.0f || (row.f[0] != 0.0f && t.g.age_of(t.row) >= 0))
+                           ? dmg::kTagPanicEnvironmentalCauses
+                           : dmg::kTagPanicCauses;
     if (!(dmg::kTypes[v.last_damage_type].tags & causes)) return false;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
@@ -669,6 +671,24 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
      Goals::kTargetState, nullptr},
     /* kGoalTraderLlamaDefendWanderingTrader */
     {},
+    // (goals_tame.cpp)
+    /* kGoalSitWhenOrderedTo */
+    {Goals::sit_can_use, Goals::sit_can_continue, Goals::sit_start, Goals::sit_stop, nullptr, 0, nullptr},
+    /* kGoalFollowOwner */
+    {Goals::follow_owner_can_use, Goals::follow_owner_can_continue, Goals::follow_owner_start, Goals::follow_owner_stop,
+     Goals::follow_owner_tick, Goals::kFollowOwnerState, nullptr},
+    /* kGoalOwnerHurtByTarget */
+    {Goals::owner_hurt_by_can_use, Goals::target_can_continue, Goals::owner_hurt_by_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalOwnerHurtTarget */
+    {Goals::owner_hurt_can_use, Goals::target_can_continue, Goals::owner_hurt_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalNonTameRandomTarget */
+    {Goals::non_tame_can_use, Goals::non_tame_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalTamableAnimalPanic */
+    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, Goals::tame_panic_tick,
+     sizeof(PanicState), nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -694,6 +714,9 @@ static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack ==
               mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
               mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
               mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
-              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67);
+static_assert(mobs::kGoalSitWhenOrderedTo == 68 && mobs::kGoalFollowOwner == 69 && mobs::kGoalOwnerHurtByTarget == 70 &&
+              mobs::kGoalOwnerHurtTarget == 71 && mobs::kGoalNonTameRandomTarget == 72 && mobs::kGoalTamableAnimalPanic == 73 &&
+              mobs::kGoalKinds == 74);
 
 }  // namespace server

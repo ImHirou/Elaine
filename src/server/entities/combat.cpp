@@ -361,6 +361,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             // (The dragon itself is among those about its part - "nearby == entity" is asked of the part.)
             if (sweep) sweep_attack(pi, whole ? target : 0, box, base, source, scale);
             attack_effects(pi, target_id, crit, sweep, full, false, magic);
+            hurt_somebody(pi, whole ? ents_.resolve(target) : kNone);  // "setLastHurtMob(entity)"
             if (LIKELY(!spins))
                 item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
             else
@@ -454,6 +455,7 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         if (row == kNone) continue;
         const entity::Cold* cold = ents_.cold(row);
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
+        if (UNLIKELY(is_tame(row)) && allied(pi, row)) continue;  // "!isAlliedTo(nearby)": its own wolf
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         if (dx * dx + dy * dy + dz * dz >= 9.0) continue;  // "distanceToSqr(nearby) < 9.0"
         const ItemStack weapon = weapon_item(pi);
@@ -787,6 +789,7 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
             dismounted = true, stop_riding(now);
     if (!was_hurt && !deals_knockback && !dismounted) return false;
     attack_effects(pi, target_id, false, false, deals_damage, true, magic);
+    hurt_somebody(pi, whole ? ents_.resolve(target) : kNone);  // "setLastHurtMob(target)"
     item_attack_interaction(pi, target, was_living, source, was_hurt, slot, touched.part);
     if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
         const float dealt = old_health - health(now);

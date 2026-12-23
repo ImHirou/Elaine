@@ -73,6 +73,10 @@ struct Vitals {
     // no part of at_rest()).
     Ref by_mob;
     i32 by_mob_tick = 0;
+    // LivingEntity.lastHurtMob - an entity handle, 0 for none - and lastHurtMobTimestamp: whom it hurt last, and the count of its
+    // own ticks it did at (Game::last_hurt_mob asks, Game::hurt_somebody sets: what is tame minds whom its owner is at).
+    i32 hurt_mob_tick = 0;
+    u64 hurt_mob = 0;
     bool at_rest() const {
         return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && !by_player.some;
     }

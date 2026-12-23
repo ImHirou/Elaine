@@ -240,6 +240,16 @@ inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowere
 namespace horse {
 inline constexpr u8 kTame = 2, kBred = 8, kEating = 16, kStanding = 32, kOpenMouth = 64;
 }
+// Cold::tame, as TamableAnimal.DATA_FLAGS_ID has it: it sits, and it is somebody's.
+namespace tame {
+inline constexpr u8 kSits = 1, kTame = 4;
+}
+// "extends TamableAnimal": what Cold::tame and Cold::owner are written for (server/mobs/tame.cpp).
+constexpr bool is_tamable(u32 type) {
+    namespace types = proto::gen::entity_type;
+    return type == types::kWolf || type == types::kCat || type == types::kParrot || type == types::kNautilus ||
+           type == types::kZombieNautilus;
+}
 // Cold::mount.
 namespace mount {
 inline constexpr u8 kDash = 1, kSuffocating = 2, kChest = 4;
@@ -353,6 +363,11 @@ struct Cold {
     i32 boost_time = 0;
     u8 mount = 0;
     i32 llama_strength = 0;
+    // What is tame (TamableAnimal, server/mobs/tame.cpp): DATA_FLAGS_ID - tame::k* (set_tame_flag) -, DATA_OWNERUUID_ID
+    // (set_owner: whose it is, wherever that one is), and orderedToSit, which nobody is told.
+    u8 tame = 0;
+    bool told_to_sit = false;
+    Ref owner;
     // Of who goes into a bucket (entity/bucketed.hpp): the int its class shows - an axolotl's and a tropical fish's variant, a
     // salmon's size, how far a pufferfish is blown up; of a tadpole its age, which is shown to nobody - less what one is made as
     // (Game::set_figure); and FROM_BUCKET.
@@ -665,6 +680,23 @@ class Store {
         if (horse_flag(ei, of) == on) return;
         make_cold(ei).horse ^= of;
         dirty[ei] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
+    }
+    // Of what may be tame: a flag of tame::k*, and whose it is (nobody's: a Ref that is none).
+    bool tame_flag(u32 ei, u8 of) const {
+        const Cold* c = cold(ei);
+        return c && (c->tame & of) != 0;
+    }
+    void set_tame_flag(u32 ei, u8 of, bool on) {
+        if (tame_flag(ei, of) == on) return;
+        make_cold(ei).tame ^= of;
+        dirty[ei] |= 1u << proto::gen::entity_data::tamable_animal::kFlags;
+    }
+    void set_owner(u32 ei, const Ref& who) {
+        const Cold* had = cold(ei);
+        if (!(had && had->owner.some) && !who.some) return;
+        const bool same = had && had->owner.some == who.some && had->owner.id == who.id;
+        make_cold(ei).owner = who.some ? who : Ref{};
+        if (!same) dirty[ei] |= 1u << proto::gen::entity_data::tamable_animal::kOwneruuid;
     }
     // The game time a camel's pose changed at, below nought while it lies (Camel.resetLastPoseChangeTick).
     i64 last_pose_tick(u32 ei) const {
