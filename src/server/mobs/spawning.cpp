@@ -295,7 +295,7 @@ void Game::tick_spawning() {
 
 // "chunk.incrementInhabitedTime()" (ServerChunkCache.tickSpawningChunk): every chunk that ticks and has a player near enough for
 // mobs to spawn grows a tick older with each - whether the rules let any come or not. Counted here by turns, a sixty-fourth of
-// the area's table in a tick and sixty-four ticks at once: what it is asked for grows over a thousand hours, and vanilla's own
+// the area's table in a tick and sixty-four ticks at once: what it is asked for grows over fifty hours, and vanilla's own
 // walk over every such chunk in every tick is a cache miss each.
 void Game::count_inhabited() {
     constexpr usize kTurns = 64;
