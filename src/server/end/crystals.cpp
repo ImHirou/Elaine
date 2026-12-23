@@ -121,6 +121,7 @@ bool Game::hurt_crystal(u32 row, const DamageSource& source) {
     if (!source.is(dmg::kTagIsExplosion)) {
         // "source.getEntity() != null ? damageSources().explosion(this, source.getEntity()) : null"
         Blast blast = tnt_blast();
+        blast.interaction = Blast::kBlock;
         if (by != kNone) blast.cause = source.cause;
         explode(x, y, z, kExplosionPower, slot, &blast);
     }

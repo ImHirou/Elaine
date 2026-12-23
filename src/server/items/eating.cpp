@@ -32,14 +32,17 @@
 
 #include "item/food.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
+#include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
 using namespace proto;
+namespace gp = proto::gen::physics;
 
 namespace {
 
@@ -83,31 +86,36 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
     if (stack.empty()) return;
     p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
     p.stabbed.clear();  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
-    // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more. (That is a copy of the whole
-    // stack to each of them for every click, and nothing of vanilla's counts those: here there are as many as a client's packets
-    // may have others told. A heavy one is not copied again - but where it came into the hand in this very tick they have not
-    // been shown it yet, and a client that is told of the use takes the stack from that hand as it knows it
-    // (LivingEntity.onSyncedDataUpdated: "useItem = getItemInHand(...)"). Then it goes now, in front of the flag: with its
-    // components if the player's purse and the tick have that much - of thirty kilobytes, before some sixty who look -, else
-    // without them, which come when their turn does.)
-    const u32 slot = hand == 0 ? item::equip::kMainhand : item::equip::kOffhand, bytes = item::patch_bytes(stack);
-    const u32 viewers = tracker_.viewers(pi);
-    const auto known = [&] {
-        const ItemStack* shown = tracker_.shown_equipment(pi);
-        return shown && item::same_item_same_components(shown[slot], stack);
-    };
-    const bool heavy = UNLIKELY(bytes > item::kHeavyPatchBytes);
-    if (viewers != 0 && (heavy ? !known() && may_be_loud() : may_be_loud(1 + bytes / kLoudBytes))) {
-        const bool plain = heavy && !tracker_.purses().pay(
-                                        ents_.slot[pi], entity::Purses::framing(bytes) + entity::Purses::copies(bytes, viewers));
-        const cb::EquipmentEntry entry{static_cast<u8>(slot), plain ? item::plain_view(stack) : item::view(stack)};
-        scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
-        tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
-    }
+    show_used(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
     // (setLivingEntityFlag(1, true), setLivingEntityFlag(2, hand == OFF_HAND): what else there is of them, a spin, stays.)
     ents_.set_living_flags(pi, static_cast<u8>((ents_.living_flags[pi] & ~kOffHand) | kUsingItem | (hand == 0 ? 0 : kOffHand)));
     use_vibration(pi, stack, events::kItemInteractStart);
+}
+
+// LivingEntity.startUsingItem's updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more. (That is
+// a copy of the whole stack to each of them for every click, and nothing of vanilla's counts those: here there are as many as a
+// client's packets may have others told. A heavy one is not copied again - but where it came into the hand in this very tick they
+// have not been shown it yet, and a client that is told of the use takes the stack from that hand as it knows it
+// (LivingEntity.onSyncedDataUpdated: "useItem = getItemInHand(...)"). Then it goes now, in front of the flag: with its components
+// if the purse of whoever uses it and the tick have that much - of thirty kilobytes, before some sixty who look -, else without
+// them, which come when their turn does.)
+void Game::show_used(u32 row, u32 slot) {
+    const u32 viewers = tracker_.viewers(row);
+    if (viewers == 0) return;
+    const ItemStack& stack = equipment(row, slot);
+    const u32 bytes = item::patch_bytes(stack);
+    const auto known = [&] {
+        const ItemStack* shown = tracker_.shown_equipment(row);
+        return shown && item::same_item_same_components(shown[slot], stack);
+    };
+    const bool heavy = UNLIKELY(bytes > item::kHeavyPatchBytes);
+    if (!(heavy ? !known() && may_be_loud() : may_be_loud(1 + bytes / kLoudBytes))) return;
+    const bool plain =
+        heavy && !tracker_.purses().pay(ents_.slot[row], entity::Purses::framing(bytes) + entity::Purses::copies(bytes, viewers));
+    const cb::EquipmentEntry entry{static_cast<u8>(slot), plain ? item::plain_view(stack) : item::view(stack)};
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(row), {&entry, 1}});
+    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
 }
 
 // "has(USE_EFFECTS) && !get(USE_EFFECTS).interactVibrations()": of its item - no stack has the component of its own here
@@ -145,13 +153,19 @@ void Game::stop_used_before(u32 pi, const Player::Use& used) {
 }
 
 // Consumable.emitParticlesAndSounds: Entity.playSound - which of a player nobody hears from the
-// server but the others. A bite is loud or not and of a pitch about one, a gulp half as loud.
-void Game::use_sound(u32 pi, const item::Edible& e) {
+// server but the others, and of a mob whoever is near, unless it is silent. A bite is loud or not and of a pitch about one, a
+// gulp half as loud. (Consumable.OverrideConsumeSound: a class of mob with a sound of its own for it - ClassHooks::consumes.)
+void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
     const float eat_volume = (random() >> 63) ? 0.5f : 1.0f;                  // "random.nextBoolean() ? 0.5f : 1.0f"
     const float eat_pitch = 1.0f + 0.2f * (random_float() - random_float());  // random.triangle(1.0f, 0.2f)
     const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;          // Mth.randomBetween(random, 0.9f, 1.0f)
-    play_sound(e.sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], e.drink ? 0.5f : eat_volume,
-               e.drink ? drink_pitch : eat_pitch, pi);
+    const bool player = row < players_.size();
+    if (!player && silent(row)) return;
+    u32 sound = e.sound;
+    if (!player)
+        if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = fn(*this, row, stack);
+    play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row],
+               e.drink ? 0.5f : eat_volume, e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
 }
 
 // A player's own tick, of what it is using (LivingEntity.updatingUsingItem): behind its base tick, before its body travels.
@@ -175,7 +189,7 @@ void Game::tick_use(u32 pi) {
                 if (item::kinetic_of(stack)) {
                     const i32 left = p.use.remaining;
                     const u32 hand = p.use.hand;
-                    kinetic_tick(pi, stack, hand, left);
+                    kinetic_tick(pi, stack, hand, kWeaponUse - left);
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
                 } else if (stack.info().kind == gen::item_kind::kBrush) {
                     // BrushItem.onUseTick: a stroke now and then, for ten seconds or until nothing is before it.
@@ -191,7 +205,7 @@ void Game::tick_use(u32 pi) {
                     }
                 } else if (stack.info().kind == gen::item_kind::kCrossbow) {
                     // CrossbowItem.onUseTick: heard as it is drawn, and loaded (server/items/ranged_weapons.cpp).
-                    crossbow_tick(pi, p.use.hand, p.use.remaining);
+                    crossbow_tick(pi, p.use.hand, kWeaponUse - p.use.remaining);
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
                 } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow ||
                            stack.info().kind == gen::item_kind::kInstrument || stack.info().kind == gen::item_kind::kTrident) {
@@ -204,7 +218,8 @@ void Game::tick_use(u32 pi) {
             } else {
                 // ItemStack.onUseTick: "consumeTicks - remaining > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
                 const i32 total = static_cast<i32>(e.ticks), left = p.use.remaining;
-                if (total - left > static_cast<i32>(static_cast<float>(total) * 0.21875f) && left % 4 == 0) use_sound(pi, e);
+                if (total - left > static_cast<i32>(static_cast<float>(total) * 0.21875f) && left % 4 == 0)
+                    use_sound(pi, e, stack);
                 if (--p.use.remaining == 0) finish_using(pi, e);
             }
         }
@@ -241,9 +256,9 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
     const u32 hand = p.use.hand;
     send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
     // Consumable.onConsume: the last bite as the ones before it, then what hears of it.
-    use_sound(pi, e);
     Inventory& inv = p.menu.inv;
     ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    use_sound(pi, e, stack);
     const ItemStack used = stack;  // (the stack as it was: what its components say is read of this)
     const u32 item = stack.item();
     // "stack.consume(1, user)" - taken here, before what follows: an effect may be the end of its

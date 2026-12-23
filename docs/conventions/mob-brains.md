@@ -163,7 +163,9 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
   `Brain::default_activity` what `setDefaultActivity` sets.
 - **A class that makes more than one brain** (a villager: by its age, its trade) has an entry each, behind one another,
   `variant_of` the first; `Game::change_brain(row, mobs::kBrain<Name>)` is `refreshBrain`: all that runs stops, what a tag
-  would keep is remembered. Called from its own brain's tick it waits for the end of it.
+  would keep is remembered, and it is at what its schedule has for it at once, not idle for a tick (`ai::begin_schedule`: so is
+  every brain that is made). Called from its own brain's tick it waits for the end of it. A hook that has a `MobTick` of the mob
+  hands that (`change_brain(t, ...)`): the memories lie elsewhere in the new brain, and `t.def` has to say so.
 - **A door is opened and shut by a mob** through `Game::set_door_open(row, pos, open)` (`DoorBlock.setOpen`), whoever asks: a
   goal too. `Behaviors::close_doors` is `closeDoorsThatIHaveOpenedOrPassedThrough`, for one that lies down (`SleepInBed`).
 

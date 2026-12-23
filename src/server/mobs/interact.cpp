@@ -9,6 +9,7 @@
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby;
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "entity/variants.hpp"
@@ -155,18 +156,23 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     const mobs::Mob& mob = mobs::kMobs[mi];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const bool ageable = (mob.classes & mobs::kClassAgeableMob) != 0;
-    if (ageable ? mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring)
+    // (Of a class that says itself what its young one is, that is known once it is drawn.)
+    const bool says = ageable && hooks_of(type).offspring != nullptr;
+    if (ageable ? !says && (mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring))
                 : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
     // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
-    if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
+    if ((!says && !can_spawn(ageable ? mob.offspring : type)) || ents_.full()) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
     const u32 its = ents_.slot[row];
     u32 slot;
     if (ageable) {
-        slot = spawn_offspring(mob.offspring, x, y, z, offspring_of(row, row));
+        const Offspring young = offspring_of(row, row);
+        const u32 what = young.type != ~0u ? young.type : mob.offspring;
+        if (says && (what == mobs::kNoOffspring || !can_be_baby(what) || !can_spawn(what))) return Used::kPass;
+        slot = spawn_offspring(what, x, y, z, young);
     } else {
         slot = summon(type, x, y, z, 0.0f);
         const u32 baby = ents_.by_slot(slot);

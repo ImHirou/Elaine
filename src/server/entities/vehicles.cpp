@@ -53,8 +53,9 @@ bool Game::hurt_vehicle(u32 row, const entity::DamageSource& source, float damag
     return true;
 }
 
-// destroy(level, source): "kill(level)", and then what it was made of, named as it was, where it stood (spawnAtLocation). (The
-// game rule entity_drops is as it is made: there is nothing here that changes it.)
+// destroy(level, source): "kill(level)", and then what it was made of, named as it was, where it stood (spawnAtLocation) - while
+// the game rule entity_drops holds. (What it held falls out of it whatever the rule says: AbstractMinecartContainer.remove and
+// AbstractChestBoat.remove do that, before chestVehicleDestroyed asks.)
 void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     const u32 type = ents_.type[row];
     if (entity::is_cart(type) && cart_destroyed(row, source)) return;  // MinecartTNT.destroy
@@ -65,6 +66,7 @@ void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     item::PatchId patch = 0;
     if (named.build(patch) != item::Verdict::kOk) patch = 0;
     remove_entity(ents_.slot[row]);
+    if (!entity_drops_) return;
     if (const u32 item = vehicle_item(type); item != world::kNoId) spawn_item(ItemStack(item, 1, patch), x, y, z, 10);
 }
 

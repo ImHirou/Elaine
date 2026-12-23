@@ -20,7 +20,6 @@
 // What is NOT here:
 //   * the crumbs of what it eats, and the drop that flies as it sneezes: the clients' own (Level.addParticle does nothing on a
 //   server);
-//   * the game rule mob_drops (afterSneeze): as it is made, on;
 //   * the advancement of whoever threw what it takes up (onItemPickup).
 #include "server/mobs/pickup.hpp"
 
@@ -245,13 +244,14 @@ struct ClassCode<Panda> {
                 g.store_motion(other, at, b);
                 g.wake(near);
             });
+        g.wake(slot);
+        if (!g.mob_drops_) return;
         loot::Drop drops[loot::kMaxDrops];
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
         const u32 n = g.mob_loot(row, gen::loot::kPandaSneeze, nullptr, drops);
         for (u32 i = 0; i < n; ++i)
             if (drops[i].count > 0)
                 g.spawn_item(loot::stack_of(drops[i]).with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
-        g.wake(slot);
     }
 
     // handleEating: one that sits with something in its paws begins to eat it, and is at it for five seconds or so. What of that

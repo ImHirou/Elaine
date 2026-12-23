@@ -24,7 +24,6 @@
 //     == getDirection()": Entity's answers by its yaw).
 //
 // What is NOT here:
-//   * the game rule mob_griefing, which FoxEatBerriesGoal.onReachedTarget asks: as it is made, on;
 //   * statistics and advancements (ANIMALS_BRED, BRED_ANIMALS, THROWN_ITEM_PICKED_UP_BY_ENTITY);
 //   * whom it trusts and who is in another dimension: that one it cannot see hurt (EntityReference.getEntity asks every level) -
 //   and,
@@ -760,6 +759,7 @@ struct ClassCode<Fox> {
     // onReachedTarget, pickSweetBerries, pickGlowBerry (CaveVines.use: whatever comes of the vines falls)
     static void picks_berries(T& t, BlockPos pos) {
         Game& g = t.g;
+        if (!g.mob_griefing_) return;
         const world::BlockState state = g.world_.block(pos.x, pos.y, pos.z);
         const world::BlockInfo& info = world::block_info_of(state);
         if (info.kind == gen::block_kind::kBerryBush) {
