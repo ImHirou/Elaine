@@ -2571,9 +2571,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a frog's egg of the cold", hatched("", ask=("variant", 'Brain.memories."minecraft:long_jump_cooling_down".value'),
                     given='frog_spawn_egg[entity_data={id:"minecraft:frog",variant:"minecraft:cold",'
                     'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:5000}}}}]')))
-        # (Animal.inLove, of one that nobody feeds. Silent: this server has no voice for it.)
+        # (Animal.inLove, of one that nobody can feed into it.)
         out.append(("a camel husk's egg in love", hatched("", ask=("InLove", "Tame"),
-                    given='camel_husk_spawn_egg[entity_data={id:"minecraft:camel_husk",Silent:1b,InLove:500}]')))
+                    given='camel_husk_spawn_egg[entity_data={id:"minecraft:camel_husk",InLove:500}]')))
         # The hits in store are held to the most of them, which is none, by a blow, or where that changes - and not because its
         # finalizeSpawn changed how far it sees (onAttributeUpdated asks which attribute it was).
         known = len(a.added)

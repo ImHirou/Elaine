@@ -20,8 +20,6 @@ constexpr i32 kBeside[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1
 // Direction.Plane.HORIZONTAL - north, east, south, west -, as that list has them: the one clockwise of each is the next.
 constexpr u32 kHorizontal[4] = {2, 5, 3, 4};
 
-ALWAYS_INLINE bool pathfindable_water(world::BlockState s) { return (path::kState[s] & path::kByWater) != 0; }
-
 // getPathTypeOfMob(context, x, y, z, mob): x, then y, then z over the cells of its box; the first that is no water says
 // what the whole is. Behind them "context.getBlockState(pos)" is of the last cell that was looked at.
 PathType swim_type(Search& q, i32 x, i32 y, i32 z) {

@@ -533,9 +533,12 @@ const BehaviorOps kBehaviorOpsArmadilloBallUp = {Behaviors::ball_up_can_start,  
                                                  Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
                                                  Behaviors::ball_up_stop,          sizeof(BallUpState)};
 const BehaviorOps kBehaviorOpsArmadilloRollOut = {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0};
-const BehaviorOps kBehaviorOpsCamelPanic = {Behaviors::panic_can_start,     Behaviors::camel_panic_start,
-                                            Behaviors::panic_can_still_use, Behaviors::panic_tick,
-                                            Behaviors::panic_stop,          0};
+const BehaviorOps kBehaviorOpsCamelPanic = {Behaviors::camel_panic_can_start,
+                                            Behaviors::camel_panic_start,
+                                            Behaviors::panic_can_still_use,
+                                            Behaviors::panic_tick,
+                                            Behaviors::panic_stop,
+                                            0};
 const BehaviorOps kBehaviorOpsRandomSitting = {
     Behaviors::random_sitting_can_start, Behaviors::random_sitting_start, nullptr, nullptr, nullptr, 0};
 // (behaviors_away.cpp)

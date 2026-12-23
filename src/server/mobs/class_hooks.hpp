@@ -177,6 +177,8 @@ struct ClassHooks {
     // canFallInLove; canMate(partner), of two of a type that are both in love
     bool (*may_love)(const Game& g, u32 row) = nullptr;
     bool (*may_mate)(const Game& g, u32 row, u32 partner) = nullptr;
+    // breed, of a BreedGoal of its own, in the place of BreedGoal's: Game::breed is "super.", Game::both_bred the two's rest.
+    void (*bred)(Game::MobTick& t, u32 partner) = nullptr;
     // canBreed: a villager's
     bool (*can_breed)(const Game& g, u32 row) = nullptr;
     // getBreedOffspring: what the young one of the two is one of. False: there is none. And the young one, once it is made -
@@ -216,6 +218,9 @@ struct ClassHooks {
     u32 (*consumes)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
     void (*named)(Game& g, u32 row) = nullptr;
+    // canReplaceCurrentItem: would it have what it `found` in the place of what it has in this slot? "super." is
+    // pickup::can_replace.
+    Answer (*replaces)(const Game& g, u32 row, const item::ItemStack& found, const item::ItemStack& current, u32 slot) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
     Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // canPickUpLoot, where it is not the flag: asked where Mob.aiStep asks it, for its tag, and by a Brain that sends it after an
@@ -223,7 +228,11 @@ struct ClassHooks {
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
     double (*pickup_reach)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
+    std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+    // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
+    Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).
