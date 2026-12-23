@@ -791,11 +791,11 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
 }
 
-// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's: "!isInvisible() && !isMarker()".
+// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's, in its place: "!isInvisible() &&
+// !isMarker()".
 bool Game::can_be_seen(u32 row) const {
     if (row < players_.size() && (players_[row].spectator() || (ents_.flags[row] & entity::flag::kGone))) return false;
-    if (!alive(row)) return false;
-    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return true;
+    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return alive(row);
     const entity::Cold* c = ents_.cold(row);
     return !(c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker)));
 }

@@ -36828,7 +36828,7 @@ def a_mob_is_heard_to_swim(srv: Server):
 def who_breathes_water_gasps_out_of_it(srv: Server):
     """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
     gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
-    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    NoAI ("if (!isNoAi())", in their baseTick): four points a tick come back to them, as to anybody (increaseAirSupply). A fish all the same. In water all of the air is back at once - and in the rain an
     axolotl's (isInWaterOrRain), nobody else's."""
     a = wet_start(srv)
     x, y, z = SPAWN
@@ -36839,18 +36839,18 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
                         f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
     air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
     health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
-    still = {"nautilus_still": -18, "axolotl_still": -18}
+    still = lambda ticks: {tag: -18 + 4 * ticks for tag in ("nautilus_still", "axolotl_still")}      # noqa: E731
     had, hits = health(), len(a.damage_events)
     step_game(a, 1)
-    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    assert air() == {tag: -19 for tag in who} | still(1) and health() == had, (air(), health())
     step_game(a, 1)
-    assert air() == {tag: 0 for tag in who} | still, air()
-    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    assert air() == {tag: 0 for tag in who} | still(2), air()
+    assert health() == {tag: h - (0.0 if tag in still(2) else 2.0) for tag, h in had.items()}, (had, health())
     DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
     assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
         (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
     step_game(a, 1)
-    assert air() == {tag: -1 for tag in who} | still, air()
+    assert air() == {tag: -1 for tag in who} | still(3), air()
     # ---- into the water: about each of the two that dry out
     for tag in ("nautilus", "axolotl"):
         px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
@@ -36863,7 +36863,7 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
     run_command(a, "weather rain 1d")
     step_game(a, 40)
     for i, kind in enumerate(("nautilus", "axolotl")):
-        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+        run_command(a, f'summon {kind} {x - 14} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')     # (where that water has not run)
     step_game(a, 3)
     got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
     assert got == ["97s", "6000s"], got
@@ -47365,7 +47365,9 @@ OWN_KEYS = {
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
     "axolotl": {"Variant": "3", "FromBucket": "1b",
                 "Brain": '{memories: {"minecraft:has_hunting_cooldown": {value: 1b, ttl: 900L}}}'},
-    "tadpole": {"Age": "1234", "AgeLocked": "1b"},
+    "tadpole": {"Age": "1234", "AgeLocked": "1b", "FromBucket": "1b"},      # (the last of every one: "fromBucket() { return true; }")
+    "cod": {"FromBucket": "1b"}, "salmon": {"type": '"large"', "FromBucket": "1b"}, "pufferfish": {"PuffState": "2", "FromBucket": "1b"},
+    "tropical_fish": {"Variant": "918529", "FromBucket": "1b"},      # (a betty, red and white)
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "turtle": {"home_pos": "[I; 1, -60, 3]", "has_egg": "1b"},
     "glow_squid": {"DarkTicksRemaining": "77"},

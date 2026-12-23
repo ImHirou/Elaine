@@ -3330,6 +3330,21 @@ class Game {
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
+    // Level.getEntitiesOfClass, of what lives, moves or stands in a grid: `fn(row)` for whoever touches `area` - players that
+    // watch or are dead among them -, in the order of the grids' cells, where vanilla has that of its entity sections. `fn` makes
+    // and removes nobody.
+    template <class Fn>
+    void each_near(const world::Aabb& area, Fn&& fn) const {
+        const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+        const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+        const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+        const auto look = [&](u32 slot) {
+            const u32 row = ents_.by_slot(slot);
+            if (row != kNone && world::intersects(area, box_of(row)) && in_search(row, area)) fn(row);
+        };
+        push_grid_.for_each(x0, z0, x1, z1, look);
+        still_grid_.for_each(x0, z0, x1, z1, look);
+    }
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
@@ -5905,6 +5920,7 @@ class Game {
     std::vector<ArmSwing> arm_swings_;
     std::vector<u32> push_scratch_;
     std::vector<entity::Handle> sleep_scratch_;                   // start_sleep_in_bed: what lives near a bed
+    std::vector<entity::Handle> stung_scratch_;                   // whom a pufferfish touches (mob_fish.cpp)
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much
