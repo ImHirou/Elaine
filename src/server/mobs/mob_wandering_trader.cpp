@@ -46,9 +46,9 @@ struct ClassCode<WanderingTrader> {
     // ---- UseItemGoal
 
     // "level().isDarkOutside() && !isInvisible()", "level().isBrightOutside() && isInvisible()" - where time stands still it is
-    // neither. (What it drank shows with the end of the tick: LivingEntity.updateDirtyEffects. It takes thirty-two ticks, so what
-    // it began as its goals looked is done as they look again: they find it as it was, and it takes another. Vanilla's drinks
-    // twice.)
+    // neither. (What it drank shows in the next tick, ahead of the entities: ServerEntity.sendChanges, updateDataBeforeSync,
+    // LivingEntity.updateDirtyEffects. It takes thirty-two ticks, so what it began as its goals looked is done as they look
+    // again: they find it as it was, and it takes another. Vanilla's drinks twice.)
     static bool drink_can_use(T& t, const Row& row, void*) {
         const bool unseen = (t.g.ents_.shared_flags[t.row] >> entity::shared_flag::kInvisible) & 1;
         return row.n == kPotion ? !unseen && t.g.dark_outside() : unseen && t.g.bright_outside();
@@ -73,12 +73,14 @@ struct ClassCode<WanderingTrader> {
 
     // ---- TradeWithPlayerGoal
 
-    // "isAlive(), !isInWater(), onGround(), !wasHurtRecently()", and whom it trades with within four blocks.
+    // "isAlive(), !isInWater(), onGround(), !wasHurtRecently()", and whom it trades with within four blocks. (wasHurtRecently:
+    // "hurtTime > 0" - which vanilla counts down in the base tick, ahead of the goals, and this server behind the thought,
+    // Game::tick_vitals: there is one more of it here.)
     static bool trade_can_use(T& t, const Row&, void*) {
         const Game& g = t.g;
         const u32 pi = g.trading_player(t.row);
         if (LIKELY(pi == kNone)) return false;
-        if (!g.alive(t.row) || t.self.in_water || !t.self.on_ground || g.movers_[t.slot].vitals.hurt_time > 0) return false;
+        if (!g.alive(t.row) || t.self.in_water || !t.self.on_ground || g.movers_[t.slot].vitals.hurt_time > 1) return false;
         const double dx = t.self.x - g.ents_.x[pi], dy = t.self.y - g.ents_.y[pi], dz = t.self.z - g.ents_.z[pi];
         return !(dx * dx + dy * dy + dz * dz > 16.0);
     }

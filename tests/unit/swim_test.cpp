@@ -404,3 +404,30 @@ TEST(Swim, AGoalMovesItsMobBeforeItsTickDoes) {
     EXPECT_EQ(b.last[0].to[1], kMidY + 0.25);
     EXPECT_EQ(b.last[1].to[1], kMidY + 0.5);
 }
+
+// ...and three of them - up for air (BreathAirGoal), behind a boat and behind a nautilus that somebody steers
+// (FollowPlayerRiddenEntityGoal, twice: it has no flag) -: four moves, and none is forgotten (Entity.movementThisTick: a list).
+TEST(Swim, EveryMoveOfATickIsKept) {
+    Tank tank;
+    phys::World world{tank.dim, tank.cells};
+    const phys::Kind dolphin = phys::living_kind(entity_type::kDolphin);
+    phys::Motion m{{0.5, kMidY - 0.5, 0.5}, {0.0, 0.25, 0.0}};
+    phys::Body b;
+    b.keeps_up = true;
+    const phys::Steer steer;
+    ASSERT_EQ(phys::living_begin(world, dolphin, m, b), phys::Fate::kStays);
+    for (u32 goal = 0; goal < 3; ++goal) phys::stroke(world, dolphin, m, b, steer, 0.02f, 0.0f);
+    EXPECT_EQ(b.moves, 3);
+    phys::Steer own;
+    phys::living_move(world, dolphin, m, b, own, 0.0f);
+    ASSERT_EQ(b.finals, 4);
+    for (u32 i = 0; i < 4; ++i) {
+        EXPECT_EQ(b.last[i].from[1], kMidY - 0.5 + 0.25 * i) << i;
+        EXPECT_EQ(b.last[i].to[1], kMidY - 0.25 + 0.25 * i) << i;
+    }
+    // The next tick has one move, in the place of the first.
+    ASSERT_EQ(phys::living_begin(world, dolphin, m, b), phys::Fate::kStays);
+    phys::living_move(world, dolphin, m, b, own, 0.0f);
+    EXPECT_EQ(b.finals, 1);
+    EXPECT_EQ(b.last[0].from[1], kMidY + 0.5);
+}

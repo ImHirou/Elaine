@@ -24,10 +24,10 @@ def record(p) -> dict:
     def put(local: tuple, block: str) -> None:
         lock.console(f"setblock {at(local)} minecraft:{block}")
 
-    def located(what: str, local: tuple = (8, 0, 8)) -> list:
-        """What an operator is answered who asks from a block of the plot. (The coordinates of the answer are of the world: from there.)"""
+    def located(what: str) -> list:
+        """What A is answered, who stands west of the plot. (The coordinates of the answer are of the world: from the plot's middle.)"""
         mark = len(a.log)
-        a.c.send("chat_command", mc.mc_str(f"execute positioned {at(local)} run locate poi {what}"))
+        a.c.send("chat_command", mc.mc_str(f"locate poi {what}"))
         lock.sync()
         said = [mc.Reader(bytes.fromhex(data)).nbt() for kind, data in a.log[mark:] if kind == "system_chat"]
         lines = []
@@ -44,7 +44,7 @@ def record(p) -> dict:
     begin()
     put((11, 0, 12), "red_bed[part=head]")
     put((3, 0, 8), "red_bed[part=foot]")            # (a foot is none)
-    put((8, 6, 8), "bell[attachment=ceiling]")       # (six off, and the bed five)
+    put((8, 6, 8), "bell[attachment=ceiling]")
     put((2, 0, 8), "lodestone")
     put((12, 0, 5), "water_cauldron[level=1]")
     lock.run(1)

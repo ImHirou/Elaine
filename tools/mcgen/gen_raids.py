@@ -6,8 +6,8 @@ each type a wave (Raid$RaiderType), and of each of those types whether it may le
 heard to celebrate with (Raider.getCelebrateSound); where a raid can begin and a patrol come (the environment attributes
 gameplay/can_start_raid and gameplay/can_pillager_patrol_spawn: dimension types, biomes, a timeline).
 
-PORTED holds the classes server/mobs/raids.cpp, patrols.cpp, server/blocks/bells.cpp and the two omens of server/entities/effects.cpp
-are ports of to the jar: a digest a class. (The goals of raiders are gen_mobs.GOALS'.)
+PORTED holds the classes server/mobs/raids.cpp, spawner_patrols.cpp, server/blocks/bells.cpp and the two omens of
+server/entities/effects.cpp are ports of to the jar: a digest a class. (The goals of raiders are gen_mobs.GOALS'.)
 """
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ CAN_START, CAN_PATROL = "minecraft:gameplay/can_start_raid", "minecraft:gameplay
 def emit(hdr: str, version: str, game: dict, data, static_regs: dict) -> str:
     wrong = {cls: now for cls, want in PORTED.items() if (now := gen_mobs._digest(version, cls)) != want}
     if wrong:
-        die("the raids' classes are other than the port was written against - read them, change server/mobs/raids.cpp, patrols.cpp, "
-            "server/blocks/bells.cpp or server/entities/effects.cpp, then gen_raids.PORTED:\n" +
+        die("the raids' classes are other than the port was written against - read them, change server/mobs/raids.cpp, "
+            "spawner_patrols.cpp, server/blocks/bells.cpp or server/entities/effects.cpp, then gen_raids.PORTED:\n" +
             "\n".join(f'    "{cls}": "{now}",' for cls, now in wrong.items()))
     entities = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
     sounds = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()}
@@ -90,6 +90,10 @@ def emit(hdr: str, version: str, game: dict, data, static_regs: dict) -> str:
     raider_types = [t["name"].split(":", 1)[1] for t in game["entities"]["types"] if "Raider" in t["class"]]
     if set(raider_types) != set(RAIDERS) or not {name for name, _ in waves} <= set(RAIDERS):
         die(f"the raiders are {sorted(raider_types)}, gen_raids.RAIDERS has {sorted(RAIDERS)}")
+    # (A bell asks for the tag: gen::mobs::kRaiders are the types of the class.)
+    tagged = json.loads(data.zip.read("data/minecraft/tags/entity_type/raiders.json"))["values"]
+    if sorted(tagged) != sorted("minecraft:" + n for n in RAIDERS):
+        die(f"#minecraft:raiders is {tagged}, and not whoever is a Raider: read BellBlockEntity again, and server/blocks/bells.cpp")
     if gen_mobs._methods(version, "net.minecraft.world.entity.monster.PatrollingMonster").get("canBeLeader") != ["return 1;"]:
         die("PatrollingMonster.canBeLeader does not say yes")
     kinds = []

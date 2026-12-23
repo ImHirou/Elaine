@@ -24,7 +24,6 @@
 #include "server/mobs/piglin_ai.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 #include "ai/navigation.hpp"
@@ -488,27 +487,23 @@ void ClassCode<Piglin>::throw_somewhere(T& t, std::span<const ItemStack> stacks)
     throw_to(t, stacks, at);
 }
 
-// throwItemsTowardPos: its off arm swings, and each goes the way of a block above the place (BehaviorUtils.throwItem: from a
-// little under its eyes, at 0.3 of a block a tick, and it is a thing it has thrown).
+// throwItemsTowardPos: its off arm swings, and each goes the way of a block above the place (BehaviorUtils.throwItem).
 void ClassCode<Piglin>::throw_to(T& t, std::span<const ItemStack> stacks, const double (&at)[3]) {
     Game& g = t.g;
     if (stacks.empty()) return;
     g.swing(t.row, cb::SwingAnimation::kOffHand, {}, false);  // "swing(OFF_HAND, SwingAnimation.DEFAULT)"
+    const double above[3] = {at[0], at[1] + 1.0, at[2]};
     for (const ItemStack& stack : stacks) {
-        const entity::Store& e = g.ents_;
-        const double x = e.x[t.row], y = e.y[t.row], z = e.z[t.row];
-        double v[3] = {at[0] - x, at[1] + 1.0 - y, at[2] - z};
-        const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);  // Vec3.normalize
-        for (double& a : v) a = (length < 9.999999747378752E-6 ? 0.0 : a / length) * 0.30000001192092896;
-        const double hand = y + static_cast<double>(g.size_of(t.row).eyes) - static_cast<double>(0.3f);
-        const Uuid thrower = e.uuid[t.row];
         if (!stack.empty()) {
-            if (const u32 item = g.spawn_item(stack, x, hand, z, v[0], v[1], v[2], 10); item != kNone)
-                g.set_item_thrower(item, thrower);
+            Behaviors::throw_item(g, t.slot, stack, above);
         } else if (!g.ents_.full()) {
             // "new ItemEntity(level, x, y, z, ItemStack.EMPTY)": an item of nothing, which whoever sees it is shown, and which is
             // gone with its first tick (ItemEntity.tick: "if (getItem().isEmpty()) discard()").
-            const u32 row = g.ents_.by_slot(g.summon(entity_type::kItem, x, hand, z, g.random_float() * 360.0f));
+            const double from[3] = {g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row]};
+            double v[3];
+            pickup::throw_velocity(from, above, Behaviors::kThrow, v);
+            const double hand = from[1] + static_cast<double>(g.size_of(t.row).eyes) - static_cast<double>(0.3f);
+            const u32 row = g.ents_.by_slot(g.summon(entity_type::kItem, from[0], hand, from[2], g.random_float() * 360.0f));
             g.ents_.vx[row] = v[0], g.ents_.vy[row] = v[1], g.ents_.vz[row] = v[2];
             g.tracker_.created_with_velocity(row);
         }
@@ -521,18 +516,10 @@ void ClassCode<Piglin>::throw_to(T& t, std::span<const ItemStack> stacks, const 
 void ClassCode<Piglin>::pick_up_item(T& t, u32 lies) {
     Game& g = t.g;
     stop_walking(t);
-    u32 item = g.ents_.by_slot(lies);
-    const ItemStack found = g.ents_.item[item];
+    const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
     const u32 count = found.item() == it::kGoldNugget ? found.count() : 1;
-    // LivingEntity.take(entity, count): whoever sees the item sees it go to the piglin - and takes that many off it by that.
-    g.scratch_.clear();
-    write_packet(g.scratch_, g.s_.compression_threshold, cb::TakeItemEntity{g.ents_.net_id(item), g.ents_.net_id(t.row), count});
-    g.tracker_.broadcast(item, {g.scratch_.data, g.scratch_.len}, g.out_.data());
-    g.ents_.item[item].shrink(count);
-    if (g.ents_.item[item].empty()) {
-        g.remove_item(lies);
-        t.row = g.ents_.by_slot(t.slot);
-    }
+    g.take_item(t.row, lies, count);
+    t.row = g.ents_.by_slot(t.slot);
     ItemStack taken = found.with_count(count);
     if (loved(taken)) {
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryTimeTryingToReachAdmireItem);
@@ -866,6 +853,12 @@ bool ClassCode<Piglin>::pick_up(Game& g, u32 slot, u32 lies) {
     return true;
 }
 
+// InventoryCarrier.getInventory
+std::span<const ItemStack> ClassCode<Piglin>::inventory(const Game& g, u32 row) {
+    const ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+    return m ? std::span<const ItemStack>{state(*m).inventory} : std::span<const ItemStack>{};
+}
+
 // performRangedAttack: "performCrossbowAttack(this, 1.6f)"
 void ClassCode<Piglin>::ranged(T& t, u32, float) { t.g.perform_crossbow_attack(t, kCrossbowPower); }
 
@@ -894,7 +887,8 @@ constinit const ClassHooks kHooksPiglin = {.step = ClassCode<Piglin>::step,
                                            .replaces = ClassCode<Piglin>::replaces,
                                            .wants = ClassCode<Piglin>::wants,
                                            .preferred_weapon = ClassCode<Piglin>::preferred_weapon,
-                                           .pick_up = ClassCode<Piglin>::pick_up};
+                                           .pick_up = ClassCode<Piglin>::pick_up,
+                                           .inventory = ClassCode<Piglin>::inventory};
 
 // ---------------------------------------------------------------------------- PiglinBrute
 

@@ -28,7 +28,6 @@
 #include "phys/mth.hpp"
 #include "worldgen/random.hpp"
 
-#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -36,7 +35,6 @@ namespace server {
 using namespace proto;
 namespace attr = entity::attr;
 namespace entity_type = proto::gen::entity_type;
-namespace fx = proto::gen::effect;
 namespace pose = proto::gen::pose;
 
 namespace {
@@ -77,10 +75,8 @@ struct ClassCode<Breeze> {
     static u8 pose_of(const T& t) { return t.g.ents_.pose[t.row]; }
     // "LivingEntity.lookAt(EntityAnchorArgument.Anchor.EYES, pos)": all of it is turned there at once, its body too.
     static void look_at(T& t, double x, double y, double z) {
-        const double xd = x - t.self.x, yd = y - t.self.eye_y(), zd = z - t.self.z;
-        const double sd = std::sqrt(xd * xd + zd * zd);
-        t.self.pitch = phys::clamp_pitch(ai::wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))));
-        t.self.yaw = ai::wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+        const auto [yaw, pitch] = phys::turned_along(x - t.self.x, y - t.self.eye_y(), z - t.self.z);
+        t.self.pitch = pitch, t.self.yaw = yaw;
         t.self.head_yaw = t.self.yaw;
         t.mind.body_yaw = t.self.head_yaw;
     }
@@ -257,7 +253,7 @@ struct ClassCode<Breeze> {
         return has(t, mobs::kMemoryAttackTarget) && has(t, mobs::kMemoryBreezeShoot);
     }
     // tick: it looks at their feet - and once it has aimed it shoots at three tenths of their height, at eight of who sits on
-    // something, the straighter the harder the game is.
+    // something. The easier the game is, the straighter: by one, three and seven times what a shot is off by.
     static void shoot_tick(T& t, const Row&, void*) {
         Game& g = t.g;
         const u32 target = Behaviors::attack_target(t);
@@ -271,7 +267,7 @@ struct ClassCode<Breeze> {
         const double at_height =
             static_cast<double>(g.size_of(target).height) * (g.is_passenger(target) ? 0.8 : 0.3);  // getY(..)
         const double way[3] = {tx - t.self.x, ty + at_height - from[1], tz - t.self.z};
-        // "(float) (5 - level.getDifficulty().getId() * 4)": what is less than nothing spreads as much
+        // "(float) (5 - level.getDifficulty().getId() * 4)": 1, -3, -7 - and what is less than nothing spreads as much
         const float uncertainty = static_cast<float>(5 - static_cast<i32>(g.difficulty_) * 4);
         if (LIKELY(!g.ents_.full())) {
             g.shoot_wind_charge(from, way, {}, kShotPower, uncertainty, entity_type::kBreezeWindCharge, t.row);
@@ -286,7 +282,8 @@ struct ClassCode<Breeze> {
     }
 
     static bool stuck_can_start(T& t, const Row&, void*) {
-        return t.g.is_passenger(t.row) || t.self.in_water || t.g.ents_.effects.has(t.slot, fx::kLevitation);
+        // (hasEffect(LEVITATION), as this tick's turn of its effects leaves it: Game::moving_effects.)
+        return t.g.is_passenger(t.row) || t.self.in_water || t.g.movers_[t.slot].body.levitation != 0;
     }
     static void stuck_start(T& t, const Row&, void*) { remember(t, mobs::kMemoryBreezeShoot, kShootsAfterSlide); }
 

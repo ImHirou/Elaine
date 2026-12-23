@@ -49,6 +49,9 @@ Verdict tag_component(u32 type, nbt::Tag tag, base::ByteBuf& out);
 // The value of component `type` out of the tag its Codec reads, appended in the wire form.
 // kMalformed: the Codec answers with an error.
 Verdict value_from_nbt(u32 type, nbt::Tag value, base::ByteBuf& out);
+// The value of suspicious_stew_effects as an entity's tag is read (TagValueInput.read: of an error "error.partialValue()", which
+// ListCodec makes of the entries that are good): a bad one is left out, and only what is no list is none (false).
+bool stew_effects_from_nbt(nbt::Tag list, base::ByteBuf& out);
 // A stored value as the entry `name` of the compound that is open.
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name);
 

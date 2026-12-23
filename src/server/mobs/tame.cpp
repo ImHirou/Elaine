@@ -197,9 +197,10 @@ bool Game::same_owner(u32 row, u32 other) {
     return one.some == its.some && (!one.some || one.id == its.id);
 }
 
-// Entity.considersEntityAsAlly - by its team, and there are none -, and the two classes that have one of their own: what is tame
-// takes its owner's side and sides with whom that one sides (TamableAnimal), an illager with its friends (AbstractIllager:
-// "other. is(EntityTypeTags.ILLAGER_FRIENDS)", which are the types of its class: gen_mobs holds them to that).
+// Entity.considersEntityAsAlly - by its team, and there are none -, and the classes that have one of their own: what is tame
+// takes its owner's side and sides with whom that one sides (TamableAnimal), an allay is with whom it likes (the hook `ally`), an
+// illager with its friends (AbstractIllager: "other.is(EntityTypeTags.ILLAGER_FRIENDS)", which are the types of its class:
+// gen_mobs holds them to that).
 bool Game::considers_ally(u32 row, u32 other) {
     if (is_tame(row)) {
         const u32 owner = root_owner(row);
@@ -334,6 +335,13 @@ void Game::tell_owner_of_death(u32 row) {
     if (LIKELY(!owner.some) || !show_death_messages_) return;
     if (const u32 who = owner_of(row); who != kNone) {
         if (who < players_.size()) system_message(who, death_message(row));
+        return;
+    }
+    // One that left in this very loop is out of the level, and not on the others' list yet: it reads it where it arrives
+    // (Departure::after) - vanilla has it there already.
+    entity::Ref leaver = owner;
+    if (const u32 who = referred(leaver, true); who < players_.size()) {
+        if (dirty_[who] & kLeaving) system_message(who, death_message(row));
         return;
     }
     if (!others_.who(owner.id)) return;

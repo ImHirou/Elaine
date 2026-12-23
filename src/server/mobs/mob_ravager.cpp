@@ -181,6 +181,7 @@ struct ClassCode<Ravager> {
     // aiStep, behind "super.aiStep()" - whose applyEffectsFromBlocks tells the crops. Its speed goes a tenth of the way a tick to
     // what it should be, and is nought at once while it may not move: written where that makes it another alone.
     static bool after(Game& g, u32 slot, u32 row, ai::Mind& m) {
+        if (g.dead_or_dying(row)) return false;  // (no block is told of one that is not alive: Entity.checkInsideBlocks)
         const bool griefs = g.mob_griefing_;
         const bool moved = !g.movers_[slot].asleep;  // (what rests where it was has nothing new about it: a block wakes it)
         if (griefs && moved && !tramples(g, slot)) return false;

@@ -17,11 +17,10 @@
 //     (apply_effect_tick) - when it begins (absorption), when its holder is hurt (infested) and
 //     when it is gone for good (weaving, wind charged).
 //
-// An effect that has no consequence on this server is kept, ticked, shown and saved all the same:
-// the raid omen (no raid; a bad omen would become one in a village, and becomes a trial omen where a
-// trial spawner sees its holder: server/blocks/trial_spawners.cpp), hero of the village, luck (no loot table here has bonus
-// rolls), oozing (a slime has no size here: none is made), and what only a client makes something of (night vision, nausea,
-// darkness).
+// An effect that has no consequence on this server is kept, ticked, shown and saved all the same: luck (no loot table here has
+// bonus rolls), oozing (a slime has no size here: none is made), and what only a client makes something of (night vision,
+// nausea, darkness). A bad omen is a raid omen where its holder is in a village, and that a raid when it ends (apply_effect_tick;
+// server/mobs/raids.cpp) - or a trial omen, where a trial spawner sees its holder (server/blocks/trial_spawners.cpp).
 //
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>
@@ -31,6 +30,7 @@
 #include "item/food.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/mobs/raids.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -194,7 +194,7 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         changed = true;
         // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
         if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
-            play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+            play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
         queue_effects(row);
     } else if (have->update(e)) {
         on_effect_updated(row, have->now, true);
@@ -202,6 +202,14 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
     }
     effect_started(row, e);  // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became
     return changed;
+}
+
+// addEffect of a mob to itself, out of its goals. A tick of vanilla's counts its effects (LivingEntity.baseTick) and then has it
+// think (aiStep), so that what a goal gives it has its first turn in the next one. Here they are counted behind the thought
+// (tick_base_health), in the same tick: it is given the tick more that this takes, which nobody sees it have.
+bool Game::add_own_effect(u32 row, entity::Effect e) {
+    if (!e.infinite()) ++e.duration;
+    return add_effect(row, e);
 }
 
 // MobEffectUtil.addEffectToPlayersAround(level, source, position, radius, effectInstance, displayEffectLimit): of the players in
@@ -320,9 +328,25 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
         case fx::kKindSaturation:  // "if (mob instanceof Player player) player.getFoodData().eat(amplification + 1, 1.0f)"
             if (row < players_.size()) food_eat(players_[row].food, amplifier + 1, 1.0f);
             break;
-        // BadOmenMobEffect: a raid omen where its holder stands in a village - and there is no
-        // village here to stand in (ServerLevel.isVillage: no points of interest). RaidOmenMobEffect:
-        // a raid at the place a bad omen left, which nothing left.
+        case fx::kKindBadOmen: {
+            // BadOmenMobEffect, of a player who is no spectator, and not in peace: "if (level.isVillage(blockPosition())) { raid
+            // = level.getRaidAt(blockPosition()); if (raid == null || raid.getRaidOmenLevel() < raid.getMaxRaidOmenLevel()) {
+            // player.addEffect(new MobEffectInstance(MobEffects.RAID_OMEN, 600, amplification));
+            // player.setRaidOmenPosition(blockPosition()); return false; } }"
+            if (row >= players_.size() || players_[row].spectator() || difficulty_ == Difficulty::kPeaceful) break;
+            const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
+            if (LIKELY(!is_village(at))) break;
+            if (const Raid* raid = raid_at(at); raid && raid->omen_level >= Raid::kMaxOmenLevel) break;
+            add_effect(row, entity::Effect{600, static_cast<u8>(fx::kRaidOmen), e.amplifier});
+            players_[row].has_raid_omen_at = true, players_[row].raid_omen_at = at;
+            return false;
+        }
+        case fx::kKindRaidOmen:
+            // RaidOmenMobEffect, likewise, in its last tick: a raid where the bad omen ended, if it came of one.
+            if (row >= players_.size() || players_[row].spectator() || !players_[row].has_raid_omen_at) break;
+            create_or_extend_raid(row, players_[row].raid_omen_at);
+            players_[row].has_raid_omen_at = false;
+            return false;
         default: break;
     }
     row = ents_.resolve(self);
@@ -371,7 +395,7 @@ void Game::consume_effects(u32 row, std::span<const gen::food::Consumed> effects
                 break;
             case gf::kClearAllEffects: remove_all_effects(row); break;
             default:  // PlaySoundConsumeEffect: "level.playSound(null, user.blockPosition(), sound, user.getSoundSource(), 1, 1)"
-                play_sound(c.sound, gp::kEntity[ents_.type[row]].sound_source, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
+                play_sound(c.sound, sound_source(row), static_cast<double>(floor_int(ents_.x[row])) + 0.5,
                            static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
                            1.0f, 1.0f);
                 break;
@@ -433,8 +457,9 @@ bool Game::death_protection(u32 row, const DamageSource& source) {
 // by the tick, then has a tick less; one at its end gives way to what lay under it, or goes. An
 // effect's tick may take the entity's life and more: false, and the entity is gone.
 //
-// Vanilla walks the map's keys and stops where the map changed under it (it catches the
-// exception): nothing an effect of this server does by the tick adds an effect, so it walks them all.
+// Vanilla walks the map's keys and stops where the map changed under it (it catches the exception), before it takes off the one
+// it was at: so a bad omen that became a raid omen is there for a tick more, and what stands behind it - or behind a wither whose
+// hit a totem took, which changed all there is - has no tick in that one.
 bool Game::tick_effects(u32 row) {
     const entity::Handle self = ents_.handle(row);
     const u32 slot = ents_.slot[row];
@@ -447,15 +472,17 @@ bool Game::tick_effects(u32 row) {
         const u32 effect = order[i];
         Active* a = ents_.effects.find(slot, effect);
         if (a == nullptr) continue;  // (gone since: a death)
-        bool keep = a->now.remaining();
+        bool keep = a->now.remaining(), changed = false;
         if (keep) {
             const i32 count = a->now.infinite() ? tick_count(row) : a->now.duration;
             if (applies_this_tick(fx::kInfo[effect].kind, count, a->now.amplifier)) {
                 const entity::Effect now = a->now;
+                const u64 there = ents_.effects.mask(slot);
                 keep = apply_effect_tick(row, now);
                 if (row == kNone) return false;
+                changed = ents_.effects.mask(slot) != there;
                 a = ents_.effects.find(slot, effect);  // (a hit made entities; the records may have moved)
-                if (a == nullptr) continue;
+                if (a == nullptr) break;
             }
         }
         if (keep) {
@@ -467,6 +494,7 @@ bool Game::tick_effects(u32 row) {
             keep = a->now.remaining();
         }
         if (!keep) {
+            if (UNLIKELY(changed)) break;
             Active gone;
             ents_.effects.take(slot, effect, gone);
             on_effect_removed(row, gone.now);
@@ -474,6 +502,7 @@ bool Game::tick_effects(u32 row) {
         } else if (a->now.duration % 600 == 0) {
             on_effect_updated(row, a->now, false);
         }
+        if (UNLIKELY(changed)) break;
     }
     if (attributes) refresh_attributes(row);  // onEffectsRemoved: "refreshDirtyAttributes()"
     return ents_.resolve(self) != kNone;

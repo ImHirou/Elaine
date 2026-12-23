@@ -35,4 +35,29 @@ inline bool can_add_to(std::span<const ItemStack> slots, const ItemStack& stack)
     });
 }
 
+// Container.countItem: how many of an item there are in all of them.
+inline i32 count_of(std::span<const ItemStack> slots, u32 item) {
+    i32 n = 0;
+    for (const ItemStack& s : slots)
+        if (!s.empty() && s.item() == item) n += static_cast<i32>(s.count());
+    return n;
+}
+// removeItemType: so many of an item, from the last slot back to the first. How many there were to take.
+inline u32 remove_type(std::span<ItemStack> slots, u32 item, u32 count) {
+    u32 removed = 0;
+    for (usize i = slots.size(); i-- > 0 && removed < count;) {
+        ItemStack& s = slots[i];
+        if (s.empty() || s.item() != item) continue;
+        const u32 n = std::min(count - removed, s.count());
+        s.shrink(n);
+        removed += n;
+    }
+    return removed;
+}
+// Container.hasAnyOf(items)
+inline bool has_any_of(std::span<const ItemStack> slots, std::span<const unsigned short> items) {
+    return std::ranges::any_of(
+        slots, [&](const ItemStack& s) { return !s.empty() && std::ranges::find(items, s.item()) != items.end(); });
+}
+
 }  // namespace item

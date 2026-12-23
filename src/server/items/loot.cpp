@@ -301,7 +301,7 @@ struct Run {
             case rows::cond::kEntityType:
             case rows::cond::kEntityVehicle:
             case rows::cond::kEntityFlag:
-            case rows::cond::kEntityNever:
+            case rows::cond::kRaider:
             case rows::cond::kSlimeSize:
             case rows::cond::kSheep:
             case rows::cond::kFrogVariant:
@@ -332,7 +332,9 @@ struct Run {
                             if (who->mainhand->enchantment_level(rows::kSetItems[set.first + i]) > 0) return true;
                         return false;
                     }
-                    default: return false;  // kEntityNever
+                    // "raider.hasRaid() == hasRaid && raider.isCaptain() == isCaptain"
+                    case rows::cond::kRaider: return who->raider == static_cast<i32>(c.a | c.b << 1);
+                    default: return false;
                 }
             }
             default: return false;
@@ -847,6 +849,12 @@ bool repairs(u32 item, u32 with) {
     const u32 set = item < std::size(rows::kRepairable) ? rows::kRepairable[item] : rows::kNone;
     return set != rows::kNone && in_set(set, with);
 }
+bool mends(const ItemStack& stack, const ItemStack& with) {
+    using State = item::Patches::State;
+    if (stack.has_patch() && item::patches().find(stack.patch(), item::component::kRepairable).state == State::kRemoved)
+        return false;
+    return repairs(stack.item(), with.item());
+}
 
 bool never_drops(const ItemStack& stack) {
     bool never = false;
@@ -929,8 +937,7 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 //
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
-// What nothing here keeps is as an entity is made: a slime is the smallest; no pillager
-// leads a raid (a vindicator may be a captain; its table does not ask).
+// What nothing here keeps is as an entity is made: a slime is the smallest.
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
@@ -1019,7 +1026,7 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
         w.type = ents_.type[r];
         w.living = living(r);
         const entity::Cold* c = ents_.cold(r);
-        w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
+        w.on_fire = on_fire(r);
         // (Whether it is young, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a
         // frog's.)
         loot_who(r, w);

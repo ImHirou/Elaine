@@ -741,6 +741,16 @@ void effect_details_to(Reader& in, nbt::Writer& w) {
         w.end_compound();
     }
 }
+// SuspiciousStewEffects.Entry.CODEC. False: it is none.
+bool stew_entry_from(Tag t, Out& out) {
+    u32 id;
+    if (t.type != nbt::kCompound || !as_entry(t.get("id"), sreg::kMobEffectNames, id)) return false;
+    i32 duration = 160;  // lenientOptionalFieldOf: a duration that is no number is the default
+    if (const Tag d = t.get("duration"); d && d.numeric()) duration = d.as_int();
+    out.varint(id);
+    out.varint(static_cast<u32>(duration));
+    return true;
+}
 Verdict effect_from(Tag t, Out& out) {
     u32 id;
     if (t.type != nbt::kCompound || !as_entry(t.get("id"), sreg::kMobEffectNames, id)) return kBad;
@@ -916,6 +926,12 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(static_cast<u32>(v));
             return kOk;
         }
+        case component::kVillagerFood: {  // VillagerFood.CODEC: {nutrition: ExtraCodecs.POSITIVE_INT}
+            i32 v;
+            if (t.type != nbt::kCompound || !as_int(t.get("nutrition"), v) || v <= 0) return kBad;
+            out.varint(static_cast<u32>(v));
+            return kOk;
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed: return t.type == nbt::kCompound ? kOk : kBad;  // Unit.CODEC: a map, of whatever
@@ -1053,14 +1069,8 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kSuspiciousStewEffects: {
             if (!t.collection()) return kBad;
             out.varint(t.size());
-            for (const Tag e : t.elements()) {
-                u32 id;
-                if (e.type != nbt::kCompound || !as_entry(e.get("id"), sreg::kMobEffectNames, id)) return kBad;
-                i32 duration = 160;  // lenientOptionalFieldOf: a duration that is no number is the default
-                if (const Tag d = e.get("duration"); d && d.numeric()) duration = d.as_int();
-                out.varint(id);
-                out.varint(static_cast<u32>(duration));
-            }
+            for (const Tag e : t.elements())
+                if (!stew_entry_from(e, out)) return kBad;
             return kOk;
         }
         case component::kFireworkExplosion: return explosion_from(t, out);
@@ -1408,6 +1418,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.put_int("value", static_cast<i32>(in.varint()));
             w.end_compound();
             break;
+        case component::kVillagerFood:
+            w.begin_compound(name);
+            w.put_int("nutrition", static_cast<i32>(in.varint()));
+            w.end_compound();
+            break;
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed:
@@ -1713,6 +1728,18 @@ Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out) {
     Out to_raw{raw};
     if (const Verdict v = from(type, value, to_raw); v != kOk) return v;
     return check_value(type, {raw.data, raw.len}, out, Known::kTexts);
+}
+
+bool stew_effects_from_nbt(Tag list, base::ByteBuf& out) {
+    if (!list || !list.collection()) return false;
+    base::ByteBuf good;
+    Out entries{good};
+    u32 n = 0;
+    for (const Tag e : list.elements()) n += stew_entry_from(e, entries);
+    Out to{out};
+    to.varint(n);
+    out.append(good.data, good.len);
+    return true;
 }
 
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name) {

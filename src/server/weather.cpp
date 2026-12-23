@@ -24,22 +24,27 @@ namespace server {
 
 using namespace proto;
 
-// Level.isRainingAt(pos) - precipitationAt(pos) is RAIN: it rains; the sky is open over the block
-// (canSeeSky: the sky's light there is whole); nothing that stops what moves stands at its height
-// or above (the heightmap MOTION_BLOCKING); and its biome is one that has rain, warm enough at that
-// height for it not to be snow.
-bool Game::raining_at(BlockPos pos) const {
-    if (!raining() || !world_.has_skylight()) return false;
-    if (world_.light().light(world::LightEngine::kSky, pos.x, pos.y, pos.z) < 15) return false;
+// Level.precipitationAt(pos), as far as it is not NONE: it rains; the sky is open over the block (canSeeSky: the sky's light
+// there is whole); nothing that stops what moves stands at its height or above (the heightmap MOTION_BLOCKING); and its biome -
+// which is the answer; kNone: nothing falls there - is one that has rain, or snow.
+u32 Game::falls_in(BlockPos pos) const {
+    if (!raining() || !world_.has_skylight()) return kNone;
+    if (world_.light().light(world::LightEngine::kSky, pos.x, pos.y, pos.z) < 15) return kNone;
     // Level.getHeight: the first free block of the column - the lowest of the world, of a chunk that is not here.
     const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
     const i32 top =
         world_.min_y() +
         (chunk ? static_cast<i32>(chunk->motion_blocking.get(static_cast<u32>(pos.x & 15) + static_cast<u32>(pos.z & 15) * 16))
                : 0);
-    if (top > pos.y) return false;
+    if (top > pos.y) return kNone;
     const u16 biome = biome_at(pos.x, pos.y, pos.z);
-    return worldgen::has_precipitation(biome) && worldgen::warm_enough_to_rain(biome, pos.x, pos.y, pos.z, sea_level_);
+    return worldgen::has_precipitation(biome) ? biome : kNone;
+}
+
+// Level.isRainingAt(pos) - precipitationAt(pos) is RAIN: ...and it is warm enough at that height for it not to be snow.
+bool Game::raining_at(BlockPos pos) const {
+    const u32 biome = falls_in(pos);
+    return biome != kNone && worldgen::warm_enough_to_rain(static_cast<u16>(biome), pos.x, pos.y, pos.z, sea_level_);
 }
 
 // ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go, the two

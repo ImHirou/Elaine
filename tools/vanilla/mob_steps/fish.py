@@ -19,6 +19,7 @@ def record(p) -> dict:
         p.away()
         p.clear_plot()
         lock.console("difficulty normal")
+        lock.console("time set 18000")      # (by day a zombie burns, NoAI or not)
         lock.console(f"gamemode creative {p.name_b}")
         lock.console("tp %s %r %d %r" % (p.name_b, *p.park))
         lock.sync()
@@ -96,7 +97,8 @@ def record(p) -> dict:
     for state in (0, 1, 2):
         for mob in ("pig", "zombie", "cod", "spider", "armor_stand"):
             begin()
-            lock.console(f'summon minecraft:{mob} {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","stung"],NoAI:1b,PersistenceRequired:1b}}')
+            stung = f"stung_{mob}_{state}"      # (one each: who stood here before is out of the world, and dies there as this is asked)
+            lock.console(f'summon minecraft:{mob} {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","{stung}"],NoAI:1b,PersistenceRequired:1b}}')
             half = {"pig": 0.45, "zombie": 0.3, "cod": 0.25, "spider": 0.7, "armor_stand": 0.25}[mob] + {0: 0.175, 1: 0.245, 2: 0.35}[state]
             lock.console(f'summon minecraft:pufferfish {x + 0.6 + half!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,PersistenceRequired:1b,PuffState:{state}}}')
             lock.sync()
@@ -104,10 +106,10 @@ def record(p) -> dict:
             heard = len(a.sounds)
             lock.run(1)
             a.absorb()
-            facts = {"health": p.of_tag("stung", "Health"), "effect": p.of_tag("stung", "active_effects[0].id"),
-                     "for": p.of_tag("stung", "active_effects[0].duration"), "stings": a.sounds[heard:].count(mc.SOUND["kEntityPufferFishSting"])}
+            facts = {"health": p.of_tag(stung, "Health"), "effect": p.of_tag(stung, "active_effects[0].id"),
+                     "for": p.of_tag(stung, "active_effects[0].duration"), "stings": a.sounds[heard:].count(mc.SOUND["kEntityPufferFishSting"])}
             lock.run(14)
-            facts["fourteen ticks on"] = p.of_tag("stung", "Health")
+            facts["fourteen ticks on"] = p.of_tag(stung, "Health")
             out.append((f"a {mob} by a pufferfish of size {state}", facts))
 
     # ---- five cods in a tank: nobody follows for two hundred ticks, and then all but one do

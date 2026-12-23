@@ -430,7 +430,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             l.b.burned = l.b.extinguished = false, l.b.splashed = 0, l.b.splash_volume = 0, l.b.lava_hurts = 0;
             l.b.fire_hurts = 0, l.b.soul_fire = 0;
             l.b.hurts = 0, l.b.landed = false;
-            l.b.freezes = 0, l.b.ignited = l.b.melted = false;
+            l.b.freezes = 0, l.b.ignited = false, l.b.melted = 0;
             l.gone = fate == phys::Fate::kGone;
             // Game::tick_living: a tick that changed nothing, and nobody pushing.
             if (at_rest && !l.gone && l.kind.living && !pushed && body_before.on_ground && before.vel[0] == 0 &&
@@ -2169,6 +2169,43 @@ TEST(Physics, ASnifferPushesOffAsItJumps) {
     // Just under a tenth of a block a tick it is pushed, at more than that it is not.
     EXPECT_NEAR(jumps(true, 0.09).first, 0.09 + 0.10000000149011612, 1e-12);
     EXPECT_NEAR(jumps(true, 0.2).first, 0.2, 1e-12);
+}
+
+TEST(Physics, ARabbitJumpsAsHighAsItWantsTo) {
+    // Rabbit.getJumpPower: "super.getJumpPower(baseJumpPower / 0.42f)" - its JUMP_STRENGTH, 0.42f, times that -, of a base of
+    // 0.2, 0.3 or 0.5 (Steer::jump_tenths); and Rabbit.jumpFromGround, behind it: "moveRelative(0.1f, new Vec3(0.0, isBaby() ?
+    // 0.5 : 1.5, 1.0))" - a way that is longer than one, so of length one before it is scaled (Steer::pushes_up, in halves).
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const phys::Kind kind = phys::living_kind(entity_type::kRabbit);
+    const auto jumps = [&](u8 tenths, bool pushes_off, u8 up) {
+        phys::Motion m{{8.5, -60.0, 8.5}, {0, 0, 0}};
+        phys::Body b;
+        phys::Steer steer;
+        for (u32 tick = 0; tick < 3; ++tick) {  // (it stands)
+            EXPECT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+            phys::living_move(world, kind, m, b, steer, 0.0f);
+        }
+        EXPECT_TRUE(b.on_ground);
+        steer.jumping = true, steer.jump_tenths = tenths, steer.pushes_off = pushes_off, steer.pushes_up = up;
+        EXPECT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+        phys::living_move(world, kind, m, b, steer, 0.0f);
+        EXPECT_EQ(steer.no_jump_delay, 10) << "what a game asks whether it jumped by";
+        return std::pair{m.pos[1] + 60.0, m.pos[2] - 8.5};
+    };
+    EXPECT_NEAR(jumps(0, false, 0).first, 0.42, 1e-7);
+    EXPECT_NEAR(jumps(2, false, 0).first, 0.2, 1e-7);
+    EXPECT_NEAR(jumps(3, false, 0).first, 0.3, 1e-7);
+    EXPECT_NEAR(jumps(5, false, 0).first, 0.5, 1e-7);
+    const auto [high, far] = jumps(3, true, 3);
+    EXPECT_NEAR(high, 0.3 + 0.1 * 1.5 / std::sqrt(3.25), 1e-7);
+    EXPECT_NEAR(far, 0.1 / std::sqrt(3.25), 1e-7);
+    const auto [low, near] = jumps(3, true, 1);
+    EXPECT_NEAR(low, 0.3 + 0.1 * 0.5 / std::sqrt(1.25), 1e-7);
+    EXPECT_NEAR(near, 0.1 / std::sqrt(1.25), 1e-7);
 }
 
 TEST(Physics, AShulkerIsAWallToWhateverMoves) {

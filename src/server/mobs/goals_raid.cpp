@@ -27,8 +27,7 @@ namespace {
 constexpr u32 kNone = entity::kNone;
 constexpr double kQuarterTurn = 1.5707963705062866;  // (double) (float) (Math.PI / 2)
 
-ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
-ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_i(self.x), floor_i(self.y), floor_i(self.z)}; }
+ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
 ALWAYS_INLINE RaiderOwn& raider(Game::MobTick& t) { return own<RaiderOwn>(t.mind, mobs::kClassRaider); }
 
 // Vec3i.closerToCenterThan(position, distance)
@@ -128,7 +127,7 @@ void Goals::patrol_tick(T& t, const Row& row, void* state) {
         o.patrolling = false;
         return;
     }
-    if (o.leader && closer_to_center(o.patrol_target, t.self, 10.0)) return g.find_patrol_target(t.row);
+    if (o.leader && closer_to_center(o.patrol_target, t.self, 10.0)) return g.find_patrol_target(t.row, block_of(t.self));
     // "distance.yRot(90.0f).scale(0.4).add(longDistanceTarget)" - radians, whatever was meant: a place beside where it goes, the
     // nearer the nearer it is itself - and ten blocks of the way there.
     const double tx = static_cast<double>(o.patrol_target.x) + 0.5, ty = static_cast<double>(o.patrol_target.y),
@@ -198,8 +197,8 @@ bool Goals::banner_can_use(T& t, const Row&, void* state) {
             shut[n++] = {banner, until};
             continue;
         }
-        ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env,
-                                             {floor_i(g.ents_.x[row]), floor_i(g.ents_.y[row]), floor_i(g.ents_.z[row])}, 1);
+        ai::Path* path = ai::nav_create_path(
+            t.way(), t.goer(), t.env, {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])}, 1);
         if (path && path->reached) {  // (and what was found out about the others is forgotten: the cache stays what it was)
             ai::nav_lend(t.way().nav, path);
             s.path = path, s.has_path = true, s.banner = banner;
@@ -252,7 +251,7 @@ bool Goals::to_raid_can_continue(T& t, const Row&, void*) {
     const RaiderOwn& o = raider(t);
     if (LIKELY(o.raid == 0)) return false;
     const Raid* r = t.g.raid_by_id(o.raid);
-    return r && r->active && !r->over() && !t.g.raid_in_village(block_of(t.self));
+    return r && r->active && !r->over() && !t.g.is_village(block_of(t.self));
 }
 
 bool Goals::to_raid_can_use(T& t, const Row& row, void* state) {
@@ -299,7 +298,12 @@ bool Goals::through_village_can_use(T& t, const Row&, void* state) {
             if (s.visited[i].x == p.x && s.visited[i].y == p.y && s.visited[i].z == p.z) return false;
         return true;
     };
-    return t.g.random_bed(block_of(t.self), 48, not_visited, s.poi) && t.g.target_of(t.row, t.mind) == kNone;
+    namespace poi = world::poi;
+    const auto bed = t.g.poi_.random(poi::only(poi::kHome), block_of(t.self), 48, poi::Occupancy::kAny, not_visited,
+                                     [&](u32 bound) { return t.next_int(bound); });
+    if (!bed) return false;
+    s.poi = *bed;
+    return t.g.target_of(t.row, t.mind) == kNone;
 }
 
 bool Goals::through_village_can_continue(T& t, const Row& row, void* state) {

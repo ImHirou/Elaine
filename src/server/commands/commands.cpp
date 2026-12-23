@@ -19,11 +19,8 @@
 //
 // What is NOT here, by command (docs/architecture.md lists it with the reasons):
 //   * /setblock, /fill: only blocks the server can simulate (rule 9: the placeable ones, air,
-//     water and lava), without block entity data; no particles or sound of a destroyed block;
+//     water and lava); no particles or sound of a destroyed block;
 //   * /tp: "^" coordinates use the processor's sine, not Mth's table;
-//   * /give: no components; /summon: no NBT, and what is summoned has no brain - a mob falls
-//     to the ground and stands where it was put;
-//   * /kill: entities vanish at once (no death animation), and players cannot die yet;
 //   * /teammsg: there are no teams, so it answers what vanilla answers someone who is in none;
 //   * /op, /deop: a player who is not online is found by name only in offline mode.
 #include <algorithm>
@@ -713,11 +710,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     const double xd = x - (leaving ? leaving->arrival.x : ents_.x[row]);
     const double yd = y - (leaving ? leaving->arrival.y : ents_.y[row]);
     const double zd = z - (leaving ? leaving->arrival.z : ents_.z[row]);
-    const double sd = std::sqrt(xd * xd + zd * zd);
-    // (setXRot: a pitch is kept within a quarter turn)
-    const float pitch =
-        std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
-    const float yaw = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    const auto [yaw, pitch] = phys::turned_along(xd, yd, zd);
     if (leaving) {
         leaving->arrival.pitch = pitch, leaving->arrival.yaw = yaw;
         // An entity that is no player has an id of this world's, which in the world it goes to is another
@@ -1020,8 +1013,8 @@ Arrival Game::exact_arrival(u32 pi, double x, double y, double z, u32 relatives,
 }
 
 // EntityType.create + Level.addFreshEntity, for what /summon makes: the entity's slot. A
-// primed TNT ticks as any other; a living thing falls, slides and is pushed as one that wants
-// nothing does (no brain: server/entities/physics.cpp says which types). What nothing here moves stays
+// primed TNT ticks as any other; a mob whose classes are ported has its mind from here on, any other falls,
+// slides and is pushed as one that wants nothing does. What nothing here moves stays
 // where it is put, and if a client would let it fall by itself, it is told that it does not.
 // `yaw`: where it looks - a living thing's head too (/summon: 0; a spawn egg draws one).
 u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
@@ -1094,7 +1087,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot, bool leaves) {
     if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
-    unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
+    if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
+    unride(ents_.by_slot(slot), leaves);                              // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
         // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
         // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)

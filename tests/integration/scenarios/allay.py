@@ -94,7 +94,8 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
     assert _allay_heard(b, TAKEN) == [(TAKEN, one.id, 2.0, 1.0)] and _allay_heard(a, TAKEN) == [], (a.entity_sounds, b.entity_sounds)
     step_game(a, 1)
     settle(a, b)
-    assert [eid for name, eid, _ in b.entity_log[mark:] if name == "swing_animation"] == [one.id], b.entity_log[mark:]
+    # (Alice's arm as well, behind it: "InteractionResult.SUCCESS".)
+    assert [eid for name, eid, _ in b.entity_log[mark:] if name == "swing_animation"] == [one.id, a.entity_id], b.entity_log[mark:]
     assert seen() is None and _memories(a, one)["liked_player"] == "-", (seen(), _memories(a, one))
     assert not items_of(a, "kDiamond") and _entity_tag(a, "@e[tag=one,limit=1]", "CanPickUpLoot") == "0b"
 
@@ -119,8 +120,8 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
 
     # ---- one that has found some: they fall, with no speed of their own, and it is said to have thrown them
     full = _mob(a, "kAllay", f'summon allay {x} {y} {z} {{{ALLAY_STILL},Tags:["full"],{_allay_holds("emerald")},'
-                             f'Inventory:[{{id:"minecraft:emerald",count:5}}],Brain:{{memories:{{{_allay_likes("Bob")}}}}}}}')
-    step_game(a, 1)
+                             f'Inventory:[{{id:"minecraft:emerald",count:5}}],Brain:{{memories:{{{_allay_likes("Carol")}}}}}}}')
+    step_game(a, 1)         # (she is not here: it would throw them to who is)
     assert _brain(a, full)["inventory"] == "[5 minecraft:emerald]", _brain(a, full)
     hold(a, 2)              # (the emerald goes to the first slot that is free, as whatever is picked up does)
     _use_on(a, full, None)
@@ -161,9 +162,10 @@ def allay_brings_what_is_like_what_it_holds(srv: Server):
     wants = lambda: _memories(a, one)["nearest_visible_wanted_item"] != "-"
     assert _until(a, lambda: wants() or _allay_taken(a, one.id) > 0, 45) is None, (_brain(a, one), one.pos)
     run_command(a, "gamerule minecraft:mob_griefing true")
-    # (NearestItemSensor looks once in twenty ticks, and there are some blocks to go: it keeps within sixteen of her.)
-    assert _until(a, wants, 21) is not None, _brain(a, one)
-    assert _until(a, lambda: _allay_taken(a, one.id) > 0, 200) is not None, (one.pos, _brain(a, one))
+    # (NearestItemSensor looks once in twenty ticks, and there are some blocks to go: it keeps within sixteen of her. One that
+    # hovers over them already takes them before it looks.)
+    assert _until(a, lambda: wants() or _allay_taken(a, one.id) > 0, 21) is not None, _brain(a, one)
+    assert _allay_taken(a, one.id) > 0 or _until(a, lambda: _allay_taken(a, one.id) > 0, 200) is not None, (one.pos, _brain(a, one))
     assert _allay_taken(a, one.id) == 3 and _allay_lie(a, "kDiamond") == [] and _allay_lie(a, "kEmerald") == [3]
     assert _brain(a, one)["inventory"] == "[3 minecraft:diamond]", _brain(a, one)
     # Back to her. (She may take them up as they fall: ten ticks after they were thrown, and no sooner.)
@@ -294,7 +296,7 @@ def allay_brings_to_a_note_block_it_hears(srv: Server):
     one = _mob(a, "kAllay", f'summon allay {x + 7} {y + 1} {z} {{{ALLAY_STILL},Tags:["one"],{_allay_holds("diamond")},'
                             f'Inventory:[{{id:"minecraft:diamond",count:4}}],Brain:{{memories:{{{_allay_likes("Alice")}}}}}}}')
     step_game(a, 2)
-    assert _memories(a, one)["liked_noteblock_position"] == "-", _memories(a, one)
+    assert _memories(a, one)["liked_noteblock"] == "-", _memories(a, one)
     # Played by hand, from beside it; the note is six blocks from its ears: chosen in the next tick, there six ticks later.
     a.vibrations.clear()
     run_command(a, f"tp @s {note[0] + 2.5} {y} {note[2] + 0.5} 90 40")
@@ -303,12 +305,12 @@ def allay_brings_to_a_note_block_it_hears(srv: Server):
     settle(a)
     click(a, note, 1, 1)
     assert note in collect(a), "it was tuned, and played"
-    way = _until(a, lambda: _memories(a, one)["liked_noteblock_position"] != "-", 12)
+    way = _until(a, lambda: _memories(a, one)["liked_noteblock"] != "-", 12)
     away = math.floor(math.dist((one.pos[0], one.pos[1] + 0.36, one.pos[2]), (note[0] + 0.5, note[1] + 0.5, note[2] + 0.5)))
     assert way is not None and way - away in (0, 1), (way, away)
     assert [v[1][:2] for v in a.vibrations] == [("entity", one.id)] and a.vibrations[0][2] == away, a.vibrations
     assert int(_memories(a, one)["liked_noteblock_cooldown_ticks"]) in (599, 600), _memories(a, one)
-    likes = _memories(a, one)["liked_noteblock_position"]
+    likes = _memories(a, one)["liked_noteblock"]
     # Another is not listened to.
     a.vibrations.clear()
     run_command(a, f"tp @s {x} {y} {z}")
@@ -316,7 +318,7 @@ def allay_brings_to_a_note_block_it_hears(srv: Server):
     click(a, second, 1, 2)
     assert second in collect(a)
     step_game(a, 12)
-    assert not a.vibrations and _memories(a, one)["liked_noteblock_position"] == likes, (a.vibrations, _memories(a, one))
+    assert not a.vibrations and _memories(a, one)["liked_noteblock"] == likes, (a.vibrations, _memories(a, one))
     # It has its speed again, and goes to the note block: all four lie there, and none by her who gave it the diamond.
     assert _allay_lie(a, "kDiamond") == []
     for attribute in ("movement_speed", "flying_speed"):
@@ -326,7 +328,7 @@ def allay_brings_to_a_note_block_it_hears(srv: Server):
     # Gone: it is forgotten as soon as it asks where to go.
     setblock(a, note, "stone")
     step_game(a, 3)
-    assert _memories(a, one)["liked_noteblock_position"] == "-" and _memories(a, one)["liked_player"] == "Alice", _memories(a, one)
+    assert _memories(a, one)["liked_noteblock"] == "-" and _memories(a, one)["liked_player"] == "Alice", _memories(a, one)
 
 
 @test()
@@ -335,7 +337,7 @@ def allay_is_not_hurt_by_whom_it_likes(srv: Server):
     point more every ten ticks (aiStep); and as it dies all it carries and what it holds falls, whoever killed it - but not what is
     under the curse of vanishing (dropEquipment)."""
     a, b = _allay_with_bob(srv)
-    x, y, z = SPAWN[0] + 2, SPAWN[1] + 1, SPAWN[2]
+    x, y, z = SPAWN[0] + 4, SPAWN[1] + 1, SPAWN[2]      # (as far as a hand reaches; from less than three blocks it would throw her all it has)
     likes = f'Brain:{{memories:{{{_allay_likes("Alice")}}}}}'
     one = _mob(a, "kAllay", f'summon allay {x} {y} {z} {{{ALLAY_STILL},Tags:["one"],Health:5f,{_allay_holds("diamond")},'
                             f'Inventory:[{{id:"minecraft:diamond",count:5}}],{likes}}}')
@@ -373,6 +375,7 @@ def allay_goes_to_another_dimension_with_what_it_carries(srv: Server):
     a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 40.5 90 40.5"))
     crossed(b, said=False)
     run_command(b, "fill 36 89 36 44 89 44 minecraft:stone")
+    settle(a, b)        # (Alice, an operator too, is told of it)
     x, y, z = SPAWN
     _mob(a, "kAllay", f'summon allay {x + 3} {y + 1} {z} {{NoAI:1b,Tags:["goes"],{_allay_holds("diamond")},DuplicationCooldown:600000L,'
                       f'Inventory:[{{id:"minecraft:diamond",count:5}}],Brain:{{memories:{{{_allay_likes("Alice")}}}}}}}')
@@ -385,3 +388,85 @@ def allay_goes_to_another_dimension_with_what_it_carries(srv: Server):
     assert 500000 < int(_entity_tag(b, _dashed(there), "DuplicationCooldown").rstrip("L")) < 600000
     kept = _entity_tag(b, _dashed(there), "Brain")
     assert "minecraft:liked_player" in kept and "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice"))) in kept, kept
+
+
+@test()
+def allay_takes_up_what_it_has_room_for(srv: Server):
+    """An allay carries one stack: of what is more than that it takes what it has room for, and the rest lies on
+    (InventoryCarrier.pickUpItem); what a tag says is more than a stack is a stack (SimpleContainer.setItem). It reaches a block up
+    and down (Allay.getPickupReach: ITEM_PICKUP_REACH), and no further."""
+    a = brain_start(srv)
+    x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
+
+    def beside(tag: str, dz: float, up: float, carried: int, lie: int) -> tuple:
+        """One that holds a diamond, so far over the ground, and carries so many; and so many that lie under it."""
+        e = _mob(a, "kAllay", f'summon allay {x} {y + up} {z + dz} {{{ALLAY_STILL},Tags:["{tag}"],{_allay_holds("diamond")}'
+                 + (f',Inventory:[{{id:"minecraft:diamond",count:{carried}}}]' if carried else "") + "}")
+        run_command(a, f'summon item {x} {y} {z + dz} {{Item:{{id:"minecraft:diamond",count:{lie}}}}}')
+        return e, lambda: _entity_tag(a, f"@e[tag={tag},limit=1]", "Inventory")
+
+    stack = lambda count: '[{count: %d, id: "minecraft:diamond"}]' % count
+    nearly, nearly_has = beside("nearly", -4.0, 0.0, 62, 5)
+    under, under_has = beside("under", 0.0, 1.1, 0, 7)
+    over, over_has = beside("over", 4.0, 1.4, 0, 9)
+    heavy, heavy_has = beside("heavy", 8.0, 0.0, 99, 11)
+    assert nearly_has() == stack(62) and heavy_has() == stack(64), (nearly_has(), heavy_has())
+    step_game(a, 4)
+    assert (_allay_taken(a, nearly.id), nearly_has()) == (2, stack(64)), (_allay_taken(a, nearly.id), nearly_has())
+    assert (_allay_taken(a, under.id), under_has()) == (7, stack(7)), (_allay_taken(a, under.id), under_has())
+    assert (_allay_taken(a, over.id), over_has()) == (0, "[]") and _allay_taken(a, heavy.id) == 0, (over_has(), a.entity_log)
+    # (By the server's count: a client takes what it is told was taken off what it shows, handleTakeItemEntity.)
+    lie = sorted(int(_entity_tag(a, _dashed(e), "Item.count")) for e in items_of(a, "kDiamond"))
+    assert lie == [3, 9, 11], lie
+
+
+@test(gamemode="survival")
+def allay_is_not_thrown_by_whom_it_likes(srv: Server):
+    """A mace that comes down on a pig throws whoever stands about it (MaceItem.knockback) - but not an allay that likes who holds it
+    (knockbackPredicate: isAlliedTo, which asks Allay.considersEntityAsAlly); another allay beside it is thrown."""
+    a, b, _, _, pig = fight_start(srv, "mace")
+    at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    x, y, z = PIG_AT
+    srv.console(f"summon allay {x} {y} {z + 2.0} {{{ALLAY_STILL},Brain:{{memories:{{{_allay_likes('Bob')}}}}}}}")
+    settle(a, b, ticks=20)
+    (likes,) = of_type(a, "kAllay").values()
+    srv.console(f"summon allay {x} {y} {z - 2.0} {{{ALLAY_STILL}}}")
+    settle(a, b, ticks=20)
+    (other,) = (e for e in of_type(a, "kAllay").values() if e.id != likes.id)
+    hold(b, 0)
+    settle(a, b, ticks=45)      # (a mace's arm rests for a second and two thirds)
+    mark, before = len(a.entity_log), likes.pos
+    b.go(at[0], at[1] + 2.5, at[2], ground=False)
+    settle(a, b, ticks=2)
+    b.send_together(("move_player_pos", struct.pack(">dddB", at[0], at[1] + 0.5, at[2], 0)), ("attack", varint(pig)), ("punch",))
+    settle(a, b, ticks=2)
+    b.send("move_player_pos", struct.pack(">dddB", *at, 1))
+    settle(a, b, ticks=6)
+    assert a.damage_events[-1][:2] == (pig, mc.DAMAGE_TYPE["minecraft:mace_smash"]), a.damage_events
+    east, up, south = thrown(a, other.id, mark)
+    assert south < -0.5 and up > 0.5, (east, up, south)
+    assert likes.pos == before and not [n for n in a.entity_log[mark:] if n[:2] == ("set_entity_motion", likes.id)], (likes.pos, before)
+
+
+@test()
+def allay_hears_a_jukebox_whatever_else_is_loud(srv: Server):
+    """That a jukebox has stopped is told an allay (Allay.JukeboxListener) whatever else its player has just had everybody near hear:
+    of so much noise in a tick the rest is heard by nobody, but an allay that was not told would dance on without music."""
+    a, put, hit, hold_ = block_start(srv)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    box, note = (8, -60, 13), (10, -60, 10)
+    one = _mob(a, "kAllay", f'summon allay 8.5 -58.5 12 {{{ALLAY_STILL}}}')
+    put(note, "note_block")
+    put(box, "jukebox")
+    hold_(1, "kMusicDisc13", 1)
+    settle(a)
+    hit(box)
+    assert _until(a, lambda: _allay_dances(one), 25) is not None, one.data
+    # Twelve hundred notes and the disc, in one burst: a burst of a thousand is what one player is heard of (Game::may_be_loud).
+    hold_(4)
+    settle(a)
+    a.send_together(*(clicking(note, 1, 1000 + i) for i in range(1200)), clicking(box, 1, 2300))
+    collect(a, ticks=8)
+    assert len(items_of(a, "kMusicDisc13")) == 1, "the disc is out"
+    step_game(a, 1)
+    assert not _allay_dances(one), "it dances on"

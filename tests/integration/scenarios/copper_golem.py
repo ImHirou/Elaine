@@ -25,8 +25,15 @@ def _in_chest(a: Client, pos: tuple) -> dict:
             for t in re.findall(r"\{[^{}]*\}", shown(got[0]["with"][-1]))}
 
 
+def _in_hand(a: Client) -> str | None:
+    """What the golem tagged g holds, as an operator is told it; None: nothing."""
+    said = run_command(a, "data get entity @e[tag=g,limit=1] equipment.mainhand")["said"][0]
+    return shown(said["with"][-1]) if said.get("translate") == "commands.data.entity.query" else None
+
+
 def _lids(a: Client, pos: tuple, mark: int = 0) -> list:
-    """How many had the chest open, each time it said so."""
+    """How many had the chest open, each time it said so - which is in the tick behind the one it is opened in: block events go out
+    before the entities have their turn."""
     return [e[2] for e in a.block_events[mark:] if e[0] == pos and e[1] == 1]
 
 
@@ -45,11 +52,10 @@ def test_copper_golem_carries(srv: Server):
     setblock(a, chest, 'chest[facing=west]{Items:[{Slot:0b,id:"minecraft:stone",count:60},{Slot:1b,id:"minecraft:dirt",count:1}]}')
     del a.block_events[:], a.sounds[:]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 10.5 -60 10.5 {{{READY},Tags:["g"]}}')
-    hand = lambda: run_command(a, "data get entity @e[tag=g,limit=1] equipment.mainhand")["said"][0]
-    assert hand()["translate"] == "commands.data.get.unknown", hand()
+    assert _in_hand(a) is None
 
     assert _until(a, lambda: _golem_state(golem) == GETS, 150) is not None, (golem.pos, _brain(a, golem))
-    assert _flat_distance(golem, 14.5, 8.5) < 1.8 and _lids(a, copper) == [1] and _golem_heard(a, "kBlockCopperChestOpen") == 1, (golem.pos, a.block_events)
+    assert _flat_distance(golem, 14.5, 8.5) < 1.8 and _golem_heard(a, "kBlockCopperChestOpen") == 1, (golem.pos, a.sounds)
     stood = golem.pos
     step_game(a, 7)
     assert _golem_heard(a, "kEntityCopperGolemNoItemGet") == 0, a.sounds       # (what COPPER_GOLEM_ITEM_GET is called)
@@ -59,17 +65,19 @@ def test_copper_golem_carries(srv: Server):
     assert _golem_state(golem) == GETS and _in_chest(a, copper)[3] == ("stone", 20) and set(_lids(a, copper)) == {1}, a.block_events
     step_game(a, 1)
     assert _golem_state(golem) == IDLE and _in_chest(a, copper) == {3: ("stone", 4), 9: ("dirt", 2)}, _in_chest(a, copper)
-    assert _lids(a, copper)[-1] == 0 and _golem_heard(a, "kBlockCopperChestClose") == 1, a.block_events
-    assert '"minecraft:stone"' in shown(hand()["with"][-1]) and "count: 16" in shown(hand()["with"][-1]), hand()
+    assert _golem_heard(a, "kBlockCopperChestClose") == 1, a.sounds
+    assert '"minecraft:stone"' in _in_hand(a) and "count: 16" in _in_hand(a), _in_hand(a)
     assert math.dist(golem.pos, stood) < 0.2, (golem.pos, stood)
+    step_game(a, 1)
+    assert _lids(a, copper)[-1] == 0, a.block_events
 
     assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, (golem.pos, _brain(a, golem))
-    assert golem.equipment[0] == plain("kStone", 16) and _lids(a, chest) == [1], (golem.equipment, a.block_events)
+    assert golem.equipment[0] == plain("kStone", 16), golem.equipment
     step_game(a, 8)
-    assert _golem_heard(a, "kEntityCopperGolemItemDrop") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemItemDrop") == 1 and set(_lids(a, chest)) == {1}, (a.sounds, a.block_events)
     step_game(a, 51)
     assert _in_chest(a, chest) == {0: ("stone", 64), 1: ("dirt", 1), 2: ("stone", 12)}, _in_chest(a, chest)
-    assert hand()["translate"] == "commands.data.get.unknown" and _golem_state(golem) == IDLE, hand()
+    assert _in_hand(a) is None and _golem_state(golem) == IDLE, _in_hand(a)
 
 
 @test()
@@ -86,10 +94,10 @@ def test_copper_golem_looks_for_the_same(srv: Server):
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 10.5 -60 9.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:dirt",count:5}}}},Tags:["g"]}}')
     visited = lambda: re.findall(r"\[I; (-?\d+), (-?\d+), (-?\d+)\]", _entity_tag(a, "@e[tag=g,limit=1]", "Brain.memories"))
     assert _until(a, lambda: _golem_state(golem) != IDLE, 150) is not None, (golem.pos, _brain(a, golem))
-    assert _golem_state(golem) == DROPS_NOTHING and _lids(a, other) == [1] and _lids(a, copper) == [], (golem.pos, a.block_events)
+    assert _golem_state(golem) == DROPS_NOTHING, (golem.pos, golem.data)
     assert visited() == [tuple(map(str, other))], visited()
     step_game(a, 8)
-    assert _golem_heard(a, "kEntityCopperGolemItemNoDrop") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemItemNoDrop") == 1 and set(_lids(a, other)) == {1} and _lids(a, copper) == [], (a.sounds, a.block_events)
     step_game(a, 51)
     assert _golem_state(golem) == IDLE and _in_chest(a, other) == {0: ("stone", 1)}
     assert _until(a, lambda: _golem_state(golem) != IDLE, 150) is not None, (golem.pos, _brain(a, golem))
@@ -98,9 +106,9 @@ def test_copper_golem_looks_for_the_same(srv: Server):
     assert _in_chest(a, empty) == {0: ("dirt", 5)} and visited() == [], (_in_chest(a, empty), visited())
     # Nothing in its hand: the copper chest, which has nothing either.
     assert _until(a, lambda: _golem_state(golem) != IDLE, 150) is not None, (golem.pos, _brain(a, golem))
-    assert _golem_state(golem) == GETS_NOTHING and _lids(a, copper) == [1], a.block_events
+    assert _golem_state(golem) == GETS_NOTHING, golem.data
     step_game(a, 8)
-    assert _golem_heard(a, "kEntityCopperGolemNoItemNoGet") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemNoItemNoGet") == 1 and set(_lids(a, copper)) == {1}, (a.sounds, a.block_events)
     step_game(a, 53)        # (sixty, and then the look that finds no other)
     assert 130 <= int(_memories(a, golem)["transport_items_cooldown_ticks"]) <= 140 and visited() == [], _brain(a, golem)
     mark = len(a.block_events)
@@ -137,7 +145,7 @@ def test_copper_golem_leaves_chests_alone(srv: Server):
     far = (9, -60, 17)
     setblock(a, far, f"copper_chest{{{full}}}")
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 9.5 -60 9.5 {{{READY},Tags:["g"]}}')
-    assert _until(a, lambda: _golem_state(golem) == GETS, 300) is not None and _lids(a, far) == [1], (golem.pos, _brain(a, golem))
+    assert _until(a, lambda: _golem_state(golem) == GETS, 300) is not None and _flat_distance(golem, far[0] + 0.5, far[2] + 0.5) < 1.8, (golem.pos, _brain(a, golem))
     memories = _entity_tag(a, "@e[tag=g,limit=1]", "Brain.memories")
     assert "unreachable_transport_block_positions" in memories and "[I; %d, %d, %d]" % walled in memories, memories
     setblock(a, far, "air")
@@ -171,7 +179,7 @@ def test_copper_golem_waits_its_turn(srv: Server):
     copper = (12, -60, 8)
     setblock(a, copper, 'copper_chest{Items:[{Slot:0b,id:"minecraft:stone",count:20}]}')
     click(a, copper, 1, 1)
-    settle(a)
+    collect(a)
     assert a.window is not None, "the chest is open"
     del a.block_events[:]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 12.5 -60 15.5 {{{READY},Tags:["g"]}}')
@@ -182,7 +190,7 @@ def test_copper_golem_waits_its_turn(srv: Server):
     assert _golem_state(golem) == IDLE and math.dist(golem.pos, stood) < 0.05 and _flat_distance(golem, 12.5, 8.5) > 2.0, (golem.pos, stood)
     assert set(_lids(a, copper)) <= {1}, a.block_events
     close_window(a)
-    settle(a)
+    collect(a)
     assert _until(a, lambda: _golem_state(golem) == GETS, 60) is not None, (golem.pos, _brain(a, golem))
     # ---- another comes while it stands there
     second = _mob(a, "kCopperGolem", f'summon copper_golem 15.5 -60 8.5 {{{READY},Tags:["h"]}}')
@@ -206,11 +214,27 @@ def test_copper_golem_and_a_double_chest(srv: Server):
     del a.block_events[:]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 11.5 -60 8.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:stone",count:3}}}},Tags:["g"]}}')
     assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, (golem.pos, _brain(a, golem))
+    step_game(a, 1)
     assert (_lids(a, left), _lids(a, right)) == ([1], [1]), a.block_events
-    step_game(a, 59)
+    step_game(a, 58)
     assert _golem_state(golem) == IDLE and _in_chest(a, right) == {0: ("stone", 3)} and _in_chest(a, left) == {}, (_in_chest(a, left), _in_chest(a, right))
-    step_game(a, 5)
+    step_game(a, 6)
     assert _lids(a, left)[-1] == 0 and _lids(a, right)[-1] == 0, a.block_events
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    # ---- it asks no more of the two than it has to (CompoundContainer): what it holds is in the right half, and the left one's loot
+    # stays a table
+    for at in (left, right):
+        setblock(a, at, "air")
+    left, right = (13, -60, 14), (14, -60, 14)
+    setblock(a, left, 'chest[facing=north]{LootTable:"minecraft:chests/igloo_chest"}')
+    setblock(a, right, 'chest[facing=north,type=right]{Items:[{Slot:0b,id:"minecraft:stone",count:1}]}')
+    golem = _mob(a, "kCopperGolem", f'summon copper_golem 12.5 -60 11.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:stone",count:3}}}},Tags:["g"]}}')
+    assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, (golem.pos, _brain(a, golem))
+    step_game(a, 59)
+    assert _in_chest(a, right) == {0: ("stone", 4)}, _in_chest(a, right)
+    table = run_command(a, "data get block %d %d %d LootTable" % left)["said"][0]
+    assert table["translate"] == "commands.data.block.query" and "igloo_chest" in shown(table["with"][-1]), table
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
     # ---- hurt at its work: it runs (AnimalPanic), and shows that it is at nothing (CopperGolem.actuallyHurt)
@@ -222,6 +246,75 @@ def test_copper_golem_and_a_double_chest(srv: Server):
     assert _golem_state(golem) == IDLE, golem.data
     assert _until(a, lambda: _lids(a, copper)[-1] == 0, 30) is not None, a.block_events
     assert _in_chest(a, copper) == {0: ("stone", 3)}, _in_chest(a, copper)
+
+
+@test()
+def test_copper_golem_and_who_else_has_it_open(srv: Server):
+    """A chest that is open counts every five ticks who has it so (ContainerOpenersCounter.recheckOpeners) - a trapped one too: a
+    golem that is driven off it takes its signal along. Who watches is not counted, whatever they were as they opened it, and
+    not counted down as they close it (ChestBlockEntity.stopOpen): the lid stays up for who has it open."""
+    a = brain_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    collect(a), collect(b)
+    trapped, lamp, dark = (13, -60, 8), (14, -60, 8), mc.BLOCK["kRedstoneLamp"]
+    setblock(a, trapped, 'trapped_chest{Items:[{Slot:0b,id:"minecraft:stone",count:1}]}')
+    setblock(a, lamp, "redstone_lamp")
+    golem = _mob(a, "kCopperGolem", f'summon copper_golem 10.5 -60 10.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:dirt",count:5}}}},Tags:["g"]}}')
+    assert _until(a, lambda: _golem_state(golem) == DROPS_NOTHING, 150) is not None, (golem.pos, _brain(a, golem))
+    assert a.block_at(lamp) == dark - 1, a.block_at(lamp)
+    step_game(a, 12)
+    assert a.block_at(lamp) == dark - 1 and _lids(a, trapped)[-1] == 1, a.block_events
+    run_command(a, "damage @e[tag=g,limit=1] 1 minecraft:cactus")
+    # (Its sensor finds that it was hurt within twenty ticks, the chest that it is gone within five, and the lamp goes out in four.)
+    assert _until(a, lambda: a.block_at(lamp) == dark, 45) is not None and _lids(a, trapped)[-1] == 0, a.block_events
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    # ---- a player who opened one, and watches since
+    chest = (10, -60, 11)
+    setblock(a, chest, "chest")
+    change_mode(a, "gamemode survival")
+    click(a, chest, 1, 1)
+    collect(a), collect(b)
+    step_game(a, 1)         # (block events are a game tick's)
+    assert a.window is not None and _lids(a, chest) == [1], a.block_events
+    change_mode(a, "gamemode spectator")
+    step_game(a, 7)
+    assert _lids(a, chest)[-1] == 0, a.block_events
+    click(b, chest, 1, 1)
+    collect(b), collect(a)
+    step_game(a, 1)
+    assert b.window is not None and _lids(a, chest)[-1] == 1, a.block_events
+    mark = len(a.block_events)
+    close_window(a)
+    collect(a), collect(b)
+    step_game(a, 7)
+    assert set(_lids(a, chest, mark)) == {1}, a.block_events[mark:]
+
+
+@test()
+def test_copper_golem_is_heard_to_empty_its_hand(srv: Server):
+    """What it puts onto a stack that is there is taken out of the stack in its hand, and nobody hears it; what goes into a slot of
+    its own is a stack that its hand has no more: UNEQUIP (addItemsToContainer, LivingEntity.onEquipItem)."""
+    a = brain_start(srv)
+    told = events_told(a)
+    chest = (13, -60, 8)
+    setblock(a, (13, -60, 11), "sculk_sensor")
+    for count, heard, left in ((60, 0, {0: ("stone", 64)}), (62, 1, {0: ("stone", 64), 1: ("stone", 2)})):
+        setblock(a, chest, f'chest{{Items:[{{Slot:0b,id:"minecraft:stone",count:{count}}}]}}')
+        golem = _mob(a, "kCopperGolem", f'summon copper_golem 11.5 -60 6.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:stone",count:4}}}},Tags:["g"]}}')
+        assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, golem.pos
+        step_game(a, 58)
+        told()
+        step_game(a, 1)
+        assert _in_chest(a, chest) == left and len(told("Unequip")) == heard, (_in_chest(a, chest), heard)
+        step_game(a, 1)
+        assert not golem.equipment.get(0), golem.equipment
+        run_command(a, "kill @e[type=copper_golem]")
+        setblock(a, chest, "air")
+        step_game(a, 22)
 
 
 @test()
@@ -269,7 +362,7 @@ def test_copper_golem_and_whose_door_it_is(srv: Server):
     def step() -> int:
         now[0] = step_game(a, 1).get(door, now[0])
         return now[0]
-    knows = lambda e: _memories(a, e)["doors_to_close"] != "-"
+    knows = lambda e: _memories(a, e)["doors_to_close"] not in ("-", "[]")      # (a set that is emptied is there still)
     shut, stands_open = hang(False), hang(True)
     # (InteractWithDoor looks at the node it goes to every tick till that is another, and then not for twenty: at 0.086 blocks a tick
     # that is every other node, counted from the one behind that it starts in - so it matters where each of these starts.)
@@ -337,6 +430,9 @@ def test_copper_golem_goes_green(srv: Server):
     step_game(a, 1)
     assert now + 3 + 504000 <= when("soon") <= now + 3 + 552000 and (state("soon"), _green(golems["soon"])) == ("exposed", 1), when("soon")
     assert (when("waxed"), state("waxed")) == (-2, "unaffected")
+    # (getLongOr of a fraction: DoubleTag.longValue is the floor of it - and that is waxed.)
+    _mob(a, "kCopperGolem", 'summon copper_golem 9.5 -60 8.5 {NoAI:1b,next_weather_age:-1.5d,Tags:["half"]}')
+    assert when("half") == -2, when("half")
     # What it sounds like, by its age.
     for age, hurt, dies in (("exposed", "kEntityCopperGolemHurt", "kEntityCopperGolemDeath"),
                             ("weathered", "kEntityCopperGolemWeatheredHurt", "kEntityCopperGolemWeatheredDeath"),
@@ -377,8 +473,7 @@ def test_copper_golem_becomes_a_statue(srv: Server):
     assert list(of_type(a, "kCopperGolem")) == [stays.id], of_type(a, "kCopperGolem")
     assert _golem_heard(a, "kEntityCopperGolemBecomeStatue") == len(places), len(a.sounds)
     assert all("Bob" in tag_of(a, p, "components") for p in places)
-    flowers = run_command(a, 'execute if entity @e[type=item,nbt={Item:{id:"minecraft:poppy"}}]')["said"][0]
-    assert flowers["translate"] == "commands.execute.conditional.pass_count" or items_of(a, "kPoppy"), flowers
+    assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kPoppy")) == len(places), of_type(a, "kItem")
     leads = lambda: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kLead"))
     assert leads() == 1, of_type(a, "kItem")
     # ---- and without the rule entity_drops the lead is gone with it (turnToStatue: removeLeash)
@@ -394,7 +489,7 @@ def test_copper_golem_in_a_hand(srv: Server):
     """An empty hand is given what it holds, thrown over (mobInteract: BehaviorUtils.throwItem); honeycomb waxes it, once; an axe
     takes the wax off, and then the green, a stage a click; and on one that is as new it does nothing."""
     a = brain_start(srv)
-    run_command(a, "gamemode survival")
+    change_mode(a, "gamemode survival")
     x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x} {y} {z} {{NoAI:1b,weather_state:"exposed",equipment:{{mainhand:{{id:"minecraft:dirt",count:5}}}},'
                                     'Tags:["g"]}')
@@ -403,7 +498,9 @@ def test_copper_golem_in_a_hand(srv: Server):
 
     def use(item: str | None, count: int = 1) -> tuple:
         """A click with that in the hand: (level events, sounds that go with the golem, what is left in the hand)."""
-        run_command(a, f"item replace entity @s weapon.mainhand with {item or 'air'}" + (f" {count}" if item else ""))
+        run_command(a, "clear @s")
+        if item:
+            run_command(a, f"give @s minecraft:{item} {count}")
         hold(a, 0)
         events, heard = len(a.level_events), len(a.entity_sounds)
         _use_on(a, golem, None)
@@ -413,7 +510,7 @@ def test_copper_golem_in_a_hand(srv: Server):
     assert use(None) == ([], [], None)
     (thrown,) = items_of(a, "kDirt")
     assert thrown.data[D_ITEM][1][1] == 5 and thrown.spawned[0][:3:2] == (x, z) and thrown.spawned[1][0] < -0.2, thrown.spawned
-    assert run_command(a, "data get entity @e[tag=g,limit=1] equipment.mainhand")["said"][0]["translate"] == "commands.data.get.unknown"
+    assert _in_hand(a) is None
     run_command(a, "kill @e[type=item]")
     assert when() > 504000
     del a.sounds[:]
@@ -444,14 +541,17 @@ def test_copper_golem_is_given_a_poppy(srv: Server):
     """An iron golem that has held its poppy out to a copper golem for twenty seconds puts it on its antenna (OfferFlowerGoal.stop),
     once; and it lies there when the golem dies."""
     a = brain_start(srv)
-    run_command(a, "time set 6000")
-    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 6
+    run_command(a, "time set 0")
+    # (Each on a block of its own in the air. A stroll goes before an offer and ends it, and begins eleven times as often: up here
+    # there is next to nowhere to go, and the way there is over as it begins - on the ground one without speed strolls for good.)
+    x, y, z = SPAWN[0], -40, SPAWN[2] + 6
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x} {y} {z} {{NoAI:1b,Tags:["g"]}}')
     # (It is one draw in eight thousand every other tick: twenty-four of them begin within 670 ticks as the mean is.)
     for dx in (-4.5, -3, -1.5, 1.5, 3, 4.5):
         for dz in (-3, -1.5, 1.5, 3):
+            setblock(a, (math.floor(x + dx), y - 1, math.floor(z + dz)), "stone")
             run_command(a, f"summon iron_golem {x + dx} {y} {z + dz} {{{NO_SPEED}}}")
-    assert _until_by(a, lambda: golem.equipment.get(ANTENNA, (0,))[0] == I["kPoppy"], 12000, 100), (golem.equipment, len(of_type(a, "kIronGolem")))
+    assert _until_by(a, lambda: (golem.equipment.get(ANTENNA) or (0,))[0] == I["kPoppy"], 12000, 100), (golem.equipment, len(of_type(a, "kIronGolem")))
     assert any(name == "entity_event" and what == 34 for name, _, what in a.entity_log), "one took its hand back"
     run_command(a, "kill @e[tag=g]")
     settle(a)

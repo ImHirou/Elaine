@@ -16,9 +16,10 @@ namespace item {
 
 // ItemStack.has(DataComponents.INTANGIBLE_PROJECTILE), and .set(..., Unit.INSTANCE): it was shot for nothing, and only who has
 // everything picks it up again (AbstractArrow.Pickup.CREATIVE_ONLY). with_intangible: no stack at all, of one that with this
-// would be more than a stack may be here (kMaxPatchBytes): without it, it would be anybody's.
+// would be more than a stack may be here (kMaxPatchBytes): without it, it would be anybody's. without_intangible: .remove(...).
 bool intangible(const ItemStack& stack);
 ItemStack with_intangible(const ItemStack& stack);
+ItemStack without_intangible(const ItemStack& stack);
 
 // ItemStack.setDamageValue on a copy of it: as worn as `damage` says.
 ItemStack with_damage(const ItemStack& stack, i32 damage);

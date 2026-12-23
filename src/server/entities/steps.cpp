@@ -21,6 +21,9 @@
 //
 // Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
+//
+// Left out: the frost of an item and of what flies, which nobody counts here (Entity.setTicksFrozen), and so its hiss as a fire
+// ends it.
 #include <algorithm>
 #include <cmath>
 
@@ -119,7 +122,7 @@ void Game::play_step(u32 row, phys::Body& b) {
     const bool rings = !stroke && one_of(steps::kCrystal, id);
     if (unheard && LIKELY(!rings)) return;
     const auto play = [&](u32 sound, float volume, float pitch) {
-        if (!unheard) play_sound_near(sound, gp::kEntity[ents_.type[row]].sound_source, x, y, z, volume, pitch);
+        if (!unheard) play_sound_near(sound, sound_source(row), x, y, z, volume, pitch);
     };
     const bool young = cold && is_small(row, *cold);
     if (stroke) {
@@ -235,8 +238,7 @@ void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
     mv.chime = std::min(1.0f, mv.chime + 0.07f);
     const float pitch = 0.5f + mv.chime * random_float() * 1.2f;
     if (!unheard)
-        play_sound_near(gen::sound::kBlockAmethystBlockChime, gp::kEntity[ents_.type[row]].sound_source, x, y, z,
-                        0.1f + mv.chime * 1.2f, pitch, but);
+        play_sound_near(gen::sound::kBlockAmethystBlockChime, sound_source(row), x, y, z, 0.1f + mv.chime * 1.2f, pitch, but);
     mv.chimed = now;
 }
 
@@ -262,7 +264,7 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
     const u32 sound = volume < 0.25f ? kSplash[how.splash]
                       : player       ? gen::sound::kEntityPlayerSplashHighSpeed
                                      : gen::sound::kEntityGenericSplash;
-    play_sound(sound, how.sound_source, x, y, z, volume, 1.0f + (random_float() - random_float()) * 0.4f, player ? row : kNone);
+    play_sound(sound, sound_source(row), x, y, z, volume, 1.0f + (random_float() - random_float()) * 0.4f, player ? row : kNone);
 }
 
 // Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished), or - of what lives
@@ -270,8 +272,8 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
 // too: it is "level().playSound(null, ...)", and nothing on a client.
 void Game::hiss(u32 row, phys::Body& b) {
     b.extinguished = false;
-    play_sound(gen::sound::kEntityGenericExtinguishFire, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
-               ents_.z[row], 0.7f, 1.6f + (random_float() - random_float()) * 0.4f);
+    play_sound(gen::sound::kEntityGenericExtinguishFire, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.7f,
+               1.6f + (random_float() - random_float()) * 0.4f);
 }
 
 }  // namespace server

@@ -5,7 +5,7 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs - a villager's trades;
+//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs;
 //   * a spawn egg on a mob whose class is not ported (an AgeableMob's young one is made by its getBreedOffspring);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/class_hooks.hpp"
@@ -203,23 +203,26 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     return Used::kSuccessServer;
 }
 
+i32 Game::stack_id(const ItemStack& stack, u32 component, u32 bound) {
+    const item::Patches::Found f = item::effective(stack, component);
+    if (f.state != item::Patches::State::kSet || f.value.empty()) return -1;
+    Reader r(f.value);
+    const u32 v = r.varint();  // (the id of a registry's entry, or of an enum's constant: held to `bound` when decoded)
+    return r.ok && v < bound ? static_cast<i32>(v) : -1;
+}
+
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
-// and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf and Cat
+// their two and "<kind>/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
 // "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and the
-// seven that go into a bucket theirs.
+// "shulker/color" ("setVariant(Optional.of(color))"), Villager and ZombieVillager "villager/variant", and the seven that go into
+// a bucket theirs. (A class may have its own among its hooks: ClassHooks::components, which asks Game::stack_id.)
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
-    const auto value = [&](u32 component, u32 bound) -> i32 {
-        const item::Patches::Found f = item::effective(stack, component);
-        if (f.state != item::Patches::State::kSet || f.value.empty()) return -1;
-        Reader r(f.value);
-        const u32 v = r.varint();  // (the id of a registry's entry, or of an enum's constant: held to `bound` when decoded)
-        return r.ok && v < bound ? static_cast<i32>(v) : -1;
-    };
+    const auto value = [&](u32 component, u32 bound) { return stack_id(stack, component, bound); };
     if (name_after_stack(row, stack)) mob_named(row);  // (its class's setCustomName: a vindicator's)
+    if (const auto fn = hooks_of(ents_.type[row]).components; UNLIKELY(fn != nullptr)) return fn(*this, row, stack);
     u32 variant = co::kCount, sound = co::kCount, variants = 0, sounds = 0;
     switch (ents_.type[row]) {
         case entity_type::kCow:
@@ -241,6 +244,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kCat:
+            if (const i32 colour = value(co::kCatCollar, 16); colour >= 0) ents_.set_shown(row, ed::cat::kCollarColor, colour);
+            variant = co::kCatVariant, sound = co::kCatSoundVariant;
+            variants = reg::cat_variant::kCount, sounds = reg::cat_sound_variant::kCount;
+            break;
         case entity_type::kZombieNautilus:
             variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::kCount;
             break;

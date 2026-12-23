@@ -162,9 +162,9 @@ def trader_has_nine_offers_of_its_own(srv: Server):
 @test()
 def trader_is_not_seen_by_night(srv: Server):
     """By night a trader drinks a potion not to be seen, and milk by day to be seen again (UseItemGoal): each is in its hand while it
-    drinks, thirty-two ticks (Consumable: 1.6 seconds), and heard; then the hand is empty. (It may drink twice: that it is invisible
-    shows at the end of the tick, and if its goals look in the one it is done in they find it as it was.) What it drank by night has
-    an hour of day to go, and milk takes all of it."""
+    drinks, thirty-two ticks (Consumable: 1.6 seconds), and heard; then the hand is empty. It drinks twice, each time: its goals look
+    every other tick, and so in the one it is done in - thirty-two is even -, and find it as it was, for what it drank shows in the
+    next (ServerEntity.updateDataBeforeSync). What it drank by night has an hour of day to go, and milk takes all of it."""
     INVISIBLE, USES = 1 << 5, 1
     a = wet_start(srv)
     trader = _trader(a)
@@ -184,7 +184,7 @@ def trader_is_not_seen_by_night(srv: Server):
         heard = [s[0] for s in a.sounds]
         assert flag() == (INVISIBLE if time == 18000 else 0) and not uses() and 0 not in trader.equipment, (item, trader.equipment, trader.data)
         # (Consumable.shouldEmitParticlesAndSounds: with 24, 20 .. 4 of the thirty-two ticks to go, and once more as it is empty.)
-        assert heard.count(mc.SOUND[drinks]) in (7, 14) and 1 <= heard.count(mc.SOUND[done]) <= 2, (item, heard)
+        assert (heard.count(mc.SOUND[drinks]), heard.count(mc.SOUND[done])) == (14, 2), (item, heard)
         assert _trader_is(a, TRADER_ONE, "active_effects") == (time == 18000)
     step_game(a, 40)
     assert not trader.equipment
@@ -244,12 +244,12 @@ def trader_goes_where_it_was_sent(srv: Server):
 @test()
 def trader_has_llamas_that_defend_it(srv: Server):
     """Who hurts a trader is spat at by the llamas it leads (TraderLlamaDefendWanderingTraderGoal), once for each hit - and by no
-    other's."""
+    other's. (TargetGoal.canAttack: whoever is within its home, and that is five blocks about who holds its lead.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     still = f"OnGround:1b,{NO_SPEED}"
     _mob(a, "kWanderingTrader", f"summon wandering_trader {TRADER_AT} {{{still},UUID:[I;1,2,3,4],DespawnDelay:9000}}")
-    _mob(a, "kCow", f"summon cow {x + 6} {y} {z} {{{still}}}")
+    _mob(a, "kCow", f"summon cow {x + 4.5} {y} {z} {{{still}}}")
     hit = f"damage {TRADER_ONE} 1 minecraft:mob_attack by @e[type=cow,limit=1]"
     for lead, does in (("", False), (",leash:{UUID:[I;1,2,3,4]}", True)):
         _mob(a, "kTraderLlama", f"summon trader_llama {x + 2} {y} {z + 3} {{{still},DespawnDelay:9000{lead}}}")
@@ -275,21 +275,27 @@ def _trader_kept(world: str, now: dict | None = None) -> dict:
 
 
 def _trader_day(world: str, *lines: str) -> tuple:
-    """A server on this world, with somebody in it for a minute (WanderingTraderSpawner.tickDelay: 1200 ticks of each run)."""
+    """A server on this world, with somebody in it for a minute (WanderingTraderSpawner.tickDelay: 1200 ticks of each run). It is the
+    caller's to stop once this returns - and stopped here if it does not. (Mobs come by themselves, or no trader would: what a sheep
+    does to the grass meanwhile is nothing to settle() - collect() takes it.)"""
     srv = Server(EXE, world=world, spawn_mobs="true")
-    a = srv.client()
-    join(a, "Alice")
-    a.send("player_loaded")
-    settle(a)
-    make_op(srv, a, "Alice")
-    for line in ("tick freeze", *lines):        # (what it ticks before and behind the minute is no second one)
-        run_command(a, line)
-    mark = len(srv.read_log())
-    srv.console("tick sprint 1200")
-    srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
-    a.mark_chat_read()
-    settle(a)
-    a.mark_chat_read()
+    try:
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        collect(a)
+        make_op(srv, a, "Alice")
+        for line in ("tick freeze", *lines):        # (what it ticks before and behind the minute is no second one)
+            run_command(a, line)
+        mark = len(srv.read_log())
+        srv.console("tick sprint 1200")
+        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
+        a.mark_chat_read()
+        collect(a)
+        a.mark_chat_read()
+    except BaseException:
+        srv.stop()
+        raise
     return srv, a
 
 
@@ -361,10 +367,10 @@ def trader_comes_to_a_bell():
 @test()
 def trader_menu_is_owed_to_who_chooses_too_fast(srv: Server):
     """To choose a trade has every offer asked whether it is paid for, and a tag may give any number of them: who chooses among a
-    thousand two hundred and forty times at once is not answered every time. Its client has moved the stacks already
+    thousand fourteen hundred times at once is not answered every time. Its client has moved the stacks already
     (MerchantScreen.postButtonClick: menu.tryMoveItems), so what is refused is made up for by the menu as it is here - and the next is
-    done again. What costs: each of the four times that a payment comes or goes, 32 bytes an offer (Menu::kOfferAsked) - 128 KB a
-    choice, of the sixteen megabytes that may be used at once."""
+    done again. What costs: each of the four times that a payment comes or goes, 32 bytes an offer (Menu::kOfferAsked) and
+    an eighth of that (Game::kMadeShare) - 16 KB a choice, of the sixteen megabytes that may be used at once."""
     a = wet_start(srv)
     first = _trader_offer("stick*1", "bone*1", ",buyB:{id:egg,count:1}")
     trader = _trader(a, _trader_offers(first, *["{buy:{id:egg},sell:{id:egg}}"] * 1000))
@@ -381,7 +387,7 @@ def trader_menu_is_owed_to_who_chooses_too_fast(srv: Server):
     a.send_together(*[("select_trade", varint(0))] * 60)
     settle(a, ticks=10)
     assert not wholes(), "within what it may"
-    a.send_together(*[("select_trade", varint(0))] * 240)
+    a.send_together(*[("select_trade", varint(0))] * 1400)
     for _ in range(100):
         settle(a, ticks=1)
         if wholes():
@@ -413,28 +419,116 @@ def trader_sells_no_more_than_a_stack(srv: Server):
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
 def trader_has_its_maps_looked_for(srv: Server):
     """An offer that is a map has its place looked for by a worker (docs/conventions/trading.md), and the click that asked for it is
-    done when that is known - with what was in the hand, or not at all. (DueTrades is this server's own: the sets a merchant is still to
-    draw. Of a cartographer's three of the third level two are drawn, and two of the three are maps.)"""
+    done when that is known, if it is one still: with the same in the hand, and with no screen open by then, or not at all. Of two
+    who clicked the first has the trade. (DueTrades is this server's own: the sets a merchant is still to draw. Of a cartographer's
+    three of the third level two are drawn, and two of the three are maps.)"""
+    srv.console("tick freeze")
+    terrain = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}        # (its water runs, and says so)
     a = srv.client()
-    join(a, "Alice")
+    ja = join(a, "Alice")
+    a.ignore = terrain
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
-    for name, takes, opens in (("kept", None, True), ("other", "kStick", False)):
+    b = srv.client()
+    join(b, "Bob")
+    b.ignore = terrain
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = (math.floor(v) for v in ja["teleport"]["pos"])
+    run_command(a, f"setblock {x} {y + 2} {z} barrel")
+
+    def looked_for(name: str) -> None:
+        for _ in range(2000):
+            if _trader_is(a, f"@e[tag={name},limit=1]", "Offers.Recipes[0]"):
+                return
+        raise AssertionError("nothing was found")
+
+    # Two click, a tick apart, and nothing was ever looked for in this world. (Should all be found by then Alice trades already, and
+    # to Bob that is the same.)
+    trader = _mob(a, "kWanderingTrader", 'summon wandering_trader ~1 ~ ~ {NoAI:1b,NoGravity:1b,Invulnerable:1b,Tags:["two"],'
+                                         'DueTrades:["minecraft:trade_set/cartographer/level_3"]}')
+    a.send("interact", mc.interact(trader.id, 0))
+    settle(a, ticks=1)
+    b.send("interact", mc.interact(trader.id, 0))
+    settle(b, ticks=1)
+    run_command(a, "tick rate 20")      # (a click stands for two hundred ticks - Merchant::kAsksFor -, and a worker has its own time)
+    looked_for("two")
+    settle(a, b)
+    assert a.window and a.window["type"] == "kMerchant" and b.window is None, (a.window, b.window)
+    close_window(a)
+    settle(a)
+    run_command(a, "kill @e[type=wandering_trader]")
+
+    for name, meanwhile, opens in (("kept", None, "kMerchant"),
+                                   ("other", ("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStick"])), None),
+                                   ("barrel", clicking((x, y + 2, z), 0, 1), "kGeneric9x3")):
         due = f'summon wandering_trader ~1 ~ ~ {{NoAI:1b,NoGravity:1b,Invulnerable:1b,Tags:["{name}"],DueTrades:["minecraft:trade_set/cartographer/level_3"]}}'
         trader = _mob(a, "kWanderingTrader", due)
         # (Both are read in one loop, and no place is known in the loop it was asked for.)
-        a.send_together(("interact", mc.interact(trader.id, 0)),
-                        *([("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I[takes]))] if takes else []))
-        for _ in range(2000):
-            if _trader_is(a, f"@e[tag={name},limit=1]", "Offers.Recipes[0]"):
-                break
-        else:
-            raise AssertionError("nothing was found")
+        a.send_together(("interact", mc.interact(trader.id, 0)), *([meanwhile] if meanwhile else []))
+        looked_for(name)
         settle(a)
-        assert bool(a.window) == opens, (name, a.window)
-        if opens:
+        assert (a.window and a.window["type"]) == opens, (name, a.window)
+        if opens == "kMerchant":
             sold = [o["result"] for o in a.window["trades"]["offers"]]
-            assert len(sold) == 2 and any(s[0] == I["kFilledMap"] and "kMapId" in s[2] for s in sold), sold
+            assert len(sold) == 2 and any(len(s) > 2 and "kMapId" in s[2] for s in sold), sold
+        if opens:
             close_window(a)
             settle(a)
+        give(a, 36, 0, 0)
+        run_command(a, "kill @e[type=wandering_trader]")
+
+
+@test()
+def trader_is_sent_away_and_its_trade_is_over(srv: Server):
+    """Whoever trades with one that is teleported trades no more (AbstractVillager.teleport: stopTrading), however it is sent: on
+    what it sits on, and into another dimension (by itself: trader_deals_with_one_at_a_time). There, and home again, it is as it was: where it is
+    on its way to, how long it stays, what it sells and carries, its home."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    goods = _trader_offers(_trader_offer("emerald*1", "bone*1", ",uses:2"))
+    run_command(a, f'summon oak_boat {TRADER_AT} {{Tags:["boat"],Passengers:[{{id:"minecraft:wandering_trader",NoAI:1b{goods}}}]}}')
+    step_game(a, 2)
+    settle(a)
+    (sits,) = of_type(a, "kWanderingTrader").values()
+    assert _trader_click(a, sits)["type"] == "kMerchant"
+    step_game(a, 5)
+    settle(a)
+    assert a.window, "it sits there, and trades"
+    run_command(a, f"tp @e[tag=boat] {x + 1} {y} {z}")
+    step_game(a, 1)
+    settle(a)
+    assert a.window is None
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # (From here on somebody is in the nether, and `@e` is asked there too: the answer comes some loops later.)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    b.order, mark = [], len(a.chat)
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 100 8.5"))
+    crossed(b, said=False)
+    pass_ticks((a, b), lambda _: a.said(mark))
+    one = _mob(a, "kWanderingTrader", f'summon wandering_trader {TRADER_AT} {{NoAI:1b,Tags:["goes"],DespawnDelay:4321,wander_target:[I;9,-60,3],'
+                                      f'home_pos:[I;1,-60,3],home_radius:16,Inventory:[{{id:"minecraft:bread",count:3}}]{goods}}}')
+    entries = lambda said: {key: value for key, value in _entries(shown(said["with"][-1])).items()         # noqa: E731
+                            if key not in ("Pos", "Rotation", "Motion", "OnGround", "PortalCooldown", "attributes")}
+    (said,) = reaches(a, "data get entity @e[tag=goes,limit=1]", (b,))
+    before = entries(said)
+    assert {"DespawnDelay", "wander_target", "home_pos", "home_radius", "Offers", "Inventory"} <= set(before), before
+    assert _trader_click(a, one)["type"] == "kMerchant"
+    reaches(a, "execute in minecraft:the_nether run tp @e[tag=goes] 10.5 100 8.5", (b,))
+    pass_ticks((a, b), lambda _: of_type(b, "kWanderingTrader") and one.id not in a.entities)
+    settle(a, b)
+    assert a.window is None
+    (said,) = reaches(a, "execute in minecraft:the_nether run data get entity @e[tag=goes,limit=1]", (b,))
+    assert entries(said) == before, (entries(said), before)
+    reaches(a, f"execute in minecraft:overworld run tp @e[tag=goes] {TRADER_AT}", (b,))
+    pass_ticks((a, b), lambda _: of_type(a, "kWanderingTrader") and not of_type(b, "kWanderingTrader"))
+    (said,) = reaches(a, "data get entity @e[tag=goes,limit=1]", (b,))
+    assert entries(said) == before, (entries(said), before)
