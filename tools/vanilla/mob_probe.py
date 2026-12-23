@@ -876,15 +876,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     summoned = [0]
 
     def asked(tag: str) -> dict | None:
-        """The mob of that tag as `/data get entity` shows it to an operator."""
+        """The mob of that tag as `/data get entity` shows it to an operator. (Waited for as `query` does: see there.)"""
         mark = len(a.log)
         a.c.send("chat_command", mc.mc_str(f"data get entity @e[tag={tag},limit=1]"))
-        lock.sync()
-        for kind, data in a.log[mark:]:
-            if kind == "system_chat":
-                said = mc.Reader(bytes.fromhex(data)).nbt()
-                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
-                    return _state(_plain(said["with"][-1]))
+        for _ in range(5):
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                        return _state(_plain(said["with"][-1]))
+                    if isinstance(said, dict) and said.get("color") == "red":
+                        return None
         return None
 
     def walk(sc: dict) -> dict:

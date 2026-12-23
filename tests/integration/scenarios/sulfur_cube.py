@@ -307,19 +307,19 @@ def a_sulfur_cube_with_a_block_is_pushed_on(srv: Server):
     _sulfur_gone(a)
 
     # Who sits on something pushes with that: by its place, by its height - a ball a block up is over the back of a pig, and before the
-    # chest of who sits on it -, as fast as it went in its last tick, and about half as hard (0.16 for 0.3).
+    # chest of who sits on it -, as fast as it had gone when its tick began (Entity.computeSpeed), and about half as hard (0.16 for 0.3).
+    # A pig that a player sits on ticks in a game that stands still (TickRateManager.isEntityFrozen), the ball does not: it gathers what
+    # it is given while the pig slides up to it. That comes within reach with its third tick, so all it has gone since its first is in
+    # there. (It stands on the ground as it comes, and is pressed to it as anybody who stands is: in the air it would slide further, and
+    # into the ball.)
     for up in (0, 1):
-        _sulfur(a, (x, y + up, z + 3), "tnt", "Size:1,NoAI:1b,Tags:[ball]")      # (it stays where it is, and gathers what it is given)
-        _mob(a, "kPig", f"summon pig {x} {y} {z + 1.35} {{Tags:[under],{NO_SPEED},Motion:[0.0d,0.0d,0.4d]}}")
+        _sulfur(a, (x, y + up, z + 3), "tnt", "Size:1,NoAI:1b,Tags:[ball]")
+        _mob(a, "kPig", f"summon pig {x} {y} {z + 1} {{Tags:[under],{NO_SPEED},OnGround:1b,Motion:[0.0d,-0.0784d,0.4d]}}")
         run_command(a, "ride @s mount @e[tag=under,limit=1]")
-        step_game(a, 1)
-        was = _lies(a, "@e[tag=under,limit=1]")[2]
-        step_game(a, 1)
-        went = _lies(a, "@e[tag=under,limit=1]")[2] - was
-        first = _sulfur_speed(a)[2]
-        settle(a, ticks=3)
-        more = (_sulfur_speed(a)[2] - first) / (2.0 * (went * 2.0 * f32(0.16)))
-        assert 0.1 < went < 0.3 and (more > 2.9 and abs(more - round(more)) < 1e-6 if up == 0 else _sulfur_speed(a) == (0.0, 0.0, 0.0)), (up, went, more)
+        settle(a, ticks=40)
+        went = _lies(a, "@e[tag=under,limit=1]")[2] - (z + 1 + 0.4)
+        given = _sulfur_speed(a)
+        assert 0.4 < went < 0.5 and abs(given[2] - (2.0 * (went * 2.0 * f32(0.16)) if up == 0 else 0.0)) < 1e-6, (up, went, given)
         run_command(a, "ride @s dismount")
         run_command(a, f"tp @s {x} {y} {z}")
         _sulfur_gone(a)
@@ -617,9 +617,9 @@ def what_is_in_a_sulfur_cube_floats_or_sinks(srv: Server):
     run_command(a, f"fill {bx - 1} {by} {bz - 1} {bx + 3} {by + 3} {bz + 3} air")
     setblock(a, (bx, by, bz), "powder_snow")
     for block in ("stone", None):
-        _sulfur(a, (bx + 0.5, by, bz + 0.5), block, "NoAI:1b,Tags:[ball]")
+        e = _sulfur(a, (bx + 0.5, by, bz + 0.5), block, "NoAI:1b,Tags:[ball]")
         step_game(a, 10)
-        assert (int(_entity_tag(a, BALL, "TicksFrozen")) > 0) == (block is None), block
+        assert ("TicksFrozen" in _cube_tag(a, e)) == (block is None), block       # (nought is not written)
         _sulfur_gone(a)
 
 

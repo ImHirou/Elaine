@@ -68,8 +68,10 @@ def record(p) -> dict:
         """What A is told of a command: the message, and its last argument if that is a number."""
         mark = len(a.log)
         a.c.send("chat_command", mc.mc_str(line))
-        lock.sync()
-        said = [mc.Reader(bytes.fromhex(data)).nbt() for kind, data in a.log[mark:] if kind == "system_chat"]
+        for _ in range(5):      # (on a machine with much to do a vanilla server answers later than that: mob_probe.query)
+            lock.sync()
+            if said := [mc.Reader(bytes.fromhex(data)).nbt() for kind, data in a.log[mark:] if kind == "system_chat"]:
+                break
         said = [m.get("extra", [m])[0] if isinstance(m, dict) and "translate" not in m else m for m in said]      # (a failure is wrapped)
         if len(said) != 1 or not isinstance(said[0], dict):
             return (str(said), None)
@@ -86,6 +88,10 @@ def record(p) -> dict:
                 **{path: p.of_tag(tag, path) for path in ("Size", "Age", "Health", "fuse", "pickup_timer", "from_bucket", "wasOnGround")},
                 "max_health": p.of_tag(tag, 'attributes[{id:"minecraft:max_health"}].base'),
                 "movement_speed": p.of_tag(tag, 'attributes[{id:"minecraft:movement_speed"}].base')}
+
+    def cubes_since(known: int) -> list:
+        """Those that were shown since - up here: one that `summon_even` threw out of the world leaves two behind, too, down there."""
+        return [eid for eid in p.new_of("kSulfurCube", known) if a.mobs[eid][1][1] > y - 8]
 
     def heard(mark: int) -> list:
         a.absorb()
@@ -116,7 +122,7 @@ def record(p) -> dict:
             lock.console(f"summon minecraft:sulfur_cube {x - 7 + i % 8 * 2!r} {y} {z + i // 8 * 2!r}")
         lock.sync()
         a.absorb()
-        out.append(("two dozen of them", {"sizes": sorted(a.data.get(eid, {}).get(SIZE, 1) for eid in p.new_of("kSulfurCube", known))}))
+        out.append(("two dozen of them", {"sizes": sorted(a.data.get(eid, {}).get(SIZE, 1) for eid in cubes_since(known))}))
 
         # ---- how it grows up, tick by tick
         begin()
@@ -144,10 +150,10 @@ def record(p) -> dict:
             lock.console(f"kill @e[tag={tag}]")
             lock.run(19)
             a.absorb()
-            early = len(p.new_of("kSulfurCube", known))
+            early = len(cubes_since(known))
             lock.run(1)
             a.absorb()
-            parts = p.new_of("kSulfurCube", known)
+            parts = cubes_since(known)
             spots = sorted(tuple(round(v - o, 5) for v, o in zip(a.mobs[eid][1], (x, y, z))) for eid in parts)
             out.append((f"one{more} with {block} dies", {
                 "early": early, "where": spots, "sizes": [a.data.get(eid, {}).get(SIZE, 1) for eid in parts],
@@ -393,7 +399,7 @@ def record(p) -> dict:
             known = len(a.added)
             lock.run(25)
             a.absorb()
-            facts["it leaves"] = [p.items_of(known), len(p.new_of("kSulfurCube", known))]
+            facts["it leaves"] = [p.items_of(known), len(cubes_since(known))]
             out.append((f"lit by {name}", facts))
 
         def by_hand(item: str):
