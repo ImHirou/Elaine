@@ -2637,9 +2637,9 @@ class Game {
     // entities.
     void put_on_shoulder(u32 pi, u32 side, std::vector<u8> tag);  // setShoulderEntityLeft, setShoulderEntityRight; none: nobody
     bool sit_on_shoulder(u32 pi, u32 row);                        // ShoulderRidingEntity.setEntityOnShoulder; true: it sits there
-    void empty_shoulders(u32 pi);                                 // removeEntitiesOnShoulder
-    void respawn_from_shoulder(u32 pi, std::span<const u8> tag);  // respawnEntityOnShoulder
-    void tick_shoulders(u32 pi);                                  // handleShoulderEntities
+    void empty_shoulders(u32 pi, const double* at = nullptr);     // removeEntitiesOnShoulder; `at`: where the player is by then
+    void respawn_from_shoulder(u32 pi, std::span<const u8> tag, const double at[3]);  // respawnEntityOnShoulder
+    void tick_shoulders(u32 pi);                                                      // handleShoulderEntities
     // Parrot's two that a shoulder asks as well, by whoever is heard (mob_parrot.cpp).
     bool imitate_nearby(u32 row);  // imitateNearbyMobs(level, entity)
     u32 parrot_says();             // getAmbient(level, random)

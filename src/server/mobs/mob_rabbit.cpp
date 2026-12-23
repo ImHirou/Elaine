@@ -57,8 +57,6 @@ constexpr double kFleeSpeed = 2.2;              // FLEE_SPEED_MOD
 constexpr i32 kMoreCarrotsDelay = 40;           // MORE_CARROTS_DELAY
 constexpr attr::Modifier kEvilAttack{"minecraft:evil", 5.0, attr::kAddValue, attr::kAttackDamage};  // EVIL_ATTACK_POWER_MODIFIER
 
-ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
-
 }  // namespace
 
 struct Rabbit;
@@ -123,7 +121,7 @@ struct ClassCode<Rabbit> {
             // "if (!jumpControl.wantJump()) { if (moveControl.hasWanted() && jumpDelayTicks == 0) ... }"
             if (!(m.bits & ai::kJumpWish) && m.move_op == ai::kMoveTo && o.jump_delay == 0) {
                 double to[3] = {m.wanted[0], m.wanted[1], m.wanted[2]};
-                if (const ai::Nav& nav = t.way().nav; !nav.done()) ai::nav_next_pos(nav, t.self, to);
+                if (!m.nav.done()) ai::nav_next_pos(m.nav, t.self, to);
                 face(t, to[0], to[2]);
                 start_jumping(t);
             }
@@ -167,9 +165,9 @@ struct ClassCode<Rabbit> {
         if (!m.steer.jumping) return;
         u8 tenths = m.speed_modifier <= 0.6 ? 2 : 3;
         const double over = t.self.y + 0.5;
-        if (const ai::Nav& nav = t.way().nav; !nav.done()) {
+        if (!m.nav.done()) {  // ("this.navigation": its own, whatever it sits on)
             double at[3];
-            ai::nav_next_pos(nav, t.self, at);
+            ai::nav_next_pos(m.nav, t.self, at);
             if (at[1] > over) tenths = 5;
         }
         if (t.g.movers_[t.slot].body.horizontal_collision || m.wanted[1] > over) tenths = 5;
@@ -197,7 +195,8 @@ struct ClassCode<Rabbit> {
     // ---- what it is
 
     // setVariant. The killer rabbit's goals are added to those of any other, and nothing takes them away again - nor its armor,
-    // where a command makes it an ordinary one.
+    // where a command makes it an ordinary one. (Vanilla adds them anew with each call: a killer out of an egg that says so is
+    // made and then loaded, and has the four twice until its chunk is. Here they are there or not.)
     static void set_variant(Game& g, u32 row, i32 id) {
         if (UNLIKELY(id == kEvil)) {
             g.change_attribute(row, attr::kArmor, [](entity::Attributes& at, u32 s) { at.set_base(s, attr::kArmor, 8.0); });
@@ -212,7 +211,9 @@ struct ClassCode<Rabbit> {
                 c.name.assign(name.data, name.data + name.len);
                 g.ents_.dirty[row] |= 1u << ed::entity::kCustomName;
             }
-        } else if (g.ents_.attrs.has_modifier(g.ents_.slot[row], attr::kAttackDamage, kEvilAttack.id)) {
+        } else {
+            // "getAttribute(ATTACK_DAMAGE).removeModifier(EVIL_ATTACK_POWER_MODIFIER)": an attribute that is asked for is there
+            // from then on, and saved.
             g.change_attribute(row, attr::kAttackDamage,
                                [](entity::Attributes& at, u32 s) { at.remove_modifier(s, attr::kAttackDamage, kEvilAttack.id); });
         }
@@ -221,7 +222,7 @@ struct ClassCode<Rabbit> {
 
     // getRandomRabbitVariant: by the biome, "level.getRandom().nextInt(100)" - drawn of a golden one too.
     static i32 random_variant(Game& g, u32 row) {
-        const u16 biome = g.biome_at(floor_i(g.ents_.x[row]), floor_i(g.ents_.y[row]), floor_i(g.ents_.z[row]));
+        const u16 biome = g.biome_at(floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row]));
         const u32 drawn = g.random_int(100);
         if (listed(mobs::rabbit::kWhiteBiomes, biome)) return drawn < 80 ? kWhite : kWhiteSplotched;
         if (listed(mobs::rabbit::kGoldBiomes, biome)) return kGold;
