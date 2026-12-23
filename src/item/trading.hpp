@@ -20,7 +20,7 @@ namespace item {
 
 // ItemCost: so many of an item with these components - exactly these values of these types, whatever else the stack has.
 struct Cost {
-    i32 count = 0;     // POSITIVE_INT of a tag: more than a stack holds is a price nobody can pay
+    i32 count = 0;     // POSITIVE_INT of a tag: more than a stack holds is, of the second, a price nobody can pay (cost_a)
     ItemStack shown;   // ItemCost.itemStack: one of it. Empty: there is no such cost (Optional.empty)
     ItemStack wanted;  // one of the item with `components` as they were said: what of them the item has anyway is asked too
 

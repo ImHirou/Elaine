@@ -6,7 +6,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Guardian (aiStep, getWalkTargetValue, hurtServer, getAmbientSound, isMoving), Guardian.GuardianAttackGoal,
 //     GuardianAttackSelector, GuardianMoveControl
-//   ElderGuardian (its constructor, customServerAiStep), MobEffectUtil.addEffectToPlayersAround
+//   ElderGuardian (its constructor, customServerAiStep)
 // and elsewhere: travelInWater (gen_physics.WATER_TRAVEL, phys), its goals that others have too (goals_idle.cpp,
 // goals_target.cpp; the rows are tools/mcgen/mobs/guardians.py's), checkGuardianSpawnRules and checkSpawnObstruction
 // (spawn_rules.cpp), getHurtSound and getDeathSound (gen_damage).
@@ -116,30 +116,19 @@ struct ClassCode<Guardians> {
     static void step(T& t) {
         Game& g = t.g;
         if (UNLIKELY(id_count(t) % kEffectInterval == 0)) tire(t);
-        if (UNLIKELY(g.ents_.homes.find(t.slot) == nullptr)) {
-            entity::Home& home = g.ents_.homes.make(t.slot);
-            home.at[0] = floor_int(t.self.x), home.at[1] = floor_int(t.self.y), home.at[2] = floor_int(t.self.z);
-            home.radius = kHomeRadius;
-        }
+        if (UNLIKELY(g.ents_.homes.find(t.slot) == nullptr))
+            g.set_home(t.slot, {floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)}, kHomeRadius);
     }
 
-    // MobEffectUtil.addEffectToPlayersAround(level, this, position(), 50.0, new MobEffectInstance(MINING_FATIGUE, 6000, 2),
-    // 1200): of who is in survival or on an adventure, nearer than that and none of its own side, whoever has none of it, or
-    // less, or not a minute of it - and each is told, for what it sees and hears of it (GUARDIAN_ELDER_EFFECT: with the sound,
-    // unless the elder is silent).
+    // "addEffectToPlayersAround(level, this, position(), 50.0, new MobEffectInstance(MINING_FATIGUE, 6000, 2), 1200)" - and
+    // whoever was given it is told, for what they see and hear of it (GUARDIAN_ELDER_EFFECT: with the sound, unless the elder is
+    // silent).
     static void tire(T& t) {
         Game& g = t.g;
+        const double at[3] = {t.self.x, t.self.y, t.self.z};
+        const entity::Effect fatigue{kEffectDuration, static_cast<u8>(fx::kMiningFatigue), kEffectAmplifier};
         const cb::GameEvent told{cb::GameEvent::kGuardianElderEffect, g.silent(t.row) ? 0.0f : 1.0f};
-        for (u32 pi = 0; pi < g.players_.size(); ++pi) {
-            const GameType mode = g.players_[pi].mode;  // gameMode.isSurvival()
-            if ((mode != GameType::kSurvival && mode != GameType::kAdventure) || (g.ents_.flags[pi] & flag::kGone)) continue;
-            if (!(distance_sqr(t, pi) < kEffectRadius * kEffectRadius) || g.allied(t.row, pi)) continue;
-            if (const entity::Active* has = g.ents_.effects.get(g.ents_.slot[pi], fx::kMiningFatigue);
-                has && has->now.amplifier >= kEffectAmplifier && !has->now.ends_within(kEffectDisplayLimit - 1))
-                continue;
-            g.add_effect(pi, entity::Effect{kEffectDuration, static_cast<u8>(fx::kMiningFatigue), kEffectAmplifier}, t.slot);
-            g.send(pi, told);
-        }
+        for (const u32 pi : g.effect_on_players_around(t.row, at, kEffectRadius, fatigue, kEffectDisplayLimit)) g.send(pi, told);
     }
 
     // ------------------------------------------------------------------------ what it is
@@ -226,8 +215,8 @@ struct ClassCode<Guardians> {
         if (target == kNone) return;
         ai::nav_stop(t.way().nav, t.env.pool);
         look_at(t, target);
-        // (LivingEntity.hasLineOfSight, not its Sensing's: which its target's goal asked in this same tick, of the same two
-        // places.)
+        // (LivingEntity.hasLineOfSight, not its Sensing's, which keeps what it found for the tick: `sees` does, and of these two
+        // places nothing else comes out in the same tick.)
         if (!g.sees(t, target)) {
             g.set_target(t.row, t.mind, kNone);
             return;

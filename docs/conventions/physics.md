@@ -124,7 +124,7 @@ than its type - a phantom's size - says so there and then, `Game::grew_wider(row
 of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 
 **Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
-(`gather_near`; `living_in` for the ones that touch it): an allay is hurt like anybody. It is not thrown:
+(`gather_near`; `living_in` for the ones that touch it): a mannequin is hurt like anybody. It is not thrown:
 `push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
 
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
@@ -215,7 +215,7 @@ Left out, and why:
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot, a fox that stalks), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
+  ocelot; a fox's is asked: `Body::crouches`), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.

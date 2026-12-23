@@ -318,8 +318,8 @@ void Game::tick_spawning() {
 
 // "chunk.incrementInhabitedTime()" (ServerChunkCache.tickSpawningChunk): every chunk that ticks and has a player near enough for
 // mobs to spawn grows a tick older with each - whether the rules let any come or not. Counted here by turns, a sixty-fourth of
-// the area's table in a tick and sixty-four ticks at once: what it is asked for grows over fifty hours, and vanilla's own
-// walk over every such chunk in every tick is a cache miss each.
+// the area's table in a tick and sixty-four ticks at once: up to so many off each time somebody comes or goes, and right on the
+// average, of a number that is asked for as a part of fifty hours.
 void Game::count_inhabited() {
     constexpr usize kTurns = 64;
     std::vector<SpawnArea::Cell>& cells = spawn_area_.cells();

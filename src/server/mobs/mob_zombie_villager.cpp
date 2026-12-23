@@ -151,7 +151,6 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
         base::ByteBuf its;
         nbt::Writer w(its);
         w.root(nbt::kCompound);
-        g.write_merchant_tag(row, w);
         g.write_own_tag(row, w, true);
         w.end_compound();
         said.assign(its.data, its.data + its.len);
