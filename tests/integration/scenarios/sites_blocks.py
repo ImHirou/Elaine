@@ -146,9 +146,24 @@ def sites_blocks_what_a_block_takes_is_counted(srv: Server):
     on("", "", {})                                      # (its top is no side)
     on("respawn_anchor", "kGlowstone", {})              # (RespawnAnchorBlock counts nothing)
     line = '["a","","",""]'
-    on(f"oak_sign{{front_text:{{messages:{line}}},back_text:{{messages:{line}}}}}", "kRedDye", _sb_used("red_dye"))
+    sign = f"oak_sign{{front_text:{{messages:{line}}},back_text:{{messages:{line}}}}}"
+    on(sign, "kRedDye", _sb_used("red_dye"))
     on("", "kHoneycomb", _sb_used("honeycomb"))
     on("", "kHoneycomb", {})                            # (it is waxed)
+    # SignBlock.useItemOn, useWithoutItem: "player.mayBuild()". An adventurer dyes no sign, waxes none and writes on none.
+    for item in ("kRedDye", "kHoneycomb"):
+        put(SB_AT, "air")
+        put(SB_AT, sign)
+        hold(0, item, 1)
+        was = block_data(srv, SB_AT)
+        a.sign_editor = None
+        change_mode(a, "gamemode adventure")
+        hit(SB_AT)
+        got = _sb_counted(a)
+        assert got == {} and a.sign_editor is None and block_data(srv, SB_AT) == was, (item, got, a.sign_editor, was)
+        change_mode(a, "gamemode creative")
+        hit(SB_AT)
+        assert _sb_counted(a) == _sb_used("red_dye" if item == "kRedDye" else "honeycomb") and block_data(srv, SB_AT) != was, item
     on("tnt", "kFlintAndSteel", _sb_used("flint_and_steel"))
     run_command(a, "kill @e[type=tnt]")
 
@@ -324,7 +339,8 @@ def sites_blocks_a_shot_counts_for_who_shot_it(srv: Server):
 @test()
 def sites_blocks_who_is_near_has_summoned_it(srv: Server):
     """CarvedPumpkinBlock.spawnGolemInWorld, WitherSkullBlock.checkSpawn: everybody whose box is within five blocks of the golem's has
-    built it, within fifty of the wither's - whoever set the last block. One that a command summons is nobody's."""
+    built it, whoever set the last block, and nobody else; and a wither Bob as well, who stands twelve blocks from it (how
+    far that goes - fifty blocks - is not asked here). One that a command summons is nobody's."""
     a, b, _, _ = hurt_start(srv)
     _sb_quiet(a)
     GOLEM, WITHER = "adventure/summon_iron_golem", "nether/summon_wither"
@@ -506,8 +522,9 @@ def sites_blocks_what_a_player_is_in(srv: Server):
 
 @test()
 def sites_blocks_who_slides_down_honey(srv: Server):
-    """HoneyBlock.maybeDoSlideAchievement, "Sticky Situation": who falls along the side of a honey block, in a tick of the game that is a
-    twentieth. Not who falls a hand's breadth away from it. (She hangs where her client says; what falls is the server's body of her.)"""
+    """HoneyBlock.maybeDoSlideAchievement, "Sticky Situation": who falls along the side of a honey block, while the game's time is a
+    multiple of twenty - it stands here, and players go on. Not who falls a hand's breadth away from it, nor at any other time. (She
+    hangs where her client says; what falls is the server's body of her.)"""
     a, put, hit, hold = _sb_start(srv)
     STICKY = "adventure/honey_block_slide"
     run_command(a, "fill 8 -60 11 8 -50 11 honey_block")
@@ -517,11 +534,43 @@ def sites_blocks_who_slides_down_honey(srv: Server):
         run_command(a, f"tp @s 8.5 -54 {z}")
         a.send("move_player_pos", struct.pack(">dddB", 8.5, -54.0, z, 0))      # (not on the ground)
 
+    def past() -> int:
+        """How far the game's time is past a multiple of twenty."""
+        (said,) = run_command(a, "time query gametime")["said"]
+        return int(said["with"][0]) % 20
+
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    step_game(a, 20 - past())
+    assert past() == 0
     hangs(beside - 0.25)
-    collect(a, ticks=45)
-    assert not _sb_done(a, STICKY)
+    collect(a, ticks=20)
+    assert not _sb_done(a, STICKY), "beside it"
+    step_game(a, 1)
     hangs(beside)
-    until(a, lambda _: _sb_done(a, STICKY), ticks=60)
+    collect(a, ticks=20)
+    assert past() == 1 and not _sb_done(a, STICKY), "a tick later"
+    step_game(a, 19)
+    until(a, lambda _: _sb_done(a, STICKY), ticks=20)
+
+
+@test()
+def sites_blocks_who_is_dying_slides_down_nothing(srv: Server):
+    """Entity.checkInsideBlocks: "if (!isAlive()) return false". Who has died falls on for the twenty ticks that takes, and honey that is
+    beside it then is not slid down - the game stands at a multiple of twenty, where who lives has the advancement in a tick or two."""
+    a, put, hit, hold = _sb_start(srv)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    (said,) = run_command(a, "time query gametime")["said"]
+    step_game(a, 20 - int(said["with"][0]) % 20)
+    beside = 11.5 - (0.4375 + 0.3)
+    run_command(a, f"tp @s 8.5 -54 {beside}")
+    a.send("move_player_pos", struct.pack(">dddB", 8.5, -54.0, beside, 0))      # (not on the ground)
+    collect(a)
+    run_command(a, "kill @s", ticks=2)
+    assert a.health == 0.0, a.health
+    srv.console("fill 8 -60 11 8 -50 11 honey_block")
+    until(a, lambda blocks: (8, -54, 11) in blocks, ticks=10)
+    collect(a, ticks=8)
+    assert not _sb_done(a, "adventure/honey_block_slide")
 
 
 @test()
@@ -557,8 +606,16 @@ def sites_blocks_who_brushes_a_table_out(srv: Server):
 @test()
 def sites_blocks_a_crafter_that_makes_a_crafter(srv: Server):
     """CrafterBlock.dispenseItem, "Crafters Crafting Crafters": whoever is within eight blocks and a half of a crafter that throws out what
-    it made, by the recipe it made it by. Another recipe is not that, and what goes into a chest nobody is told of."""
-    a, put, hit, hold = _sb_start(srv)
+    it made, by the recipe it made it by - Alice, and not Bob, who stands ten blocks from it. Another recipe is not that, and what goes
+    into a chest nobody is told of."""
+    a, b, _, _ = hurt_start(srv)
+    _sb_quiet(a)
+    b.go(8.5, -60.0, 21.5)
+    settle(a, b)
+
+    def put(pos: tuple, what: str) -> dict:
+        return setblock(a, pos, what)
+
     CRAFTERS = "adventure/crafters_crafting_crafters"
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     slot = lambda i, item: f'{{Slot:{i}b,id:"minecraft:{item}",count:1}}'      # noqa: E731
@@ -572,7 +629,7 @@ def sites_blocks_a_crafter_that_makes_a_crafter(srv: Server):
         run_command(a, "kill @e[type=item]")
         put(signal, "redstone_block")
         step_game(a, 5)
-        settle(a)
+        settle(a, b)
         assert bool(of_type(a, "kItem")) == thrown, grid
         return _sb_done(a, CRAFTERS)
 
@@ -580,7 +637,7 @@ def sites_blocks_a_crafter_that_makes_a_crafter(srv: Server):
     put(front, "chest")
     assert not makes(crafter, thrown=False)
     put(front, "air")
-    assert makes(crafter)
+    assert makes(crafter) and not _sb_done(b, CRAFTERS)
 
 
 @test(heavy=True, **END)
@@ -600,4 +657,4 @@ def sites_blocks_who_calls_the_dragon_back(srv: Server):
     settle(a)
     assert not _sb_done(a, AGAIN)
     let(a, lambda: _sb_done(a, AGAIN))
-    assert of_type(a, "kEnderDragon")
+    let(a, lambda: bool(of_type(a, "kEnderDragon")), ticks=20)      # (what is new in the world is shown a loop later)

@@ -3493,12 +3493,14 @@ class Game {
         still_grid_.for_each(x0, z0, x1, z1, look);
     }
     // Level.getEntitiesOfClass(ServerPlayer.class, area), which a trigger is said to: `fn(pi)`, of who watches not
-    // (NO_SPECTATORS).
+    // (NO_SPECTATORS), nor of who is out of the level. Through the players and not the grids: a crafter asks with everything it
+    // throws out, and may stand among a farm's mobs. Where they are - three columns - is asked first, a Player of who is about.
     template <class Fn>
     void players_in(const world::Aabb& area, Fn&& fn) const {
-        each_near(area, [&](u32 row) {
-            if (row < players_.size() && !players_[row].spectator()) fn(row);
-        });
+        for (u32 pi = 0; pi < players_.size(); ++pi)
+            if (UNLIKELY(in_search(pi, area)) && !(ents_.flags[pi] & entity::flag::kGone) && !players_[pi].spectator() &&
+                world::intersects(area, box_of(pi)))
+                fn(pi);
     }
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);

@@ -1794,7 +1794,7 @@ void Game::tick_player_body(u32 pi) {
     }
     // Whether somebody wants to hear what blocks it is in (Criteria::enter_block: one block of the jar's, for whoever has been in
     // water), and whether it slid down honey.
-    const bool names = Criteria::heard(*this, pi, trigger::kEnterBlock) && alive(pi);
+    const bool names = Criteria::heard(*this, pi, trigger::kEnterBlock);
     bool slid = false;
     {
         phys::World w = phys_world(slot);
@@ -1818,12 +1818,15 @@ void Game::tick_player_body(u32 pi) {
         fly_into_wall(pi, p.own.wall);
         if (UNLIKELY(ents_.flags[pi] & flag::kGone)) return;
     }
-    // ServerPlayer.onInsideBlock, and HoneyBlock.maybeDoSlideAchievement: "if (entity.level().getGameTime() % 20L == 0L)". (By
-    // index: what a trigger rewards may ask physics for something.)
-    if (names)
-        for (usize i = 0; i < phys_scratch_.entered.size(); ++i) Criteria::enter_block(*this, pi, phys_scratch_.entered[i]);
-    if (UNLIKELY(slid) && time_ % 20 == 0)
-        Criteria::slide_down_block(*this, pi, static_cast<world::BlockState>(gen::block::kHoneyBlock));
+    // ServerPlayer.onInsideBlock, and HoneyBlock.maybeDoSlideAchievement: "if (entity.level().getGameTime() % 20L == 0L)". Of who
+    // lives (Entity.checkInsideBlocks: "if (!isAlive()) return false", ahead of either) - behind the wall it flew into, which
+    // vanilla has in its travel. (By index: what a trigger rewards may ask physics for something.)
+    if ((names || UNLIKELY(slid)) && alive(pi)) {
+        if (names)
+            for (usize i = 0; i < phys_scratch_.entered.size(); ++i) Criteria::enter_block(*this, pi, phys_scratch_.entered[i]);
+        if (slid && time_ % 20 == 0)
+            Criteria::slide_down_block(*this, pi, static_cast<world::BlockState>(gen::block::kHoneyBlock));
+    }
     phys::Body& body = movers_[slot].body;
     p.leg_count = 0;
     p.heard = 0;

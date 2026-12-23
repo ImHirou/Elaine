@@ -76,7 +76,7 @@ method has it. What is shared:
 |---|---|
 | a menu that is opened (`open_chest`, `interact_with_furnace` ...) | `Game::use_block`'s `looked_into`, and each block that opens its own: whether the menu came or a lock kept it shut, but never for a spectator, whose click asks a block for its menu and does not use it |
 | `mined/<block>` | `Game::destroy_block` alone, right before `player_destroy`: `Block.playerDestroy`, which a creative player's break and a hand that is no tool for it never reach. A plant of two blocks is counted by its own name, though its drop is given for air by then |
-| who is near (`construct_beacon`, `summoned_entity`, `crafter_recipe_crafted`) | `Game::players_in(box, f)`: `getEntitiesOfClass(ServerPlayer.class, box)`, which are the players whose box meets it and who do not watch. The dragon's are who sees the bar of its fight |
+| who is near (`construct_beacon`, `summoned_entity`, `crafter_recipe_crafted`) | `Game::players_in(box, f)`: `getEntitiesOfClass(ServerPlayer.class, box)`, which are the players whose box meets it and who do not watch. It goes through the players and not the grids: what it costs is how many there are, however many mobs stand about. The dragon's are who sees the bar of its fight |
 | `enter_block`, `slide_down_block` | `Game::tick_player_body`, behind the player's own tick of physics; a gateway a pearl flies into is its thrower's (`portal_entity_inside`) |
 | `avoid_vibration` | `Game::sneaks_by`, from `game_event`, of an event that who sneaks makes nobody hear |
 | `player_generates_container_loot`, of a brush | `Game::unpack_brushable`; a container's is the menu's |
@@ -85,7 +85,9 @@ method has it. What is shared:
 - **What a player is in** physics names only while somebody listens (`phys::World::names_entered`): each state once, in the order the
   body met them, and only where there is a block that does something to who is in it, or a fluid. All that the jar's advancements ask for
   - water, a gateway of the end - is one of the two. Vanilla names every block that is no air; a criterion on a flower (a data pack's)
-  would want the short way of `apply_block_effects` switched off for its listeners.
+  would want the short way of `apply_block_effects` switched off for its listeners. String is named by its cell and not by its shape
+  (`TripWireBlock.getEntityInsideCollisionShape`), so of who is over it as well: a criterion on string would want that asked first. Who
+  is dying is in no block and slides down none (`isAlive`, in `checkInsideBlocks`).
 - **Nearly everybody listens for a block for good**: the gateway's advancement is few people's. So what `enter_block` does with a state no
   criterion names has to be a lookup, for who swims says "water" twenty times a second.
 - **What was used may be air.** Of the last bottle of water poured onto water `CauldronInteractions` asks the stack what it was after it has
@@ -129,3 +131,8 @@ out by hand, without a server: run it after a change of either. What to know whe
 ## What is left out
 
 (Entered by whoever leaves it out, with why.)
+
+- **Whoever has gone to another dimension meanwhile**: vanilla finds the owner of what flies and whoever hurt a mob last in every dimension
+  (`EntityReference.getEntity`: `Level.getEntityInAnyDimension`), and counts it theirs. Here they are nobody's: a target or a bell that an
+  arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", a pearl that flies into a
+  gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.

@@ -567,7 +567,8 @@ struct World {
     // Entity.checkInsideBlocks: "this.onInsideBlock(state)", which is a ServerPlayer's alone. Whoever wants to know empties
     // Scratch::entered and sets this: the states of the blocks the body is in are put there, each once. (Of those there are
     // where a block that does something to it, or a fluid, is about at all: where none is, no cell is walked - see
-    // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two.)
+    // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two. And by
+    // its cell: of string, whose getEntityInsideCollisionShape is its own shape, who is over it has "entered" it here.)
     bool names_entered = false;
     // ...and whether it slid down the side of a honey block (HoneyBlock.isSlidingDown): set here, false before.
     bool slid = false;
