@@ -1673,13 +1673,20 @@ class Game {
     void brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out);
     void write_brain_tag(u32 row, nbt::Writer& w) const;
     bool has_brain_tag(u32 row) const;
-    struct SavedMemory {  // a memory a tag kept (Brain.Packed): its type, its value - a number, or places - and what it has left
+    // A memory a tag kept (Brain.Packed): its type, its value - a number, places (of a GlobalPos or a BlockPos: one), or who
+    // it is - and what it has left.
+    struct SavedMemory {
         u8 memory;
         i64 value, ttl;
         std::vector<ai::Place> places;
+        Uuid id{};
     };
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
+    void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept);
+    void change_brain(u32 row, u32 brain);
+    void renew_brain(MobTick& t, u32 brain);
+    u32 scheduled_activity(u32 schedule) const;
     struct Sensed {  // one a sensor found, and how far off (squared)
         double distance;
         u32 row;
@@ -4694,6 +4701,7 @@ class Game {
     bool door_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     bool door_may_weather(world::BlockState state) const;
     void open_sound(const world::BlockInfo& info, proto::BlockPos pos, bool opening, u32 but);
+    void set_door_open(u32 row, proto::BlockPos pos, bool open);
     void toggle_trapdoor(world::BlockState state, proto::BlockPos pos, u32 but);
     void openable_neighbor_changed(world::BlockState state, proto::BlockPos pos, u32 source_block);
     void explosion_hit(world::BlockState state, proto::BlockPos pos);

@@ -25,6 +25,7 @@
 #include "phys/mth.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_SPAWNING_HPP
 
 namespace server {
 
@@ -262,11 +263,13 @@ void Behaviors::look_around_start(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- RandomStroll, SetWalkTargetFromLookTarget
 
-// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - with no place found it has triggered
-// all the same ("walkTarget.setOrErase(...)", of a memory that had no value).
+// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - of stroll(speedModifier, maxHorizontalDistance,
+// maxVerticalDistance) those two, which are the row's (n) -: with no place found it has triggered all the same
+// ("walkTarget.setOrErase(...)", of a memory that had no value).
 bool Behaviors::stroll_trigger(T& t, const Row& row, void*) {
+    const i32 across = row.n[0] ? row.n[0] : 10, up = row.n[1] ? row.n[1] : 7;
     double pos[3];
-    if (ai::land_random_pos(Goals::pos_ask(t), 10, 7, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
+    if (ai::land_random_pos(Goals::pos_ask(t), across, up, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
         set_walk_target(t, block_tracker({floor_i(pos[0]), floor_i(pos[1]), floor_i(pos[2])}), row.f[0], 0);
     return true;
 }
@@ -451,14 +454,28 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- SetEntityLookTarget
 
-// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
-// "new EntityTracker(mob, true)". Whoever sits on it is not looked at ("&& !body.hasPassenger(mob)").
+namespace {
+
+// The Predicate<LivingEntity> of a SetEntityLookTarget: a class's own is a word of gen_brains.LOOKS and a case here.
+bool looked_at(const Game& g, const mobs::BehaviorRow& row, u32 who) {
+    switch (row.n[0]) {
+        // "category.equals(mob.getType().getCategory())"
+        case mobs::kLookCategory: return gen::spawning::kTypes[Behaviors::type_of(g, who)].category == row.n[1];
+        default: return true;
+    }
+}
+
+}  // namespace
+
+// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type - or of the MobCategory, or that its
+// class's predicate takes (gen::mobs::kLook*) - and no further than that - "new EntityTracker(mob, true)". Whoever sits on it is
+// not looked at ("&& !body.hasPassenger(mob)").
 bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far &&
-               !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && looked_at(g, row, who) &&
+               distance_sqr(t, g.ents_, who) <= far && !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));
@@ -578,6 +595,22 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
      Behaviors::preferred_jump_tick, nullptr, sizeof(PreferredJumpState)},
     /* kBehaviorCreakingSwim */
     {Behaviors::creaking_swim_can_start, nullptr, Behaviors::creaking_swim_can_start, Behaviors::swim_tick, nullptr, 0},
+    // (behaviors_shared.cpp)
+    /* kBehaviorInteractWithDoor */ {Behaviors::door_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(DoorState)},
+    /* kBehaviorGoToWantedItem */ {Behaviors::wanted_item_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorInteractWith */ {Behaviors::interact_with_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorSetLookAndInteract */ {Behaviors::look_and_interact_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorGoToTargetLocation */ {Behaviors::target_location_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorStopBeingAngryIfTargetDead */ {Behaviors::stop_being_angry_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorStrollToPoi */ {Behaviors::stroll_to_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)},
+    /* kBehaviorStrollAroundPoi */
+    {Behaviors::stroll_around_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)},
+    /* kBehaviorStrollToPoiList */
+    {Behaviors::stroll_to_poi_list_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)},
+    /* kBehaviorUpdateActivityFromSchedule */ {Behaviors::schedule_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    // (the engine's own: ai/brain.hpp)
+    /* kBehaviorTriggerGate */ {},
+    /* kBehaviorSequence */ {},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -604,6 +637,12 @@ static_assert(mobs::kBehaviorGateBehavior == 41 && mobs::kBehaviorTriggerIf == 4
               mobs::kBehaviorTryLaySpawnOnFluidNearLand == 46 && mobs::kBehaviorCroak == 47 && mobs::kBehaviorShootTongue == 48 &&
               mobs::kBehaviorLongJumpToPreferredBlock == 49);
 static_assert(mobs::kBehaviorCreakingSwim == 50);
-static_assert(mobs::kBehaviorKinds == 51);
+static_assert(mobs::kBehaviorInteractWithDoor == 51 && mobs::kBehaviorGoToWantedItem == 52 && mobs::kBehaviorInteractWith == 53 &&
+              mobs::kBehaviorSetLookAndInteract == 54 && mobs::kBehaviorGoToTargetLocation == 55 &&
+              mobs::kBehaviorStopBeingAngryIfTargetDead == 56 && mobs::kBehaviorStrollToPoi == 57 &&
+              mobs::kBehaviorStrollAroundPoi == 58 && mobs::kBehaviorStrollToPoiList == 59 &&
+              mobs::kBehaviorUpdateActivityFromSchedule == 60 && mobs::kBehaviorTriggerGate == 61 &&
+              mobs::kBehaviorSequence == 62);
+static_assert(mobs::kBehaviorKinds == 63);
 
 }  // namespace server

@@ -17,7 +17,7 @@
 // which is how a click, a signal, wax, an axe and the weather on one half reach the other.
 //
 // What is NOT here:
-//   * mobs that open doors (DoorBlock.setOpen with an entity), isPathfindable: no mob has a brain.
+//   * isPathfindable: it is a table of a state's (gen_mobs.py, path types).
 #include "server/game.hpp"
 #include "world/shapes.hpp"
 
@@ -168,6 +168,20 @@ void Game::open_sound(const BlockInfo& info, BlockPos pos, bool opening, u32 but
     const float pitch = random_float() * 0.1f + 0.9f;
     play_sound(info.alt[opening ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, pitch, but);
     game_event(opening ? events::kBlockOpen : events::kBlockClose, pos, but);
+}
+
+// DoorBlock.setOpen(sourceEntity, level, state, pos, shouldOpen): what a mob does to a door - "if (!state.is(this) ||
+// state.getValue(OPEN) == shouldOpen) return" - and everybody hears it: the player whose client made the sound already is
+// nobody here (Level.playSound leaves out who is a player). `row`: the entity the game event is of.
+void Game::set_door_open(u32 row, BlockPos pos, bool open) {
+    const BlockState state = state_for_client(pos);
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind != block_kind::kDoor || flag(state, info, props::door::kOpenStride) == open) return;
+    const u32 slot = row == kNone ? kNone : ents_.slot[row];
+    set_block(pos, with_flag(state, info, props::door::kOpenStride, open), kUpdateClients);  // (10)
+    const float pitch = random_float() * 0.1f + 0.9f;
+    play_sound(info.alt[open ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, pitch);
+    game_event(open ? events::kBlockOpen : events::kBlockClose, pos, slot == kNone ? kNone : ents_.by_slot(slot));
 }
 
 // BlockBehaviour.useWithoutItem of the three: the main hand's click opens and shuts.

@@ -2564,10 +2564,15 @@ inline constexpr unsigned char kFloor[] = {
     brain_text, brain_of = gen_brains.emit(
         version, _methods, _digest, fields_of, entity_ids,
         {name: e["protocol_id"] for name, e in static_regs["minecraft:activity"]["entries"].items()},
-        static_regs["minecraft:memory_module_type"]["entries"], cfloat32)
-    for cls in gen_brains.BRAINS:
+        static_regs["minecraft:memory_module_type"]["entries"], cfloat32,
+        json.loads(data.zip.read("data/minecraft/timeline/villager_schedule.json")),
+        [key for n in data.names if n.endswith(".json") and n.startswith(("data/minecraft/dimension_type/", "data/minecraft/worldgen/biome/"))
+         for key in json.loads(data.zip.read(n)).get("attributes", {})],
+        sorted(block_tags.get("minecraft:mob_interactable_doors")
+               or die("the block tag #mob_interactable_doors is gone: InteractWithDoor asked it")))
+    for cls in brain_of:
         if cls not in PORTED_MOBS or "makeBrain" not in PORTED_MOBS[cls]["declares"]:
-            die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain")
+            die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain (and no `variant_of`)")
     rows_out: list[str] = []
     mobs_out: list[str] = []
     mob_of = [0xFF] * len(entity_ids)

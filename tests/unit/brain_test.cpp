@@ -128,7 +128,7 @@ TEST(Brain, IsMadeIdleWithItsSensorsSpread) {
     h.hears_sensors = true;
     h.ints = {7, 3};
     ai::brain_init(f.brain(), f.def, 0, h);
-    EXPECT_EQ(f.brain().running, 0u);
+    EXPECT_TRUE(f.brain().running.none());
     EXPECT_TRUE(ai::is_active(f.brain(), mobs::kActivityCore));
     EXPECT_TRUE(ai::is_active(f.brain(), mobs::kActivityIdle));
     EXPECT_FALSE(ai::is_active(f.brain(), mobs::kActivityPanic));
@@ -209,7 +209,7 @@ TEST(Brain, ABehaviorRunsForItsTimeThenStops) {
     h.starts[0] = false;
     tick(f, h);  // 113: over
     EXPECT_EQ(h.count("stop 0"), 1u);
-    EXPECT_EQ(f.brain().running & 1, 0u);
+    EXPECT_FALSE(f.brain().running.has(0));
     // One that cannot go on stops at once - and may start again in the tick after.
     h.log.clear();
     h.starts[0] = true;
@@ -232,7 +232,7 @@ TEST(Brain, AOneShotIsAskedEveryTick) {
     tick(f, h);
     EXPECT_EQ(h.count("trigger 1"), 2u);
     EXPECT_EQ(h.count("trigger 5"), 2u);
-    EXPECT_EQ(f.brain().running, 0u);
+    EXPECT_TRUE(f.brain().running.none());
     // Row 4 is the young's alone (BehaviorBuilder.triggerIf).
     EXPECT_EQ(h.count("trigger 4"), 0u);
     h.baby = true;
@@ -257,14 +257,14 @@ TEST(Brain, AGateMayTryAllOfItsChildren) {
     tick(f, h);
     EXPECT_EQ(h.log, (std::vector<std::string>{"trigger 5", "start 6", "tick 6"}));
     EXPECT_EQ(h.float_at, 0u);
-    EXPECT_NE(b.running >> 3 & 1, 0u);
-    EXPECT_NE(b.running >> 7 & 1, 0u);  // (DoNothing, for thirty ticks)
+    EXPECT_TRUE(b.running.has(3));
+    EXPECT_TRUE(b.running.has(7));  // (DoNothing, for thirty ticks)
     for (i32 i = 0; i < 30; ++i) tick(f, h);
     EXPECT_EQ(h.count("trigger 5"), 1u);
     EXPECT_EQ(h.count("start 6"), 1u);
     EXPECT_EQ(h.count("stop 6"), 1u);
     tick(f, h);  // (that is over, and with it the gate)
-    EXPECT_EQ(b.running, 0u);
+    EXPECT_TRUE(b.running.none());
     tick(f, h);
     EXPECT_EQ(h.count("trigger 5"), 2u);
     EXPECT_EQ(h.count("start 6"), 2u);
@@ -356,14 +356,14 @@ TEST(Brain, AGateRunsOneOfItsChildren) {
     EXPECT_EQ(h.count("trigger 5"), 1u);
     EXPECT_EQ(h.count("start 6"), 0u);
     // (The one-shot ran out with the tick: the gate has nothing running, and stops.)
-    EXPECT_EQ(b.running, 0u);
+    EXPECT_TRUE(b.running.none());
     // 0.1, 0.81, 0.5: -0.1, -0.9, -0.5 - the order is 6, 7, 5; 6 is a Behavior of three ticks.
     h.floats = {0.9f, 0.25f, 0.1f, 0.1f, 0.81f, 0.5f};
     h.log.clear();
     tick(f, h);
     EXPECT_EQ(h.log, (std::vector<std::string>{"start 6", "tick 6"}));
-    EXPECT_NE(b.running >> 3 & 1, 0u);
-    EXPECT_NE(b.running >> 6 & 1, 0u);
+    EXPECT_TRUE(b.running.has(3));
+    EXPECT_TRUE(b.running.has(6));
     // While it runs the gate is not asked again; with a walk target it would not start - but it goes on.
     ai::set_memory(b, f.def, kWalk);
     tick(f, h);
@@ -372,7 +372,7 @@ TEST(Brain, AGateRunsOneOfItsChildren) {
     EXPECT_EQ(h.count("tick 6"), 4u);
     tick(f, h);  // (its three ticks are over)
     EXPECT_EQ(h.count("stop 6"), 1u);
-    EXPECT_EQ(b.running, 0u);
+    EXPECT_TRUE(b.running.none());
     h.log.clear();
     tick(f, h);
     EXPECT_TRUE(h.log.empty());  // (a walk target: its entry condition says no)
@@ -383,11 +383,11 @@ TEST(Brain, AGateRunsOneOfItsChildren) {
     h.ints = {4};
     h.int_at = 0;
     tick(f, h);
-    EXPECT_NE(b.running >> 7 & 1, 0u);
+    EXPECT_TRUE(b.running.has(7));
     for (i32 i = 0; i < 34; ++i) tick(f, h);
-    EXPECT_NE(b.running >> 7 & 1, 0u);
+    EXPECT_TRUE(b.running.has(7));
     tick(f, h);
-    EXPECT_EQ(b.running >> 7 & 1, 0u);
+    EXPECT_FALSE(b.running.has(7));
     EXPECT_TRUE(h.log.empty());
 }
 
@@ -419,7 +419,8 @@ TEST(Brain, APlaceAndWhoWasWhereAreKept) {
 TEST(Brain, PlacesAreListedTheLastOneFirst) {
     constexpr u32 kPlaces = mobs::kMemorySnifferExploredPositions;
     ASSERT_EQ(mobs::kMemoryValue[kPlaces], mobs::kValuePlaces);
-    ASSERT_NE(mobs::kMemorySaved >> kPlaces & 1, 0u);
+    ASSERT_NE(std::find(std::begin(mobs::kSavedMemories), std::end(mobs::kSavedMemories), kPlaces),
+              std::end(mobs::kSavedMemories));
     Fixture f;
     f.type.slot_of[kCount] = mobs::kNoSlot, f.type.slot_of[kPlaces] = 3;
     Host h;
@@ -436,10 +437,11 @@ TEST(Brain, PlacesAreListedTheLastOneFirst) {
     EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
     ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
     ASSERT_EQ(ai::places_of(b, f.def, kPlaces).size(), 1u);
-    // What a tag lists is as many as that, the first of them; "setMemory" of an empty list is "eraseMemory".
+    // A list that is set is as long as it is given (whoever reads one from a tag bounds it: Game::read_brain_tag); "setMemory" of
+    // an empty list is "eraseMemory".
     const std::vector<ai::Place> many(300, ai::Place{{1, 2, 3}, 2});
     ai::set_places(b, f.def, kPlaces, many, 40);
-    EXPECT_EQ(ai::places_of(b, f.def, kPlaces).size(), 21u);
+    EXPECT_EQ(ai::places_of(b, f.def, kPlaces).size(), 300u);
     EXPECT_EQ(ai::time_until_expiry(b, f.def, kPlaces), 40);
     ai::set_places(b, f.def, kPlaces, {});
     EXPECT_FALSE(ai::has_memory(b, f.def, kPlaces));
@@ -449,4 +451,190 @@ TEST(Brain, PlacesAreListedTheLastOneFirst) {
     f.type.slot_of[kPlaces] = mobs::kNoSlot;
     ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
     EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+}
+
+// A Set<GlobalPos> that is a memory (DOORS_TO_CLOSE): nothing is in it twice, and it is changed where it is - so that one
+// nothing is left in is a memory all the same ("doors.map(set -> { set.add(pos); return set; })", "iterator.remove()").
+TEST(Brain, ASetOfPlacesStaysWhenItIsEmpty) {
+    constexpr u32 kDoors = mobs::kMemoryDoorsToClose;
+    ASSERT_EQ(mobs::kMemoryValue[kDoors], mobs::kValuePlaces);
+    Fixture f;
+    f.type.slot_of[kCount] = mobs::kNoSlot, f.type.slot_of[kDoors] = 3;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    for (i32 i = 0; i < 12; ++i) ai::add_place(b, f.def, kDoors, {{i % 9, 64, 0}, 0});
+    ASSERT_EQ(ai::places_of(b, f.def, kDoors).size(), 9u);
+    ai::PlaceList& set = ai::memory_of(b, f.def, kDoors)->v.places;
+    ai::remove_place(set, 0);
+    ai::remove_place(set, 7);
+    ASSERT_EQ(set.count, 7u);
+    EXPECT_EQ(set.items[0], (ai::Place{{1, 64, 0}, 0}));
+    EXPECT_EQ(set.items[6], (ai::Place{{7, 64, 0}, 0}));
+    while (set.count) ai::remove_place(set, 0);
+    EXPECT_TRUE(ai::has_memory(b, f.def, kDoors));
+    // Forgotten and begun again it does not remember what was in it.
+    ai::add_place(b, f.def, kDoors, {{5, 5, 5}, 1});
+    ai::erase_memory(b, f.def, kDoors);
+    ai::add_place(b, f.def, kDoors, {{6, 6, 6}, 1});
+    ASSERT_EQ(ai::places_of(b, f.def, kDoors).size(), 1u);
+    EXPECT_EQ(ai::places_of(b, f.def, kDoors)[0], (ai::Place{{6, 6, 6}, 1}));
+    ai::free_lists(b, f.def);
+}
+
+// Brain.updateActivityFromSchedule: asked again twenty-one ticks after the last time at the earliest; what it is time for is
+// what it does, if it may (setActiveActivityIfPossible), else its default activity.
+TEST(Brain, AScheduleIsAskedOnceInTwentyOneTicks) {
+    Fixture f;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    u32 asked = 0, says = mobs::kActivityPanic;
+    const auto update = [&](i64 time) { ai::update_activity_from_schedule(b, f.def, time, [&] { return ++asked, says; }); };
+    update(0);  // (a new brain was never asked: "lastScheduleUpdate = -9999L")
+    EXPECT_EQ(asked, 1u);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityIdle)) << "the panic activity asks for a memory that is not there";
+    ai::set_flag(b, f.def, kFlag, true);
+    update(20);
+    EXPECT_EQ(asked, 1u);
+    update(21);
+    EXPECT_EQ(asked, 2u);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityPanic));
+    // (No activity of its own: its default one, which a class may have changed.)
+    says = mobs::kActivityWork;
+    b.default_activity = mobs::kActivityPanic;
+    update(42);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityPanic));
+    b.default_activity = mobs::kActivityIdle;
+    update(63);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityIdle));
+    EXPECT_FALSE(ai::is_active(b, mobs::kActivityPanic));
+}
+
+namespace {
+
+// One-shots of one-shots, as Brain.tick walks them:
+//   0  core 0   a TriggerGate, shuffled, up to the first: of 4 (weight 1) and 5 (weight 1)
+//   1  core 0   a sequence: 6, then the TriggerGate 7 - in order, every one - of 8 and 9
+//   2  core 0   a GateBehavior in order, up to the first, that forgets the look target as it stops: of 10 (three ticks)
+//   3  core 0   a one-shot, of a row past the sixty-fourth below
+const mobs::BehaviorRow kNested[] = {
+    row(mobs::kShapeTriggers, mobs::kActivityCore, 0, mobs::kRowGroup | mobs::kRowShuffled | mobs::kRowRunOne, 0, 0, 0, 0, 4, 2),
+    row(mobs::kShapeSequence, mobs::kActivityCore, 0, 0, 0, 0, 0, 0, 6, 2),
+    [] {
+        mobs::BehaviorRow r = row(mobs::kShapeGate, mobs::kActivityCore, 0, mobs::kRowRunOne, 0, 0, 0, 0, 10, 1);
+        r.erased = 0, r.erased_count = 1;  // (kMemoryLists[0]: the look target)
+        return r;
+    }(),
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, 0),
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, mobs::kRowChild, 0, 0, 0, 0, 0, 0, 1),
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, mobs::kRowChild, 0, 1, 0, 0, 0, 0, 1),  // (asks for the flag)
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, mobs::kRowChild, 0, 0, 0, 0, 0, 0, 0, mobs::kPreBaby),
+    row(mobs::kShapeTriggers, mobs::kActivityCore, 0, mobs::kRowChild, 0, 0, 0, 0, 8, 2),
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, mobs::kRowChild),
+    row(mobs::kShapeOneshot, mobs::kActivityCore, 0, mobs::kRowChild),
+    row(mobs::kShapeBehavior, mobs::kActivityCore, 0, mobs::kRowChild, 0, 0, 3, 3, 0, 0, 1),
+};
+constexpr u32 kNestedRows = std::size(kNested);
+
+struct NestedHost : Host {
+    bool pre(u32 r) { return kNested[r].pre == mobs::kPreBaby ? baby : !baby; }
+    bool trigger(u32 r) { return log.push_back("trigger " + std::to_string(r)), r != 8; }
+    bool can_start(u32) { return true; }
+    bool can_still_use(u32) { return true; }
+};
+
+}  // namespace
+
+// TriggerGate and BehaviorBuilder.sequence: their children are asked to trigger and never run. And GateBehavior's
+// exitErasedMemories, forgotten as it stops - by itself, or because the brain is told to stop everything (Brain.stopAll).
+TEST(Brain, OneShotsOfOneShotsAndWhatAGateForgets) {
+    Fixture f;
+    f.type.row_count = kNestedRows, f.type.top = 4;
+    f.def.rows = kNested;
+    u16 states[kNestedRows];
+    const u16 at = f.row_state[0];
+    for (u32 r = 0; r < kNestedRows; ++r) states[r] = static_cast<u16>(at + r * 16);
+    f.def.row_state = states, f.def.size = static_cast<u16>(at + kNestedRows * 16);
+    ASSERT_LE(f.def.size, sizeof f.storage);
+    NestedHost h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    const auto step = [&] {
+        h.log.clear();
+        ++h.now;
+        ai::brain_tick(b, f.def, h);
+    };
+    ai::set_memory(b, f.def, kLook);
+    // 4 draws 0.1 and 5 draws 0.9: 5 is asked first - but there is no flag, and it does not trigger; so 4 is asked. The
+    // sequence's first is for the young alone: nothing of it.
+    h.floats = {0.1f, 0.9f};
+    step();
+    EXPECT_EQ(h.log, (std::vector<std::string>{"trigger 4", "start 10", "trigger 3", "tick 10"}));
+    EXPECT_FALSE(b.running.has(0));
+    EXPECT_FALSE(b.running.has(4));
+    EXPECT_TRUE(b.running.has(2));
+    EXPECT_TRUE(ai::has_memory(b, f.def, kLook));
+    // With the flag 5 triggers, and 4 is not asked. A young one: 6, and then 8 and 9, though 8 did not trigger.
+    ai::set_flag(b, f.def, kFlag, true);
+    h.baby = true;
+    h.floats = {0.9f, 0.1f}, h.float_at = 0;  // (in the order they are in since: 5, 4)
+    step();
+    EXPECT_EQ(h.log, (std::vector<std::string>{"trigger 5", "trigger 6", "trigger 8", "trigger 9", "trigger 3", "tick 10"}));
+    // Its three ticks over, the gate stops, and forgets.
+    step(), step();
+    EXPECT_TRUE(ai::has_memory(b, f.def, kLook));
+    step();
+    EXPECT_EQ(h.count("stop 10"), 1u);
+    EXPECT_FALSE(ai::has_memory(b, f.def, kLook));
+    // And told to stop everything.
+    ai::set_memory(b, f.def, kLook);
+    step();
+    EXPECT_TRUE(b.running.has(2));
+    h.log.clear();
+    ai::brain_stop_all(b, f.def, h);
+    EXPECT_EQ(h.log, (std::vector<std::string>{"stop 10"}));
+    EXPECT_TRUE(b.running.none());
+    EXPECT_FALSE(ai::has_memory(b, f.def, kLook));
+}
+
+// A brain of more than sixty-four rows (a villager's): each is asked, in its place, and one past the sixty-fourth runs as any
+// other does.
+TEST(Brain, ABrainOfManyRows) {
+    constexpr u32 kMany = 200;
+    std::vector<mobs::BehaviorRow> rows;
+    for (u32 r = 0; r < kMany; ++r)
+        rows.push_back(row(mobs::kShapeBehavior, mobs::kActivityCore, 0, r ? u8{0} : u8{mobs::kRowGroup}, 0, 0, 1, 1));
+    std::vector<u16> states(kMany);
+    Fixture f;
+    const u16 at = f.row_state[0];
+    for (u32 r = 0; r < kMany; ++r) states[r] = static_cast<u16>(at + r * 8);
+    f.type.row_count = kMany, f.type.top = kMany - 1;  // (the last is nobody's: a child that no gate has)
+    f.def.rows = rows, f.def.row_state = states.data(), f.def.size = static_cast<u16>(at + kMany * 8);
+    std::vector<u64> room((f.def.size + 7u) / 8);
+    ai::Brain& b = *reinterpret_cast<ai::Brain*>(room.data());
+    struct {
+        i64 now = 5;
+        std::vector<u32> started, ticked, stopped;
+        bool pre(u32) { return true; }
+        bool trigger(u32) { return true; }
+        bool can_start(u32 r) { return r == 0 || r == 63 || r == 64 || r == 130 || r >= 198; }
+        void start(u32 r) { started.push_back(r); }
+        bool can_still_use(u32) { return true; }
+        void tick(u32 r) { ticked.push_back(r); }
+        void stop(u32 r) { stopped.push_back(r); }
+        void sense(u32) {}
+        u32 next_int(u32) { return 0; }
+        float next_float() { return 0.5f; }
+        i64 time() const { return now; }
+    } h;
+    ai::brain_init(b, f.def, 0, h);
+    const std::vector<u32> all{0, 63, 64, 130, 198};
+    ai::brain_tick(b, f.def, h);
+    EXPECT_EQ(h.started, all);
+    EXPECT_EQ(h.ticked, all);
+    h.now += 2;  // (each for one tick)
+    ai::brain_tick(b, f.def, h);
+    EXPECT_EQ(h.stopped, all);
+    EXPECT_TRUE(b.running.none());
 }

@@ -19,7 +19,7 @@ the warden, which are areas of their own.
 | `src/ai/brain.hpp` | the engine, pure: `Brain.tick` over generated rows - memories and their times, sensors' turns, a behaviour's status and time, a gate's draw, activities |
 | `src/ai/long_jump.hpp` | the arithmetic of a long jump (`LongJumpUtil`), and which block of a box about a mob it tries next |
 | `src/server/mobs/brains.cpp` | the game's side: a brain made and ended with its mind, the engine's host, the sensors, position trackers, what `brains` tells an operator, what a brain saves |
-| `src/server/mobs/behaviors.hpp`, `behaviors_*.cpp` | a kind of behaviour as plain functions, by family: `core` (what moves and turns a mob, an animal's, and the table of every kind), `fight`, `away` (what a memory drives a mob from, what makes it passive, what makes it forget), `jump` (a long jump), `water` (what lives where land meets water) |
+| `src/server/mobs/behaviors.hpp`, `behaviors_*.cpp` | a kind of behaviour as plain functions, by family: `core` (what moves and turns a mob, an animal's, and the table of every kind), `fight`, `away` (what a memory drives a mob from, what makes it passive, what makes it forget), `jump` (a long jump), `water` (what lives where land meets water), `shared` ("What brains share": doors, wanted items, meeting somebody, places it keeps to, the time of day) |
 | `src/server/mobs/mob_<name>.cpp` | what is one class's: its step behind its brain's tick, its states, the inner classes of its `Ai`, a sensor that is its alone |
 | `tools/mcgen/gen_brains.py` | a brain as tables, each entry held to the bytecode -> `mobs.hpp`: `MEMORIES`, `SENSORS`, `BEHAVIORS` (a kind), `BRAINS` (a mob class's activities, their rows in the order `Brain.tick` walks them) |
 
@@ -46,7 +46,12 @@ the warden, which are areas of their own.
   (`BehaviorBuilder.create`: its memory conditions as rows of `kConditions`, then one `trigger` - started and stopped
   in a tick), `nothing` (`DoNothing`), `gate` (its children are the rows behind it: of a `RunOne` drawn as
   `ShufflingList` draws - a float a child, kept sorted -, of a `GateBehavior` made in full, `gen_brains.gate`, in their
-  order and each of them tried).
+  order, each of them tried or up to the first that starts (`run_one`), and `erases` is what it forgets as it stops),
+  `triggers` (`TriggerGate`) and `sequence` (`BehaviorBuilder.sequence`): one-shots over one-shots, which are the rows behind
+  them - asked to trigger, none of them ever runs. A `TriggerGate` registers no memory of its children's, a sequence only
+  its second's: a type nothing else of the brain names is not there for them, as in vanilla.
+- **How much a brain may have**: 256 rows (`ai::RowSet`), 64 memory types of its own (a word says which are present), sixteen
+  children a gate.
 - **What a row says**, beside its numbers (`f`, `n`, `type`):
   - `pre`: what `BehaviorBuilder.triggerIf` asks first (`PREDICATES`: is it grown, young, does it not refuse to move,
     does it stand on the ground, is it in water), answered in `BrainHost::pre`. A `triggerIf` of no behaviour is a kind
@@ -82,7 +87,11 @@ the warden, which are areas of their own.
   `VALUE_KINDS`): a flag, a number, a time, an entity's handle, a position tracker, a walk target, a damage source, the
   path's presence, a list of entities, a block (`pos`), a place (`place`: a `Vec3`), a list of blocks each in its
   dimension (`places`), nothing at all (`unit`: that it is there is all it says), and a few entities by their UUIDs
-  (`uuids`, kept as handles in the memory itself: `ai::HandleList`, five of them). What a list needs of the heap is its
+  (`uuids`, kept as handles in the memory itself: `ai::HandleList`, five of them), one place in its dimension (`global`: a
+  `GlobalPos` as an `ai::Place`), somebody by their UUID (`uuid`: `ai::Named`, found by `Behaviors::named` and
+  `living_named` - they may be elsewhere, and come back). **Every type of `MemoryModuleType` is entered**: nobody adds one. A
+  `Set<GlobalPos>` is `places` too: written with `ai::add_place`, which holds nothing twice, and `ai::remove_place`; it stays a
+  memory when nothing is left in it, as vanilla's does, which nobody sets again. What a list needs of the heap is its
   slot's, taken once and given back with the brain (`ai::free_lists`).
 - **An entity that is gone.** A handle that no longer resolves reads as vanilla's dead entity does to the behaviour that
   asks. Where its *place* is asked for also then (`AVOID_TARGET`, `NEAREST_VISIBLE_ADULT_PIGLIN`) the memory is an
@@ -90,10 +99,11 @@ the warden, which are areas of their own.
   (`Behaviors::remember`, `refresh`) - vanilla's memory is the object, which has a place for as long as it is held. The
   row that walks from one refreshes it every tick it is asked, also while the mob is let walk, so somebody who goes is
   remembered where they went.
-- **A list of places** holds `ai::kPlacesMost`, twenty-one: what `Sniffer.storeExploredPosition` leaves. Vanilla's codec
-  has no bound; of a tag's list the first twenty-one are taken that can be read and name a dimension there is. It is
-  written with `ai::remember_place` (the new one first) or `ai::set_places` and read with `ai::places_of`.
-- **What a brain saves** (`Brain.Packed`: the memories that have a codec - `kMemorySaved`) is the `Brain` compound
+- **A list of places** is as long as whoever writes it makes it. A sniffer's holds `ai::kPlacesMost`, twenty-one: what
+  `Sniffer.storeExploredPosition` leaves (`ai::remember_place`, the new one first). Vanilla's codec has no bound; of a tag's
+  list the first that can be read and name a dimension there is are taken, twenty-one of a sniffer's and `ai::kPlacesOfTag` of
+  any other. It is set with `ai::set_places` and read with `ai::places_of`.
+- **What a brain saves** (`Brain.Packed`: the memories that have a codec - `kSavedMemories`) is the `Brain` compound
   of its mob's tag: `write_brain_tag` / `read_brain_tag` / `load_brain`, in the three places a class's own keys
   are written and read. A type without a codec is in no tag, neither written nor read, and is not set by one.
 - **What a brain begins with** (`<Mob>Ai.initMemories`) is `finalizeSpawn`'s: a mob a command makes with a tag has none
@@ -110,8 +120,8 @@ the warden, which are areas of their own.
   `LevelChunkSection.maybeHas` does (`nearest_repellent`, a hoglin's: eight sections at the most), walks the cells in the
   order of `BlockPos.withinBoxByManhattanDistance`, and takes a chunk that is not loaded for one that holds none.
 - **What a sensor finds that no behaviour asks for and no tag keeps** is looked for only while an operator is told of
-  brains (`NEAREST_VISIBLE_WANTED_ITEM` of a goat: `Behaviors::sense_items`). Whoever enters a behaviour that asks for it
-  takes that condition out.
+  brains (`NEAREST_VISIBLE_WANTED_ITEM` of a goat: `Behaviors::sense_items`). The generator sees whether a row of the brain
+  asks for it (`mobs::Brain::seeks_items`); a class whose own code alone does says `"seeks_items": True` in its entry.
 - **What one mob does to another's brain** (`HoglinAi.broadcastAttackTarget`, `broadcastRetreat`) goes through
   `Behaviors::brain_at(g, row, brain, def)`, over the list its own sensor left: no search.
 
@@ -124,6 +134,38 @@ their class's simple name (a gate as `RunOne: [child]`), a line a memory, sorted
 (`StringUtil.truncateStringIfNecessary`). The dump is built for every brain mob somebody sees while somebody asks, and
 told when its hash changes. Left as they are: a subscriber who comes is told a dump made then (vanilla: the last one
 told), and a damage source that is no entity's reads `DamageSource` (vanilla prints an object's address).
+
+## What brains share
+
+`behaviors_shared.cpp`. Each is a kind of `gen_brains.BEHAVIORS`; a row of one is the text the bytecode has, and:
+
+| Row | Says |
+|---|---|
+| `b("InteractWithDoor.create()", "InteractWithDoor")` | nothing. The class's constructor lets its navigation open doors (`Nav::can_open_doors`), or its path never leads through one |
+| `go_to_wanted_item(text, speed, interrupts, distance)` | `interrupts`: `interruptOngoingWalk`; `pre`: its predicate. It asks `Behaviors::can_pick_up_loot` |
+| `b(text, "InteractWith", type=, n=[range, stop], f=[speed], memory="interaction_target")` | `meets="canBreed"`: both its filters are `AgeableMob::canBreed` (`Behaviors::can_breed`) |
+| `b(text, "SetLookAndInteract", type="player", n=[range])` | |
+| `b(text, "GoToTargetLocation", memory=, n=[close], f=[speed])` | the memory is a `pos` |
+| `b("StopBeingAngryIfTargetDead.create()", "StopBeingAngryIfTargetDead")` | |
+| `b(text, "StrollToPoi", memory=, n=[close, far], f=[speed])` | the memory is a `global` |
+| `b(text, "StrollAroundPoi", memory=, n=[far], f=[speed])` | |
+| `b(text, "StrollToPoiList", memory=, memory2=, n=[close, far], f=[speed])` | the list, and the place it keeps near |
+| `b("UpdateActivityFromSchedule.create()", "UpdateActivityFromSchedule")` | the entry's `schedule` |
+| `trigger_one_shuffled([(row, weight) ...])`, `sequence(first, second)` | one-shots over one-shots |
+| `b("RandomStroll.stroll(1, 2, 2)", "RandomStroll", f=[1.0], n=[2, 2])` | how far across and up, where that is not 10 and 7 |
+| `b(text, "SetEntityLookTarget", category="monster", f=[8.0])` | a `MobCategory`; a class's own predicate is a word of `LOOKS` (`looks=`) and a case of `looked_at` |
+
+- **What a class answers for them**: `Behaviors::wants_to_pick_up` (`Mob.wantsToPickUp`: what goes by the stack alone is
+  `pickup::wants`), `can_pick_up_loot`, `can_breed`.
+- **A schedule is an environment attribute** (`gameplay/villager_activity`, `baby_villager_activity`): a timeline says it by
+  the overworld's clock, in every dimension. `gen_brains.SCHEDULES` has the keyframes as tables, `Game::scheduled_activity`
+  reads them, the brain asks once in twenty-one ticks. `ai::set_active_if_possible` is `setActiveActivityIfPossible`,
+  `Brain::default_activity` what `setDefaultActivity` sets.
+- **A class that makes more than one brain** (a villager: by its age, its trade) has an entry each, behind one another,
+  `variant_of` the first; `Game::change_brain(row, mobs::kBrain<Name>)` is `refreshBrain`: all that runs stops, what a tag
+  would keep is remembered. Called from its own brain's tick it waits for the end of it.
+- **A door is opened and shut by a mob** through `Game::set_door_open(row, pos, open)` (`DoorBlock.setOpen`), whoever asks: a
+  goal too. `Behaviors::close_doors` is `closeDoorsThatIHaveOpenedOrPassedThrough`, for one that lies down (`SleepInBed`).
 
 ## A long jump
 
@@ -146,9 +188,9 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 
 1. **Read `makeBrain`, the provider and the `<Mob>Ai` class** (`mcgen.py pseudo`): the sensors in the provider's
    order, every `init*Activity`, `updateActivity`, and each behaviour class a row names.
-2. **A memory type that is new**: `gen_brains.MEMORIES`, by the kind of its value; a kind of value that is new: a member
-   of `ai::MemoryValue`, and in brains.cpp how it is told, written and read. **A sensor that is new**: `SENSORS` with
-   its digest, its function in `Behaviors::sense`.
+2. **A sensor that is new**: `SENSORS` with its digest, its function in `Behaviors::sense`. (The memory types are all
+   there. One whose value should be kept in another way: a kind of `VALUE_KINDS`, a member of `ai::MemoryValue`, and in
+   brains.cpp how it is told, written, read and carried over to a new brain.)
 3. **A kind of behaviour that is new**: its class's methods as functions (`behaviors_<family>.cpp`, or the mob's
    own file for an inner class of its `Ai`), declared in `struct Behaviors` (behaviors.hpp), a row of
    `kBehaviorOps` and the `static_assert` under it, entered in `gen_brains.BEHAVIORS` with its shape, its
