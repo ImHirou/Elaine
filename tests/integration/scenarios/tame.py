@@ -88,8 +88,8 @@ def tame_animals_mind_who_hurt_their_owner_and_how(srv: Server):
     """What hurts its owner has the animal at whoever is behind it, but where it is of a kind no wolf minds (#no_wolf_retaliation: a
     hot sulfur cube) - and nobody at whoever is its owner's too."""
     a, b = _wolf_start(srv)
-    for name in ("Alice", "Bob"):
-        run_command(a, f"gamemode survival {name}")
+    change_mode(a, "gamemode survival")
+    run_command(a, "gamemode survival Bob")
     settle(a, b)
     wolf = _wolf(a, 2, 1.2, f"{WOLF_HERS},Health:40f")
     step_game(a, 3)

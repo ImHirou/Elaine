@@ -6,6 +6,9 @@ WOLF_GOALS = [(1, "FloatGoal"), (1, "TamableAnimalPanicGoal"), (2, "SitWhenOrder
               (5, "MeleeAttackGoal"), (6, "FollowOwnerGoal"), (7, "BreedGoal"), (8, "WaterAvoidingRandomStrollGoal"), (9, "BegGoal"),
               (10, "LookAtPlayerGoal"), (10, "RandomLookAroundGoal")]
 WOLF_SITS, WOLF_TAME = 1, 4     # TamableAnimal.DATA_FLAGS_ID
+# (what_is_a_mobs_own_is_kept)
+OWN_KEYS["wolf"] = {"variant": '"minecraft:snowy"', "sound_variant": '"minecraft:cute"', "CollarColor": "4b", "Owner": "[I; 5, 6, 7, 8]",
+                    "Sitting": "1b", **ANGER}
 
 
 def _wolf_owner(name: str) -> str:
@@ -37,6 +40,7 @@ def _wolf_start(srv: Server) -> tuple:
     a.expect("player_info_update")
     b.send("player_loaded")
     b.send("move_player_pos", struct.pack(">dddB", SPAWN[0] + 2, SPAWN[1], SPAWN[2], 1))
+    b.ignore = {"player_info_update", "player_abilities", "game_event"}     # (of the game mode of either, whenever it changes)
     settle(a, b)
     return a, b
 
@@ -233,12 +237,12 @@ def wolf_hunts_what_it_hunts(srv: Server):
     a = monster_start(srv)
     ATTACKS = "MeleeAttackGoal"
 
-    def beside(more: str, other: str, kind: str) -> tuple:
+    def beside(more: str, other: str, kind: str, off: float = 5) -> tuple:
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "kill @e[type=!player]")         # (what they left)
         step_game(a, 2)
-        it = _mob(a, kind, f"summon {other.replace('@', '%r %r %r' % (SPAWN[0] + 8, SPAWN[1], SPAWN[2]))}")
+        it = _mob(a, kind, f"summon {other.replace('@', '%r %r %r' % (SPAWN[0] + 3 + off, SPAWN[1], SPAWN[2]))}")
         return _wolf(a, 3, 0, more), it
 
     wild, hers = f"{NO_SPEED},OnGround:1b", WOLF_HERS + ",Health:40f"
@@ -251,7 +255,8 @@ def wolf_hunts_what_it_hunts(srv: Server):
         assert (went is not None) == wants, (more, other, went)
 
     for more, wants in ((wild, True), (hers, False)):
-        wolf, llama = beside(more, f"llama @ {{{NO_SPEED},Strength:5}}", "kLlama")
+        # (A llama looks for one within a quarter of the sixteen blocks it follows for: LlamaAttackWolfGoal.getFollowDistance.)
+        wolf, llama = beside(more, f"llama @ {{{NO_SPEED},Strength:5}}", "kLlama", 3.5)
         seen: set = set()
 
         def both() -> bool:
@@ -268,20 +273,23 @@ def wolf_fights_for_its_owner(srv: Server):
     player's hand. When it dies, its owner reads of what (TamableAnimal.die), and nobody else - in the nether, too."""
     a, b = _wolf_start(srv)
     x, y, z = SPAWN
-    for name in ("Alice", "Bob"):
-        run_command(a, f"gamemode survival {name}")
+    change_mode(a, "gamemode survival")
+    run_command(a, "gamemode survival Bob")
     settle(a, b)
     still = _wolf(a, 2, -1.5, f'{WOLF_HERS},Health:40f,Sitting:1b,Tags:["s"]')
     wolf = _wolf(a, 2, 1.2, f'{WOLF_HERS},Health:40f,Tags:["w"]')
     step_game(a, 3)
     had = b.health
     run_command(a, "damage Alice 1 minecraft:player_attack by Bob")
-    # (Where players may not harm each other a wolf harms none for its owner: Wolf.wantsToAttack, "owner.canHarmPlayer(target)". What
-    # hurt her is minded for a hundred ticks: the first forty of them pass so.)
+    # (Where players may not harm each other a wolf harms none for its owner: Wolf.wantsToAttack, "owner.canHarmPlayer(target)". Who
+    # hurt her is kept in mind for a hundred ticks of her own, which pass while the game stands still too: so
+    # each half is one step, of as many ticks as it takes a wolf that may - two for its target, twenty for its attack.)
     run_command(a, "gamerule minecraft:pvp false")
-    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 40) is None, _running(a, wolf)
+    step_game(a, 26)
+    assert "MeleeAttackGoal" not in _running(a, wolf), _running(a, wolf)
     run_command(a, "gamerule minecraft:pvp true")
-    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 50) is not None
+    step_game(a, 26)
+    assert "MeleeAttackGoal" in _running(a, wolf), _running(a, wolf)
     assert _until(a, lambda: settle(b) or b.health < had, 60) is not None, b.health
     # (Four points on normal, of which he has mended one at the most by the time he is asked.)
     assert 3.0 <= had - b.health <= 4.0 and "MeleeAttackGoal" not in _running(a, still), b.health
@@ -456,6 +464,8 @@ def wolf_has_its_pups_and_its_kinds(srv: Server):
     reaches(a, "execute in minecraft:the_end run tp @e[tag=k] 10.5 70 8.5", (b,))
     pass_ticks((a, b), lambda _: of_type(a, "kWolf"))
     run_command(a, "tick freeze")
-    assert [_wolf_tag(a, "k", path) for path in paths] == was, was
-    now = int(_wolf_tag(a, "k", "anger_end_time").rstrip("L")) - _game_time(a)
+    # (A selector goes over all three dimensions: what it finds is said some loops later.)
+    there = lambda path: shown(reaches(a, f"data get entity @e[tag=k,limit=1] {path}", (b,))[0]["with"][-1])      # noqa: E731
+    assert [there(path) for path in paths] == was, was
+    now = int(there("anger_end_time").rstrip("L")) - _game_time(a)
     assert 0 <= left - now < 2000, (left, now)
