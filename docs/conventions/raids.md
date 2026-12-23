@@ -85,7 +85,8 @@ spell takes (`SpellTicks`), what is shown of it, and the two kinds of goal every
 its numbers and its two sounds, a goal whose state begins with a `SpellState`, and four functions - `spell_can_use` and what the spell asks
 beside it, `spell_can_continue`, `begin`, and a tick that is `if (!due(state)) return;`, the spell, `cast` (its mob may be gone by then: `t.row`
 is asked for again after whatever makes or hurts). Such a goal has no flags and is ticked with every other tick, so a warmup of twenty ticks
-is ten of its ticks. Around it stands the casting goal, which has the mob stand and look on until the time is up.
+is ten of its ticks, the one it began in the first: the spell is done eighteen ticks behind that. What a spell gives its own mob goes through
+`add_own_effect`. Around it stands the casting goal, which has the mob stand and look on until the time is up.
 
 - **Fangs** (`evoker_fangs.cpp`, and `fangs.hpp` for what needs no game: where a spell puts them, what one does in which of its ticks) are no
   projectile, whatever their package says: a row of the entity table that goes nowhere, in `still_grid_`, with a turn of its own

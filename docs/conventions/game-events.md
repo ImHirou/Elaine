@@ -159,10 +159,10 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_dismount` | riding.cpp | - |
 | `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp; entities/leashes.cpp | - |
 | `entity_mount` | riding.cpp | - |
-| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
+| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp; mobs/mob_evoker.cpp | - |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
-| `flap` | entities/steps.cpp: a chicken's, a parrot's, an allay's whenever it is off the ground, and by the count of their ticks a bat's, a bee's and a phantom's; end/dragon.cpp | - |
+| `flap` | entities/steps.cpp: a chicken's, a parrot's, an allay's whenever it is off the ground, and by the count of their ticks a bat's, a bee's and a phantom's; end/dragon.cpp | (a vex's never is: it has no physics while it moves) |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |

@@ -48,7 +48,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Entity.restituteMovementAfterCollisions": ("BOUNCE", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.applyMovementEmissionAndPlaySound": ("SWIM", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.vibrationAndSoundEffectsFromBlock": ("STEP", "server/entities/steps.cpp, told by phys::Body"),
-    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's, a parrot's, an allay's, and by the count of their ticks a bat's, a bee's and a phantom's; server/end/dragon.cpp"),
+    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's, a parrot's, an allay's, and by the count of their ticks a bat's, a bee's and a phantom's; server/end/dragon.cpp (a vex's never: it has no physics while it moves, and Entity.move is over before this)"),
     "Entity.gameEvent": ("* *", "Game::game_event_of"),
     "Entity.checkFallDamage": ("HIT_GROUND", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.doWaterSplashEffect": ("SPLASH", "server/entities/steps.cpp, told by phys::Body"),

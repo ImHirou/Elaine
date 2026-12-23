@@ -204,6 +204,14 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
     return changed;
 }
 
+// addEffect of a mob to itself, out of its goals. A tick of vanilla's counts its effects (LivingEntity.baseTick) and then has it
+// think (aiStep), so that what a goal gives it has its first turn in the next one. Here they are counted behind the thought
+// (tick_base_health), in the same tick: it is given the tick more that this takes, which nobody sees it have.
+bool Game::add_own_effect(u32 row, entity::Effect e) {
+    if (!e.infinite()) ++e.duration;
+    return add_effect(row, e);
+}
+
 // MobEffectUtil.addEffectToPlayersAround(level, source, position, radius, effectInstance, displayEffectLimit): of the players in
 // survival or on an adventure ("gameMode.isSurvival()"), none of them of its side (`source`: a row; kNone, "source == null"),
 // and nearer to `at` than that, whoever has none of it, or less of it, or not so many ticks of it left. All of them are found
