@@ -329,7 +329,8 @@ def record(p) -> dict:
                     a.absorb()
                     seen.append(a.data.get(eid, {}).get(DASH, False))
                 b.absorb()
-                facts.update({"dashes": True in seen, "for ever": seen[-1], "heard": heard(),
+                # (On land a nautilus dries out: when that hurts is a matter of its ticks, which are the server's loops here.)
+                facts.update({"dashes": True in seen, "for ever": seen[-1], "heard": [name for name in heard() if "Hurt" not in name],
                               "breath": sorted({(amplifier, duration) for who, effect, amplifier, duration in b.effects
                                                 if who == b.entity_id and effect == BREATH})})
                 out.append((f"B on a {kind} {where}, {state}", facts))
@@ -528,24 +529,27 @@ def record(p) -> dict:
         out.append((f"a nautilus and a pufferfish, {state}", {"goes for it": went, "the fish lives": p.of_tag(fish_tag, "Health") is not None,
                                                               "begins anew": lets_be.isdigit() and 2300 < int(lets_be) <= 3600}))
 
-    # ---- who holds a fish in water: it comes, and stops three and a half blocks from them (two and a half, a young one)
+    # ---- who holds a fish in water: it comes, and stops three and a half blocks from them (two and a half, a young one - which a zombie
+    # nautilus is not, whatever its age says: canBeABaby)
     for kind in KINDS:
         for state, more in (("", ""), (", young", YOUNG)):
             for item in ("kCod", "kPufferfishBucket", "kSeagrass"):
                 begin((3, 0, 8), *BASIN)
-                eid, tag = one(kind, (10, 0.5, 8), more + LETS_BE, QUICK)
+                eid, tag = one(kind, (10, 0.5, 8), more + LETS_BE)
                 step(25)
                 forget()
                 b.give(36, item)
                 b.select(0)
+                # (It swims from here on: before that it might have gone to where nobody ten blocks off tempts it.)
+                lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base set 1")
                 lock.sync()
                 nearest = 99.0          # (it swims to and fro)
-                for _ in range(20):
+                for _ in range(40):
                     step(5)
                     st = p.asked(tag)
                     nearest = min(nearest, sum((v - u) ** 2 for v, u in zip(st["pos"], there((3, 0, 8)))) ** 0.5)
                 follows = any("FollowTemptation" in line for line in a.ran.get(eid, ()))
-                facts = {"follows": follows, "near": follows and nearest < (3.5 if not more else 2.5) + 0.5}
+                facts = {"follows": follows, "near": follows and nearest < (2.5 if more and kind == "nautilus" else 3.5) + 0.5}
                 b.give(36, None)
                 lock.sync()
                 step(25)
@@ -584,8 +588,8 @@ def record(p) -> dict:
             step()
             out.append((f"a {kind}{more} hurt {where}", {"heard": heard()}))
 
-    # ---------------------------------------------------------------- the sun
-    begin(None, ((9, 0, 4), (15, 2, 12), "glass"), ((10, 0, 5), (14, 2, 11), "water"))
+    # ---------------------------------------------------------------- the sun (with a lid on the water: one that bobs out of it may burn)
+    begin(None, ((9, 0, 4), (15, 3, 12), "glass"), ((10, 0, 5), (14, 2, 11), "water"))
     lock.console("time set 6000")
     lock.sync()
     made = {name: one("zombie_nautilus", place, more)[0] for name, place, more in (
