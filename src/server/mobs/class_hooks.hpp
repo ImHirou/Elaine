@@ -73,8 +73,6 @@ struct ClassHooks {
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
     // rest. (Of one that rests, too: what it counts down is counted here.) It may remove the mob.
     bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
-    // Where its chunk does not tick nothing of it counts: what it keeps as a pass over the entities goes along (Game::passed_by).
-    void (*passed_by)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
 
     // ---- how it swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")
     // travelInWater, of a class that sinks: what it asks beside "getTarget() == null", which `b.keeps_up` answers as it comes -
@@ -94,8 +92,6 @@ struct ClassHooks {
     u32 (*ambient)(Game& g, u32 row, const ai::Mind& m, u32 sound) = nullptr;
     // getHurtSound (`death` false), getDeathSound: `sound` is what the tables or its sound variant say.
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
-    // getVoicePitch: `pitch` is LivingEntity's, drawn.
-    float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
     // getSoundSource, where it goes by more than its type (Game::sound_source): a SoundSource's ordinal.
     u32 (*sound_source)(const Game& g, u32 row) = nullptr;
     // playAttackSound: a hit of its own came through (Game::hurt_target).
@@ -125,9 +121,8 @@ struct ClassHooks {
     bool (*ally)(Game& g, u32 row, u32 other) = nullptr;
     // hasLineOfSight, ahead of LivingEntity's: false, it sees nobody now. (Its Sensing asks, and what a target is held to.)
     bool (*sees)(const Game& g, u32 row) = nullptr;
-    // setTarget, before Mob's - which may be given another, or none (kNone) - and behind it, with whom it was given.
+    // setTarget, before Mob's - which may be given another, or none (kNone).
     void (*set_target)(Game& g, u32 row, ai::Mind& m, u32& target) = nullptr;
-    void (*target_set)(Game& g, u32 row, ai::Mind& m, u32 target) = nullptr;
     // doHurtTarget, in the place of Mob's: Game::hurt_target is "super.". True: the hit came through.
     bool (*attack)(Game::MobTick& t, u32 target) = nullptr;
     // getAttackBoundingBox, behind Mob's: `box` is that, its reach in it.
@@ -160,8 +155,6 @@ struct ClassHooks {
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
     // actuallyHurt, in the place of LivingEntity's: Game::actually_hurt is "super.".
     void (*actually_hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
-    // getDamageAfterMagicAbsorb, behind LivingEntity's
-    float (*after_magic)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
     // setLastHurtByMob, behind LivingEntity's: `by` is who hurt it.
     void (*hurt_by)(Game& g, u32 row, u32 by) = nullptr;
     // knockback(power, xd, zd, source, damage, comesFromEffect), before LivingEntity's: false, that is all.
@@ -172,8 +165,6 @@ struct ClassHooks {
     bool (*fell)(Game& g, u32 row, double distance) = nullptr;
     // die, ahead of LivingEntity's
     void (*die)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
-    // killedEntity, of whom it killed. False: nothing more of that one's death happens (it is somebody else now).
-    bool (*killed)(Game& g, u32 row, u32 dead, const entity::DamageSource& source) = nullptr;
     // dropAllDeathLoot, ahead of LivingEntity's: whatever it is - a young one too - before anything it drops is asked for.
     void (*drops_first)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // dropCustomDeathLoot - while the rule mob_drops holds and of one that is grown (shouldDropLoot): the hook's to ask,
@@ -297,8 +288,6 @@ struct ClassHooks {
     void (*eats)(Game& g, u32 row) = nullptr;
     // usePlayerItem, where it is its own: true, it has taken what it takes out of the hand; false, Mob's is run.
     bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
-    // ate: what an EatBlockGoal ends in, behind Mob's
-    void (*ate)(Game& g, u32 row) = nullptr;
     // applyImplicitComponents, of what the stack it is made of says of its class (Game::take_stack_components)
     void (*components)(Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // Consumable.OverrideConsumeSound.getConsumeSound: what is heard of it as it eats or drinks this in its hand

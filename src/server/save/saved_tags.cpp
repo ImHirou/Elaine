@@ -1636,7 +1636,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     write_own_tag(row, w, true);       // ---- what the hooks of its classes write
     write_bucketed_tag(row, w, true);  // ---- who goes into a bucket: what it is one of
     write_villager_tag(row, w);        // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
-    if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
+    if (!c.unread.empty())
+        w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- what its class keeps and does nothing with
     if (is_item) {                                                                 // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const i32 age = item_age(k), delay = item_pickup_delay(k);

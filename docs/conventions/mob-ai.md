@@ -89,7 +89,7 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
   stroll is not begun by a mob that has not been near one for 100 ticks. In peaceful what is not allowed there
-  goes (what has no mind is looked for once, as the first pass behind the change begins: `take_monsters`, `turned_peaceful_`); a mob that
+  goes; a mob that
   is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
   800 a tick after 600 ticks beyond `no_despawn_distance` (`gamedata` `categories`). What is summoned for a test is
   `PersistenceRequired`.
@@ -445,19 +445,19 @@ A mob is entered **by family, in files of its own**; what is left to touch of th
 
 | Group | Hooks |
 |---|---|
-| its tick, in its order | `before`, `acts`, `immobile`, `self`, `step`, `brain_ticks`, `move_control`, `look_control`, `jump_control`, `controls`, `turn_body`, `body` (what the rest of its tick goes by, set ahead of "super."), `jumped` (`jumpFromGround`, behind `LivingEntity`'s), `after`, `passed_by` |
+| its tick, in its order | `before`, `acts`, `immobile`, `self`, `step`, `brain_ticks`, `move_control`, `look_control`, `jump_control`, `controls`, `turn_body`, `body` (what the rest of its tick goes by, set ahead of "super."), `jumped` (`jumpFromGround`, behind `LivingEntity`'s), `after` |
 | how it swims, how it goes (`physics.md`) | `swims`, `wants_to_swim`; `goes` |
-| what is heard of it | `ambient`, `hurt_sound`, `pitch`, `volume`, `ambient_interval`, `sound_source` (`getSoundSource`, where it goes by more than the type: whatever plays an entity's sound asks `Game::sound_source(row)`) |
+| what is heard of it | `ambient`, `hurt_sound`, `volume`, `ambient_interval`, `sound_source` (`getSoundSource`, where it goes by more than the type: whatever plays an entity's sound asks `Game::sound_source(row)`) |
 | what it hears (`game-events.md`, "A mob that listens") | `ear`, `can_hear`, `heard`, `told` |
-| whom it is after | `can_attack`, `seen_as_enemy`, `ally`, `sees`, `set_target`, `target_set`, `neutral`, `anger_ends` |
-| its blow | `attack`, `attack_sound`, `attack_box`, `blocked_by_item`, `ranged`, `non_melee`, `charging`, `disables_blocking`, `killed` |
-| a hit on it, and its end | `invulnerable`, `vulnerable`, `ignores_explosion`, `hurt`, `actually_hurt`, `after_magic`, `hurt_by`, `knockback`, `spear_proof`, `fell`, `struck`, `die`, `drops_first`, `drops`, `experience`, `removed` |
+| whom it is after | `can_attack`, `seen_as_enemy`, `ally`, `sees`, `set_target`, `neutral`, `anger_ends` |
+| its blow | `attack`, `attack_sound`, `attack_box`, `blocked_by_item`, `ranged`, `non_melee`, `charging`, `disables_blocking` |
+| a hit on it, and its end | `invulnerable`, `vulnerable`, `ignores_explosion`, `hurt`, `actually_hurt`, `hurt_by`, `knockback`, `spear_proof`, `fell`, `struck`, `die`, `drops_first`, `drops`, `experience`, `removed` |
 | where it is, and who is about it | `teleports`, `walk_value`, `solid`, `brightness`, `breathes_water`, `freezes` (of a class that says it by its state: a type that always does has its bit in `gen::damage::kEntity`), `stays`, `persists`, `despawn`, `sleeps`, `seen`, `touched`, `pushable`, `push`, `pushes`, `pushed` |
 | how it is made, how large it is | `made`, `finalize`, `equip`, `size`, `size_to_be`, `scale` |
 | its young | `set_baby`, `aged`, `may_love`, `may_mate`, `bred`, `can_breed`, `offspring`, `born`, `egg_used` |
 | its tag, its egg, its bucket | `loading` (what it reads **ahead of** "super."), `loaded`, `write`, `components` (`applyImplicitComponents`: what the stack it is made of says of its class), `to_bucket`, `from_bucket` |
 | tame (`taming.md`) | `tamed`, `wants_to_attack`, `flies_to_owner` |
-| a hand on it, what it eats | `interact`, `eats`, `use_item`, `ate`, `consumes`, `named` |
+| a hand on it, what it eats | `interact`, `eats`, `use_item`, `consumes`, `named` |
 | what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |

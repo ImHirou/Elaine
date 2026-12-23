@@ -116,7 +116,7 @@ void CubeCode::set_size(Game& g, u32 row, i32 size, bool heals) {
         if (g.tracker_.viewers(row) == 0) g.tracker_.created_turned(row);
         g.grew_wider(row);
         g.wake(slot);  // (it stands in others, or on nothing, by now)
-        if (slot < g.movers_.size() && g.movers_[slot].body.in_water && g.random_int(20) == 0) {
+        if (g.in_water(row) && g.random_int(20) == 0) {
             const double vx = g.ents_.vx[row], vy = g.ents_.vy[row], vz = g.ents_.vz[row];
             const float loud =
                 static_cast<float>(std::sqrt(vx * vx * 0.20000000298023224 + vy * vy + vz * vz * 0.20000000298023224));

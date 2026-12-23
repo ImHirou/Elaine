@@ -10618,27 +10618,21 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
     assert grown == {"once": 180, "never": 190, "twice": 200}, grown
 
 
-# A kind that has an age and no mind yet, and so no size for a young one (Game::can_be_baby): one that is young is refused, and one that
-# rests is come by by no pass over the entities. None: every kind has its mind, and neither can be seen any more.
-MINDLESS = next((kind for kind in ("Ocelot", "Cat", "Rabbit") if "k" + kind not in mc.MINDS), None)
-
-
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What has no mind and rests - MINDLESS, or a panda with no AI once there is no such kind - is come by by no pass over the entities;
-    one that rested in a chunk that ticks no more, for a chunk beside it has left the world, waits there like anybody. And like anybody
-    once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    """A panda with no AI rests; where its chunk ticks no more, for a chunk beside it has left the world, its age waits like anybody's.
+    And like anybody's once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age
+    is what it was too."""
     a = wet_start(srv)
-    kind = MINDLESS or "Panda"
-    it = f"@e[type={kind.lower()},limit=1]"
+    it = "@e[type=panda,limit=1]"
 
     def age() -> int:
         return int(_entity_tag(a, it, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, f"summon {kind.lower()} 88.5 -60 8.5 {{Age:1000{'' if MINDLESS else ',NoAI:1b'}}}")
-    until(a, lambda _: of_type(a, "k" + kind), ticks=1000)
+    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000,NoAI:1b}")
+    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
     # She goes back, and a second later what is farther has left: its chunk ticks no more.
@@ -20586,11 +20580,19 @@ def entity_tags():
         assert data("@e[type=armor_stand,limit=1]", "equipment.head.components") == '{"minecraft:damage": 5}'
         assert run_command(a, "data get entity @e[tag=nope,limit=1]")["said"] == [failure(tr("argument.entity.notfound.entity"))]
 
+        # ---- "if (this.canBeABaby()) this.setAge(input.getIntOr("Age", 0))" (AgeableMob): the age of one that is never young says
+        # nothing, nor does it, or an IsBaby, of one whose class reads neither. Each is made, and grown.
+        for kind, z in (("parrot", 14.5), ("iron_golem", 18.5)):
+            got = run_command(a, f"summon {kind} 2.5 -60 {z} {{Age:-100,IsBaby:1b,NoAI:1b}}")
+            assert len(got["said"]) == 1 and got["said"][0]["translate"] == "commands.summon.success", got
+            for key in ("Age", "IsBaby"):
+                assert run_command(a, f"data get entity @e[type={kind},limit=1] {key}")["said"] == [
+                    failure(tr("arguments.nbtpath.nothing_found", key))], (kind, key)
+        settle(a)
+        assert mc.AGEABLE_DATA["kBaby"] not in one(of_type(a, "kParrot")).data, one(of_type(a, "kParrot")).data
+
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        if MINDLESS:
-            got = run_command(a, f"summon {MINDLESS.lower()} 8.5 -60 14.5 {{Age:-100,{NO_SPEED}}}")
-            assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
         got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
@@ -21172,12 +21174,16 @@ def spawn_eggs(srv: Server):
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]",) + ((f'pig_spawn_egg[entity_data={{id:"minecraft:{MINDLESS.lower()}",Age:-100}}]',) if MINDLESS else ()):
-        egg(line)
-        mark = len(b.entity_log)
-        assert use(a, (8, -61, 11), 1) == {}, line
-        assert not any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), line
+    # ...a young one of a kind that is never young (Parrot.canBeABaby: its age is not read): a grown one.
+    egg('pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]')
+    parrot = one(use(a, (8, -61, 11), 1))
+    assert parrot.type == mc.ENTITY_TYPE["kParrot"] and mc.AGEABLE_DATA["kBaby"] not in parrot.data, (parrot.type, parrot.data)
+    run_command(a, "kill @e[type=parrot]")
+    # ...none at all: nothing, and no swing.
+    egg("pig_spawn_egg[!entity_data]")
+    mark = len(b.entity_log)
+    assert use(a, (8, -61, 11), 1) == {}
+    assert not any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
 
     # ---- a falling block's tag only an operator's egg puts on it: Bob's egg of floating stone
     # makes a block of sand that falls and lands; Alice's, the stone, and it floats.
@@ -40313,8 +40319,8 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
 @test()
 def peace_takes_every_monster(srv: Server):
     """In the tick behind the one in which the difficulty turned peaceful every monster goes (Mob.checkDespawn: "getDifficulty() ==
-    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one that thinks here and one that does not, one
-    that is to stay, one that does nothing: none dies, none leaves anything. What is allowed stays - of the wild too, a
+    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one
+    that is to stay, one that does not think: none dies, none leaves anything. What is allowed stays - of the wild too, a
     shulker, and what is no mob -, a game that stands still takes nobody, and neither does one that was peaceful for no
     tick. Another dimension's monsters go as well: its game hears of it."""
     a = wet_start(srv)
@@ -40322,7 +40328,6 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Some of the monsters have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
@@ -40726,12 +40731,11 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
         return ([e for eid, e in b.entities.items() if eid not in known],
                 any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), len(a.heard) - before)
 
-    # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
+    # Nothing: it is nowhere ("Entity has invalid position").
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE))) + (
-            (("k" + MINDLESS, {"Age": -100}),) if MINDLESS else ())):
-        assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
+    for i, tag in enumerate((at(NONE, y, z), at(x, NONE, z), at(x, y, NONE))):
+        assert hatch("kPig", tag, 11200 + i) == ([], False, 0), tag
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
     assert (far.spawned[0], swung, heard) == ((x, 2.0e7, z), True, 0), (far.spawned, swung, heard)      # (heard by nobody, up there)
@@ -47346,7 +47350,7 @@ def _ask_all(c: Client, lines: list) -> list:
 
 # What the classes of the mobs that think keep of their own (addAdditionalSaveData of each class in gen_mobs.PORTED_MOBS), on
 # a type of theirs: a key, and a value - said as a tag says it and as `/data get` shows it - that is neither what one is
-# made with nor what a tag without the key reads as. (Those that have no mind yet are asked when they have one.)
+# made with nor what a tag without the key reads as.
 ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
@@ -47471,8 +47475,7 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     """What a mob's class keeps of its own comes back with its chunk, each key by itself: of every type that thinks, one of
     which a tag said that one thing and nothing else - so that nothing else has it saved -, away and back, is what it was,
     every entry of what `/data get` shows; and so is one that nothing was said of, which has nothing to be kept for (an
-    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails. The same of the
-    types a structure comes with that have no mind yet."""
+    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails."""
     a = srv.client()
     ja = join(a, "Alice")
     a.send("player_loaded")
@@ -47481,7 +47484,6 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS]
-    kinds += [kind for kind in OWN_KEYS if kind not in kinds]       # (...and those without a mind of which something is kept)
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)

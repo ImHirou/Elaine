@@ -47,11 +47,6 @@ void mark_attempt(Game::MobTick& t, PlaceRetry& r) {
 
 // ---------------------------------------------------------------------------- what several of them ask
 
-double VillagerMind::distance_sqr(const Game& g, u32 row, u32 to) {  // Entity.distanceToSqr
-    const double dx = g.ents_.x[row] - g.ents_.x[to], dy = g.ents_.y[row] - g.ents_.y[to], dz = g.ents_.z[row] - g.ents_.z[to];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 // "(int) (xd + yd + zd)", each a float: "Math.abs(pos.getX() - getX())"
 i32 VillagerMind::manhattan(BlockPos a, BlockPos b) {
     const auto apart = [](i32 x, i32 y) {

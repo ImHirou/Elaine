@@ -238,9 +238,7 @@ GOALS = {
                                                     "target.TargetGoal": "49958e882dbb"}},
     # ---- rows that are there and never run
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
-    # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
-    "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
-    # (...and this one runs too, since there are points of interest: goals_village.cpp.)
+    # ---- and one of a village (goals_village.cpp)
     "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                "digest": {"MoveThroughVillageGoal": "74c25943001a"},
                                "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
@@ -367,7 +365,6 @@ GOALS = {
                                   "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
-    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "tools/mcgen/mobs/trader.py enters it"},
     # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim; the way back into water of what
     # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -2677,8 +2674,8 @@ inline constexpr unsigned char kFloor[] = {
     stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
     stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
 
-    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
-    # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
+    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one
+    # (Game::frog_eats).
     frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
 
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
@@ -3156,15 +3153,11 @@ inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(s
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
 // BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
 inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
-// The types that are a Zombie, with a mind here or without one: by whom a villager that is killed becomes a zombie villager
+// The types that are a Zombie: by whom a villager that is killed becomes a zombie villager
 // (Zombie.killedEntity) - and BlockTags.SPEEDS_UP_ZOMBIE_VILLAGER_CURING, what one that is becoming a villager again likes to have
 // about it (ZombieVillager.getConversionProgress), by block id. Both sorted.
 inline constexpr unsigned short kZombies[] = {""" + ", ".join(str(t) for t in zombies) + """};
 inline constexpr unsigned short kCuresZombieVillager[] = {""" + ", ".join(str(b) for b in cures) + """};
-// EntityTypeTags.BURN_IN_DAYLIGHT, a bit an entity type: whom the sun sets alight (Mob.aiStep: burnUndead), with a mind here
-// (Mob::burns, of its row) or without one.
-inline constexpr unsigned long long kBurnsInDaylight[""" + str((len(entity_ids) + 63) // 64) + """] = {""" + ", ".join(
-        f"0x{sum(1 << (entity_ids[n] & 63) for n in burns if entity_ids[n] >> 6 == word):016X}ull" for word in range((len(entity_ids) + 63) // 64)) + """};
 // BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
 // and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
 // minecraft:instrument's id, in the tag's order - it is drawn from.

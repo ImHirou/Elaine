@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size). Ports of (26.3):
+// What is not grown up: AgeableMob's age, of the kinds that can be a baby. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -12,9 +11,7 @@
 // pass goes along by one with each that goes by (Game::passed_by: whoever ages is moved by something), and who is due while it
 // waits there is looked at again with the next (grow_up_due).
 //
-// What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
-// a tag that asks for one is refused). What is fed to one to grow sooner, what keeps one from growing, and breeding are an
-// animal's (server/mobs/mob_animals.cpp).
+// What is fed to one to grow sooner, what keeps one from growing, and breeding are an animal's (server/mobs/mob_animals.cpp).
 #include <algorithm>
 #include <utility>
 
@@ -50,12 +47,8 @@ static_assert([] {
 
 }  // namespace
 
-// The kinds whose young there are: whatever thinks and has any - its class says how large one is.
-bool Game::can_be_baby(u32 type) {
-    if (!entity_type::kInfo[type].ageable) return false;
-    const u8 mob = mobs::kMobOf[type];
-    return mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f;
-}
+// AgeableMob.canBeABaby: of an AgeableMob, but of a frog, a parrot and whoever else's class says no.
+bool Game::can_be_baby(u32 type) { return entity_type::kInfo[type].ageable; }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
 // and a zombie horse "return false".

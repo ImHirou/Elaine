@@ -53,9 +53,6 @@ struct ClassCode<Phantom> {
     using Row = mobs::GoalRow;
 
     static PhantomOwn& own_of(ai::Mind& m) { return own<PhantomOwn>(m, mobs::kClassPhantom); }
-    static BlockPos block_of(const Game& g, u32 row) {
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
-    }
     static bool silent(const Game& g, u32 row) {
         const entity::Cold* c = g.ents_.cold(row);
         return c && (c->bits & entity::cold::kSilent);
@@ -99,7 +96,7 @@ struct ClassCode<Phantom> {
         const u32 row = g.ents_.by_slot(slot);
         if (ai::Mind* const m = g.mind_of(slot); m != nullptr && row != kNone) {
             PhantomOwn& o = own_of(*m);
-            o.anchor = block_of(g, row);
+            o.anchor = block_position(g.ents_, row);
             o.anchor.y += 5;
             o.has_anchor = true;
             set_size(g, row, 0);
@@ -189,7 +186,7 @@ struct ClassCode<Phantom> {
         if (!o.has_anchor) return;
         const u32 target = t.g.target_of(t.row, t.mind);
         if (target == kNone) return;  // (its goal is asked first whether there is one)
-        BlockPos at = block_of(t.g, target);
+        BlockPos at = block_position(t.g.ents_, target);
         at.y += 20 + static_cast<i32>(t.next_int(20));
         if (at.y < t.g.sea_level_) at.y = t.g.sea_level_ + 1;
         o.anchor = at;
@@ -250,7 +247,7 @@ struct ClassCode<Phantom> {
             const entity::Cold* c = g.ents_.cold(cat);
             const u32 variant = c && c->sound ? c->sound - 1u : entity::variants_of(entity_type::kCat).sound_standard;
             const bool young = c && g.is_small(cat, *c);
-            g.make_sound(cat, mobs::phantom::kCatHiss[std::min<usize>(variant, std::size(mobs::phantom::kCatHiss) - 1)][young]);
+            g.make_sound(cat, mobs::cats::kSounds[std::min<usize>(variant, std::size(mobs::cats::kSounds) - 1)][young].hiss);
         };
         const double reach = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));
         const i32 x0 = g.push_cell_of(area.min[0] - reach), z0 = g.push_cell_of(area.min[2] - reach);
@@ -291,7 +288,7 @@ struct ClassCode<Phantom> {
         const world::Aabb box =
             world::inflated(world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height), kReach, kReach, kReach);
         if (world::intersects(box, g.box_of(target))) {
-            const BlockPos at = block_of(g, t.row);
+            const BlockPos at = block_position(g.ents_, t.row);
             g.mob_attack(t, target);
             if (t.row == kNone) return;
             o.swoops = false;
@@ -306,7 +303,7 @@ struct ClassCode<Phantom> {
     // ---- how it circles
     static void next_on(T& t, phantoms::Circle& c) {
         PhantomOwn& o = own_of(t.mind);
-        if (!o.has_anchor) o.anchor = block_of(t.g, t.row), o.has_anchor = true;
+        if (!o.has_anchor) o.anchor = block_position(t.g.ents_, t.row), o.has_anchor = true;
         phantoms::next_on(c, o.anchor, o.target);
     }
     static bool circle_can_use(T& t, const Row&, void*) {
@@ -336,7 +333,7 @@ struct ClassCode<Phantom> {
         if (dx * dx + dy * dy + dz * dz < 4.0) next_on(t, c);
         // On its way down into a block it goes no lower than a block over what it circles about less four, on its way up no
         // higher than one under.
-        const BlockPos at = block_of(t.g, t.row);
+        const BlockPos at = block_position(t.g.ents_, t.row);
         if (o.target[1] < t.self.y && !world::is_air(t.g.world_.block(at.x, at.y - 1, at.z))) {
             c.height = std::max(1.0f, c.height);
             next_on(t, c);

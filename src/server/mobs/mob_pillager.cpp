@@ -79,29 +79,13 @@ struct ClassCode<Pillager> {
     }
 
     // readAdditionalSaveData: "readInventoryFromTag(input); setCanPickUpLoot(true)" - whatever its tag says of that.
-    // (InventoryCarrier: a tag without the list leaves what it carries as it is; the stacks of one go in as
-    // SimpleContainer.addItem puts them, and what there is no room for is gone.)
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
-        if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList) {
-            std::span<ItemStack> carried = of(m).inventory;
-            for (ItemStack& s : carried) s = {};
-            for (const nbt::Tag e : list.elements())
-                if (ItemStack s; item::stack_from_nbt(e, s, true) == item::Verdict::kOk) item::add_to(carried, std::move(s));
-        }
+        pickup::read_inventory(tag, of(m).inventory);
         g.ents_.make_cold(row).bits |= entity::cold::kPickUpLoot;
     }
-    // writeInventoryToTag: those that are there, in their order.
+    // addAdditionalSaveData: writeInventoryToTag
     static void write(const Game&, u32, const ai::Mind& m, nbt::Writer& w, bool all) {
-        const std::span<const ItemStack> carried = own<PillagerOwn>(m, mobs::kClassPillager).inventory;
-        const u32 n = static_cast<u32>(std::ranges::count_if(carried, [](const ItemStack& s) { return !s.empty(); }));
-        if (!all && n == 0) return;
-        w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
-        for (const ItemStack& s : carried) {
-            if (s.empty()) continue;
-            w.begin_compound();
-            item::stack_to_nbt(s, w);
-            w.end_compound();
-        }
+        pickup::write_inventory(own<PillagerOwn>(m, mobs::kClassPillager).inventory, w, all);
     }
 };
 

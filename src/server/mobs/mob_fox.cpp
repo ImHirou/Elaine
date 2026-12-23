@@ -59,12 +59,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr u8 kEventCrumbs = 45;  // EntityEvent.FOX_EAT
 constexpr double kPicksUpSpeed = 1.2000000476837158;
 
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
-ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
-
 // StrollThroughVillageGoal.wantedPos
 struct VillageState {
     BlockPos wanted;
@@ -555,7 +549,7 @@ struct ClassCode<Fox> {
             }
         }
         // It comes down head first where a layer of snow lies: there it sticks.
-        const BlockPos at = block_of(t.self);
+        const BlockPos at = block_position(t.self);
         if (!(t.self.pitch > 0.0f) || !t.self.on_ground || static_cast<float>(vel[1]) == 0.0f ||
             world::block_of(g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kSnow))
             return;
@@ -571,7 +565,7 @@ struct ClassCode<Fox> {
         Game& g = t.g;
         if (is(g, t.row, fox::kSleeps) || g.target_of(t.row, t.mind) != kNone) return false;
         FleeSunState& s = *static_cast<FleeSunState*>(state);
-        const BlockPos pos = block_of(t.self);
+        const BlockPos pos = block_position(t.self);
         if (UNLIKELY(g.thundering()) && g.sees_sky(pos)) return Goals::set_wanted_pos(t, s);
         i32& interval = own_of(t.mind).shelter_in;
         if (interval > 0) {
@@ -689,7 +683,7 @@ struct ClassCode<Fox> {
         Game& g = t.g;
         if (Goals::steered(t) || g.bright_outside()) return false;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(row.n))) != 0) return false;
-        if (!g.close_to_village(block_of(t.self), 6)) return false;
+        if (!g.close_to_village(block_position(t.self), 6)) return false;
         ai::PosAsk ask = Goals::pos_ask(t);
         ask.value = [](void* ctx, BlockPos p) { return static_cast<float>(-static_cast<T*>(ctx)->g.sections_to_village(p)); };
         double at[3];
@@ -715,7 +709,7 @@ struct ClassCode<Fox> {
         length = std::sqrt(length);
         for (u32 a = 0; a < 3; ++a) way[a] = (length < 9.999999747378752E-6 ? 0.0 : way[a] / length) * 10.0 + self[a];
         if (goes_to(t, {floor_int(way[0]), floor_int(way[1]), floor_int(way[2])})) return;
-        const BlockPos mob = block_of(t.self);  // moveRandomly
+        const BlockPos mob = block_position(t.self);  // moveRandomly
         const i32 dx = -8 + static_cast<i32>(t.next_int(16)), dz = -8 + static_cast<i32>(t.next_int(16));
         goes_to(t, {mob.x + dx, mob.y, mob.z + dz});
     }

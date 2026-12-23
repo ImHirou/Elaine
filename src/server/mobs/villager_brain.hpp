@@ -118,12 +118,8 @@ struct ClassCode<VillagerBrain> {
     using T = Game::MobTick;
 
     // ---- what several of them ask
-    static proto::BlockPos feet(const T& t) {  // blockPosition
-        return {proto::floor_int(t.self.x), proto::floor_int(t.self.y), proto::floor_int(t.self.z)};
-    }
-    static proto::BlockPos block_of(const ai::Place& p) { return {p.pos[0], p.pos[1], p.pos[2]}; }
+    static proto::BlockPos feet(const T& t) { return block_position(t.self); }
     static bool is_villager(const Game& g, u32 row) { return g.ents_.type[row] == proto::gen::entity_type::kVillager; }
-    static double distance_sqr(const Game& g, u32 row, u32 to);
     static i32 manhattan(proto::BlockPos a, proto::BlockPos b);                 // Vec3i.distManhattan
     static bool closer(proto::BlockPos a, proto::BlockPos b, double distance);  // Vec3i.closerThan
     static ai::Memory* memory(T& t, u32 of) { return ai::memory_of(*t.brain, *t.def, of); }

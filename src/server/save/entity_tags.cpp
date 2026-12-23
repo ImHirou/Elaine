@@ -9,9 +9,8 @@
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
 // is cold (entity::Cold): few entities have any, and it is read when one is shown or saved.
 //
-// A tag is read whole before anything is made of it: what this server cannot do - a young one of a type whose young have
-// no size here (can_be_baby); a small armor stand or a marker; a text it does not read - is refused in words of our own,
-// and no entity appears.
+// A tag is read whole before anything is made of it: what this server cannot do - a small armor stand or a marker; a text
+// it does not read - is refused in words of our own, and no entity appears.
 #include <algorithm>
 #include <cmath>
 
@@ -294,12 +293,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.age = number(tag, "Age", 0);
         c.forced_age = number(tag, "ForcedAge", 0);
         if (flag(tag, "AgeLocked")) c.bits |= cold::kAgeLocked;
-        // A baby is smaller, which is another body to the physics: of the kinds whose class says how large one
-        // is (server/mobs/ageable.cpp).
-        if (c.age < 0 && !can_be_baby(type)) {
-            why = "Mobs that are not grown up";
-            return false;
-        }
     }
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal)) {
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of

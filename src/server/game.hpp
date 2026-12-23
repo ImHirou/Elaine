@@ -1514,7 +1514,7 @@ class Game {
     // hundred and first tick, and every hundred and first from there on (BlockAttachedEntity.ticksSinceLastCheck).
     std::array<std::vector<u32>, hanging::kCheckInterval + 1> hung_due_;
 
-    // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
+    // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby
     static bool can_be_baby(u32 type);
     static bool grows_up(u32 type);  // ...and grows up by itself
     PoseSize size_of_ageable(u32 row) const;
@@ -1624,12 +1624,11 @@ class Game {
     };
     // tick_order_ holds entity slots; the top bits say what is at rest, so that a pass over the
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
-    // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest. One that has none here and
-    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest. A boat is asked who
-    // is about it: kAsleepBoat - Game::boat_stirs. A lead's knot, which nothing moves, counts to a hundred: kAsleepKnot -
-    // Game::tick_knot; it is nobody's Mover::asleep, and nothing wakes it.)
-    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBurns = 1u << 28,
-                         kAsleepBoat = 1u << 27, kAsleepKnot = 1u << 26, kSlotMask = kAsleepKnot - 1;
+    // (A mob at rest still thinks: kAsleepThinks - Game::think_at_rest. A boat is asked who is about it: kAsleepBoat -
+    // Game::boat_stirs. A lead's knot, which nothing moves, counts to a hundred: kAsleepKnot - Game::tick_knot; it is nobody's
+    // Mover::asleep, and nothing wakes it.)
+    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBoat = 1u << 28,
+                         kAsleepKnot = 1u << 27, kSlotMask = kAsleepKnot - 1;
     static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
@@ -1847,7 +1846,6 @@ class Game {
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
-    void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
     i32 ambient_interval(u32 row, const ai::Mind& mind) const;
     void reset_ambient_sound(u32 row, ai::Mind& mind) { mind.ambient_sound_time = -ambient_interval(row, mind); }
@@ -2037,7 +2035,6 @@ class Game {
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind, bool picks);
     void burn_undead(u32 row);
-    void burn_at_rest(u32 slot);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
@@ -2640,7 +2637,7 @@ class Game {
     std::vector<u32> imitated_;    // (imitate_nearby's: whom of those about it could do)
 
     // ---- whose it is, and what is tame (server/mobs/tame.cpp; docs/conventions/taming.md): OwnableEntity, TamableAnimal - whose
-    // flags and owner are the entity's (entity::Cold::tame, owner), so that a type without a mind has them too. By row; none of
+    // flags and owner are the entity's (entity::Cold::tame, owner). By row; none of
     // these makes or removes an entity but `tame_by`, `set_tame` and `feed_tame`, whose class may (its row again by slot).
     bool is_tame(u32 row) const { return ents_.tame_flag(row, entity::tame::kTame); }  // isTame
     bool sits(u32 row) const { return ents_.tame_flag(row, entity::tame::kSits); }     // isInSittingPose
@@ -3162,8 +3159,6 @@ class Game {
         return sections <= world::poi::kMaxVillageDistance && sections_to_village(pos) <= sections;
     }
     bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
-    // Villager.wantsToSpawnGolem(gameTime), of the villager in a row (server/mobs/villages.cpp).
-    bool villager_wants_golem(u32 row);
     std::vector<u32> village_rows_;                         // whom a golem's stroll draws from, a cats' spawner counts...
     std::vector<world::poi::SectionPos> village_sections_;  // ...and the sections a stroll draws from: kept for their room
     void load_poi();
@@ -3611,6 +3606,14 @@ class Game {
     u32 falls_in(proto::BlockPos pos) const;                                        // Level.precipitationAt, rain or snow
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     bool in_water_or_rain(u32 row) const;                                           // Entity.isInWaterOrRain
+    // Entity.isInWater, of anybody that lives: as the tick of its body found it last - so a player who sits in a boat is in none
+    // that stands lower than its rim (getFluidInteractionBox), whatever Player::in_water says, which goes by their box alone.
+    // in_any_water: ...and of what has no tick here (a mannequin), by where it stands.
+    bool in_water(u32 row) const {
+        const u32 slot = ents_.slot[row];
+        return slot < movers_.size() && movers_[slot].body.in_water;
+    }
+    bool in_any_water(u32 row) const;
     void find_spawn();
     proto::BlockPos world_begins() const;
     bool room_to_appear(proto::BlockPos at) const;
@@ -3752,13 +3755,13 @@ class Game {
     bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
-    static text::Text player_display_name(const std::string& name, const Uuid& uuid);
-    // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
-    // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     bool has_custom_name(u32 row) const {  // Entity.hasCustomName
         const entity::Cold* c = ents_.cold(row);
         return c && !c->name.empty();
     }
+    static text::Text player_display_name(const std::string& name, const Uuid& uuid);
+    // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
+    // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
@@ -5671,9 +5674,6 @@ class Game {
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
-    // It has turned peaceful since the last pass over the entities: the next one looks for the monsters nothing asks about
-    // it tick by tick (take_monsters).
-    bool turned_peaceful_ = false;
     bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting, /gamerule
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.

@@ -157,12 +157,7 @@ struct ClassCode<Squid> {
     static bool flee_can_use(T& t, const Row&, void*) {
         if (!t.self.in_water) return false;
         const u32 by = t.g.last_hurt_by_mob(t.row);
-        return by != kNone && distance_sqr(t, by) < 100.0;
-    }
-    static double distance_sqr(const T& t, u32 other) {
-        const entity::Store& e = t.g.ents_;
-        const double dx = t.self.x - e.x[other], dy = t.self.y - e.y[other], dz = t.self.z - e.z[other];
-        return dx * dx + dy * dy + dz * dz;
+        return by != kNone && t.distance_sqr(by) < 100.0;
     }
 
     // Away from who hurt it (squid::flees), where as far on once there is water or air.
