@@ -6,11 +6,12 @@
 // What is NOT read, and answered with an error of this server's own instead of vanilla's
 // "expected ...":
 //   * a block's `{...}`, and the `[...]` of an item predicate (an item's own is read);
-//   * the selector options that ask what does not exist here: scores, advancements, predicate.
+//   * the selector options that ask what does not exist here: scores, predicate.
 // A selector's `tag` and `team` are read and compared with what every entity has: none.
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <map>
 
 #include "item/codec.hpp"
 #include "item/slot_range.hpp"
@@ -20,6 +21,7 @@
 #include "proto/wire.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/slot_source.hpp"
+#include "server/records/advancements.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 
@@ -377,7 +379,7 @@ struct SelectorParser {
     Reader& r;
     Selector& sel;
     Invertable name, gamemode, team, type;
-    bool limited = false, sorted = false;
+    bool limited = false, sorted = false, advancements = false;
 
     // EntitySelectorParser.shouldInvertValue / isTag
     bool eat(char c) {
@@ -424,7 +426,7 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
                         : key == "gamemode"   ? gamemode.can_parse_any()
                         : key == "team"       ? team.can_parse_any()
                         : key == "type"       ? type.can_parse_any()
-                                              : true;
+                                              : key != "advancements" || !advancements;
     if (!usable) return inapplicable(key_start);
     // parseOptions: the key, then '='.
     r.skip_whitespace();
@@ -540,7 +542,85 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         Selector::Test test{Selector::Test::kNbt, inverted, 0, {}, {}, {}};
         if (!parse_nbt(r.s, r.at, true, test.nbt, err)) return false;
         sel.tests.push_back(std::move(test));
-    } else {  // scores, advancements, predicate
+    } else if (key == "advancements") {
+        // {<advancement>=<bool>, <advancement>={<criterion>=<bool>, ...}, ...}: a map of each, so of what is named twice the last
+        // word holds; and the commas may be left out ("if (reader.canRead() && reader.peek() == ',') reader.skip()").
+        struct Expected {
+            bool done = false, by_criteria = false;
+            std::map<std::string, bool> criteria;
+        };
+        std::map<std::string, Expected> expected;
+        const auto expect = [&](char c) {  // StringReader.expect
+            if (!r.can_read() || r.peek() != c) {
+                err = here(r, tr("parsing.expected").arg(std::string_view(&c, 1)));
+                return false;
+            }
+            ++r.at;
+            return true;
+        };
+        const auto boolean = [&](bool& value) {  // StringReader.readBoolean: a word or a quoted one
+            const u32 from = r.at;
+            std::string word;
+            if (!read_string(r, word, err)) return false;
+            if (word != "true" && word != "false") {
+                if (!word.empty()) r.at = from;
+                err = here(r, word.empty() ? tr("parsing.bool.expected") : tr("parsing.bool.invalid").arg(word));
+                return false;
+            }
+            value = word == "true";
+            return true;
+        };
+        const auto equals = [&] {
+            r.skip_whitespace();
+            if (!expect('=')) return false;
+            r.skip_whitespace();
+            return true;
+        };
+        const auto comma = [&] {
+            r.skip_whitespace();
+            if (r.can_read() && r.peek() == ',') ++r.at;
+        };
+        const auto more = [&] { return r.can_read() && r.peek() != '}'; };
+        if (!expect('{')) return false;
+        r.skip_whitespace();
+        while (more()) {
+            r.skip_whitespace();
+            std::string name_of;
+            if (!read_identifier(r, name_of, err) || !equals()) return false;
+            Expected& one = expected[name_of] = {};
+            if (r.can_read() && r.peek() == '{') {
+                one.by_criteria = true;
+                ++r.at;
+                r.skip_whitespace();
+                while (more()) {
+                    r.skip_whitespace();
+                    const std::string criterion(read_unquoted(r));
+                    if (!equals() || !boolean(one.criteria[criterion])) return false;
+                    comma();
+                }
+                r.skip_whitespace();
+                if (!expect('}')) return false;
+            } else if (!boolean(one.done)) {
+                return false;
+            }
+            comma();
+        }
+        if (!expect('}')) return false;
+        advancements = true;
+        if (expected.empty()) return true;
+        Selector::Test test{Selector::Test::kAdvancements, false, 0, {}, {}, {}};
+        for (const auto& [name_of, one] : expected) {
+            const u32 number = advancement::find(name_of);
+            if (!one.by_criteria || number == advancement::kNone) {
+                test.progress.push_back({number, false, one.done});
+                continue;
+            }
+            for (const auto& [criterion, met] : one.criteria)
+                test.progress.push_back({advancement::criterion(number, criterion), true, met});
+        }
+        sel.tests.push_back(std::move(test));
+        sel.includes_entities = false;
+    } else {  // scores, predicate
         std::string what = "Selectors with '";
         what += key;
         what += "'";

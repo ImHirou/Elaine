@@ -355,6 +355,7 @@ void Game::leave(u32 pi, Departure& d) {
     // ---- the Player itself, moved - and its row out of every table (whoever saw it: remove_entities).
     slot_to_player_[p.reactor][p.slot] = kNone;
     static_cast<Crossing&>(*t->session).player = std::move(p);
+    p.listens = 0;  // (its advancements went with it: whatever happens to what is left asks for none)
     drop_player_row(pi);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
     Departed& gone = departed_.emplace_back();
@@ -602,6 +603,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
                                exact ? a.yaw : data.yaw, exact ? a.pitch : data.pitch, c.view, c.chat_visibility, exact);
     Player& p = players_[pi];
     const u32 seat = t.seat;
+    // (What of its advancements changed over there and nobody told it: this game's to tell.)
+    if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
     chat_index_[pi] = c.chat_index;
     senders_[pi].desired = c.chunks_desired;
     senders_[pi].quota = c.chunks_quota;
