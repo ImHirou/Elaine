@@ -99,9 +99,9 @@ recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 | What | Where | As |
 |---|---|---|
 | `play_time`, `total_world_time`, `time_since_death`, `sneak_time`, `time_since_rest` | `Game::tick_stats`, behind `tick_food` and ahead of what its client is told of its health, in a game that stands too | `ServerPlayer.doTick`: the first two of everybody - who is dead or sees the credits as well -, but not of a spectator beside a chunk that is not there. A death within the tick has set the last to nought before it goes up: of what comes behind `tick_stats` here and ahead of it in vanilla - what a player touches, a crowd it stands in - the end of `tick_players` counts it |
-| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, of nought as a rule; who sleeps goes none. Water counts, and costs, from the move on that ends in it |
+| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, in the air - of nought, unless its client has gone on since (an offset, `tp @s ~ ~ ~5`: `phys::player_answered`); who sleeps goes none. Water counts, and costs, from the move on that ends in it |
 | `minecart_`, `boat_`, `pig_`, `horse_`, `strider_`, `happy_ghast_`, `nautilus_one_cm` | `Game::rode_so_far`, from `ride_tick` | `checkRidingStatistics`: how far the rider itself came, by what it sits on (`stat::ridden`), whatever carries that |
-| `jump` | `Game::on_move` | `jumpFromGround` |
+| `jump` | `Game::on_move`: of a move, and of the answer to a teleport that says a place higher than that was | `jumpFromGround` |
 | `fall_one_cm` | `Game::cause_fall_damage`, of a player | `Player.causeFallDamage`: from two blocks on, whatever it does to it; not of who may fly |
 | `leave_game` | `Game::remove_player`, ahead of the save | `PlayerList.remove` |
 

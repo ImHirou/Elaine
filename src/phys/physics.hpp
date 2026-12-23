@@ -698,6 +698,11 @@ inline constexpr u32 kPlayerLegs = 4;
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg);
 
+// ...and of the answer to a teleport, "in the air" (handleAcceptTeleportPacket: handlePlayerPositionChange(..., false, false)),
+// from a client that is at m.pos by then and not at `from`, where it was put: the jump, and doCheckFallDamage - what falls falls
+// on, and whoever was in no water looks whether it is now. (Not here: a step, the leg.) True: it was a jump.
+bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw);
+
 // ServerPlayer.doTick -> LivingEntity.tick: Entity.baseTick and LivingEntity's (Body::hurts, burned), and of
 // aiStep its own travel - which leaves it where it is, and may take a step (Body::heard) - and applyEffectsFromBlocks
 // over the legs its packets made since the last tick (lava_hurts, hurts). `known`: ServerPlayer.getKnownMovement,
