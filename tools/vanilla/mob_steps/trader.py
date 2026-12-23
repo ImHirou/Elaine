@@ -190,10 +190,11 @@ def record(p) -> dict:
         lock.console(f'summon minecraft:{mob} {x + 5.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,PersistenceRequired:1b}}')
         lock.sync()
         flees = False
-        for _ in range(12):
+        for _ in range(60):         # (where it would run to is drawn, and each time may be nowhere it can)
             lock.run(1)
             a.absorb()
-            flees |= "AvoidEntityGoal" in p.running(eid)
+            if flees := "AvoidEntityGoal" in p.running(eid):
+                break
         out.append((f"a trader and a {mob}", {"flees": flees}))
 
     # ---- its time, and its llama's
