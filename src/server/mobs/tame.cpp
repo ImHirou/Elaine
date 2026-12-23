@@ -10,7 +10,7 @@
 // Whose it is, that it is tame and that it sits are the entity's (entity::Cold): shown to whoever sees it.
 //
 // What is NOT here:
-//   * teams (TamableAnimal.getTeam: its owner's); the advancement of whoever tames one (CriteriaTriggers.TAME_ANIMAL);
+//   * teams (TamableAnimal.getTeam: its owner's);
 //   * an owner that a tag names by a player's name (worlds from before 1.7.6: OldUsersConverter asks a service of Mojang's);
 //   * an owner in another dimension, of whom vanilla's getOwner knows where it is: owner_of finds nobody
 //     (docs/conventions/taming.md, "An owner who is elsewhere").
@@ -19,6 +19,7 @@
 
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/criteria.hpp"
 
 #include "ai/path_type.hpp"
 #include "item/food.hpp"
@@ -71,12 +72,15 @@ void Game::set_tame(u32 row, bool tame, bool side_effects) {
     if (const auto fn = hooks_of(ents_.type[row]).tamed) fn(*this, row, side_effects);
 }
 
-// "setTame(true, true); setOwner(player)" (and the advancement of it).
+// "setTame(true, true); setOwner(player); if (player instanceof ServerPlayer serverPlayer) TAME_ANIMAL.trigger(serverPlayer,
+// this)".
 void Game::tame_by(u32 row, u32 pi) {
     const u32 slot = ents_.slot[row];
     const entity::Ref by = refer_to(pi);
     set_tame(row, true, true);
-    if ((row = ents_.by_slot(slot)) != kNone) ents_.set_owner(row, by);
+    if ((row = ents_.by_slot(slot)) == kNone) return;
+    ents_.set_owner(row, by);
+    Criteria::tame_animal(*this, pi, row);
 }
 
 // What the tryToTame of each class begins with: "if (random.nextInt(one_in) == 0) { tame(player); ...; broadcastEntityEvent(this,

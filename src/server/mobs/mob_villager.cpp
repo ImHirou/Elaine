@@ -8,8 +8,8 @@
 //   * what it has heard is told and saved in the order of whose it is, not in a hash map's (gossips.hpp);
 //   * a place it holds in another dimension is free a loop later (Game::release_place).
 //
-// What is NOT here: the statistic TALKED_TO_VILLAGER, the two lines of vanilla's log, of one that dies and of one that is struck
-// by lightning, and what postDataManipulated does behind a change by /data, which only reads here.
+// What is NOT here: the two lines of vanilla's log, of one that dies and of one that is struck by lightning, and what
+// postDataManipulated does behind a change by /data, which only reads here.
 #include "server/mobs/villager.hpp"
 
 #include <algorithm>
@@ -138,6 +138,7 @@ bool Villagers::has_excess_food(const Game& g, u32 row) { return food_points(g, 
 bool Villagers::pick_up(Game& g, u32 slot, u32 lies) {
     const u32 row = g.ents_.by_slot(slot);
     const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
+    g.item_picked_up(row, lies);
     g.take_item(row, lies, found.count() - item::add_to(inventory(g, row), found).count());
     return true;
 }
@@ -281,9 +282,16 @@ bool Villagers::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) {
         return true;
     }
     // (Where one of its first maps leads has to be looked for: it is as if it had opened, and it does when that is known.)
-    if (!g.offers_ready(pi, row, hand)) return true;
+    // Whether it sells anything or not: "if (hand == InteractionHand.MAIN_HAND) { if (noOffers) setUnhappy();
+    // player.awardStat(Stats.TALKED_TO_VILLAGER); }"
+    bool talks;
+    if (!g.offers_ready(pi, row, hand, talks)) {
+        if (talks) g.award_stat(pi, stat::gen::kTalkedToVillager);
+        return true;
+    }
     const bool no_offers = g.offers_of(row)->empty();
-    if (no_offers && hand == 0) set_unhappy(g, row);
+    if (hand == 0 && no_offers) set_unhappy(g, row);
+    if (talks) g.award_stat(pi, stat::gen::kTalkedToVillager);
     if (no_offers)
         used = Game::Used::kConsume;
     else

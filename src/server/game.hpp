@@ -1904,6 +1904,7 @@ class Game {
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
     void both_bred(MobTick& t, u32 partner);
+    u32 who_bred(u32 row, u32 partner);  // getLoveCause of the one, or of the other: the player it is counted for, or kNone
     void mob_ate(u32 row);
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
@@ -1988,6 +1989,9 @@ class Game {
     entity::BySlot<ai::NavAsked> led_asked_;
     // ---- a hand on an entity (server/mobs/interact.cpp)
     Used interact_on(u32 pi, u32 row, u32 hand, double y);
+    // "InteractionResult.Success.withoutItem()": the stack in the hand had no part in the click that was answered last. Whoever
+    // answers so sets it (leash_interact, a wolf that sits down or gets up); on_interact clears it before it asks, and reads it.
+    bool without_item_ = false;
     Used name_with_tag(u32 pi, u32 row, u32 hand);
     Used egg_on_mob(u32 pi, u32 row, u32 hand);
     Used dye_sheep(u32 pi, u32 row, u32 hand);
@@ -2361,6 +2365,7 @@ class Game {
     pickup::Bases pickup_bases(u32 slot) const;
     bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
     void take_item(u32 row, u32 lies, u32 count);                       // LivingEntity.take, and what is left of it
+    void item_picked_up(u32 row, u32 lies);  // LivingEntity.onItemPickup: said by each pickUpItem while the stack lies there
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool may_hold(u32 row, const ItemStack& stack) const;
     u32 first_item_in(u32 slot, const world::Aabb& area, bool (*takes)(const ItemStack& stack)) const;
@@ -2770,12 +2775,13 @@ class Game {
     // trader. merchant_class: null, of what is none. offers_of: getOffers - the first who asks has them made (updateTrades).
     // What it gives back is good until anything is made or anybody is asked for theirs. A map among them has to be looked for
     // first, some ticks: offers_due says that something is still to come, and offers_ready of a click whether to go on with it -
-    // if not, the same click is done again when all is there.
+    // if not, the same click is done again when all is there. `talks`: whether vanilla would have it talked to in this click
+    // (TALKED_TO_VILLAGER, which is its class's to say) - that is not one of who waits already, nor the one that is done again.
     entity::BySlot<Merchant> merchants_;
     static const MerchantClass* merchant_class(u32 type);
     item::Offers* offers_of(u32 row);
     bool offers_due(u32 row) const;
-    bool offers_ready(u32 pi, u32 row, u32 hand);
+    bool offers_ready(u32 pi, u32 row, u32 hand, bool& talks);
     u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
     // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has

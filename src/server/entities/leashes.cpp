@@ -15,9 +15,6 @@
 //   drop_all_leads    dropAllLeashConnections
 //   make_knot, knot_at, tick_knot, hurt_knot, take_knot
 //   holder_*          a player who holds leads leaves the level: vanilla's lead has hold of the object
-//
-// What is NOT here:
-//   * the statistic and the advancement of who used the item.
 #include "server/entities/leashes.hpp"
 
 #include <cmath>
@@ -425,6 +422,7 @@ Game::Used Game::leash_interact(u32 pi, u32 row, u32 hand) {
             row = ents_.by_slot(slot);
             game_event(events::kEntityAction, block_at(ents_.x[row], ents_.y[row], ents_.z[row]), pi);
             lead_sound(row, gen::sound::kItemLeadTied);
+            without_item_ = true;  // "SUCCESS_SERVER.withoutItem()"
             return Used::kSuccessServer;
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
@@ -441,6 +439,7 @@ Game::Used Game::leash_interact(u32 pi, u32 row, u32 hand) {
         row = ents_.by_slot(slot);
         game_event_of(events::kEntityInteract, row, pi);
         lead_sound(row, gen::sound::kItemLeadUntied);
+        without_item_ = true;  // "SUCCESS.withoutItem()"
         return Used::kSuccess;
     }
     if (item != gen::item::kLead || (lead && lead->held() && lead->player) || !can_lead(row, pi)) return Used::kPass;

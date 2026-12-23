@@ -5,10 +5,10 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs;
-//   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
+//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs.
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/criteria.hpp"
 
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
@@ -24,7 +24,9 @@ namespace ed = proto::gen::entity_data;
 
 // handleInteract. The player crouches or not as the packet says; then, of an entity within reach, what the
 // hand does to it - and the arm swings where that was something (SUCCESS: the client swung its own, the
-// others are shown; SUCCESS_SERVER: it is shown too).
+// others are shown; SUCCESS_SERVER: it is shown too). Before the arm the click is told of
+// (PLAYER_INTERACTED_WITH_ENTITY), with the stack as it was before anything was done with it. (Of whom it took away - into a
+// bucket - vanilla's trigger still has the object: here it is told of nobody. No advancement of the jar's asks for one of those.)
 void Game::on_interact(u32 pi, const sb::Interact& i) {
     Player& p = players_[pi];
     if (!client_loaded(p)) return;
@@ -34,7 +36,16 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
     ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);
     if (row == kNone || row == pi) return;
     if (!within_entity_reach(pi, row, 3.0)) return;  // isWithinEntityInteractionRange(target.getBoundingBox(), 3.0)
+    const bool heard = Criteria::heard(*this, pi, trigger::kPlayerInteractedWithEntity);
+    const entity::Handle target = ents_.handle(row);
+    ItemStack with;  // "ItemStack usedItemStack = tool.copy()"
+    if (heard) with = i.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    without_item_ = false;
     const Used used = interact_on(pi, row, i.hand, i.y);
+    // "if (result instanceof InteractionResult.Success success)": SUCCESS, SUCCESS_SERVER and CONSUME. "awardedForStack =
+    // success.wasItemInteraction() ? usedItemStack : ItemStack.EMPTY"
+    if (heard && (used == Used::kSuccess || used == Used::kSuccessServer || used == Used::kConsume))
+        Criteria::player_interacted_with_entity(*this, pi, without_item_ ? ItemStack() : with, ents_.resolve(target));
     if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, i.hand, {}, used == Used::kSuccessServer);
 }
 

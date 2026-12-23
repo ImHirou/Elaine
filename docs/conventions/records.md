@@ -159,6 +159,38 @@ method has it. What is shared:
 - A trial spawner's `resetStatistics` is its own count of mobs, and no statistic. A respawn anchor, an end portal's frame, a conduit, an
   enchanting table and the click on a crafter say nothing in vanilla either.
 
+## What mobs, their keepers and their traders say
+
+Shared places first; a class says it itself where vanilla's class does.
+
+| What | Where |
+|---|---|
+| `animals_bred`, `bred_animals` | `Game::breed` (`Animal.finalizeSpawnChildFromBreeding`: a goal's, a brain's, the fox's own) and the turtle's `bred`. Whose it is: `Game::who_bred` |
+| `tame_animal` | `Game::tame_by` (`TamableAnimal.tame`), `Game::tame_horse` (`AbstractHorse.tameWithName`) |
+| `player_interacted_with_entity` | `Game::on_interact`, and nowhere else: behind the entity's answer, before the arm swings |
+| `thrown_item_picked_up_by_entity` | `Game::item_picked_up` (`LivingEntity.onItemPickup`), which every `pickUpItem` calls |
+| `player_sheared_equipment` | `Game::shear_equipment`; the sulfur cube's own shears |
+| `filled_bucket`, of somebody in it | `Game::take_into_bucket` |
+| `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, in the click itself - though its screen may have to wait for a map (`Game::offers_ready`: `talks`) |
+| `villager_trade` | `Game::merchant_traded` (`AbstractVillager.notifyTrade`): once an offer that was sold, so several times a shift-click |
+| `raid_trigger`, `voluntary_exile`; `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
+| `cured_zombie_villager` | `ZombieVillagers::finish` |
+| `allay_drop_item_on_block` | the allay's `throw_one` |
+| `fishing_rod_hooked`, `fish_caught` | `Game::draw_in_hook` |
+
+- **What is no longer there is nobody**: the zombie that is a villager now, the fish that is in the bucket. Vanilla hands over the object
+  it has let go of; no advancement of the jar's asks for one of these.
+- **A stack that `Inventory.add` has taken is empty.** Vanilla goes on with the very stack it gave away: of a fish that a creative player
+  takes up `filled_bucket` hears of nothing, so in creative mode there is no `tactical_fishing`. That is kept (`take_into_bucket`).
+- **What nobody can see**: no advancement of the jar's asks for the shears of a sulfur cube, for a cube in a bucket, or for what a fox, a
+  dolphin, a panda, an allay, a villager or a raider picks up. Those calls are read from the jar, and no client can tell whether they are
+  right: no scenario and no probe asks for them.
+- **What was used may be air**: the sulfur cube counts `ITEM_USED` of the stack behind its use, which of the last fire charge is
+  `used/minecraft:air`. That is kept too.
+- Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest
+  holds is `player_generates_container_loot`. The entity `interaction` answers no hand and no blow here, so what it says of one
+  (`player_hurt_entity`) is not said.
+
 ## The test client and the probe
 
 `mcproto.Client` keeps what it is told of the four systems as a vanilla client does (its section "what is kept of what players did": every
@@ -193,6 +225,10 @@ out by hand, without a server: run it after a change of either. What to know whe
   or puts them into `p.steps(part)` -, and the next one is played. A loop of a module's own that waits for something counts its rounds.
 
 ## What is left out
+
+- **Whoever fed an animal and is in another dimension when it is bred**: in vanilla the statistic and the criterion are that player's all the
+  same (`Animal.getLoveCause` looks in every dimension). Here they are nobody's - not the other parent's keeper's either. So with an
+  item that a mob takes up whose thrower has gone to another dimension (`ItemEntity.getOwner`).
 
 (Entered by whoever leaves it out, with why.)
 

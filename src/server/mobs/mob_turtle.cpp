@@ -13,8 +13,6 @@
 // (spawn_rules.cpp), what a bolt does to it (server/lightning.cpp).
 //
 // What it is at - that it goes home, travels, digs - no tag says, as in vanilla: one that comes back with its chunk begins anew.
-//
-// What is NOT here: the statistics and the advancements of whoever bred two (TurtleBreedGoal.breed).
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -26,6 +24,7 @@
 #include "ai/navigation.hpp"
 #include "ai/random_pos.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/block.hpp"
 
@@ -152,6 +151,11 @@ struct ClassCode<Turtle> {
     // and there are points for it. (No hearts: it sends no entity event, where Animal's does.)
     static void bred(T& t, u32 partner) {
         Game& g = t.g;
+        // "loveCause.awardStat(Stats.ANIMALS_BRED); BRED_ANIMALS.trigger(loveCause, animal, partner, null)"
+        if (const u32 by = g.who_bred(t.row, partner); by != kNone) {
+            g.award_stat(by, stat::gen::kAnimalsBred);
+            Game::Criteria::bred_animals(g, by, t.row, partner, Game::Criteria::kNobody);
+        }
         g.ents_.set_shown(t.row, ed::turtle::kHasEgg, 1);
         g.both_bred(t, partner);
         // "if (getGameRules().get(GameRules.MOB_DROPS)) addFreshEntity(new ExperienceOrb(level, animal.getX(), animal.getY(),

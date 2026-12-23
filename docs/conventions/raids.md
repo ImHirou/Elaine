@@ -149,8 +149,7 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
   and a wave comes from within three chunks of somebody (`find_wave_pos` asks for places that tick).
 - An import does not take a vanilla world's raids: its villages are none until somebody takes a bed (`villages.md`), so each would be over in its first tick.
 - The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
-- Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`;
-  the user, 2026-12-23: not now), the debug subscription `minecraft:raids`.
+- Not here: `/raid` (a developer's: `DEBUG_DEV_COMMANDS`; the user, 2026-12-23: not now), the debug subscription `minecraft:raids`.
 
 ## Tests
 

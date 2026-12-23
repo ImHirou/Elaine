@@ -10,8 +10,7 @@
 //
 // What is NOT here:
 //   * the leashes that shears cut (Entity.shearOffAllLeashConnections), which goes first: server/entities/leashes.cpp;
-//   * what a Shearable leaves (a sheep, a mooshroom, a snow golem, a bogged): its class's (Game::mob_interact);
-//   * the advancement of it (PLAYER_SHEARED_EQUIPMENT).
+//   * what a Shearable leaves (a sheep, a mooshroom, a snow golem, a bogged): its class's (Game::mob_interact).
 #include "entity/riding.hpp"
 #include "entity/variants.hpp"
 #include "item/combat.hpp"
@@ -19,6 +18,7 @@
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -80,7 +80,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
 
     // Mob.shearItem: the shears wear; it is off, "gameEvent(GameEvent.SHEAR, player)", and lies where who rides the mob would
     // sit, as it is not turned with it ("getAttachments().getAverage(PASSENGER)", "spawnAtLocation(level, itemStackToShear,
-    // offset)"); and it is heard last.
+    // offset)"); "PLAYER_SHEARED_EQUIPMENT.trigger(player, itemStackToShear, this)"; and it is heard last.
     const ItemStack taken = equipment(row, where);
     const u32 slot = ents_.slot[row], sound = item::shearing_sound(taken);
     hurt_and_break(pi, hand, 1);
@@ -96,6 +96,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     game_event_of(events::kShear, row, pi);
     spawn_item(taken, ents_.x[row] + at[0], ents_.y[row] + at[1], ents_.z[row] + at[2], 10);
     if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
+    Criteria::player_sheared_equipment(*this, pi, taken, row);
     if (const entity::Cold* c = ents_.cold(row); !(c && (c->bits & entity::cold::kSilent)))
         play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     return Used::kSuccess;

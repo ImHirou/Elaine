@@ -25,22 +25,25 @@
 // it is in or what bites, and floats on meanwhile where somebody else is near: here it brings nothing and is gone with its next
 // tick (a game knows nobody else's players).
 //
-// What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked; a hook at the world border.
+// What is NOT here: a hook at the world border.
 #include "server/entities/fishing.hpp"
 
 #include <cmath>
 #include <utility>
 
+#include "base/among.hpp"
 #include "item/ammo.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/note.hpp"
+#include "server/records/criteria.hpp"
 #include "server/shared.hpp"
 #include "world/fluid.hpp"
 #include "worldgen/random.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -430,6 +433,7 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
         // (A part of a dragon has a velocity that takes it nowhere.)
         const u32 on = in_level(ents_.resolve(h.hooked));
         if (on != kNone && h.part == kNone && driver_of(on) == kNone) add_delta_movement(on, xa * 0.1, ya * 0.1, za * 0.1);
+        Criteria::fishing_rod_hooked(*this, pi, rod, row, on, {});  // "trigger(owner, rod, this, Collections.emptyList())"
         entity_event(row, kEventPulled);
         wear = h.in_item ? 3 : 5;
     } else if (h.nibble > 0) {
@@ -437,11 +441,14 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
         const float luck =
             static_cast<float>(h.luck) + static_cast<float>(ents_.attrs.value(ents_.slot[pi], entity::attr::kLuck));
         roll_fishing(rod, at, h.open_water, luck, caught);
+        Criteria::fishing_rod_hooked(*this, pi, rod, row, kNone, caught);
         for (ItemStack& stack : caught) {
+            const bool fish = base::among(gen::mobs::dolphin::kFishes, stack.item());
             // "new ItemEntity(...)": taken as soon as it is there; thrown so that it comes down about where its owner is.
             spawn_item(std::move(stack), at[0], at[1], at[2], xa * 0.1,
                        ya * 0.1 + std::sqrt(std::sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1, 0);
             spawn_orb(his[0], his[1] + 0.5, his[2] + 0.5, static_cast<i32>(random_int(6)) + 1);
+            if (fish) award_stat(pi, stat::gen::kFishCaught);  // "if (itemStack.is(ItemTags.FISHES))"
         }
         wear = 1;
     }
