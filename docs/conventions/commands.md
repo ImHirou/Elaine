@@ -48,5 +48,9 @@ Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` /
 has what it is told written into the block's `LastOutput` (server/blocks/command_blocks.cpp); a `silent` source is told
 nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
-or sent on for another dimension has not succeeded yet when it returns, and is counted as none. A game rule that is a field
-and nothing more is a row of `kBoolRules` / `kIntRules` (one handler each); a rule that does more has its own.
+or sent on for another dimension has not succeeded yet when it returns, and is counted as none. **A game rule** is a row of
+`kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
+`Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all.
+Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
+everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
+and stands over `server.properties`, which says what a rule is until then.

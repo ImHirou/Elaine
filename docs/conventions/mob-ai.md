@@ -404,7 +404,9 @@ ticks between two shots (`bow`: `getHardAttackInterval`, `getAttackInterval`) an
 
 ### A class's hooks
 
-A mob is entered **by family, in files of its own**, and touches no shared file for what a class does of its own. A family
+A mob is entered **by family, in files of its own**; what is left to touch of the shared ones is little: its row of `kUnread`
+goes (`save/entity_tags.cpp`: an assert says so), an egg's or a bucket's component that its `applyImplicitComponent` takes is a
+case of `Game::take_stack_components`, a `setBaby` that makes one young of what is no `AgeableMob` a case of `egg_on_mob`. A family
 `wolf` (its name is in `tools/mcgen/mobs/__init__.py`, `FAMILIES`) has:
 
 | File | What |
@@ -436,7 +438,10 @@ A mob is entered **by family, in files of its own**, and touches no shared file 
   1)`, `shown`, `set_shown_flag`, `set_shown_uuid` (`gen::shown`: every value of a mob class that no older field is for, by its
   accessor, with its default). A value that is not what it was is told to whoever sees the mob, and to whoever comes to.
 - **A size of its own** (`size`) is asked of a mob that has an `entity::Cold`; what it shows makes one, and a class that is of
-  another size as it is made makes one in `made`.
+  another size as it is made makes one in `made`. It is asked anew behind `before` and behind its thought, and its body is of that
+  size for the rest of the tick.
+- **A hook is handed a row, and a row moves**: with whatever makes or removes an entity (an arrow, a drop, a kill) every row and
+  every reference into the `Store`, the `Mover`s and `entity::Cold` may be another's. Ask again by slot or by handle.
 - Every sound and every particle has its name (`gen::sound::kEntityWolf...`), whether anything uses it or not.
 
 How a class's own code is built (`mob_animals.cpp` is the model):
@@ -494,6 +499,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `monster_loaded`'s. A conversion into a type that does not think is left out, and its tracker does not run (a zombie's
   into a drowned). A tracker that ticks before its class's tick (`Skeleton.tick`) asks what the last tick left - a
   skeleton loaded from a chunk is in no powder snow then, and stops converting on its first tick, here as in vanilla.
+- **What is neutral by a hook** (`ClassHooks::neutral`, of a class entered by family) has nothing else to do for it: its tag's two
+  keys are read and written, who dies is forgiven, and where others are shown until when it is angry (`setPersistentAngerEndTime` ->
+  `entityData.set`) that is its hook `anger_ends`. The next paragraph is of the four that were there before.
 - **What is neutral** (`NeutralMob`: an interface, so no class of a chain) keeps a `NeutralOwn` - until when it is
   angry, at whom - **first in the own state of the class that implements it**, and `Game::neutral_of` says where: a new
   neutral class is a line there (four: the enderman, the zombified piglin, the polar bear, the iron golem), and one in
