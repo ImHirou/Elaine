@@ -30,7 +30,7 @@ def _lids(a: Client, pos: tuple, mark: int = 0) -> list:
     return [e[2] for e in a.block_events[mark:] if e[0] == pos and e[1] == 1]
 
 
-def _heard(a: Client, name: str) -> int:
+def _golem_heard(a: Client, name: str) -> int:
     return sum(s[0] == mc.SOUND[name] for s in a.sounds)
 
 
@@ -49,24 +49,24 @@ def test_copper_golem_carries(srv: Server):
     assert hand()["translate"] == "commands.data.get.unknown", hand()
 
     assert _until(a, lambda: _golem_state(golem) == GETS, 150) is not None, (golem.pos, _brain(a, golem))
-    assert _flat_distance(golem, 14.5, 8.5) < 1.8 and _lids(a, copper) == [1] and _heard(a, "kBlockCopperChestOpen") == 1, (golem.pos, a.block_events)
+    assert _flat_distance(golem, 14.5, 8.5) < 1.8 and _lids(a, copper) == [1] and _golem_heard(a, "kBlockCopperChestOpen") == 1, (golem.pos, a.block_events)
     stood = golem.pos
     step_game(a, 7)
-    assert _heard(a, "kEntityCopperGolemNoItemGet") == 0, a.sounds       # (what COPPER_GOLEM_ITEM_GET is called)
+    assert _golem_heard(a, "kEntityCopperGolemNoItemGet") == 0, a.sounds       # (what COPPER_GOLEM_ITEM_GET is called)
     step_game(a, 1)
-    assert _heard(a, "kEntityCopperGolemNoItemGet") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemNoItemGet") == 1, a.sounds
     step_game(a, 50)
     assert _golem_state(golem) == GETS and _in_chest(a, copper)[3] == ("stone", 20) and set(_lids(a, copper)) == {1}, a.block_events
     step_game(a, 1)
     assert _golem_state(golem) == IDLE and _in_chest(a, copper) == {3: ("stone", 4), 9: ("dirt", 2)}, _in_chest(a, copper)
-    assert _lids(a, copper)[-1] == 0 and _heard(a, "kBlockCopperChestClose") == 1, a.block_events
+    assert _lids(a, copper)[-1] == 0 and _golem_heard(a, "kBlockCopperChestClose") == 1, a.block_events
     assert '"minecraft:stone"' in shown(hand()["with"][-1]) and "count: 16" in shown(hand()["with"][-1]), hand()
     assert math.dist(golem.pos, stood) < 0.2, (golem.pos, stood)
 
     assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, (golem.pos, _brain(a, golem))
     assert golem.equipment[0] == plain("kStone", 16) and _lids(a, chest) == [1], (golem.equipment, a.block_events)
     step_game(a, 8)
-    assert _heard(a, "kEntityCopperGolemItemDrop") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemItemDrop") == 1, a.sounds
     step_game(a, 51)
     assert _in_chest(a, chest) == {0: ("stone", 64), 1: ("dirt", 1), 2: ("stone", 12)}, _in_chest(a, chest)
     assert hand()["translate"] == "commands.data.get.unknown" and _golem_state(golem) == IDLE, hand()
@@ -89,7 +89,7 @@ def test_copper_golem_looks_for_the_same(srv: Server):
     assert _golem_state(golem) == DROPS_NOTHING and _lids(a, other) == [1] and _lids(a, copper) == [], (golem.pos, a.block_events)
     assert visited() == [tuple(map(str, other))], visited()
     step_game(a, 8)
-    assert _heard(a, "kEntityCopperGolemItemNoDrop") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemItemNoDrop") == 1, a.sounds
     step_game(a, 51)
     assert _golem_state(golem) == IDLE and _in_chest(a, other) == {0: ("stone", 1)}
     assert _until(a, lambda: _golem_state(golem) != IDLE, 150) is not None, (golem.pos, _brain(a, golem))
@@ -100,7 +100,7 @@ def test_copper_golem_looks_for_the_same(srv: Server):
     assert _until(a, lambda: _golem_state(golem) != IDLE, 150) is not None, (golem.pos, _brain(a, golem))
     assert _golem_state(golem) == GETS_NOTHING and _lids(a, copper) == [1], a.block_events
     step_game(a, 8)
-    assert _heard(a, "kEntityCopperGolemNoItemNoGet") == 1, a.sounds
+    assert _golem_heard(a, "kEntityCopperGolemNoItemNoGet") == 1, a.sounds
     step_game(a, 53)        # (sixty, and then the look that finds no other)
     assert 130 <= int(_memories(a, golem)["transport_items_cooldown_ticks"]) <= 140 and visited() == [], _brain(a, golem)
     mark = len(a.block_events)
@@ -345,9 +345,9 @@ def test_copper_golem_goes_green(srv: Server):
         step_game(a, 1)
         del a.sounds[:]
         run_command(a, "damage @e[tag=one,limit=1] 1 minecraft:cactus")
-        assert _heard(a, hurt) == 1, (age, a.sounds)
+        assert _golem_heard(a, hurt) == 1, (age, a.sounds)
         run_command(a, "kill @e[tag=one]")
-        assert _heard(a, dies) == 1, (age, a.sounds)
+        assert _golem_heard(a, dies) == 1, (age, a.sounds)
         step_game(a, 22)
 
 
@@ -375,7 +375,7 @@ def test_copper_golem_becomes_a_statue(srv: Server):
     assert set(stand) == set(places), stand
     assert all((s - first) % 8 == 2 * 2 and 0 <= (s - first) // 8 < 4 for s in stand.values()), stand      # (west: the third of `facing`)
     assert list(of_type(a, "kCopperGolem")) == [stays.id], of_type(a, "kCopperGolem")
-    assert _heard(a, "kEntityCopperGolemBecomeStatue") == len(places), len(a.sounds)
+    assert _golem_heard(a, "kEntityCopperGolemBecomeStatue") == len(places), len(a.sounds)
     assert all("Bob" in tag_of(a, p, "components") for p in places)
     flowers = run_command(a, 'execute if entity @e[type=item,nbt={Item:{id:"minecraft:poppy"}}]')["said"][0]
     assert flowers["translate"] == "commands.execute.conditional.pass_count" or items_of(a, "kPoppy"), flowers
@@ -417,7 +417,7 @@ def test_copper_golem_in_a_hand(srv: Server):
     run_command(a, "kill @e[type=item]")
     assert when() > 504000
     del a.sounds[:]
-    assert use("honeycomb", 3) == ([3003], [], plain("kHoneycomb", 2)) and when() == -2 and _heard(a, "kItemHoneycombWaxOn") == 1, a.sounds
+    assert use("honeycomb", 3) == ([3003], [], plain("kHoneycomb", 2)) and when() == -2 and _golem_heard(a, "kItemHoneycombWaxOn") == 1, a.sounds
     assert use("honeycomb", 3) == ([], [], plain("kHoneycomb", 3)) and when() == -2
     SCRAPE = mc.SOUND["kItemAxeScrape"]
     events, heard, axe = use("iron_axe")
