@@ -48,6 +48,9 @@ using EffectInstance = proto::gen::effect::Instance;
 inline constexpr u32 kNoRemainder = ~0u;
 
 Edible edible_of(const ItemStack& stack);
+// "stack.get(DataComponents.FOOD)", of what need not be eaten: true, `nutrition` is its FoodProperties' - of a fish in a bucket,
+// which is food and no consumable, as well.
+bool food_of(const ItemStack& stack, u32& nutrition);
 
 // Whether the stack's own patch sets the component - which is what decides when it hears of the
 // stack's being consumed: ItemStack.getAllOfType walks the patch's components first, then the
@@ -88,6 +91,8 @@ ItemStack potion_stack(u32 item, u32 potion);
 ItemStack water_bottle();  // ...of (Items.POTION, Potions.WATER)
 // SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+// "new ItemStack(Items.SUSPICIOUS_STEW)" with SUSPICIOUS_STEW_EFFECTS set to `value`, as the component keeps it.
+ItemStack suspicious_stew(std::span<const u8> value);
 // OminousBottleAmplifier.value.
 u32 ominous_amplifier(const ItemStack& stack);
 // UseCooldown.ticks() of an item that is not consumed (a pearl): the ticks before the next use of one after a use

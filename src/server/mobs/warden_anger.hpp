@@ -23,7 +23,7 @@ constexpr AngerLevel anger_level(i32 anger) {
     return anger >= kAngryFrom ? AngerLevel::kAngry : anger >= kAgitatedFrom ? AngerLevel::kAgitated : AngerLevel::kCalm;
 }
 
-// Plain and all nought as it is made (it stands behind a mind); `list` is the heap's, and is given back by whoever ends the mind.
+// All nought as it is made (it stands behind a mind); `list` is the heap's, and goes with it (end_own).
 struct WardenAnger {
     static constexpr i32 kMost = 150;  // MAX_ANGER: what one more thing makes of it at the most
     // How many of a tag's list are taken, however many it has: the first, which are the ones a warden that was saved was angriest
@@ -44,6 +44,11 @@ struct WardenAnger {
     u32 here, count, cap;  // how many of it are the former, and all of them
     i32 highest;           // highestAnger
     i32 delay;             // conversionDelay
+
+    WardenAnger() = default;
+    ~WardenAnger() { std::free(list); }
+    WardenAnger(const WardenAnger&) = delete;
+    WardenAnger& operator=(const WardenAnger&) = delete;
 
     const Suspect* find(u64 who) const {
         for (u32 i = 0; i < here; ++i)
@@ -122,11 +127,6 @@ struct WardenAnger {
             if (found == Found::kAway) know(s.id, s.anger - 1);
         }
         sort();
-    }
-
-    void give_back() {
-        std::free(list);
-        list = nullptr, here = count = cap = 0;
     }
 
   private:

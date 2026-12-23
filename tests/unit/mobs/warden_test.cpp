@@ -29,12 +29,9 @@ namespace {
 
 using Found = WardenAnger::Found;
 
-// A warden's book, given back as the test ends; whom it knows here are numbers, each its own handle and UUID.
+// A warden's book; whom it knows here are numbers, each its own handle and UUID.
 struct Book : WardenAnger {
     Book() : WardenAnger{} {}
-    ~Book() { give_back(); }
-    Book(const Book&) = delete;
-    Book& operator=(const Book&) = delete;
     static Uuid id(u64 who) { return {who * 3, who}; }
     i32 add(u64 who, i32 by, bool player = false) { return increase(who, id(who), player, 0, by); }
     // A second goes by: everybody is where they were, but for `gone` (away) and `dead`.

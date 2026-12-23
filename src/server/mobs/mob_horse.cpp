@@ -22,11 +22,11 @@
 // "onGround() && playerJumpPendingScale == 0.0f && isStanding() && !allowStandSliding").
 //
 // What is NOT here:
-//   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): who comes on whom is another's;
+//   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): server/mobs/jockeys.cpp;
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
-//   * /item and /loot into what one wears and carries (AbstractHorse.getSlot);
+//   * AbstractHorse.getSlot: /item and /loot ask it, and neither command is here;
 //   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
 //     goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"
@@ -602,7 +602,7 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     }
     // doPlayerRide: it stops what it is at, the player looks where it does, and gets on. (TraderLlama's: not on one that a
     // wandering trader leads - and the click has done something all the same.)
-    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_own(row)) return Used::kSuccess;
+    if (UNLIKELY(type == entity_type::kTraderLlama) && traders_lead(row) != kNone) return Used::kSuccess;
     ents_.set_horse_flag(row, entity::horse::kEating, false);
     clear_standing(row);
     ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];
@@ -678,6 +678,12 @@ void Game::open_horse_inventory(u32 pi, u32 row) {
     if (!entity::is_horse(type)) return;
     if (!entity::is_camel(type) && ((is_vehicle(row) && vehicle_of(pi) != row) || !ents_.horse_flag(row, entity::horse::kTame)))
         return;
+    open_mount_screen(pi, row);
+}
+
+// ServerPlayer.openHorseInventory; and openNautilusInventory, which is the same but for whose menu it makes: a
+// NautilusInventoryMenu has the two slots of a HorseInventoryMenu, in their places, and no chest behind them.
+void Game::open_mount_screen(u32 pi, u32 row) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter

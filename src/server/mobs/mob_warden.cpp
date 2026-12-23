@@ -502,7 +502,6 @@ struct ClassCode<Warden> {
         o.anger.delay = static_cast<i32>(g.random_int(3));  // "Mth.randomBetweenInclusive(.., 0, 2)"
         o.looks_within = static_cast<float>(g.ents_.attrs.value(m.slot, attr::kFollowRange));
     }
-    static void ended(ai::Mind& m) { own_of(m).anger.give_back(); }
     // finalizeSpawn. One that is called up (TRIGGERED: by a shrieker) comes up out of the ground.
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         const u32 row = g.ents_.by_slot(slot);
@@ -634,7 +633,6 @@ constinit const ClassHooks kHooksWarden = {.before = Code::before,
                                            .pushable = Code::pushable,
                                            .push = Code::push,
                                            .made = Code::made,
-                                           .ended = Code::ended,
                                            .finalize = Code::finalize,
                                            .size = Code::size,
                                            .loaded = Code::loaded,

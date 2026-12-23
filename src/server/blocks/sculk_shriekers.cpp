@@ -148,20 +148,11 @@ void Game::shrieker_respond(BlockPos pos, BlockState state, i32 level) {
     apply_darkness_around(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, kDarknessRadius);
 }
 
-// Warden.applyDarknessAround(level, position, source, radius), a shrieker's and a warden's own:
-// MobEffectUtil.addEffectToPlayersAround - who is in survival or on an adventure, nearer than that, and has none of it, or not
-// ten seconds of it.
+// Warden.applyDarknessAround(level, position, source, radius), a shrieker's and a warden's own: "new MobEffectInstance(
+// MobEffects.DARKNESS, 260, 0, false, false)" - for who has none of it, or not ten seconds of it. (A warden is on no side.)
 void Game::apply_darkness_around(double x, double y, double z, double radius) {
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (players_[pi].mode != GameType::kSurvival && players_[pi].mode != GameType::kAdventure) continue;
-        const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
-        if (!(dx * dx + dy * dy + dz * dz < radius * radius)) continue;
-        // ("... || !effect.endsWithin(limit - 1)": its amplifier is no less than nought)
-        if (const entity::Active* has = ents_.effects.get(ents_.slot[pi], gen::effect::kDarkness);
-            has && !has->now.ends_within(kDarknessKept - 1))
-            continue;
-        add_effect(pi, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0});
-    }
+    const double at[3] = {x, y, z};
+    effect_on_players_around(kNone, at, radius, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0}, kDarknessKept);
 }
 
 // trySummonWarden: SpawnUtil.trySpawnMob(WARDEN, TRIGGERED, level, pos, 20, 5, 6, ON_TOP_OF_COLLIDER, false).

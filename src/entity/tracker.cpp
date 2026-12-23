@@ -32,7 +32,8 @@ constexpr double kMotionTolerance = 1.0E-7;
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven. A camel, whose one LONG takes twelve, has no pose of a stand's.)
 // (...and a player's score; a monster's own four; and what is of gen::shown: nine values at most, a UUID the longest)
-constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11 + 9 * 20;
+// (...and the stings that stick in what lives)
+constexpr usize kDataEntriesMax = 18 * cb::kEntityDataEntryMax + 6 * 14 + 11 + 9 * 20;
 static_assert([] {
     for (const auto& of : proto::gen::shown::kOf)
         if (of.count > 9) return false;
@@ -77,7 +78,7 @@ ALWAYS_INLINE bool is_thrown_item(u32 type) {
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
 ALWAYS_INLINE bool is_hurting(u32 type) {
     return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball || type == entity_type::kFireball ||
-           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge;
+           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge || type == entity_type::kWitherSkull;
 }
 
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
@@ -306,6 +307,7 @@ void Tracker::vanish(u32 player, base::ByteBuf* const* outs) {
         for (u64 w = r[k]; w; w &= w - 1) {
             const u32 e = k * 64 + static_cast<u32>(std::countr_zero(w));
             --sent_[e].viewers;
+            if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[player], s_.slot[e], false});
             write_packet(*outs[player], threshold_, cb::RemoveEntity{s_.net_id(e)});
         }
         r[k] = 0;
@@ -366,12 +368,10 @@ namespace {
 
 namespace mobs = proto::gen::mobs;
 
-// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think - but for what is a
-// zombie to whoever sees it all the same: it may be young, and a zombie villager on the way back to a villager.
+// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think.
 ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
-    if (mob != mobs::kNoMob) return mobs::kMobs[mob].classes;
-    return UNLIKELY(is_zombie_body(type)) ? mobs::ClassMask(mobs::kClassZombie) : mobs::ClassMask{};
+    return mob != mobs::kNoMob ? mobs::kMobs[mob].classes : mobs::ClassMask{};
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {
@@ -379,9 +379,7 @@ u32 monster_data(u32 type, u16 monster) {
     const mobs::ClassMask classes = classes_of(type);
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
-        if (monster & cold::kConverting)
-            mask |=
-                bit_of(type == entity_type::kZombieVillager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion);
+        if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -433,6 +431,7 @@ u32 Tracker::non_default(u32 e) const {
         if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
         if (c->bits & cold::kSleeping) mask |= bit_of(ed::living_entity::kSleepingPos);
         if (c->arrows) mask |= bit_of(ed::living_entity::kArrowCount);
+        if (c->stingers) mask |= bit_of(ed::living_entity::kStingerCount);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (c->score != 0 && e < s_.players()) mask |= bit_of(ed::player::kScore);
         if (s_.type[e] == entity_type::kArmorStand) {
@@ -547,6 +546,8 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kWitherSkull) {
+        if (s_.dangerous(e)) mask |= bit_of(ed::wither_skull::kDangerous);
     } else if (hangs(s_.type[e])) {
         if (s_.hung_dir(e) != kDefaultFacing) mask |= bit_of(ed::hanging_entity::kDirection);
         if (is_frame(s_.type[e])) {
@@ -695,6 +696,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (UNLIKELY(mask & bit_of(ed::living_entity::kArrowCount)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_varint(p, ed::living_entity::kArrowCount, ed::serializer::kInt, c ? c->arrows : 0u);
+    if (UNLIKELY(mask & bit_of(ed::living_entity::kStingerCount)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_varint(p, ed::living_entity::kStingerCount, ed::serializer::kInt, c ? c->stingers : 0u);
     if (UNLIKELY(mask & bit_of(ed::living_entity::kSleepingPos)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_optional_block_pos(p, ed::living_entity::kSleepingPos, s_.sleeping(e),
                                               s_.sleeping(e) ? c->sleeping_pos : 0);
@@ -740,9 +743,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
-                    const bool villager = s_.type[e] == entity_type::kZombieVillager;
-                    const u32 converting = villager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion;
-                    if (mask & bit_of(converting)) p = cb::put_entity_bool(p, converting, (c->monster & cold::kConverting) != 0);
+                    if (mask & bit_of(ed::zombie::kDrownedConversion))
+                        p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,
@@ -942,6 +944,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kWitherSkull) {
+        if (mask & bit_of(ed::wither_skull::kDangerous))
+            p = cb::put_entity_bool(p, ed::wither_skull::kDangerous, s_.dangerous(e));
         return p;
     }
     if (s_.type[e] == entity_type::kCushion) {
@@ -1356,6 +1363,7 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
     row(w)[e >> 6] |= 1ull << (e & 63);
     ++sent_[e].viewers;
     ++stats_.added;
+    if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[w], s_.slot[e], true});
 }
 
 // The bundle, onto bundles_, for one who is owed these parts of it: without its name, and with stacks that are only what they are
@@ -1426,6 +1434,7 @@ void Tracker::unpair(u32 w, u32 e, base::ByteBuf& out) {
     row(w)[e >> 6] &= ~(1ull << (e & 63));
     --sent_[e].viewers;
     ++stats_.removed;
+    if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[w], s_.slot[e], false});
 }
 
 // ChunkMap.isChunkTracked, for a player that still has chunks to be sent: is the chunk the entity

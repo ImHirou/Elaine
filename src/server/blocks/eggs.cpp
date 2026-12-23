@@ -7,19 +7,18 @@
 //   SnifferEggBlock (onPlace, hatchBoost, tick)
 //   FrogspawnBlock (canSurvive, mayPlaceOn, onPlace, tick, hatchFrogspawn, spawnTadpoles)
 //
-// What hatches is an entity as /summon makes one. A small sniffer has its mind (server/mobs/mob_sniffer.cpp); a turtle's
-// and a tadpole's are not there yet: those stay where they come out. The two that are not grown up grow
+// What hatches is an entity as /summon makes one. A small sniffer, a small turtle and a tadpole, which grows into a frog, have
+// their minds (server/mobs/mob_sniffer.cpp, mob_turtle.cpp, mob_tadpole.cpp). The two that are not grown up grow
 // (server/mobs/ageable.cpp).
 //
 // What is NOT here:
 //   * spawn protection (canDestroyEgg; a zombie that sets out to break one: server/mobs/goals_blocks.cpp);
-//   * a turtle's home (Turtle.setHomePos): data of its own, which nothing keeps of an entity here;
-//   * a tadpole growing into a frog (Tadpole.ageUp), and a frog's kind by the biome it grows up in;
 //   * a falling block that lands in frogspawn (entityInside).
 #include <algorithm>
 
 #include "server/clock.hpp"
 #include "server/game.hpp"
+#include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -145,6 +144,7 @@ void Game::tick_turtle_egg(BlockState state, BlockPos pos) {
         if (ents_.full()) continue;
         const u32 slot = summon(entity_type::kTurtle, pos.x + 0.3 + static_cast<double>(i) * 0.2, pos.y, pos.z + 0.3, 0.0f);
         set_age(ents_.by_slot(slot), kTurtleBabyAge);
+        own<TurtleOwn>(*mind_of(slot), mobs::kClassTurtle).home = pos;  // "turtle.setHomePos(pos)": where it will lay its own
     }
 }
 

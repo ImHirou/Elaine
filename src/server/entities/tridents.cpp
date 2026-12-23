@@ -15,8 +15,8 @@
 //     lightning (the bolt: server/lightning.cpp);
 //   * it is there for its owner alone (Game::pick_up_arrows).
 //
-// The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). What nothing here has
-// either: the statistic of an item used, and a mob that throws one (a drowned).
+// The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). A drowned throws one too
+// (server/mobs/mob_drowned.cpp), and keeps it. What nothing here has: the statistic of an item used.
 #include <cmath>
 
 #include "item/ammo.hpp"

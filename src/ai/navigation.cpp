@@ -430,6 +430,7 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 
 void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     Nav& nav = m.nav;
+    if (UNLIKELY(nav.held)) return;
     Mind& to = moves ? *moves : m;  // whose move control is told
     if (UNLIKELY(nav.kind == mobs::kNavWallClimber) && nav.done()) {
         // WallClimberNavigation.tick: no path any more - on to where the last one was asked to, until it is within

@@ -248,6 +248,7 @@ struct Behaviors {
     static bool roll_out_trigger(T& t, const Row& row, void* state);
     // ---- mob_camel.cpp: the inner classes of CamelAi, and Camel.refuseToMove
     static bool refuses_to_move(T& t);
+    static bool camel_panic_can_start(T& t, const Row& row, void* state);
     static void camel_panic_start(T& t, const Row& row, void* state);
     static bool random_sitting_can_start(T& t, const Row& row, void* state);
     static void random_sitting_start(T& t, const Row& row, void* state);
@@ -262,6 +263,9 @@ struct Behaviors {
     static void sense_hoglins(T& t);
     static bool much_further_than_target(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d, u32 other);
     static bool near_repellent(const T& t, proto::BlockPos pos);
+    static bool nearest_repellent(const world::Dimension& blocks, proto::BlockPos origin, bool (*repels)(world::BlockState),
+                                  proto::BlockPos& found);  // (...and a piglin's: another tag)
+    static ai::Remembered nearest_to_flee(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from);  // (likewise)
     static bool piglins_outnumber(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d);
     static void hoglin_avoids(Game& g, ai::Brain& b, const ai::BrainDef& d, const ai::Remembered& whom);
     static void hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from);
@@ -365,6 +369,9 @@ struct Behaviors {
     static bool can_breed(const Game& g, u32 row);
     static bool wants_to_pick_up(T& t, u32 item);
     static bool can_pick_up_loot(const T& t);
+    static constexpr double kThrow[3] = {0.30000001192092896, 0.30000001192092896, 0.30000001192092896};
+    static void throw_item(Game& g, u32 slot, item::ItemStack stack, const double (&at)[3], const double (&speed)[3] = kThrow,
+                           float below_eyes = 0.3f);
     static void sense_items(T& t);
     // ...and the behaviours
     static bool interactable_door(const Game& g, proto::BlockPos pos, bool& open);
