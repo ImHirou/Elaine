@@ -173,8 +173,8 @@ void Behaviors::spear_attack_tick(T& t, const Row& row, void*) {
     const double charge = static_cast<double>(Goals::charge_speed(t));
     const double mount = g.is_passenger(t.row) ? 2.0 : 0.0;
     set_look_target(t, entity_tracker(g, target, true));
-    // (A tag may have said how long: Integer.MIN_VALUE wraps, as Java's does.)
-    ai::set_number(*t.brain, *t.def, mobs::kMemorySpearEngageTime, java_sub(number_or(t, mobs::kMemorySpearEngageTime, 0), 1));
+    // (No tag has it: SPEAR_ENGAGE_TIME is registered without a codec.)
+    ai::set_number(*t.brain, *t.def, mobs::kMemorySpearEngageTime, number_or(t, mobs::kMemorySpearEngageTime, 0) - 1);
     if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemorySpearChargePosition)) {
         const double away[3] = {m->v.place[0], m->v.place[1], m->v.place[2]};
         ai::nav_move_to(t.way(), t.goer(), t.env, away[0], away[1], away[2], 1, charge * static_cast<double>(row.f[1]));

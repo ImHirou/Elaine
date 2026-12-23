@@ -480,7 +480,9 @@ void Game::tick_raids() {
 void Game::tick_raid(Raid& r) {
     if (r.status == RaidStatus::kOngoing) {
         const bool was_active = r.active;
-        r.active = world_.find(r.center.x >> 4, r.center.z >> 4) != nullptr;  // hasChunkAt
+        // "level.hasChunkAt(center)": while somebody has it. A raid that everybody has left waits for them: its chunk stays for a
+        // while, but no wave would find a place there.
+        r.active = somebody_has(r.center.x >> 4, r.center.z >> 4);
         if (difficulty_ == Difficulty::kPeaceful) return stop_raid(r);
         if (was_active != r.active) bar_visible(r.bar, r.active);
         if (!r.active) return;

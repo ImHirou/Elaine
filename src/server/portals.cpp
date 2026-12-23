@@ -469,7 +469,7 @@ void rebase_saved(std::vector<u8>& saved, i64 ahead) {
 // long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood.)
 void Game::rebase(EntityTag& tag, i64 ahead) {
     rebase_saved(tag.own_keys, ahead);
-    // What its Brain remembers of when (LAST_SLEPT, LAST_WOKEN, LAST_WORKED_AT_POI: a villager's).
+    // What its Brain remembers of when (LAST_SLEPT, LAST_WOKEN: a villager's).
     for (SavedMemory& m : tag.memories)
         if (proto::gen::mobs::kMemoryValue[m.memory] == proto::gen::mobs::kValueTime && m.value > 0)
             m.value = rebased(m.value, ahead, 1);

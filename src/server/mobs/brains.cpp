@@ -872,9 +872,11 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
         dump.profession = gen::villager_profession::kNames[Villagers::data(*this, row).profession];
         dump.xp = Villagers::xp(*this, row);
         dump.wants_golem = Villagers::wants_to_spawn_golem(*this, row);
-        for (const Gossips::Entry& e : Villagers::gossips(*this, row).entries())  // "<whom>: <GossipType>: <value>"
+        // "<whom>: <GossipType>: <value>". (Of a thousand of them: a tag may have it hear of more than any packet holds, and this
+        // is made again in every tick.)
+        for (const Gossips::Entry& e : Villagers::gossips(*this, row).entries())
             for (u32 k = 0; k < Gossips::kKinds; ++k) {
-                if (e.value[k] == 0) continue;
+                if (e.value[k] == 0 || gossips.size() == 1000) continue;
                 std::string kind{Gossips::kind(k).name};  // (its enum's name: the same in capitals)
                 for (char& c : kind) c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
                 gossips.push_back(generated_name(e.of) + ": " + kind + ": " + std::to_string(e.value[k]));

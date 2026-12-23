@@ -103,7 +103,8 @@ is ten of its ticks, the one it began in the first: the spell is done eighteen t
 
 - **It begins** with `create_or_extend_raid(pi, pos)`: a player's raid omen that has run out, at the place it was had. The centre is the middle
   of the village's points of interest that are held within 64 blocks (`villages.md`), and the place itself where there are none.
-- **It goes on** while the chunk of its centre is here (`active`) and that is in a village; when it is in none any more it goes to the nearest
+- **It goes on** while somebody has the chunk of its centre (`active`: `Game::somebody_has`, and not whether the chunk is in the world still, which it is
+  for some hundred ticks when everybody has left) and that is in a village; when it is in none any more it goes to the nearest
   section within two that is (`move_raid_centre`).
 - **A wave** comes when nobody of the last is left and its three hundred ticks have run (`should_spawn_group`), three, five or seven of them by the
   difficulty it began on, and one more for an omen of two and up. `spawn_wave`: the first who may lead leads.
@@ -142,6 +143,9 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
 ## Where this differs from vanilla
 
 - `ObtainRaidLeaderBannerGoal` remembers eight banners it found no way to, not any number.
+- What somebody has goes by the view its client asks for, in vanilla by the server's `view-distance`: with a view of two chunks a raid six chunks off waits,
+  and a wave comes from within three chunks of somebody (`find_wave_pos` asks for places that tick).
+- An import does not take a vanilla world's raids: its villages are none until somebody takes a bed (`villages.md`), so each would be over in its first tick.
 - The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
 - Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`), the
   debug subscription `minecraft:raids`.

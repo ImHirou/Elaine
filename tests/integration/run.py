@@ -40492,7 +40492,7 @@ DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_var
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
          "parrot": {"Variant"}, "rabbit": {"RabbitType"},
-         "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
+         "panda": {"MainGene", "HiddenGene", "Health"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
          "slime": {"Size", "Health", "max_health", "movement_speed", "attack_damage"},
          "magma_cube": {"Size", "Health", "max_health", "movement_speed", "attack_damage", "armor"},
@@ -40507,7 +40507,7 @@ NO_ANGER_AS_MADE = {"bee", "wolf"}
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
-                 "fox": {"equipment"},
+                 "fox": {"equipment"}, "panda": {"max_health", "movement_speed"},      # (a weak one, a lazy one: Panda.setAttributes)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
@@ -40542,7 +40542,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox and a panda, which are made to, pick things up,
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox, a panda and a villager, which are made to, pick things up,
     and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
@@ -40575,7 +40575,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
-        if kind in ("dolphin", "fox", "panda"):
+        if kind in ("dolphin", "fox", "panda", "villager"):
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
             assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
@@ -40957,11 +40957,12 @@ def a_villager_minds_who_hits_it(srv: Server):
     assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "50") and angry() == 2
     step_game(a, 11)
     hit("@e[tag=zombie,limit=1]", "mob_attack")
-    assert _gossip(a, _dashed(v), 0)[2] == "50" and angry() == 2
-    assert _gossip(a, _dashed(v), 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    zombie = (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    heard = lambda: {_gossip(a, _dashed(v), i) for i in range(2)}           # noqa: E731  (in no order: vanilla has them in hash maps)
+    assert heard() == {(alice, '"minor_negative"', "50"), zombie} and angry() == 2
     step_game(a, 11)
     hit("Alice", "player_attack", 100)          # (it is dying: a selector finds it no more, but its UUID does)
-    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "75") and angry() == 2
+    assert heard() == {(alice, '"minor_negative"', "75"), zombie} and angry() == 2
 
 
 @test()
@@ -47396,12 +47397,13 @@ OWN_KEYS = {
     "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
     "warden": {"anger": "{suspects: [{uuid: [I; 1, 2, 3, 4], anger: 77}]}",
-               "listener": '{event: {game_event: "minecraft:step", distance: 5.5f, pos: [1.5d, -60.0d, 3.5d]}, '
-                           'selector: {tick: -1L}, event_delay: 4}',
+               "listener": '{selector: {tick: -1L}, event_delay: 4, '
+                           'event: {distance: 5.5f, pos: [1.5d, -60.0d, 3.5d], game_event: "minecraft:step"}}',
                "Brain": '{memories: {"minecraft:dig_cooldown": {value: {}, ttl: 900L}}}'},
     "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
+    "copper_golem": {"weather_state": '"weathered"', "next_weather_age": "90000L"},
     "snow_golem": {"Pumpkin": "0b"},
     # TamableAnimal's and, of the second, ZombieNautilus's
     "nautilus": {"Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b", "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
@@ -47409,6 +47411,7 @@ OWN_KEYS = {
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
+    "ghast": {"ExplosionPower": "3b"}, "happy_ghast": {"still_timeout": "7"},
     "endermite": {"Lifetime": "100"},
     "slime": {"Size": "3", "wasOnGround": "1b"},
     "magma_cube": {"Size": "3", "wasOnGround": "1b"},
@@ -47506,9 +47509,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
         assert key is None or entries[key] == value, (kind, key, entries)
     # Every key a new one shows beyond what any mob has - a blaze's class keeps nothing - is one of those above.
     any_mob = set(before[kinds.index("blaze")]) | {"equipment", "drop_chances", "active_effects", "Age", "ForcedAge", "AgeLocked", "InLove"}
-    for kind, entries in zip(kinds, before):
-        more = set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {}))
-        assert not more, f"{kind} keeps {more}: say so in OWN_KEYS"
+    more = {kind: set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {})) for kind, entries in zip(kinds, before)}
+    assert not any(more.values()), f"kept, and not in OWN_KEYS: { {kind: keys for kind, keys in more.items() if keys} }"
 
     # Away, until their chunk has left the world - nobody is found any more - and back.
     walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)

@@ -263,7 +263,7 @@ void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
     play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
                : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
                             : gen::sound::kItemMaceSmashGround,
-               gp::kEntity[ents_.type[holder]].sound_source, x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
+               sound_source(holder), x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
     if (row == kNone) return;
     // "level.levelEvent(2013, entity.getOnPos(), 750)": LevelEvent.PARTICLES_SMASH_ATTACK, from the block under the victim.
     const double tx = ents_.x[row], ty = ents_.y[row], tz = ents_.z[row];

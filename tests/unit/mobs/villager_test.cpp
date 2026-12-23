@@ -127,19 +127,45 @@ TEST(Gossips, OnlyWhatIsDrawnIsTold) {
 // A tag may say any number above nought (GossipEntry.CODEC: POSITIVE_INT).
 TEST(Gossips, ATagsNumbersAreAnyNumber) {
     Gossips g;
-    g.put(kAlex, v::kGossipMinorNegative, 1000);
+    g.read({{kAlex, v::kGossipMinorNegative, 1000}});
     EXPECT_EQ(g.reputation(kAlex), -1000) << "nothing holds it to the most there is";
     g.add(kAlex, v::kGossipMinorNegative, 25);
     EXPECT_EQ(g.reputation(kAlex), -200) << "...before the next is added";
-    g.put(kSteve, v::kGossipMinorNegative, 0), g.put(kSteve, v::kGossipMinorNegative, -7);
-    EXPECT_EQ(g.entries().size(), 1u);
-    g.clear();
-    g.put(kAlex, v::kGossipMajorNegative, INT_MAX), g.put(kSteve, v::kGossipMajorPositive, INT_MAX);
+    g.read({{kSteve, v::kGossipMinorNegative, 0}, {kSteve, v::kGossipMinorNegative, -7}, {kSteve, Gossips::kKinds, 9}});
+    EXPECT_TRUE(g.empty()) << "none of the three is a gossip, and what it had heard before is over";
+    g.read({{kAlex, v::kGossipMajorNegative, INT_MAX}, {kSteve, v::kGossipMajorPositive, INT_MAX}});
     EXPECT_EQ(g.reputation(kSteve), INT_MAX - 4) << "2147483647 * 5, as an int of Java's goes round";
     Gossips to;
     EXPECT_EQ(to.transfer_from(g, Gossips::kMostTold, [](u32) { return 0u; }), 0u) << "a vanilla server stops at that draw";
     g.add(kSteve, v::kGossipMajorPositive, 20);
     EXPECT_EQ(of(g, kSteve, v::kGossipMajorPositive), 0) << "the sum went round, below two";
+}
+
+TEST(Gossips, ATagMayNameAHundredThousand) {
+    // Backwards, and all of them once more: what is said last holds. (Each is looked for below: searched one by one, all
+    // this would take many seconds.)
+    constexpr u32 kMany = 100'000;
+    const auto who = [](u32 i) { return Uuid{i / 7, i % 7}; };
+    std::vector<Gossips::Said> said;
+    for (i32 round = 1; round <= 2; ++round)
+        for (u32 i = kMany; i-- > 0;) said.push_back({who(i), v::kGossipTrading, round * 10 + static_cast<i32>(i % 5)});
+    said.push_back({who(38), v::kGossipMajorPositive, 4});
+    Gossips g;
+    g.read(said);
+    ASSERT_EQ(g.entries().size(), kMany);
+    u32 wrong = 0;
+    for (u32 i = 0; i < kMany; ++i) wrong += g.reputation(who(i)) != 20 + static_cast<i32>(i % 5) + (i == 38 ? 5 * 4 : 0);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_EQ(g.reputation(who(kMany)), 0);
+    // One more that it hears of has its place among them, and leaves it.
+    const Uuid new_one{3, 9};
+    g.add(new_one, v::kGossipTrading, 2);
+    EXPECT_EQ(g.entries().size(), kMany + 1);
+    EXPECT_EQ(g.reputation(new_one), 2);
+    EXPECT_EQ(g.reputation(who(3 * 7 + 6)), 22) << "...and its neighbours theirs";
+    EXPECT_EQ(g.reputation(who(4 * 7)), 23);
+    g.add(new_one, v::kGossipTrading, -1);
+    EXPECT_EQ(g.entries().size(), kMany);
 }
 
 // VillagerProfession.bootstrap

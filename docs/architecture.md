@@ -2902,8 +2902,7 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`; who lit a TNT; the world
-border, a warden's own; statistics and advancements.
+`DeathLootTable`; who lit a TNT; the world border; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 

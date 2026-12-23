@@ -325,14 +325,16 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             [[fallthrough]];
         default: {
             // Its points go with its size (EntityDimensions.scale: "attachments.scale(...)"): a salmon's and a pufferfish's, a
-            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs has a box of its own
-            // (DIGGING_DIMENSIONS), which says of no point: its top.
+            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs, and a warden that digs or comes up,
+            // has a box of its own (DIGGING_DIMENSIONS; "EntityDimensions.fixed(..)"), which says of no point: its top.
             const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
                                 : UNLIKELY(jumps_small(vehicle)) ? 0.7f
                                                                  : scale_by_class(vehicle);
             phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
             const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
-            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
+            const u8 pose = ents_.pose[vehicle];
+            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging) ||
+                         (type == entity_type::kWarden && (pose == gen::pose::kDigging || pose == gen::pose::kEmerging))))
                 seat[1] = static_cast<double>(size_of(vehicle).height);
         }
     }
@@ -742,10 +744,14 @@ void Game::fall_to_passengers(u32 row, double distance, float modifier, u32 type
 // ---------------------------------------------------------------------------- pushed
 
 // Entity.isPushable: a boat and a cart always; a horse while nobody sits on it; else what lives, and stands where something ticks
-// - but who holds on to a wall, a spectator and an armor stand (LivingEntity.isPushable).
+// - but who holds on to a wall, a spectator and an armor stand (LivingEntity.isPushable), a creaking that may not move, and
+// whoever's class says otherwise (ClassHooks::pushable: a warden in the ground).
 bool Game::pushable(u32 row) const {
     if (entity::is_hull(ents_.type[row])) return true;
     if (!living(row)) return false;
+    if (const auto fn = hooks_of(ents_.type[row]).pushable; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row); says != Answer::kSuper) return says == Answer::kYes;
+    if (UNLIKELY(creaking_frozen(row))) return false;
     if (gp::kEntity[ents_.type[row]].pushed_anyhow) return !is_vehicle(row);
     if (gp::kFlight[ents_.type[row]].never_pushed) return false;  // Bat.isPushable
     const u32 slot = ents_.slot[row];

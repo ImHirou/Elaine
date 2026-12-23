@@ -95,7 +95,8 @@ blocks about, and asks only then whether there is room for it. So
 
 What it is and does: `server/mobs/mob_warden.cpp`, its rows `tools/mcgen/mobs/warden.py`. **Whom it is angry at** is
 `server/mobs/warden_anger.hpp` (`AngerManagement`), pure: suspects that are here, the angriest first and a player before anybody as
-angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. **Whoever has
+angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. One that it was
+after and that is gone it may be after still until then: it roars at them, where it saw them last (`seen`). **Whoever has
 a warden notice something** calls `increase_anger` (which asks `can_target`) and `disturb`, as its hooks do.
 
 ## Held to vanilla by
@@ -123,7 +124,8 @@ a warden notice something** calls `increase_anger` (which asks `can_target`) and
 
 - Beyond what a tick may cost (above) fewer hear, or later.
 - A warden's tag may name whom it was angry at for as long as that lasts where vanilla's would not: somebody that is gone without having died
-  is taken for one that may come back. Of a tag it takes 256 suspects.
+  is taken for one that may come back. Of a tag it takes 256 suspects. At who has left while what they did was on its way to it, or
+  while it sniffed for them, it is not angrier.
 - `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
   that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
   not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.

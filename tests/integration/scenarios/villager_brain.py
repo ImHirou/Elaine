@@ -156,7 +156,8 @@ def villager_brain_gives_way_to_who_is_further_in_the_trade(srv: Server):
 def villager_brain_works_at_its_composter(srv: Server):
     """WorkAtComposter: a farmer makes bread of its wheat, three loaves at a time, and compost of the seeds it has more than ten of, twenty
     at a time - the first onto an empty one always, any other three times in ten -, and empties one that is ready before. Everybody
-    hears it work. It is asked to once in three hundred ticks, and in one of two of them it is not (WorkAtPoi)."""
+    hears it work. It is asked to once in three hundred ticks, and in one of two of them it is not (WorkAtPoi). When it did it does not
+    remember: nothing of its brain asks for LAST_WORKED_AT_POI, and what nobody asks for a brain does not keep (Brain.registerMemory)."""
     a = brain_start(srv)
     run_command(a, "time set 2500")
     x, y, z = VBRAIN
@@ -183,7 +184,7 @@ def villager_brain_works_at_its_composter(srv: Server):
     heard = [s[0] for s in a.sounds]
     assert heard.count(mc.SOUND["kEntityVillagerWorkFarmer"]) >= 2 and heard.count(mc.SOUND["kBlockComposterEmpty"]) == 1, a.sounds
     assert {(VBRAIN_COMPOSTED, one, 1, False), (VBRAIN_COMPOSTED, two, 1, False)} <= set(a.level_events), a.level_events
-    assert _memories(a, v)["last_worked_at_poi"].isdigit() and "last_worked_at_poi" in _entity_tag(a, _vbrain_one(), "Brain")
+    assert "last_worked_at_poi" not in _memories(a, v) and "last_worked_at_poi" not in _entity_tag(a, _vbrain_one(), "Brain")
 
 
 @test()
@@ -196,10 +197,10 @@ def villager_brain_tends_its_field(srv: Server):
     x, y, z = VBRAIN
     sown = mc.BLOCK["kWheat"]
     ripe = sown + 7
-    # Fields of three by three with a fence about each, twelve blocks from the next and from Alice: whoever sees another within eight
-    # may look at them, and does nothing here as long as it looks.
-    fields = [(x + 14, z - 14), (x + 14, z), (x + 14, z + 14)]
-    meal = (x - 14, z)
+    # Fields of three by three with a fence about each, twelve blocks from the next and from Alice - whoever sees another within eight
+    # may look at them, and does nothing here as long as it looks -, and no further off than she hears one sow (sixteen).
+    fields = [(x + 13, z), (x + 7, z + 11), (x - 7, z + 11)]
+    meal = (x - 13, z)
     farmers = []
     for i, (cx, cz) in enumerate(fields + [meal]):
         run_command(a, f"fill {cx - 2} {y} {cz - 2} {cx + 2} {y} {cz + 2} oak_fence")
@@ -276,7 +277,7 @@ def villager_brain_sleeps_in_its_bed(srv: Server):
     # A hand on the bed: it is thrown out, and nobody is told that the bed is taken.
     mark = len(a.chat)
     click(a, foot, 1, seq=1, cursor=(0.5, 0.5, 0.5))
-    settle(a)
+    collect(a)
     up("kicked out")
     assert not [m for m in a.chat[mark:] if m[0] == "system"], a.chat[mark:]
     step_game(a, 98)                                # SleepInBed.COOLDOWN_AFTER_BEING_WOKEN: a hundred
@@ -333,8 +334,10 @@ def villager_brain_lies_there_still_when_the_server_comes_back():
         a = brain_start(srv)
         (v,) = of_type(a, "kVillager").values()
         assert _vbrain_lies(v) == head and math.dist(v.pos, at) < 0.001 and a.block_at(head) == bed("kRedBed", "south", "head", True), (v.data, v.pos)
-        step_game(a, 1)                             # (LivingEntity.baseTick: in its first tick it is laid over its bed again, and falls)
-        assert 0.01 < v.pos[1] - at[1] < 0.126, (v.pos, at)
+        # (LivingEntity.baseTick: in its first tick it is laid over its bed again, and falls. It is told where one is every third tick.)
+        step_game(a, 1)
+        up = tag_numbers(_entity_tag(a, _vbrain_one(), "Pos[1]"))[0] - at[1]
+        assert 0.01 < up < 0.126, (up, at)
         step_game(a, 30)
         assert knows() == before, (knows(), before)
         assert _vbrain_lies(v) == head and math.dist(v.pos, at) < 0.001, (v.data, v.pos)
@@ -397,8 +400,8 @@ def _vbrain_pen(a: Client, dx: int, dz: int, wide: int, deep: int) -> None:
 
 @test()
 def villager_brain_shares_what_it_has_too_much_of(srv: Server):
-    """TradeWithVillager: one that is idle goes to another (InteractWith), and while they stand together they tell each other what they
-    have heard - once a minute, and it is worth less to who is told -, and a farmer throws the other its food: of more than half a
+    """TradeWithVillager: one that is idle goes to another (InteractWith), and while they stand together it is told what the other has
+    heard - once a minute, and it is worth less to who is told -, and a farmer throws the other its food: of more than half a
     stack the half, and of the rest what is over twenty-four; and half its wheat, if that is more than half a stack. What the other's
     trade asks for and its own does not it is thrown as well."""
     a = brain_start(srv)
@@ -407,11 +410,11 @@ def villager_brain_shares_what_it_has_too_much_of(srv: Server):
     step_game(a, 1210)
     run_command(a, f"tick rate {TICK_RATE}")
     run_command(a, "time set 1000")                 # (idle until 12000: who has no workplace and no bell has nothing else)
-    stranger = "[I; 1, 2, 3, 4]"
+    of_whom = {"farmer": "[I; 5, 6, 7, 8]", "other": "[I; 1, 2, 3, 4]"}       # ...each has heard something
+    gossips = lambda tag: f',Gossips:[{{Type:"minor_negative",Value:100,Target:{of_whom[tag]}}}]'      # noqa: E731
     _vbrain_pen(a, 7, 0, 3, 3)
-    farmer = _vbrain(a, 7.5, 0.5, _vbrain_trade("farmer") + _vbrain_carries(bread=64, wheat=40), tag="farmer")
-    other = _vbrain(a, 9.5, 2.5, _vbrain_trade("librarian") + _vbrain_carries(wheat_seeds=50)
-                    + f',Gossips:[{{Type:"minor_negative",Value:100,Target:{stranger}}}]', tag="other")
+    farmer = _vbrain(a, 7.5, 0.5, _vbrain_trade("farmer") + _vbrain_carries(bread=64, wheat=40) + gossips("farmer"), tag="farmer")
+    other = _vbrain(a, 9.5, 2.5, _vbrain_trade("librarian") + _vbrain_carries(wheat_seeds=50) + gossips("other"), tag="other")
     thrown = lambda what: sum(e.data[D_ITEM][1][1] for e in items_of(a, what))          # noqa: E731
     # Of the seven things there are to do one starts at once, two parts in five it is this one; the walks in the pen and the pauses are
     # half a hundred ticks each.
@@ -421,8 +424,13 @@ def villager_brain_shares_what_it_has_too_much_of(srv: Server):
     assert _vbrain_has(a, "other") == {"wheat_seeds": 24}, "half of fifty, and then the one over twenty-four"
     for what, who in (("kBread", farmer), ("kWheatSeeds", other)):
         assert _entity_tag(a, _dashed(items_of(a, what)[0]), "Thrower") == _uuid_shown(who.uuid), what
-    assert _gossip(a, _vbrain_one("farmer"), 0) == (stranger, '"minor_negative"', "80")
-    assert _gossip(a, _vbrain_one("other"), 0) == (stranger, '"minor_negative"', "100")
+    # (Whichever of the two came first to the other is told, and that is all for a minute: of the other nobody asks any more.)
+    knows = {tag: re.findall(r"Target: (\[I; [^\]]*\])", _entity_tag(a, _vbrain_one(tag), "Gossips")) for tag in of_whom}
+    (told,) = [tag for tag, those in knows.items() if len(those) == 2]
+    (teller,) = of_whom.keys() - {told}
+    assert knows[teller] == [of_whom[teller]] and knows[told] == [of_whom[told], of_whom[teller]], knows
+    assert _gossip(a, _vbrain_one(told), 1) == (of_whom[teller], '"minor_negative"', "80")
+    assert _gossip(a, _vbrain_one(told), 0)[2] == _gossip(a, _vbrain_one(teller), 0)[2] == "100"
 
 
 @test()
@@ -478,7 +486,10 @@ def villager_brain_shows_what_it_gives(srv: Server):
     settle(a)
     # (Who is about it is looked for every twenty ticks; what it does with whom it sees begins in the next.)
     assert _vbrain_waits(a, lambda: hand() == plain("kBone"), 45, step=1) is not None, (hand(), _brain(a, v))
-    assert "ShowTradesToPlayer" in _brain(a, v)["behaviors"] and _memories(a, v)["interaction_target"] == "Alice", _brain(a, v)
+    # (Whom it deals with it is told anew in every tick, and has forgotten by the end of it: the gate of TradeWithVillager, which is at
+    # nothing with a player, begins, ends and has INTERACTION_TARGET erased - GateBehavior.doStop.)
+    memory = _memories(a, v)
+    assert "ShowTradesToPlayer" in _brain(a, v)["behaviors"] and (memory["interaction_target"], memory["look_target"]) == ("-", "Alice"), _brain(a, v)
     # The tick it began in is the first of the forty.
     assert _until(a, lambda: hand() == plain("kBook"), 45) == 39 and _until(a, lambda: hand() == plain("kBone"), 45) == 40
     hold(a, 1)
@@ -670,8 +681,8 @@ def villager_brain_lives_through_a_raid():
         thing = _entity_tag(a, _dashed(rocket), "FireworksItem")
         shown = re.fullmatch(r'\{(.*)\}', thing)[1]
         assert 'id: "minecraft:firework_rocket"' in shown and "count: 1" in shown and shown.count("shape: ") == 1, thing
-        flight, colour = re.search(r"flight_duration: (\d+)b", thing), re.search(r'shape: "burst", colors: \[I; (\d+)\]|colors: \[I; (\d+)\], shape: "burst"', thing)
-        assert colour and int(colour[1] or colour[2]) in VBRAIN_ROCKETS and (flight is None or int(flight[1]) < 3), thing
+        flight, colour = re.search(r"flight_duration: (\d+)b", thing), re.search(r"colors: \[(\d+)\]", thing)
+        assert 'shape: "burst"' in shown and colour and int(colour[1]) in VBRAIN_ROCKETS and (flight is None or int(flight[1]) < 3), thing
 
         assert _until(a, lambda: not a.bars, 640) is not None, bars_of(a)
         assert CHEERS in [s[0] for s in a.sounds[mark:]], "nobody cheered"
