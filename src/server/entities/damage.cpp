@@ -30,8 +30,9 @@
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
-//     they are in a new vanilla world - teams, statistics, advancements, vibrations.
+//   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
+//     they are in a new vanilla world - teams, statistics, advancements;
+//   * of a mob that has a name what LivingEntity.die writes into the log ("Named entity {} died: {}").
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -76,7 +77,7 @@ entity::Vitals& Game::vitals_of(u32 row) {
     return movers_[slot].vitals;
 }
 
-// What lives and nothing here ticks (a bat, a fish) has a Mover all the same, for what a hit
+// What lives and nothing here ticks (a mannequin) has a Mover all the same, for what a hit
 // leaves behind. Not grown where it is asked for: a hit comes while others' Movers are held.
 void Game::keep_untickable(u32 slot) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -646,11 +647,14 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
-        if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
+        const bool fully = kept_off >= damage;
+        if (const auto fn = hooks_of(ents_.type[direct]).blocked_by_item; UNLIKELY(fn != nullptr)) {
+            fn(*this, direct, pi, source, damage, fully);
+        } else if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
             if (!baby_zombie(direct)) hoglin_throw(direct, pi);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
             if (age_of(direct) >= 0) hoglin_throw(direct, pi);
-        } else if (!(kept_off >= damage)) {
+        } else if (!fully) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
@@ -868,6 +872,8 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
+    create_wither_rose(row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
 }
@@ -929,6 +935,11 @@ bool Game::tick_vitals(u32 row) {
     if (UNLIKELY(now.arrows > 0)) {
         if (now.arrow_time <= 0) now.arrow_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.arrows)));
         if (--now.arrow_time <= 0) ents_.set_arrow_count(row, --now.arrows);
+    }
+    // ...and the stings of bees, by the same rule (removeStingerTime).
+    if (UNLIKELY(now.stingers > 0)) {
+        if (now.stinger_time <= 0) now.stinger_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.stingers)));
+        if (--now.stinger_time <= 0) ents_.set_stinger_count(row, --now.stingers);
     }
     return true;
 }
@@ -1028,9 +1039,12 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, and a cart of TNT goes off:
+            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
+            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
             // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row])) && !carefully)
+            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
+                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
+                !carefully)
                 cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
@@ -1045,6 +1059,13 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
         default:  // Block.fallOn: "fallDistance * (double)(1.0f - getFallDistanceReduction())"
             cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
     }
+}
+
+// LivingEntity.canBreatheUnderwater: "is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)" - and of a happy ghast "if (isBaby()) return
+// true" before it.
+bool Game::breathes_water(u32 row) const {
+    const dmg::Entity& says = dmg::kEntity[ents_.type[row]];
+    return (says.flags & dmg::kBreathesWater) != 0 || (UNLIKELY(says.young_breathe) && age_of(row) < 0);
 }
 
 // LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
@@ -1066,7 +1087,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     const u64 effects = ents_.effects.mask(slot);
     const bool breath = (effects >> fx::kBreathOfTheNautilus) & 1;
     const bool gills = ((effects >> fx::kWaterBreathing) | (effects >> fx::kConduitPower)) & 1;
-    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
+    if (!eyes_in_water || breathes_water(row) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
         if (UNLIKELY(eyes_in_water && breath && !gills)) return;
         // increaseAirSupply - a dolphin's: "return getMaxAirSupply()".
@@ -1206,8 +1227,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
     }
-    // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
-    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
+    // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
+    // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
+    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished || (ignited && ents_.frozen(row) > 0)))
+        hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -1443,8 +1466,10 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
+    create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
+    p.since_rest = 0;  // resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
     // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
     phys::Body& body = movers_[ents_.slot[pi]].body;
@@ -1514,6 +1539,9 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
+    // doTick, right behind it: "if (!isSleeping()) awardStat(Stats.TIME_SINCE_REST)" (StatsCounter.increment: to the most an int
+    // is).
+    if (LIKELY(!sleeping(pi)) && LIKELY(p.since_rest != std::numeric_limits<i32>::max())) ++p.since_rest;
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
     const bool empty = p.food.saturation == 0.0f;

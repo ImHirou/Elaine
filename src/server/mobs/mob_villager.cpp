@@ -13,7 +13,6 @@
 #include "server/mobs/villager.hpp"
 
 #include <algorithm>
-#include <utility>
 
 #include "base/among.hpp"
 #include "item/codec.hpp"
@@ -222,14 +221,10 @@ u32 Villagers::breed(T& t, u32 partner) {
 
 // ---------------------------------------------------------------------------- what it thinks of whom
 
-Gossips& Villagers::heard(VillagerOwn& own) {
-    if (!own.gossips) own.gossips = new Gossips;
-    return *own.gossips;
-}
 const Gossips& Villagers::gossips(const Game& g, u32 row) {
     static const Gossips kNothing;
     const VillagerOwn* const own = own_of(g, row);
-    return own && own->gossips ? *own->gossips : kNothing;
+    return own ? own->gossips : kNothing;
 }
 i32 Villagers::reputation(const Game& g, u32 row, const Uuid& of) { return gossips(g, row).reputation(of); }
 
@@ -243,9 +238,8 @@ void Villagers::gossip(T& t, u32 target, i64 time) {
         return time < v.last_gossip || time >= java_add(v.last_gossip, kGossipCooldown);
     };
     if (!may(*mine) || !may(*theirs)) return;
-    u32 told = 0;
-    if (theirs->gossips && !theirs->gossips->empty())
-        told = heard(*mine).transfer_from(*theirs->gossips, Gossips::kMostTold, [&](u32 bound) { return g.random_int(bound); });
+    const u32 told =
+        mine->gossips.transfer_from(theirs->gossips, Gossips::kMostTold, [&](u32 bound) { return g.random_int(bound); });
     mine->last_gossip = theirs->last_gossip = time;
     spawn_golem_if_needed(t, 5);
     if (told == 0 || t.row == kNone) return;
@@ -257,14 +251,14 @@ void Villagers::on_reputation_event(Game& g, u32 row, ReputationEvent event, con
     if (!own) return;
     switch (event) {
         case ReputationEvent::kZombieVillagerCured:
-            heard(*own).add(of, of_villager::kGossipMajorPositive, 20);  // REPUTATION_CHANGE_PER_EVERLASTING_MEMORY
-            heard(*own).add(of, of_villager::kGossipMinorPositive, 25);  // REPUTATION_CHANGE_PER_EVENT
+            own->gossips.add(of, of_villager::kGossipMajorPositive, 20);  // REPUTATION_CHANGE_PER_EVERLASTING_MEMORY
+            own->gossips.add(of, of_villager::kGossipMinorPositive, 25);  // REPUTATION_CHANGE_PER_EVENT
             break;
         case ReputationEvent::kTrade:
-            heard(*own).add(of, of_villager::kGossipTrading, 2);  // REPUTATION_CHANGE_PER_TRADE
+            own->gossips.add(of, of_villager::kGossipTrading, 2);  // REPUTATION_CHANGE_PER_TRADE
             break;
-        case ReputationEvent::kVillagerHurt: heard(*own).add(of, of_villager::kGossipMinorNegative, 25); break;
-        case ReputationEvent::kVillagerKilled: heard(*own).add(of, of_villager::kGossipMajorNegative, 25); break;
+        case ReputationEvent::kVillagerHurt: own->gossips.add(of, of_villager::kGossipMinorNegative, 25); break;
+        case ReputationEvent::kVillagerKilled: own->gossips.add(of, of_villager::kGossipMajorNegative, 25); break;
         case ReputationEvent::kGolemKilled: break;  // (nothing of it: nobody says it, either)
     }
     if (const u32 pi = g.trading_player(row); pi != kNone && g.ents_.uuid[pi] == of) update_special_prices(g, row, pi);
@@ -530,10 +524,6 @@ void Villagers::made(Game& g, ai::Mind& m) {
     ai::nav_set_required_length(m.nav, 48.0f, static_cast<float>(g.ents_.attrs.value(m.slot, entity::attr::kFollowRange)));
     g.ents_.make_cold(g.ents_.by_slot(m.slot)).bits |= entity::cold::kPickUpLoot;
 }
-void Villagers::ended(ai::Mind& m) {
-    VillagerOwn& own = server::own<VillagerOwn>(m, mobs::kClassVillager);
-    delete std::exchange(own.gossips, nullptr);
-}
 
 // finalizeSpawn: "finalizeVillagerType(level, blockPosition())" - its biome's kind, if nobody said another: Game::finalize_shared
 // asks that of either class -; and AbstractVillager's: "if (groupData == null) groupData = new AgeableMobGroupData(false)", in
@@ -551,7 +541,7 @@ void Villagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
     if (const auto fn = above<&ClassHooks::loaded>(m.type, mobs::kClassVillager)) fn(g, row, m, tag);
     VillagerOwn& own = server::own<VillagerOwn>(m, mobs::kClassVillager);
     own.food_level = byte_or(tag, "FoodLevel", 0);
-    if (own.gossips) own.gossips->clear();
+    own.gossips.clear();
     // GossipContainer.CODEC: a list of {Target: a UUID, Type: a GossipType, Value: more than nought}; what is none of those is
     // left out, and the others are read (TagValueInput.read).
     if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
@@ -560,7 +550,7 @@ void Villagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
             const nbt::Tag kind = e.type == nbt::kCompound ? e.get("Type") : nbt::Tag{}, value = e.get("Value");
             if (kind.type != nbt::kString || !value.numeric() || !uuid_of(e.get("Target"), of)) continue;
             for (u32 k = 0; k < Gossips::kKinds; ++k)
-                if (kind.str() == Gossips::kind(k).name) heard(own).put(of, k, value.as_int());
+                if (kind.str() == Gossips::kind(k).name) own.gossips.put(of, k, value.as_int());
         }
     own.xp = int_or(tag, "Xp", 0);
     own.last_restock = long_or(tag, "LastRestock", 0);
@@ -651,7 +641,7 @@ bool Villagers::after(Game& g, u32, u32 row, ai::Mind& m) {
     if (own.last_gossip_decay == 0) {
         own.last_gossip_decay = now;
     } else if (UNLIKELY(now >= java_add(own.last_gossip_decay, kGossipDecay))) {
-        if (own.gossips) own.gossips->decay();
+        own.gossips.decay();
         own.last_gossip_decay = now;
     }
     const i32 unhappy = g.unhappy_counter(row);
@@ -689,7 +679,6 @@ constinit const ClassHooks kHooksVillager = {
     .die = Villagers::die,
     .struck = Villagers::struck,
     .made = Villagers::made,
-    .ended = Villagers::ended,
     .finalize = Villagers::finalize,
     .aged = Villagers::aged,
     .can_breed = Villagers::can_breed,

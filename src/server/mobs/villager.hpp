@@ -129,14 +129,13 @@ struct ClassCode<Villager> {
     static void woke(Game& g, u32 row);
 
     // ---- its hooks (kHooksVillager, mob_villager.cpp), in the order of ClassHooks
-    static void step(T& t);                                                 // customServerAiStep
-    static bool after(Game& g, u32 slot, u32 row, ai::Mind& m);             // tick
-    static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound);     // getAmbientSound
-    static void hurt_by(Game& g, u32 row, u32 by);                          // setLastHurtByMob
-    static void die(Game& g, u32 row, const entity::DamageSource& source);  // die
-    static bool struck(Game& g, u32 row, u32 bolt);                         // thunderHit
-    static void made(Game& g, ai::Mind& m);                                 // its constructor
-    static void ended(ai::Mind& m);
+    static void step(T& t);                                                          // customServerAiStep
+    static bool after(Game& g, u32 slot, u32 row, ai::Mind& m);                      // tick
+    static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound);              // getAmbientSound
+    static void hurt_by(Game& g, u32 row, u32 by);                                   // setLastHurtByMob
+    static void die(Game& g, u32 row, const entity::DamageSource& source);           // die
+    static bool struck(Game& g, u32 row, u32 bolt);                                  // thunderHit
+    static void made(Game& g, ai::Mind& m);                                          // its constructor
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason);  // finalizeSpawn
     static void aged(Game& g, u32 row, bool was_baby);                               // ageBoundaryReached
     static bool offspring(Game& g, u32 row, u32 partner, Game::Offspring& young);    // getBreedOffspring
@@ -151,7 +150,6 @@ struct ClassCode<Villager> {
 
   private:
     static VillagerOwn* own_of(const Game& g, u32 row);  // null: it has no mind
-    static Gossips& heard(VillagerOwn& own);
     static void update_demand(Game& g, u32 row);
 };
 using Villagers = ClassCode<Villager>;

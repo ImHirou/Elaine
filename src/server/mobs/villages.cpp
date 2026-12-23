@@ -5,6 +5,7 @@
 
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/mobs/villager.hpp"
 #include "server/note.hpp"
 
 namespace server {
@@ -25,14 +26,28 @@ void Game::load_poi() {
     if (!poi_.read(bytes)) LOG_WARN("%s/poi.bin is not whole: what it lacks is known when its chunks come", dir.c_str());
 }
 
+// GolemRandomStrollInVillageGoal.doesVillagerWantGolem: "villager.wantsToSpawnGolem(level.getGameTime())".
+bool Game::villager_wants_golem(u32 row) { return Villagers::wants_to_spawn_golem(*this, row); }
+
+// With every autosave in which one came, went, was taken or given back - and where villagers live one always was. Encoded by this
+// thread, which has the index, and written by a worker: in one go that is 2 ms of 20 000 chunks that have any (0.1 ms of 2000: a
+// cache miss or two a chunk, whoever goes through them, so a copy for a worker to encode would cost as much) - hence so many a
+// tick.
 void Game::save_poi() {
-    if (!poi_.unsaved()) return;
-    const std::string dir = info_.chunk_dir(dimension_);
-    if (dir.empty()) return;
-    base::ByteBuf out;
-    poi_.write(out);
-    files_.write(dir + "/poi.bin", {out.data, out.len});
-    poi_.saved();
+    if (poi_.unsaved() && !poi_.writing() && !info_.chunk_dir(dimension_).empty()) poi_.begin_file();
+}
+
+void Game::tend_poi_file() {
+    if (!poi_.write_some(512)) return;  // (50 us)
+    files_.write(info_.chunk_dir(dimension_) + "/poi.bin", {poi_.file().data, poi_.file().len});
+}
+
+// The server stops: all of it, as it is now.
+void Game::finish_poi() {
+    do {
+        while (poi_.writing()) tend_poi_file();
+        save_poi();
+    } while (poi_.writing());
 }
 
 // Villager.releasePoi, of the place a memory names: "poiLevel = server.getLevel(memory.dimension()); type =

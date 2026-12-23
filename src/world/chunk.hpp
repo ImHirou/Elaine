@@ -243,6 +243,9 @@ struct Chunk {
     // it was made by a generator that has no structures, or its file was written before there were any and nobody could say.
     KeptData structure_boxes;
     bool boxes_known = false;
+    // ChunkAccess.inhabitedTime: the ticks that a player was near enough for mobs to spawn here, which the difficulty of a place
+    // grows with (Game::count_inhabited, effective_difficulty). Never below nought; kept with the chunk when that is written.
+    i64 inhabited = 0;
     // The chunk's block entities, in no order. A handful at most in nearly every chunk that has
     // any: finding one by position is a scan of this array.
     BlockEntityRef* block_entities = nullptr;

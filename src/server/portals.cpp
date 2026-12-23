@@ -611,7 +611,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 // for itself: gen.CAN_USE_PORTAL. A player that is out of the level - dead, or on its way to another dimension - is in no block.)
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
-    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon || ents_.type[row] == entity_type::kWither)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kFishingBobber)) return false;  // FishingHook.canUsePortal: "return false"
     // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
     return alive(row) && !sleeping(row) && !is_passenger(row) && !heart_bound(row);

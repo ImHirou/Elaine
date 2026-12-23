@@ -191,6 +191,23 @@ bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out
     });
 }
 
+namespace {
+// LandRandomPos.getPosInDirection
+bool land_random_pos_in_direction(const PosAsk& ask, double least, double most, i32 vertical, double dir_x, double dir_z,
+                                  double out[3]) {
+    const bool restrict = ask.self.restricted(most);
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        return place_in_direction(ask, least, most, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
+    });
+}
+}  // namespace
+
+bool land_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double out[3]) {
+    // "towardsPos.subtract(mob.getX(), mob.getY(), mob.getZ())"
+    return land_random_pos_in_direction(ask, 0.0, static_cast<double>(horizontal), vertical, towards[0] - ask.self.x,
+                                        towards[2] - ask.self.z, out);
+}
+
 bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
     return land_random_pos_away(ask, 0.0, static_cast<double>(horizontal), vertical, from, out);
 }
@@ -204,10 +221,7 @@ bool land_random_pos_away(const PosAsk& ask, double least, double most, i32 vert
         dir_x = ask.random.next_double(ask.random.rng) - 0.5;
         dir_z = ask.random.next_double(ask.random.rng) - 0.5;
     }
-    const bool restrict = ask.self.restricted(most);
-    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
-        return place_in_direction(ask, least, most, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
-    });
+    return land_random_pos_in_direction(ask, least, most, vertical, dir_x, dir_z, out);
 }
 
 bool air_and_water_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, double dir_x, double dir_z,

@@ -1611,6 +1611,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         if (variant < v.names.size()) w.put_string(mooshroom ? "Type" : "variant", v.names[variant]);
         const u32 sound = c.sound ? c.sound - 1u : v.sound_standard;
         if (v.sound_data != entity::kNoData && sound < v.sound_names.size()) w.put_string("sound_variant", v.sound_names[sound]);
+        if (!c.stew.empty()) item::value_to_nbt(item::component::kSuspiciousStewEffects, c.stew, w, "stew_effects");
     }
     if (type == gen::entity_type::kSheep) {
         w.put_byte("Sheared", (c.wool & 16) != 0);
@@ -1673,6 +1674,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         }
         if (hurting_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotLargeFireball) w.put_byte("ExplosionPower", shot.explosion_power);
+        if (shot.kind == kShotWitherSkull) w.put_byte("dangerous", ents_.dangerous(row));
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
@@ -1710,6 +1712,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         write_hung_tag(row, w);
     } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
         write_crystal_tag(row, w);
+    } else if (type == gen::entity_type::kEvokerFangs) {  // ---- EvokerFangs
+        write_fangs_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);

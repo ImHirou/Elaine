@@ -1914,9 +1914,16 @@ TEST(Physics, ABodyOfAnotherSizeHasItsOwnEyesAndShallows) {
     // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - as the generated rows were read, of every
     // type but the Breeze, whose is "(double) getEyeHeight()".
     for (u32 type = 0; type < entity_type::kCount; ++type) {
-        if (type == entity_type::kBreeze) continue;
-        EXPECT_EQ(phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height), gp::kEntity[type].jump_threshold) << type;
+        EXPECT_EQ(gp::kEntity[type].shallow_to_eyes, type == entity_type::kBreeze) << type;
+        EXPECT_EQ(phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height, gp::kEntity[type].shallow_to_eyes),
+                  gp::kEntity[type].jump_threshold)
+            << type;
     }
+    EXPECT_EQ(phys::living_kind(entity_type::kBreeze).jump_threshold, static_cast<double>(1.3452f));
+    // (...and one of half its size, by its `scale`, has its shallows half as deep.)
+    phys::Kind half = phys::living_kind(entity_type::kBreeze);
+    phys::resize(half, 0.3f, 0.885f, 0.6726f);
+    EXPECT_EQ(half.jump_threshold, static_cast<double>(0.6726f));
     EXPECT_EQ(phys::fluid_jump_threshold(0.4f), 0.4);  // (a fox: as a double that float is a hair over 0.4)
     EXPECT_EQ(phys::fluid_jump_threshold(std::nextafter(0.4f, 0.0f)), 0.0);
     // Chicken.BABY_DIMENSIONS: "EntityDimensions.scalable(0.3f, 0.4f).withEyeHeight(0.28125f)" - and what a chick is but for
