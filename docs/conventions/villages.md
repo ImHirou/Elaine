@@ -71,7 +71,7 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
   before it is put where it goes: what `finalizeSpawn` asks of a place it asks of (0, 0, 0) (`SpawnGroup::unplaced`: a class that asks a place
   there asks `group.asks_at(at)`).
 - **`/locate poi`** (`Game::locate_poi`, `commands/locate.cpp`): 256 blocks, held or not.
-- A raid (`raids.md`), an omen, a villager's behaviours (`mob-brains.md`).
+- A raid (`raids.md`), an omen - and a villager, more than all of them: "A villager's places", below.
 
 ## Where this differs from vanilla
 
@@ -87,9 +87,9 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
 - A vanilla village that is imported is none until somebody here takes a bed in it ("The file").
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
 
-## Who asks, and how often
+## A villager's places, and how often it asks
 
-A villager's brain (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`), and a tick in which nothing is due costs it none of these:
+Its brain's (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`; `mob-brains.md`). A tick in which nothing is due costs it none of these:
 
 - **A bed, a workplace, a bell it has not** (`AcquirePoi`): once in twenty to forty ticks the five nearest with room within 48 blocks, one path
   search over all of them (`ai::nav_create_path_to_any`) - and those no way led to rest for forty to eighty ticks, forty to eighty more
