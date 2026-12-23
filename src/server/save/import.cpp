@@ -779,6 +779,20 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             for (const nbt::Tag bar : bars.entries())
                 if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
                     LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
+    // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
+    // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
+    // of this one.)
+    std::vector<u8> rule_bytes;
+    nbt::Doc rule_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/game_rules.dat", rule_bytes, rule_doc))
+        if (const nbt::Tag rules = rule_doc.root().get("data"); rules.type == nbt::kCompound)
+            for (u32 rule = 0; rule < kGameRuleCount; ++rule) {
+                const nbt::Tag v = rules.get("minecraft:" + std::string(kGameRules[rule].name));
+                if (!v.numeric()) continue;
+                // (Codec.BOOL of a tag, NbtOps.getBooleanValue: "value.doubleValue() != 0")
+                const i32 value = kGameRules[rule].flag ? v.as_double() != 0 : v.as_int();
+                if (value != kGameRules[rule].standard && game_rule_takes(rule, value)) info.kept.rules.set(rule, value);
+            }
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
     // it was made there; for vanilla's terrain there is no generator here.
     info.flat = false;

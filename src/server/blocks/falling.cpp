@@ -211,7 +211,8 @@ void Game::tick_falling(u32 slot, u32 row) {
         }
     }
     // discard(), then Entity.spawnAtLocation(level, block) if it drops: what it is, as an item, where it is.
-    const bool drops = f.drop_item && info.item != 0;
+    // ("dropItem && getGameRules().get(ENTITY_DROPS)")
+    const bool drops = f.drop_item && entity_drops_ && info.item != 0;
     // (...and between the two, of one that drops: Fallable.onBrokenAfterFall.)
     const auto discard = [&](bool drop, bool broken = true) {
         if (LIKELY(here)) remove_entity(slot);
@@ -257,7 +258,7 @@ void Game::tick_falling(u32 slot, u32 row) {
                     if (info.kind == block_kind::kAnvil && !silent) level_event(1031, pos, 0);  // AnvilBlock.onLand: heard
                     return;
                 }
-                if (f.drop_item) return discard(drops);  // it could not be set (above the world): it breaks
+                if (f.drop_item && entity_drops_) return discard(drops);  // it could not be set (above the world): it breaks
             } else {
                 return discard(drops);
             }

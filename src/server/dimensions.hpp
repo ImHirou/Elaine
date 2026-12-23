@@ -75,7 +75,7 @@ constexpr u32 dimension_named(std::string_view name) {
 }
 
 // A game's owner in the mail and in every port (server/mail.hpp: the hub is 0), and back.
-constexpr u32 owner_of(u32 dimension) { return dimension + 1; }
+constexpr u32 owner_of_dimension(u32 dimension) { return dimension + 1; }
 constexpr u32 dimension_of(u32 owner) { return owner - 1; }
 inline constexpr u32 kOwners = kDimensionCount + 1;
 

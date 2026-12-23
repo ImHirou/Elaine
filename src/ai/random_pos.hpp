@@ -43,6 +43,9 @@ bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out
 // LandRandomPos.getPosAway(mob, horizontalDist, verticalDist, avoidPos): likewise, of places that lie away from `from` -
 // within a quarter turn of the way from it to the mob, or, of a mob that stands right in it, of a way that is drawn.
 bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
+// LandRandomPos.getPosAway(mob, minHorizontalDist, maxHorizontalDist, verticalDist, avoidPos): ...and no nearer to the mob than
+// `least`. (Of a `most` below nought there is none, which costs its draws all the same.)
+bool land_random_pos_away(const PosAsk& ask, double least, double most, i32 vertical, const double from[3], double out[3]);
 
 // LandRandomPos.getPosTowards(mob, horizontalDist, verticalDist, towardsPos): likewise, of places that lie towards `towards` -
 // within a quarter turn of the way from the mob to it.

@@ -170,8 +170,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       dim_(kDimensions[dimension]),
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
-      box_(mail.box(owner_of(dimension))),
-      owner_(owner_of(dimension)),
+      box_(mail.box(owner_of_dimension(dimension))),
+      owner_(owner_of_dimension(dimension)),
       others_(s.max_players),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
@@ -210,6 +210,9 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     advance_weather_ = s.advance_weather;
     spawn_mobs_ = s.spawn_mobs, spawn_monsters_ = s.spawn_monsters;
+    // What /gamerule has set is the world's (GameRuleMap), and stands over what the settings say.
+    for (u32 rule = 0; rule < kGameRuleCount; ++rule)
+        if (world.kept.rules.has[rule]) put_game_rule(rule, world.kept.rules.value[rule]);
     update_mob_spawning_flags();
     look_at_the_date();
     if (world::GenPipeline* generation = world_.store().generation()) {
@@ -1963,7 +1966,10 @@ void Game::hear_setting(std::span<const u8> record) {
 }
 
 void Game::hear_number(Setting setting, i64 value) {
-    const bool on = value != 0;
+    if (const u32 rule = game_rule_of(setting); rule != kGameRuleCount) {
+        put_game_rule(rule, static_cast<i32>(value));
+        return;
+    }
     switch (setting) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
@@ -1977,26 +1983,6 @@ void Game::hear_number(Setting setting, i64 value) {
                 for (u32 pi = 0; pi < players_.size(); ++pi) set_game_mode(pi, default_mode_);
             break;
         case Setting::kIdleTimeout: idle_timeout_ = static_cast<i32>(value); break;
-        case Setting::kNaturalHealthRegeneration: natural_regeneration_ = on; break;
-        case Setting::kAdvanceWeather: advance_weather_ = on; break;
-        case Setting::kPlayersSleepingPercentage: sleeping_percentage_ = static_cast<i32>(value); break;
-        case Setting::kRandomTickSpeed: random_tick_speed_ = static_cast<i32>(value); break;
-        case Setting::kFireSpreadRadiusAroundPlayer: fire_spread_radius_ = static_cast<i32>(value); break;
-        case Setting::kCommandBlocksWork: command_blocks_work_ = on; break;
-        case Setting::kCommandBlockOutput: command_block_output_ = on; break;
-        case Setting::kSendCommandFeedback: send_command_feedback_ = on; break;
-        case Setting::kLogAdminCommands: log_admin_commands_ = on; break;
-        case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
-        case Setting::kSpawnWardens: spawn_wardens_ = on; break;
-        case Setting::kSpawnMobs: spawn_mobs_ = on; break;
-        case Setting::kSpawnMonsters:  // MinecraftServer.onGameRuleChanged
-            spawn_monsters_ = on;
-            update_mob_spawning_flags();
-            break;
-        case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
-        case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
-        case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
-        case Setting::kMaxSnowAccumulationHeight: max_snow_height_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});

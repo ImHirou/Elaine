@@ -334,6 +334,12 @@ ALWAYS_INLINE void remove_place(PlaceList& list, u32 i) {
     std::memmove(list.items + i, list.items + i + 1, (list.count - i - 1) * sizeof(Place));
     --list.count;
 }
+// Whether a place that a tag lists is in what was taken of the list already: a set holds nothing twice
+// ("Codec.list(GlobalPos.CODEC) .xmap(&Sets.newHashSet, ...)"). Of the memories of places a sniffer's alone is a List, which
+// holds what it is given.
+inline bool in_set_already(std::span<const Place> taken, const Place& place, u32 memory) {
+    return memory != mobs::kMemorySnifferExploredPositions && std::find(taken.begin(), taken.end(), place) != taken.end();
+}
 // The places a memory lists; none where it has no value.
 ALWAYS_INLINE std::span<const Place> places_of(const Brain& b, const BrainDef& d, u32 memory) {
     const Memory* m = memory_of(b, d, memory);
@@ -408,6 +414,22 @@ void update_activity_from_schedule(Brain& b, const BrainDef& d, i64 game_time, S
     b.schedule_at = game_time;
     const u32 activity = scheduled();
     if (!is_active(b, activity)) set_active_if_possible(b, d, activity);
+}
+// ...and of one that is just made, by a class that gives it a schedule ("registerBrainGoals(brain)", the end of
+// Villager.makeBrain and refreshBrain): behind what it remembers - WORK asks for a job site -, and before its first tick, which
+// it would idle through.
+template <class Scheduled>
+void begin_schedule(Brain& b, const BrainDef& d, i64 game_time, Scheduled&& scheduled) {
+    if (d.type->schedule != mobs::kScheduleNone) update_activity_from_schedule(b, d, game_time, scheduled);
+}
+// The activity a schedule's keyframes have for this tick of a clock that has run for `ticks`: the last one the day has come to -
+// and before the first of them the one the day before ended with (LerpFunction.ofStep). IDLE of none.
+inline u32 activity_at(std::span<const mobs::ScheduleFrame> frames, i64 ticks) {
+    const i64 day = (ticks % 24000 + 24000) % 24000;  // Math.floorMod
+    u32 activity = frames.empty() ? u32{mobs::kActivityIdle} : u32{frames.back().activity};
+    for (const mobs::ScheduleFrame& f : frames)
+        if (day >= f.from) activity = f.activity;
+    return activity;
 }
 // Brain.clearMemories
 inline void clear_memories(Brain& b, const BrainDef& d) {

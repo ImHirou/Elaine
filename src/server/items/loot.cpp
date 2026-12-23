@@ -15,8 +15,8 @@
 //
 // What a table asks of the world besides the block: the tool (ItemStack.EMPTY where nobody held
 // one), whether an entity broke the block, the block above or below (the other half of a plant),
-// the block entity's name. There is no EXPLOSION_RADIUS: nothing here explodes with decay, so
-// whatever survives an explosion does and nothing decays.
+// the block entity's name - and how large the explosion was that took the block, where its drops decay
+// (EXPLOSION_RADIUS: the game rules *_explosion_drop_decay).
 //
 // The tables of containers (LootContextParamSets.CHEST) are run by the same rows: pools of
 // several rolls over entries drawn by weight, and functions that shape a whole stack -
@@ -264,7 +264,8 @@ struct Run {
                     if (test(rows::kRefs[c.a + i], of, first)) return true;
                 return false;
             case rows::cond::kInverted: return !test(c.a, of, first);
-            case rows::cond::kSurvivesExplosion: return true;  // ExplosionCondition without a radius
+            case rows::cond::kSurvivesExplosion:  // ExplosionCondition.test
+                return !ctx.explosion_radius || next_float() <= 1.0f / *ctx.explosion_radius;
             case rows::cond::kMatchBlock: return (of - first) / c.a % c.b == c.c;
             case rows::cond::kMatchTool: {  // ItemPredicate: of these items, with these enchantments
                 if (c.a != rows::kNone) {
@@ -556,10 +557,16 @@ struct Run {
                     put(d, std::move(stack));
                     break;
                 }
-                // ApplyExplosionDecay: by a radius no drop here has. And what a block entity that
-                // is kept as its tag would give its stack - what a shulker box holds - is not read:
-                // such a block drops as a plain stack.
-                case rows::func::kExplosionDecay:
+                case rows::func::kExplosionDecay: {  // ApplyExplosionDecay.run: each of the stack by itself
+                    if (!ctx.explosion_radius) break;
+                    const float probability = 1.0f / *ctx.explosion_radius;
+                    i32 left = 0;
+                    for (i32 k = 0; k < d.count; ++k) left += next_float() <= probability;
+                    d.count = left;
+                    break;
+                }
+                // What a block entity that is kept as its tag would give its stack - what a shulker box holds - is not
+                // read: such a block drops as a plain stack.
                 case rows::func::kCopyUnread:
                 default: break;
             }
@@ -853,7 +860,7 @@ bool never_drops(const ItemStack& stack) {
 // (`interact`), Block.dropFromBlockInteractLootTable: the same questions, another table. The block entity is the one at
 // `pos`: asked while it is still there.
 void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, std::vector<ItemStack>& out,
-                       u32 interact) {
+                       u32 interact, const float* radius) {
     struct Asked {
         Game* game;
         BlockPos pos;
@@ -868,6 +875,7 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
                       },
                       [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
                       [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
+    ctx.explosion_radius = radius;
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = interact ? loot::table_loot(ctx, interact, drops) : loot::block_loot(ctx, drops);
     for (u32 i = 0; i < n; ++i) {
@@ -927,7 +935,8 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
     const bool player_killed = vitals_of(row).by_player_time > 0;  // "lastHurtByPlayerMemoryTime > 0"
-    // shouldDropLoot: "!isBaby() && mob_drops" (the rule as it is made)
+    if (!mob_drops_) return;
+    // shouldDropLoot: "!isBaby() && getGameRules().get(MOB_DROPS)"
     if (const entity::Cold* c = ents_.cold(row); c && c->age < 0 && gen::entity_type::kInfo[ents_.type[row]].ageable) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
@@ -1067,6 +1076,7 @@ void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& to
         return;
     }
     if (hook != item::mining_hook::kInfested) return;
+    if (!block_drops_) return;
     // InfestedBlock.spawnInfestation: a silverfish comes out, unless the tool keeps it in - in a puff of smoke
     // ("level.addFreshEntity(silverfish); silverfish.spawnAnim()": said of it once it is shown).
     // ("EntityTypes.SILVERFISH.create(level, TRIGGERED)": none in peace - EntityType.canSpawn.)

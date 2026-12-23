@@ -23,7 +23,8 @@
 //
 // What a monster shows - its raised arms, a zombie that is a baby, a creeper's swelling, a spider at a wall -
 // is the entity's (entity::Cold::monster), set through entity::Store::set_monster; what its class counts - a
-// creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
+// creeper's fuse, how often a skeleton shoots - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn). How long it has drawn
+// is any mob's that uses something in a hand (server/mobs/item_use.cpp).
 //
 // What is NOT here:
 //   * a zombie under water that becomes a drowned (the drowned does not think);
@@ -32,9 +33,6 @@
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
-//   * the decay of what a creeper's blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
-//     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
-//   * the game rules mob_griefing and universal_anger: as they are made.
 #include <algorithm>
 #include <cmath>
 
@@ -553,6 +551,7 @@ void Game::explode_creeper(u32 slot) {
     vitals_of(row).dead = true;  // "this.dead = true": nothing of its own blast is done to it
     Blast blast = tnt_blast();
     blast.by_source = true;
+    blast.interaction = Blast::kMob;
     explode(ents_.x[row], ents_.y[row], ents_.z[row], radius, slot, &blast);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     creeper_cloud(row);  // spawnLingeringCloud (server/entities/clouds.cpp)
@@ -567,8 +566,7 @@ void Game::explode_creeper(u32 slot) {
 // && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
 // false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
 // true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
-// other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)" - and mob_drops is
-// as it is made here.)
+// other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)".)
 bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (source.cause == entity::kNoEntity) return true;
     const u32 killer = ents_.by_slot(source.cause);
@@ -578,7 +576,8 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (const auto fn = hooks_of(ents_.type[killer]).killed; UNLIKELY(fn != nullptr)) return fn(*this, killer, row, source);
     const ai::Mind* m = mind_of(source.cause);
     if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
-    if (!ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls) return true;
+    if (!mob_drops_ || !ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)
+        return true;
     if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return true;
     if (ai::Mind* now = mind_of(source.cause); now && is_a(*now, mobs::kClassCreeper))  // (the stacks are entities)
         own<CreeperOwn>(*now, mobs::kClassCreeper).dropped_skulls = true;
@@ -664,27 +663,6 @@ void Game::reassess_weapon(u32 row) {
         own<SkeletonOwn>(*m, mobs::kClassAbstractSkeleton).attack_interval =
             difficulty_ == Difficulty::kHard ? type.bow_hard : type.bow_normal;  // getHardAttackInterval, getAttackInterval
     m->absent &= ~(1u << (holds_bow ? bow : melee));
-}
-
-// LivingEntity.startUsingItem(hand), of a mob: what it holds there is in use from this tick of its on, and
-// whoever sees it sees it draw (DATA_LIVING_ENTITY_FLAGS: 1 using, 2 with the off hand).
-void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
-    if (equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand).empty() || (ents_.living_flags[row] & 1))
-        return;
-    SkeletonOwn& o = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton);
-    o.using_hand = static_cast<u8>(hand);
-    o.use_since = tick_count(row);
-    ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
-    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractStart);
-}
-
-// LivingEntity.stopUsingItem
-void Game::mob_stop_using(u32 row, ai::Mind& m) {
-    const bool was = ents_.living_flags[row] & 1;
-    ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1));
-    if (!was) return;
-    const u32 hand = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton).using_hand;
-    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
 }
 
 // AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
