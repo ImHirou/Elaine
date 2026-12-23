@@ -12,9 +12,9 @@
 //
 // What is NOT here:
 //   * the text filter (ServerPlayer.getTextFilter: a server without one passes everything, and then no page has a second form);
-//   * the selectors, scores and tags that a page may name (WrittenBookContent.resolve): a text that has them is none this server
-//     holds (text/component.hpp), and any other comes out of ComponentUtils.resolve as it went in - so to resolve a book is to
-//     mark it resolved, which is all vanilla does of one with a page that is too long, too.
+//   * the selectors and tags that a page may name (WrittenBookContent.resolve): a text that has them is none this server holds
+//     (text/component.hpp). A score in one is resolved (resolve_book, Game::Scores::resolve); any other text comes out of
+//     ComponentUtils.resolve as it went in.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"

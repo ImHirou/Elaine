@@ -240,7 +240,7 @@ class Hub {
     bool reloading_ = false, reload_again_ = false;
     std::vector<std::pair<Uuid, std::vector<u8>>> since_reload_;
     u64 names_written_ns_ = 0;  // usercache.json, last
-    WorldKept kept_;  // what world.json keeps: as the world was opened with it, then as each game last handed it over
+    WorldKept kept_;            // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
     bool conducting_ = false;

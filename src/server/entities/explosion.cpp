@@ -17,7 +17,7 @@
 // What is NOT here:
 //   * where a player goes when it is thrown is its client's to say: it is told, and its body here, which has the same
 //     velocity, goes nowhere (Game::tick_player_body);
-//   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
+//   * blocks that give experience when blown up by a player's TNT give none (who lit it is known: Game::tnt_owner);
 // (Its fire - Explosion.fire: a respawn anchor's - is server/blocks/fire.cpp's, explosion_fire.)
 #include <algorithm>
 #include <bit>
@@ -492,7 +492,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (info.kind != block_kind::kTnt) {
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
             // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =
-            // explosion.getIndirectSourceEntity() instanceof Player": nobody is known to have lit anything here.)
+            // explosion.getIndirectSourceEntity() instanceof Player": not asked here, so an ore gives none.)
             spawn_after_break(state, pos, ItemStack(), false);
             if (info.kind == block_kind::kBeehive)
                 hive_broken_by(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)

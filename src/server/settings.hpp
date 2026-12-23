@@ -14,7 +14,7 @@ struct Settings {
     std::string bind_ip = "0.0.0.0";  // server-ip
     u16 port = 25565;                 // server-port
     std::string motd = "A Minecraft Server";
-    u32 max_players = 500;             // max-players
+    u32 max_players = 500;  // max-players
     // No setting: how many operators there are who may come into a full server (bypassesPlayerLimit, which only ops.json says),
     // and so how many seats there are beside those. Set once, before anybody reads the settings (src/main.cpp).
     u32 spare_seats = 0;

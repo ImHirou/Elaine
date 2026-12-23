@@ -602,13 +602,13 @@ class Menu {
     // ResultContainer.recipeUsed, of the player's own menu and of the one that is open: which recipe made what is in its result
     // slot - of crafting, stonecutting or smithing, by the row (item::kNoRecipe: none).
     u32 used_[2] = {item::kNoRecipe, item::kNoRecipe};
-    bool placing_ = false;   // CraftingMenu.placingRecipe
-    ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
+    bool placing_ = false;               // CraftingMenu.placingRecipe
+    ItemStack own_carried_;              // the cursor of the player's own menu while another one is open
     ItemStack seen_[inv::kOffhand + 1];  // AbstractContainerMenu.lastSlots, by the inventory's index (look)
-    Sync own_;               // of the player's own menu
-    Sync open_;              // of the chest, furnace or crafting menu that is open
-    u64 told_ = 0;           // bytes of slots written for the client and not yet forgiven (told)
-    u64 worked_ = 0;         // bytes of components copied into what was made (worked)
+    Sync own_;                           // of the player's own menu
+    Sync open_;                          // of the chest, furnace or crafting menu that is open
+    u64 told_ = 0;                       // bytes of slots written for the client and not yet forgiven (told)
+    u64 worked_ = 0;                     // bytes of components copied into what was made (worked)
 };
 
 template <class Matches>

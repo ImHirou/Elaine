@@ -18,7 +18,6 @@
 // a menu does is server/items/inventory.cpp.
 //
 // What is NOT here:
-//   * comparators (affectNeighborsAfterRemoval, getAnalogOutputSignal): there are none;
 //   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
 //   * what a leaving player has on a menu's cursor or in a crafting grid is not dropped: a
 //     player's inventory is not kept either;

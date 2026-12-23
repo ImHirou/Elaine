@@ -9,9 +9,9 @@
 //   * where maps have led (StructureStart.references): the next map of a kind leads elsewhere.
 //
 // None of them can wait for mail, and all are cold - a container that is opened for the first
-// time, a map that is made - so they are behind a mutex: the third of the mutexes rule 1 of
-// AGENTS.md allows, with Reactor::run_on_loop's and the auth workers' queue. Nothing is added here
-// that a tick could want twice.
+// time, a map that is made - so they are behind a mutex, one of those that rule 1 of AGENTS.md
+// allows. Nothing is added here that a tick could want twice. (The scoreboard, which a tick may
+// write and tell of, is behind one of its own: records/scoreboard.hpp.)
 //
 // Whoever wants any of it holds it (Held) for as long as it reads and writes - a whole fill of a
 // container, which may make maps on its way - so that two games that open containers of one table

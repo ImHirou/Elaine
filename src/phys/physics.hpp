@@ -411,7 +411,7 @@ struct Body {
     // Entity.applyMovementEmissionAndPlaySound: a step was due as it moved (Entity.walkingStepSound, on step_on) or a
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
-    u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
+    u8 happened = 0;   // k*: a game event each, set here; whoever posts them takes it
     u8 fall_over = 0;  // Entity.resetFallDistance ran (kFallOver, kFallOverAhead) - set here, but for a fall that `landed` ends:
                        // the keeper of a player takes it (ServerPlayer.resetFallDistance), nobody else asks
     float splash_volume = 0;

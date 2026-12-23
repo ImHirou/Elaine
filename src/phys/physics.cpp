@@ -2537,7 +2537,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
     b.on_ground = own.on_ground = on_ground;
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
-    check_fall_damage(w, k, at, b, d[1]);  // doCheckFallDamage
+    check_fall_damage(w, k, at, b, d[1]);    // doCheckFallDamage
     if (d[1] > 0 && !b.landed) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
     return jumped;
