@@ -37,7 +37,7 @@ New files of `src/server/records/` and `tests/unit/records/` are found by CMake 
 `Player` in a `Crossing`; what the file that travels beside it says of it is not read). It holds **no stack, no row, no handle and no tick of
 a game** - whatever is a number of one of those is what a traveller may not carry (`dimensions.md`, "What crosses").
 
-On disk it is three runs of bytes at the end of the player's file (version 18), each written and read by its own class and begun with a
+On disk it is three runs of bytes near the end of the player's file (version 18; behind them stand the places of `Deeds`), each written and read by its own class and begun with a
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
@@ -66,6 +66,35 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
   with their game's next loop (difference 4 of `dimensions.md`).
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
   the rest. The log keeps what the slowest game or a traveller has not read yet.
+
+## What a body, a fight and a death say
+
+What `ServerPlayer`, `Player` and `LivingEntity` say of a player's body, where it is said here:
+
+- **A hit** (`entities/damage.cpp`): `after_magic` and `actually_hurt` count what resistance and golden hearts took and what got through, each
+  in tenths (`server::tenths`: `Math.round(x * 10.0F)`), of a player its own and of anything else its attacker's; `tell_of_hit` is the end of
+  `LivingEntity.hurtServer`, which every hit reaches that its cooldown let through - kept off whole or not, the end of its victim or not. What
+  an attack by hand dealt is another count (`damage_stats_and_hearts`: `Player.attack` and `stabAttack` alone): a `/damage`, an arrow and
+  thorns are in none of it.
+- **A death has two players behind it that need not be one.** Whoever is *credited* with it (`Tracks::kill_credit`: `getKillCredit`) has its
+  `mob_kills` / `player_kills` and `PLAYER_KILLED_ENTITY` by `Tracks::award_kill_score`, from `Game::die` and from `player_dies`; whoever *dealt the
+  last blow* has `killed` by `Game::killed_entity`, which no player's death comes to. A mob whose class ends some other way than by `Game::die` is
+  credited to nobody: give it that one.
+- **How far a player has gone** is asked of the places in `Player::deeds` (`records/deeds.hpp`), and those are `Game::Tracks`' alone
+  (`records/tracks.hpp`). `Tracks::tick` is what of `ServerPlayer.tick` looks at them. Whatever is added there must do nothing to a player
+  who stands: it runs for everybody in every tick.
+- **A player's fall ends by one function**: `Tracks::reset_fall_distance(g, row)`, never `body.fall_distance = 0` - `ServerPlayer.resetFallDistance`
+  asks how far that one was (`FALL_FROM_HEIGHT`), of whoever is alive. The physics cannot call it, so it says so: `phys::Body::fall_over`, which
+  `Tracks::moved` takes behind every call that moves a player's body. A new `resetFallDistance` in `src/phys` that a player can come to is
+  `end_fall(b)`. A landing is no such: the fall is over behind `Block.fallOn`, and whoever that killed has none to tell of - so whoever takes
+  `Body::landed` ends it.
+- **An effect's source** is the third argument of `add_effect`: `EFFECTS_CHANGED` has it. What goes together is one change (`remove_all_effects`).
+- **What is gone and vanilla still holds** goes by its type: a wind charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed
+  (`Pierced::killed`), whom a bolt struck.
+- `entered_nether_pos`, `last_explosion_impact_pos` and `current_explosion_impact_pos` with its grace are in the player's file, behind the three
+  runs of version 18. The rest of `Deeds` vanilla keeps nowhere either.
+
+Tried by `tests/integration/scenarios/sites_body.py`, against vanilla by `record_steps/sites_body.py` (parts `hits`, `deaths`, `changes`, `ways`).
 
 ## The test client and the probe
 
@@ -101,3 +130,8 @@ out by hand, without a server: run it after a change of either. What to know whe
 ## What is left out
 
 (Entered by whoever leaves it out, with why.)
+
+- **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
+  Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+- **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
+  has not. No advancement of the jar asks for a player there.
