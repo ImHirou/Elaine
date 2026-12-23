@@ -139,9 +139,10 @@ TEST(Wither, ABlueSkullIsShownBlue) {
     const u32 blue = tracker.spawn(entity_type::kWitherSkull, false, Uuid{9, 2}, 3, 64, 2, 0, 0, moved);
     store.set_dangerous(blue, true);
     tracker.tick(outs);
-    const auto shown = [&](u32 row) {
-        std::vector<std::vector<u8>> data;
-        for (const Packet& p : packets(out)) {
+    using Told = std::vector<std::vector<u8>>;
+    const auto shown = [&](const std::vector<Packet>& sent, u32 row) {
+        Told data;
+        for (const Packet& p : sent) {
             if (p.id != cbid::kSetEntityData) continue;
             proto::Reader r(p.body);
             if (static_cast<i32>(r.varint()) != store.net_id(row)) continue;
@@ -151,10 +152,16 @@ TEST(Wither, ABlueSkullIsShownBlue) {
     };
     const std::vector<u8> is_blue{ed::wither_skull::kDangerous, ed::serializer::kBoolean, 1, 0xFF};
     static_assert(ed::wither_skull::kDangerous == 8);  // (behind Entity's eight)
-    EXPECT_EQ(shown(blue), std::vector<std::vector<u8>>{is_blue});
-    store.set_dangerous(black, true), store.set_dangerous(blue, true);
+    // Twice, as in vanilla: with the pairing ("trackedDataValues = entity.getEntityData().getNonDefaultValues()", which leaves
+    // dirty what is), and with the first sendDirtyEntityData, for it was set before the skull was added ("packDirty").
+    std::vector<Packet> sent = packets(out);
+    EXPECT_EQ(shown(sent, blue), (Told{is_blue, is_blue}));
+    EXPECT_EQ(shown(sent, black), Told{});
+    store.set_dangerous(black, true), store.set_dangerous(blue, true);  // (the one is another from now on, and is told so once)
     tracker.tick(outs);
-    EXPECT_EQ(shown(black), std::vector<std::vector<u8>>{is_blue});
+    sent = packets(out);
+    EXPECT_EQ(shown(sent, black), Told{is_blue});
+    EXPECT_EQ(shown(sent, blue), Told{});
 
     store.vx[blue] = 0.5;
     store.flags[blue] |= entity::flag::kNeedsSync;
