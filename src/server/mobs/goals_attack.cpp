@@ -54,10 +54,6 @@ struct MeleeState {
 struct SwellState {
     u64 target;  // target: whom it was after as it began (an entity handle)
 };
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
-};
 struct LeapState {
     u64 target;
 };

@@ -6,8 +6,9 @@
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
-//   getPreferredWeaponType), Pig, Strider and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig, Strider and Camel
-//   (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
+//   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
+//   Strider, AbstractNautilus and Camel (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot,
+//   EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -18,7 +19,7 @@
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
 //     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...). A camel husk is not passed
-//     by: what its classes say of its slots is a camel's.
+//     by, nor a nautilus: what their classes say of their slots is here.
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -31,6 +32,7 @@
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "world/fluid.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -150,11 +152,16 @@ constexpr u32 kNone = entity::kNone;
 constexpr bool wears_saddle(u32 type) {
     return type == entity_type::kPig || type == entity_type::kStrider || entity::is_camel(type);
 }
+// AbstractNautilus: a saddle, and an armor on its body, each of one that is tame.
+constexpr bool is_nautilus(u32 type) { return type == entity_type::kNautilus || type == entity_type::kZombieNautilus; }
 
 // LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
-// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
-u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
+// Strider's STRIDER_SADDLE, AbstractNautilus's by whether it `isUnderWater()`, and Camel's "getSaddleSound()": CAMEL_SADDLE, a
+// camel husk's CAMEL_HUSK_SADDLE.
+u32 equip_sound(u32 type, u32 slot, const ItemStack& stack, bool under_water) {
     if (slot == eq::kSaddle) {
+        if (is_nautilus(type))
+            return under_water ? gen::sound::kItemNautilusSaddleUnderwaterEquip : gen::sound::kItemNautilusSaddleEquip;
         if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;
         if (type == entity_type::kStrider) return gen::sound::kEntityStriderSaddle;
         if (type == entity_type::kCamel) return gen::sound::kEntityCamelSaddle;
@@ -169,12 +176,12 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
 // a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
-// ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
+// ("isAlive() && !isBaby() && isTame()").
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     const entity::Cold* c = ents_.cold(row);
     if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
-    if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
+    if (slot >= eq::kBody && UNLIKELY(is_nautilus(type))) return is_tame(row) && !dead_or_dying(row) && !(c && is_small(row, *c));
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
         static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
@@ -203,8 +210,13 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
-        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f);
+        // Entity.isUnderWater: its eyes are (a nautilus alone asks)
+        const bool under_water = UNLIKELY(is_nautilus(type)) && slot == eq::kSaddle &&
+                                 world::water_around(world_, box_of(row), ents_.x[row],
+                                                     ents_.y[row] + static_cast<double>(size_of(row).eyes), ents_.z[row])
+                                     .eyes;
+        play_sound(equip_sound(type, slot, stack, under_water), gen::physics::kEntity[type].sound_source, ents_.x[row],
+                   ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
@@ -396,7 +408,7 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
         const u32 type = ents_.type[row];
         const bool mob = entity_type::kInfo[type].mob;
-        if (mob && mobs::kMobOf[type] == mobs::kNoMob && !entity::is_camel(type)) return false;
+        if (mob && mobs::kMobOf[type] == mobs::kNoMob && !entity::is_camel(type) && !is_nautilus(type)) return false;
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
         if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
         if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot
@@ -404,6 +416,8 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&
             ents_.horse_flag(row, entity::horse::kTame))
             return true;
+        // AbstractNautilus's: "slot == BODY || slot == SADDLE || super..." (of one that is not tame no such slot is: above)
+        if (UNLIKELY(is_nautilus(type)) && where >= eq::kBody) return true;
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

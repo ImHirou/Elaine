@@ -151,6 +151,7 @@ void Game::run_notes() {
             case Note::kMapBanner: map_banner(note, tail); break;
             case Note::kHookGone: on_hook_gone(note); break;
             case Note::kSeesCredits: holder_is_lost({note.who_hi, note.who_lo}); break;
+            case Note::kSays: say_to(note, tail); break;
             default: break;
         }
     }
@@ -629,6 +630,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
         watch_portal(pi);
     }
     mv.vitals = c.vitals;
+    if (c.vitals.has_last_damage)
+        mv.vitals.last_damage_stamp = c.vitals.last_damage_stamp - c.time + time_;  // (that game's clock)
     if (c.vitals.arrows != 0) ents_.make_cold(pi).arrows = c.vitals.arrows;  // (...what whoever sees it is shown of them)
     mv.born = entity_tick_ - c.age;
     // How it walks: on from where it was. And it is no new entity, whose first look at the water it is in makes no splash

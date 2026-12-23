@@ -477,6 +477,7 @@ PORTED_MIND = {
 #                 names it, where that is not the mob's own (a hoglin's: HoglinAi.getSoundForActivity)
 #     sounds      the registry of sound variants its sounds are of (getSoundSet), `sound_variants` True where an
 #                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
+#     own_sounds  the sounds of such a set that SoundSet has no place for (a wolf's growl): its family's emit has a table of them
 #     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
 #     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below),
 #                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value),
@@ -551,7 +552,8 @@ LLAMA_GOALS = [
     ("goal", 9, "RandomLookAroundGoal", "", {}),
     ("target", 1, "Llama$LlamaHurtByTargetGoal", "", {"alert": False}),
     # (super(llama, Wolf.class, 16, false, true, "!((Wolf) target).isTame()"))
-    ("target", 2, "Llama$LlamaAttackWolfGoal", "", {"target": "Wolf", "interval": 16, "must_see": False, "must_reach": True}),
+    ("target", 2, "Llama$LlamaAttackWolfGoal", "",
+     {"target": "Wolf", "interval": 16, "must_see": False, "must_reach": True, "selector": "wild wolf"}),      # (mobs/wolf.py has the word)
 ]
 PORTED_MOBS = {
     "PathfinderMob": {
@@ -1591,8 +1593,8 @@ PORTED_MOBS = {
             "playGallopSound": "ported", "getAmbientSound": "ported", "getDeathSound": "ported", "getEatingSound": "ported",
             "getHurtSound": "ported", "getAngrySound": "ported", "mobInteract": "ported", "canMate": "ported",
             "getBreedOffspring": "ported", "canUseSlot": "ported",
-            # (doHurtEquipment(source, damage, BODY): no armor of a horse wears - "damage_on_hurt": false of all of them.)
-            "hurtArmor": "left out: what a stack says that is made to wear, by its components (nothing a horse puts on does)",
+            # (doHurtEquipment(source, damage, BODY): of one whose components say that it wears - "damage_on_hurt": false of all the game has.)
+            "hurtArmor": "ported",
             "finalizeSpawn": "ported", "getDefaultDimensions": "engine",
         },
     },
@@ -1768,8 +1770,8 @@ CLASS_WORDS = 3      # gen::mobs::ClassMask: sixty-four classes a word
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
-                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
-                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
+                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "own_sounds": [],
+                "food": None, "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
                 "water_sensitive": False,
                 # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
                 # applyGravity), of a class that makes one; None: MoveControl. SmoothSwimmingLookControl(mob, maxYRotFromCenter).
@@ -2213,19 +2215,21 @@ def _check_goals(version: str) -> None:
                 f"       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
 
 
-def _sound_sets(data, registry: str, sound_ids: dict) -> tuple[list[tuple], int, bool]:
+def _sound_sets(data, registry: str, sound_ids: dict, own: list[str]) -> tuple[list[tuple], int, bool]:
     """The sets of a registry of sound variants, in the order of its ids: (the rows, the classic one's id, whether a
-    variant has a set for the grown and one for the young - then two rows a variant, the grown one's first)."""
+    variant has a set for the grown and one for the young - then two rows a variant, the grown one's first). `own`: the
+    sounds of a set that no other animal has (a class's `own_sounds`), which its family's own table is for."""
     names = data.entries(registry)
     rows, young = [], None
     for name in names:
         v = json.loads(data.zip.read(f"data/minecraft/{registry}/{name.split(':', 1)[1]}.json"))
         sets = [v["adult_sounds"], v["baby_sounds"]] if "adult_sounds" in v else [v]
-        if set(v) not in ({"adult_sounds", "baby_sounds"}, set(SOUND_KEYS[:4])) or young not in (None, len(sets) == 2):
+        if ("adult_sounds" in v and set(v) != {"adult_sounds", "baby_sounds"}) or young not in (None, len(sets) == 2):
             die(f"{registry}/{name}: not the sounds gen_mobs knows a variant to have ({sorted(v)})")
         young = len(sets) == 2
         for one in sets:
-            if not set(SOUND_KEYS[:4]) <= set(one) <= set(SOUND_KEYS):
+            # (A cat is not heard to step by its variant: gen_steps has what its class says.)
+            if not {*SOUND_KEYS[:3], *own} <= set(one) <= {*SOUND_KEYS, *own}:
                 die(f"{registry}/{name}: a sound set of {sorted(one)}")
             rows.append(tuple(sound_ids[one[k]] if k in one else None for k in SOUND_KEYS))
     if "minecraft:classic" not in names:
@@ -2889,7 +2893,7 @@ inline constexpr unsigned char kFloor[] = {
         ambient_id = sound_ids["minecraft:" + ambient] if ambient else None
         if facts["sounds"]:
             if facts["sounds"] not in sets_of:
-                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids)
+                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids, facts["own_sounds"])
                 sets_of[facts["sounds"]] = (len(sound_sets), classic, young, len(rows) // (2 if young else 1))
                 sound_sets.extend(rows)
             sounds, sound_default, young_sounds, sound_count = sets_of[facts["sounds"]]

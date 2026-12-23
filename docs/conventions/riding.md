@@ -280,7 +280,7 @@ one, a dispenser) and `physics_probe` (the run).
 
 ## Not here
 
-Who rides a happy ghast by its harness; a wolf's armor under its owner's shears, a nautilus that is tame; `NewMinecartBehavior`
+Who rides a happy ghast by its harness; who rides a nautilus that is tame (its saddle goes on: `can_use_slot`); `NewMinecartBehavior`
 (an experiment that is off).
 
 ## A boat

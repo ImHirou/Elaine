@@ -34,8 +34,9 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   player rows is turned by a pull and no more: its velocity is nought on the server, and its client knows of no pull. It snaps as any.
 - **A dispenser's shears** cut the leads of the first in the block that has any, of what does not live too (`living_in_block(...,
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
-- **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
-  yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
+- **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` asks
+  `neutral_of` and `angry` (a wolf's "!isAngry()"); `kCanUnlessMobRides` answers yes: what rides comes with whoever ports it -
+  `can_be_leashed` is the place.
 - **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.

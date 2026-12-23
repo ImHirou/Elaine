@@ -2,7 +2,7 @@
 // Whose a mob is, and what it does for being tame (docs/conventions/taming.md), each function by the method it follows (26.3):
 //   OwnableEntity (getOwner, getRootOwner), EntityReference (getEntity, readWithOldOwnerConversion),
 //   TamableAnimal (tame, setTame, setOwner, setOrderedToSit, feed, isOwnedBy, considersEntityAsAlly, unableToMoveToOwner,
-//   shouldTryTeleportToOwner, tryToTeleportToOwner, teleportToAroundBlockPos, maybeTeleportTo, canTeleportTo,
+//   shouldTryTeleportToOwner, tryToTeleportToOwner, teleportToAroundBlockPos, maybeTeleportTo, canTeleportTo, die,
 //   readAdditionalSaveData, addAdditionalSaveData), Entity.isAlliedTo, Mob.usePlayerItem, DyeColor.getMixedColor,
 //   LivingEntity (setLastHurtMob, getLastHurtMob, getLastDamageSource)
 // Its goals are goals_tame.cpp's. What a class below TamableAnimal says otherwise is a hook of its own (class_hooks.hpp).
@@ -104,9 +104,12 @@ void Game::use_up_food(u32 row, u32 pi, u32 hand) {
     consume(pi, hand);
 }
 
+// playEatingSound: a class's own (a nautilus's, "makeSound(...)") - or a cat's, the one of them that has a sound of its variant
+// for it: "playSound(getSoundSet().eatSound().value(), 1.0f, 1.0f)", which draws no pitch. (Animal's is nothing: a wolf is not
+// heard.)
 void Game::tame_eats(u32 row) {
     if (const auto fn = hooks_of(ents_.type[row]).eats) return fn(*this, row);
-    if (const mobs::SoundSet* set = sound_set(row); set && set->eat != mobs::kNoSound) make_sound(row, set->eat);
+    if (const mobs::SoundSet* set = sound_set(row); set && set->eat != mobs::kNoSound) mob_play_sound(row, set->eat, 1.0f, 1.0f);
 }
 
 // "foodProperties = itemStack.get(FOOD); usePlayerItem(player, hand, itemStack); heal(foodProperties != null ? healingFactor *
@@ -276,11 +279,6 @@ const float* Game::malus_of(u32 row, const ai::Mind* mind) const {
 
 // ---------------------------------------------------------------------------- its young
 
-bool Game::tame_pair(u32 row, u32 partner) const {
-    const auto fn = hooks_of(ents_.type[row]).may_mate;
-    return fn == nullptr || fn(*this, row, partner);
-}
-
 // What the getBreedOffspring of a wolf, a cat, a nautilus says of the young one: "if (isTame()) { baby.setOwnerReference(
 // getOwnerReference()); baby.setTame(true, true); }" - `row`: whose turn it is of the two. (spawn_offspring makes it so.)
 void Game::tame_offspring(u32 row, Offspring& young) const {
@@ -318,6 +316,45 @@ void Game::write_tame_tag(u32 row, nbt::Writer& w, bool all) const {
     const entity::Cold* c = ents_.cold(row);
     if (c && c->owner.some) put_uuid(w, "Owner", c->owner.id);
     if (const bool sits = c && c->told_to_sit; all || sits) w.put_byte("Sitting", sits);
+}
+
+// ---------------------------------------------------------------------------- its death
+
+// die, ahead of LivingEntity's: "if (level.getGameRules().get(SHOW_DEATH_MESSAGES) && getOwner() instanceof ServerPlayer player)
+// player.sendSystemMessage(getCombatTracker().getDeathMessage())" - the rule is as it is made, on. An owner in another dimension
+// is told there: by a note, a loop later.
+void Game::tell_owner_of_death(u32 row) {
+    const entity::Ref owner = owner_ref(row);
+    if (LIKELY(!owner.some)) return;
+    if (const u32 who = owner_of(row); who != kNone) {
+        if (who < players_.size()) system_message(who, death_message(row));
+        return;
+    }
+    if (!others_.who(owner.id)) return;
+    base::ByteBuf message;
+    death_message(row).encode(message);
+    Note note;
+    note.kind = Note::kSays;
+    note.to = Note::kWhoHas;
+    note.who_hi = owner.id.hi, note.who_lo = owner.id.lo;
+    send_note(note, {message.data, message.len});
+}
+
+// A message for a player of this game from another one: ServerPlayer.sendSystemMessage. (Who is out of the level - dead, and not
+// back yet - is nobody to EntityReference.getEntity: "resolved.isRemoved()".)
+void Game::say_to(const Note& note, std::span<const u8> message) {
+    const Uuid who{note.who_hi, note.who_lo};
+    u32 pi = 0;
+    while (pi < players_.size() && !(players_[pi].uuid == who)) ++pi;
+    if (pi == players_.size() || (dirty_[pi] & kLeaving)) {
+        // It has left this game since: the hub knows for where. (One that is nowhere is not asked for for ever.)
+        if (note.hops >= 3) return;
+        Note again = note;
+        ++again.hops;
+        return send_note(again, message);
+    }
+    if ((ents_.flags[pi] & entity::flag::kGone) || chat_visibility_[pi] == sb::ClientInformation::kChatHidden) return;
+    try_write_packet(out(pi), players_[pi].threshold, cb::SystemChatComponent{message, false});
 }
 
 // ---------------------------------------------------------------------------- whom it hurt last, and what hurt it

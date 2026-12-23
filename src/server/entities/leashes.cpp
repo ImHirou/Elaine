@@ -72,8 +72,12 @@ bool Game::can_be_leashed(u32 row) const {
     };
     switch (r.can) {
         case leashes::kCanAlways: return true;
-        // Wolf.isAngry, AbstractNautilus.isAggravated: none of them has a mind here to be angry with.
-        case leashes::kCanUnlessAngry: return type != entity_type::kZombieNautilus || !mob_sits_on(row);
+        case leashes::kCanUnlessAngry: {
+            // Wolf.isAngry. (AbstractNautilus.isAggravated: none of them has a mind here to be angry with.)
+            if (const ai::Mind* m = mind_of(ents_.slot[row]))
+                if (const NeutralOwn* n = neutral_of(*m); n && angry(*n)) return false;
+            return type != entity_type::kZombieNautilus || !mob_sits_on(row);
+        }
         case leashes::kCanUnlessMobRides:  // "!isMobControlled()" - and ZombieHorse's: "isTamed() || ..."
             return !mob_sits_on(row) || (type == entity_type::kZombieHorse && ents_.horse_flag(row, entity::horse::kTame));
         case leashes::kCanWithBody: {  // SulfurCube.hasBodyItem

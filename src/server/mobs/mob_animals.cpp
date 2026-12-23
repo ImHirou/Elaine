@@ -164,7 +164,8 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
     }
     if (group.kind == SpawnGroup::kAgeable) {
-        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
+        if (group.size > 0 && group.baby_chance > 0.0f && random_float() <= group.baby_chance)
+            set_age(row, baby_start_age(ents_.type[row]));
         if (group.size < 255) ++group.size;
     }
 }
@@ -752,9 +753,18 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if (used != Used::kPass) return used;
         if ((row = ents_.by_slot(its_slot)) == kNone) return Used::kPass;
     }
-    const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
-    if (!mob_ptr) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
-    const mobs::Mob& mob = *mob_ptr;
+    if (!mob_of(ents_.type[row])) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
+    if (const auto fn = hooks_of(ents_.type[row]).interact; UNLIKELY(fn != nullptr)) {
+        const u32 slot = ents_.slot[row];
+        if (Used used = Used::kPass; fn(*this, pi, row, hand, used)) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+    }
+    return mob_interact_shared(pi, row, hand);
+}
+
+// ...and what is not behind a hook of its class (class_hooks.hpp): "super.mobInteract(player, hand)" of one that has it.
+Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
+    const mobs::Mob& mob = *mob_of(ents_.type[row]);
     Player& p = players_[pi];
     const ItemStack held =
         hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];  // (a copy: the hand changes)
@@ -763,10 +773,6 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     const i32 age = age_of(row);
     const bool baby = age < 0 && can_be_baby(ents_.type[row]);  // (isBaby: a frog is none at any age)
     const ClassHooks& own_code = hooks_of(ents_.type[row]);
-    if (UNLIKELY(own_code.interact != nullptr)) {
-        if (Used used = Used::kPass; own_code.interact(*this, pi, row, hand, used)) return used;
-        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
-    }
 
     // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
     // and worn by it, or used up.

@@ -1116,6 +1116,7 @@ void Game::remove_entity(u32 slot, bool leaves) {
     else if (UNLIKELY(type == entity_type::kPig || type == entity_type::kStrider))
         mount_gone(slot);
     if (UNLIKELY(merchants_.find(slot) != nullptr)) merchant_gone(slot);
+    if (UNLIKELY(!fights_.none())) fights_.drop(slot);
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);

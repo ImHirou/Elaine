@@ -175,7 +175,8 @@ struct ClassHooks {
     bool (*flies_to_owner)(const Game& g, u32 row) = nullptr;
 
     // ---- a hand on it, and what it takes up
-    // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked (Game::mob_interact goes on).
+    // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked (Game::mob_interact goes on). One
+    // that does something behind those asks them itself: Game::mob_interact_shared is "super.".
     bool (*interact)(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) = nullptr;
     // playEatingSound, where that is not the eating sound of its sound variant
     void (*eats)(Game& g, u32 row) = nullptr;

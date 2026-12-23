@@ -1954,7 +1954,7 @@ def lp_vec3(v: tuple) -> bytes:
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
                                                "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
-                                               "kZombieNautilusVariant")}
+                                               "kWolfVariant", "kWolfSoundVariant", "kZombieNautilusVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -2001,6 +2001,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64()) if r.bool() else None
         elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
             value = r.varint() or None
+        elif ser == SERIALIZER["kOptionalLivingEntityReference"]:   # whether there is one, then a UUID (whose an animal is)
+            value = r.uuid() if r.bool() else None
         elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)
             told = r.varint()
             value = told - 1 if told else None

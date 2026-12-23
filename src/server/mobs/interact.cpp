@@ -165,7 +165,13 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     if (!may_use(pi, held)) return Used::kFail;
     u32 slot;
     if (ageable) {
-        slot = spawn_offspring(mob.offspring, x, y, z, offspring_of(row, row));
+        const Offspring young = offspring_of(row, row);
+        u32 made = mob.offspring;
+        if (UNLIKELY(young.type != ~0u)) {  // (its class's getBreedOffspring says which, or that there is none: Game::breed)
+            if (young.type == mobs::kNoOffspring || !can_be_baby(young.type) || !can_spawn(young.type)) return Used::kPass;
+            made = young.type;
+        }
+        slot = spawn_offspring(made, x, y, z, young);
     } else {
         slot = summon(type, x, y, z, 0.0f);
         const u32 baby = ents_.by_slot(slot);
@@ -192,10 +198,10 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
-// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs.
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
+// and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color"
+// ("setColor": its wool stays shorn or not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind,
+// Villager and ZombieVillager "villager/variant", and the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -219,6 +225,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
         case entity_type::kChicken:
             variant = co::kChickenVariant, sound = co::kChickenSoundVariant;
             variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
+            break;
+        case entity_type::kWolf:
+            variant = co::kWolfVariant, sound = co::kWolfSoundVariant;
+            variants = reg::wolf_variant::kCount, sounds = reg::wolf_sound_variant::kCount;
+            if (const i32 collar = value(co::kWolfCollar, 16); collar >= 0) ents_.set_shown(row, ed::wolf::kCollarColor, collar);
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;

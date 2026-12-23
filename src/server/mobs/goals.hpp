@@ -127,6 +127,11 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// AvoidEntityGoal, and every class of it.
+struct AvoidState {
+    ai::Path* path;  // path: from canUse to start
+    u64 to_avoid;    // toAvoid: an entity handle
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
