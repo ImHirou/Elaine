@@ -3492,6 +3492,16 @@ class Game {
         push_grid_.for_each(x0, z0, x1, z1, look);
         still_grid_.for_each(x0, z0, x1, z1, look);
     }
+    // Level.getEntitiesOfClass(ServerPlayer.class, area), which a trigger is said to: `fn(pi)`, of who watches not
+    // (NO_SPECTATORS), nor of who is out of the level. Through the players and not the grids: a crafter asks with everything it
+    // throws out, and may stand among a farm's mobs. Where they are - three columns - is asked first, a Player of who is about.
+    template <class Fn>
+    void players_in(const world::Aabb& area, Fn&& fn) const {
+        for (u32 pi = 0; pi < players_.size(); ++pi)
+            if (UNLIKELY(in_search(pi, area)) && !(ents_.flags[pi] & entity::flag::kGone) && !players_[pi].spectator() &&
+                world::intersects(area, box_of(pi)))
+                fn(pi);
+    }
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
@@ -4162,9 +4172,9 @@ class Game {
     ItemStack brushable_item(u32 keep) const;
     void set_brushable_item(u32 gadget, const ItemStack& stack);
     void show_brushable(proto::BlockPos pos);
-    void unpack_brushable(u32 gadget, proto::BlockPos pos);
+    void unpack_brushable(u32 gadget, proto::BlockPos pos, u32 by);
     void tick_brushable(world::BlockState state, proto::BlockPos pos);
-    bool brush_block(proto::BlockPos pos, u32 direction);
+    bool brush_block(u32 pi, proto::BlockPos pos, u32 direction);
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
@@ -4536,7 +4546,7 @@ class Game {
     // The crafter (server/redstone/dispensers.cpp)
     void crafter_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void crafter_dispense(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    void crafter_dispense_item(u32 id, proto::BlockPos pos, u32 front, ItemStack stack);
+    void crafter_dispense_item(u32 id, proto::BlockPos pos, u32 front, ItemStack stack, u32 recipe);
     world::BlockState crafter_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     void tick_crafters();
     // server/redstone/rails.cpp
@@ -4829,6 +4839,7 @@ class Game {
     static float vibration_distance(const Gadget& g, double x, double y, double z);
     bool would_choose(const Vibrations& v, u32 event, float distance) const;
     bool vibration_audible(u8 flags, u32 who, world::BlockState state) const;
+    void sneaks_by(u32 pi, proto::BlockPos at, i32 r, bool sensors, bool wardens);
     void ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source, i8& wool);
     void schedule_vibration(u32 gadget, u32 event, double x, double y, double z, const EventSource& source);
     void force_vibration(u32 gadget, u32 event, u32 who);

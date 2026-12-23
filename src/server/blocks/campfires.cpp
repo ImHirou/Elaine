@@ -13,7 +13,7 @@
 // Chest::num; what a client is shown is the block entity's update tag (show_items). No hopper reaches them:
 // CampfireBlockEntity is no Container.
 //
-// What is NOT here: statistics. (A splash of water puts one out: Game::douse_fire, server/entities/potions.cpp.)
+// (A splash of water puts one out: Game::douse_fire, server/entities/potions.cpp.)
 #include "item/codec.hpp"
 #include "item/food.hpp"
 #include "item/recipes.hpp"
@@ -125,6 +125,7 @@ Game::Used Game::use_campfire(u32 pi, BlockPos pos, BlockState state, const Bloc
             world_.mark_dirty(pos.x, pos.z);
             container_changed(pos);
             world_.block_changed(pos.x, pos.y, pos.z);
+            award_stat(pi, stat::gen::kInteractWithCampfire);
             return Used::kSuccessServer;
         }
         return Used::kConsume;

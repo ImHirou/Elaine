@@ -18,13 +18,11 @@
 //
 // A catalyst's block entity is a Gadget (the cursors of one that has any: Game::spreads_); a chunk keeps
 // them (server/save/persist.cpp, record kCatalyst), and `/data get` shows them as vanilla saves them.
-//
-// What is NOT here:
-//   * the advancement of a kill beside a catalyst.
 #include <algorithm>
 #include <cmath>
 
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/shapes.hpp"
 
@@ -410,12 +408,28 @@ i32 Game::death_experience(u32 row) {
 // : this)"): what it would have left, and will leave none of.
 void Game::catalyst_hears_death(u32 gadget, u32 row, double x, double y, double z) {
     if (row == kNone || !living(row)) return;
-    bool& taken = vitals_of(row).experience_taken;
-    if (taken) return;
+    if (vitals_of(row).experience_taken) return;
     const i32 experience = death_experience(row);
-    if (should_drop_experience(row) && experience > 0)
+    if (should_drop_experience(row) && experience > 0) {
         add_sculk_cursors(gadget, {floor_int(x), floor_int(y + 0.5), floor_int(z)}, experience);
-    taken = true;  // skipDropExperience
+        // tryAwardItSpreadsAdvancement: whoever hurt it last, if that is a player, and by what - "mob.getLastDamageSource() ==
+        // null ? level.damageSources().playerAttack(player) : mob.getLastDamageSource()". (Vanilla has the blow before this one
+        // on record yet, or none; here the one it dies of is, by its kind and whose it was. No advancement of the jar asks
+        // which.)
+        if (const u32 by = last_hurt_by_mob(row); by < players_.size()) {
+            DamageSource blow;
+            const entity::Vitals& v = vitals_of(row);
+            if (last_damage(row, 40)) {
+                blow.type = v.last_damage_type;
+                if (const u32 cause = ents_.resolve(v.last_damage_by); cause != kNone) blow.cause = ents_.slot[cause];
+            } else {
+                blow.type = gen::damage::kPlayerAttack;
+                blow.cause = blow.direct = ents_.slot[by];
+            }
+            Criteria::kill_mob_near_sculk_catalyst(*this, by, row, blow);
+        }
+    }
+    vitals_of(row).experience_taken = true;  // skipDropExperience
     // bloom: lit for eight ticks, a pair of souls over it, and heard.
     const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
     const BlockState lit = static_cast<BlockState>(props::sculk_catalyst::kFirst);

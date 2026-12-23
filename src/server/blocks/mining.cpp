@@ -131,8 +131,8 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         const BlockState state = state_for_client(pos);
         if (!world::is_air(state)) {
             // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
-            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's and the
-            // redstone ore's (server/blocks/clicked.cpp) - the note block's is no class that is ported.
+            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's, the redstone
+            // ore's and the note block's (server/blocks/clicked.cpp).
             attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
@@ -284,7 +284,11 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     }
     if (creative) return true;
     mine_block(pi, adjusted);
-    if (changed && can_destroy) player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
+    if (changed && can_destroy) {
+        award_stat(pi,
+                   stat::mined(world::block_of(adjusted)));  // Block.playerDestroy: "Stats.BLOCK_MINED.get(this)", of a plant too
+        player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
+    }
     mined_.clear();
     return true;
 }
@@ -484,8 +488,8 @@ void Game::show_worn() {
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
-// then its spawnAfterBreak; no statistic), which costs the player a little (FoodConstants.EXHAUSTION_MINE) - and the classes
-// that have their own.
+// then its spawnAfterBreak; the statistic is counted by destroy_block, which knows whose), which costs the player a little
+// (FoodConstants.EXHAUSTION_MINE) - and the classes that have their own.
 void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStack& tool) {
     cause_exhaustion(pi, food::kExhaustionMine);
     for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));

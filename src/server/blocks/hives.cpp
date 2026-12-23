@@ -16,7 +16,7 @@
 // makes them leave at once - the hive broken, fire beside it, honey taken without smoke under it, an explosion of TNT, a
 // creeper or a wither - asks neither.
 //
-// Not here: statistics, the advancements, the honey that drips (the client's), what an operator is told of a hive
+// Not here: the honey that drips (the client's), what an operator is told of a hive
 // (registerDebugValues: DebugSubscriptions.BEE_HIVES - a value of a block, and this server tells none of any).
 #include <algorithm>
 #include <bitset>
@@ -30,6 +30,7 @@
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -593,6 +594,7 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
     } else {
         return Used::kPass;
     }
+    award_stat(pi, stat::used(held.item()));
     // Without smoke: "if (hiveContainsBees(level, pos)) angerNearbyBees(level, pos)", then resetHoneyLevel and
     // emptyAllLivingFromHive (EMERGENCY) of the state it had; with it the honey is gone, and that is all.
     const bool calm = smoky(pos);
@@ -625,15 +627,20 @@ void Game::hive_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
 }
 
 // BeehiveBlock.playerDestroy, behind Block's: the bees that were in it out - unless the tool keeps them in, and its
-// drop carries them -, its comparators told (Containers.updateNeighboursAfterDestroy), and the bees about it angered.
+// drop carries them -, its comparators told (Containers.updateNeighboursAfterDestroy), and the bees about it angered. How many
+// are in it then is the player's advancement ("beehiveBlockEntity.getOccupantCount()").
 void Game::hive_destroyed(u32 pi, BlockPos pos, BlockState state, const ItemStack& tool) {
     Hive gone = std::move(hive_leaving_);  // (no entry of hives_ any more: whoever stays in is gone with it)
     hive_leaving_ = {};
-    if (item::prevents_bee_spawns(tool)) return;
-    gone.gadget = kNone;
-    release_bees(pos, state, gone, BeeRelease::kEmergency, pi);
-    update_neighbour_for_output_signal(pos, world::block_of(state));
-    anger_bees_near(pos);
+    const bool ours = gone.gadget != kNone;  // "blockEntity instanceof BeehiveBlockEntity"
+    i32 in_it = static_cast<i32>(gone.bees.size());
+    if (!item::prevents_bee_spawns(tool)) {
+        gone.gadget = kNone;
+        in_it -= static_cast<i32>(release_bees(pos, state, gone, BeeRelease::kEmergency, pi));
+        update_neighbour_for_output_signal(pos, world::block_of(state));
+        anger_bees_near(pos);
+    }
+    if (ours) Criteria::bee_nest_destroyed(*this, pi, state, tool, in_it);
 }
 
 // BeehiveBlock.getDrops, of who broke it (LootContextParams.THIS_ENTITY): what TNT, a creeper, a wither or its skull or a

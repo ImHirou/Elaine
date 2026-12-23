@@ -414,12 +414,14 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         if (kind == block_kind::kWallHangingSign && !same_axis(last_use_face_, sign_facing(state))) return Used::kPass;
     }
 
-    // ---- useItemOn: a SignApplicator in the hand - a dye, an ink sac, a glow ink sac, a honeycomb
+    const bool may_build = players_[pi].may_build();
+    // ---- useItemOn: a SignApplicator in the hand - a dye, an ink sac, a glow ink sac, a honeycomb -, of who may build:
+    // "signApplicator != null && player.mayBuild()"
     const u32 item = held.empty() ? 0 : held.item();
     const item::Patches::Found dye = held.empty() ? item::Patches::Found{} : item::effective(held, comp::kDye);
     const bool dye_item = !held.empty() && item::default_of(item, comp::kDye).has;  // DyeItem
     const bool applicator = dye_item || item == it::kInkSac || item == it::kGlowInkSac || item == it::kHoneycomb;
-    if (applicator && !sign.waxed && !others) {
+    if (applicator && may_build && !sign.waxed && !others) {
         Side text = read_side(sign.text[side]);
         bool applied = false;
         if (item == it::kHoneycomb) {  // canApplyToSign: always. setWaxed(true)
@@ -447,6 +449,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         if (applied) {
             sign_changed(data);
             click_commands();
+            award_stat(pi, stat::used(held.item()));
             game_event(events::kBlockChange, pos, pi, world_.block(pos.x, pos.y, pos.z));
             consume(pi, hand);  // itemStack.consume
             return Used::kSuccess;
@@ -461,7 +464,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         return Used::kSuccessServer;
     }
     if (ran) return Used::kSuccessServer;
-    if (!others && editable(read_side(sign.text[side]))) {
+    if (!others && may_build && editable(read_side(sign.text[side]))) {
         open_sign_editor(pi, data, front);
         return Used::kSuccessServer;
     }
