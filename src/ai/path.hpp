@@ -39,6 +39,7 @@ struct Walker {
     bool can_float = false;           // NodeEvaluator.canFloat: a FloatGoal sets it
     bool can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool stands_on_lava = false;  // LivingEntity.canStandOnFluid: a strider's, of lava
+    bool level_steps = false;     // PathFinder.distance: "from.distanceToXZ(to)", a warden's - up or down is no way at all
     float max_up_step;            // maxUpStep(): its STEP_HEIGHT
     i32 max_fall;                 // Mob.getMaxFallDistance(): its health, its target and the difficulty are in it
     const float* malus;           // Mob.getPathfindingMalus by PathType: a row of gen::mobs::kMalus, or the mind's own

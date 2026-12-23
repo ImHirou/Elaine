@@ -36,6 +36,7 @@ enum class SpawnReason : u8 {
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
     kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
     kEvent,         // ...and of a raid's wave (EVENT: Raid.joinRaid), of which a raider's class asks
+    kTriggered,     // a warden that a shrieker calls up (TRIGGERED), of which its class asks
 };
 
 // SpawnUtil.Strategy: on what Game::try_spawn_mob puts somebody.
