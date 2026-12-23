@@ -12823,7 +12823,7 @@ def time_of_day(srv: Server):
     assert suggestions(a, "/time of the_end query ") == (23, 0, ["time"])
     assert suggestions(a, "/time set x", request=77) == (0, 0, [])
     assert suggestions(b, "/time set ") == (0, 0, [])           # not Bob's command: nothing
-    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm"])
+    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm", "trigger"])
     # One answer a tick, to the latest question.
     a.send_together(("command_suggestion", varint(1) + mc.mc_str("/time set d")), ("command_suggestion", varint(2) + mc.mc_str("/time set m")))
     r = a.expect("command_suggestions")
@@ -25727,6 +25727,8 @@ def _in_chunk(world: str, cx: int, cz: int, what: bytes) -> bool:
         with open(os.path.join(world, "chunks", "minecraft", "overworld", f"r.{cx >> 5}.{cz >> 5}.rgn"), "rb") as f:
             file = f.read()
     except FileNotFoundError:
+        return False
+    if len(file) < 16 + 16 * 32 * 32:       # (it is just made, and its table is on its way)
         return False
     sector, length, _, crc = struct.unpack_from("<4I", file, 16 + 16 * ((cx & 31) + (cz & 31) * 32))
     stored = file[sector * 512:sector * 512 + length]
