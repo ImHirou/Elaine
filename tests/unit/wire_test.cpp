@@ -2133,6 +2133,8 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     check(id::kPlayerCommand, Widest().var(1).var(6).var(1), sb::PlayerCommand::decode);
     check(id::kPlayerInput, Widest().raw(1), sb::PlayerInput::decode);
     check(id::kPunch, Widest(), sb::Punch::decode);
+    check(id::kRecipeBookChangeSettings, Widest().var(3).raw(2), sb::RecipeBookChangeSettings::decode);
+    check(id::kRecipeBookSeenRecipe, Widest().var(1), sb::RecipeBookSeenRecipe::decode);
     check(id::kRenameItem, Widest().text(32767), sb::RenameItem::decode);
     check(id::kSetBeacon, Widest().raw(1).var(1).raw(1).var(1), sb::SetBeacon::decode);
     check(id::kSetCarriedItem, Widest().raw(2), sb::SetCarriedItem::decode);

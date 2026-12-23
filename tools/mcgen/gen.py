@@ -20,6 +20,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   block_tables.hpp    COLD per-block / per-item / collision-shape tables (include from one .cpp)
   recipes.hpp         crafting and cooking recipes (gen_game.py; include from one .cpp)
   update_recipes.bin  pre-serialized play `update_recipes` packet body (recipe property sets)
+  recipe_book.hpp     the recipes by their numbers, and what a recipe book shows of each: recipe_book.bin (gen_recipe_book.py)
   static_ids.hpp      menu, block entity type and debug subscription ids, the sounds and particles the server sends
   command_data.hpp    what commands look up by name: argument type ids, block properties, item
                       names, which entities can be summoned (gen_commands.py; one .cpp includes it)
@@ -84,6 +85,7 @@ import gen_poi
 import gen_mining
 import gen_physics
 import gen_raids
+import gen_recipe_book
 import gen_riding
 import gen_spawning
 import gen_stats
@@ -4039,6 +4041,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                               synced, flatten_tags, game)
     tables.update(recipes.emit(hdr, packets))
     stats.update(tables.pop("_stats"))
+    tables.update(gen_recipe_book.emit(hdr, version, recipes, static_regs))
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)
     tables["command_data.hpp"] = gen_commands.emit_command_data(hdr, d, static_regs, blocks)
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)

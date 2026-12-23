@@ -87,6 +87,8 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kPlayerInput, 1);
     read(id::kPlayerLoaded, 0);
     read(id::kPunch, 0);
+    read(id::kRecipeBookChangeSettings, kVar + 2 * kBool);
+    read(id::kRecipeBookSeenRecipe, kVar);
     read(id::kRenameItem, kUtf);
     read(id::kSelectTrade, kVar);
     read(id::kSetBeacon, 2 * (kBool + kVar));
@@ -113,8 +115,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     unread(id::kJigsawGenerate, kPos + kVar + kBool);
     unread(id::kLockDifficulty, kBool);
     unread(id::kPong, 4);
-    unread(id::kRecipeBookChangeSettings, kVar + 2 * kBool);
-    unread(id::kRecipeBookSeenRecipe, kVar);
     unread(id::kResourcePack, kUuid + kVar);
     unread(id::kSeenAdvancements, kVar + kUtf);
     unread(id::kSetGameRule, kAnyFrame);
