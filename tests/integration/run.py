@@ -40505,7 +40505,7 @@ def _many(a: Client, kind: str, tag: str) -> int:
 
 # What of a mob is drawn as it is made, by the constructor of its class or its finalizeSpawn - on normal, in a new world, where the
 # special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
-DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
+DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
@@ -40527,7 +40527,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
-NO_ANGER_AS_MADE = {"bee"}
+NO_ANGER_AS_MADE = {"bee", "wolf"}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
@@ -40567,8 +40567,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, which is made to, picks things up, and whether a bat
-    hangs."""
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox and a panda, which are made to, pick things up,
+    and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40600,7 +40600,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
-        if kind == "dolphin":
+        if kind in ("dolphin", "fox", "panda"):
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
             assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
