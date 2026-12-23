@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Where a structure says itself what spawns in it (Structure.spawnOverrides: nothing at all in a trial chamber, its own
-// monsters in a fortress): the boxes of those structures, cut to a chunk, for the chunk to keep (world::StructureBox).
-// Vanilla asks the starts a chunk refers to, which its chunks keep for good; here they are gone once the chunks about them
-// are made, and whoever spawns mobs in a chunk asks that chunk alone (server/mobs/spawning.cpp).
+// monsters in a fortress), and where an advancement is for being in one (a stronghold, an end city): the boxes of those
+// structures, cut to a chunk, for the chunk to keep (world::StructureBox).
+// Vanilla asks the starts a chunk refers to, which its chunks keep for good; here they are gone once the chunks about them are
+// made, and whoever spawns mobs in a chunk (server/mobs/spawning.cpp), or asks whether a player is in a piece
+// (server/records/criteria.cpp), asks that chunk alone.
 #pragma once
 
 #include <span>
@@ -13,14 +15,16 @@
 
 namespace worldgen {
 
-// Whether boxes of the structure are kept: it has lists of its own.
+// Whether boxes of the structure are kept: it has lists of its own, or an advancement asks for it (kSpawnBoxes:
+// gen_structures.py).
 bool keeps_spawn_boxes(u32 structure);
+bool says_what_spawns(u32 structure);  // ...the first: those that were kept before there were others
 
 // StructureStart.getBoundingBox, of a start that has these pieces - one at the least.
 Box box_around(u32 structure, std::span<const Box> pieces);
 
 // What a chunk keeps of one start, added to what it has: the boxes of its pieces, or the one around them all, or both, as
-// its lists ask. What one box holds and another of its kind holds too is kept once. (The starts come in the order of their
+// is asked for. What one box holds and another of its kind holds too is kept once. (The starts come in the order of their
 // structures: References has them so, and whoever asks a chunk goes by the first that has an answer.)
 void add_spawn_boxes(u32 structure, std::span<const Box> pieces, const Box& whole, i32 cx, i32 cz,
                      std::vector<world::StructureBox>& out);

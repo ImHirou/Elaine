@@ -238,9 +238,10 @@ struct Chunk {
     // has no entity for stays, and is asked about again when the chunk next
     // begins to tick. (An import's are in `keep`; those of them that are made come here as the chunk is read: chunk_io.cpp.)
     KeptData made_entities;
-    // The boxes of the structures that say themselves what spawns in them (boxes_of): the chunk's for good, as a structure's
-    // place is - whatever became of its blocks. Most chunks have none. `boxes_known` false: whether it has any, nobody knows -
-    // it was made by a generator that has no structures, or its file was written before there were any and nobody could say.
+    // The boxes of the structures that say themselves what spawns in them, and the pieces' of those that an advancement is for
+    // being in (boxes_of): the chunk's for good, as a structure's place is - whatever became of its blocks. Most chunks have
+    // none. `boxes_known` false: whether it has any, nobody knows - it was made by a generator that has no structures, or its
+    // file was written before there were any and nobody could say.
     KeptData structure_boxes;
     bool boxes_known = false;
     // ChunkAccess.inhabitedTime: the ticks that a player was near enough for mobs to spawn here, which the difficulty of a place

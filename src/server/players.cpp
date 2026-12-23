@@ -24,6 +24,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/records/tracks.hpp"
 
 namespace server {
@@ -602,6 +603,10 @@ void Game::tick_players() {
         if (UNLIKELY(players_[pi].dead) && !players_[pi].spectator() &&
             players_[pi].records.stats.get(stat::gen::kTimeSinceRest) == 0)
             award_stat(pi, stat::gen::kTimeSinceRest);
+        // ServerPlayer.doTick ends with "if (tickCount % 20 == 0) CriteriaTriggers.LOCATION.trigger(this)". Not of who is out of
+        // the level: on its way to another dimension it is there by now in vanilla, and whose death is over is counted no more -
+        // it is the level that raises tickCount (Entity.commonTick).
+        if (UNLIKELY(players_[pi].ticks % 20 == 0) && LIKELY(!(ents_.flags[pi] & flag::kGone))) Criteria::location(*this, pi);
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
         Player& p = players_[pi];

@@ -1035,6 +1035,7 @@ class Game {
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
+    void sync_menu(u32 pi);  // ...of one whose menu something has touched
     void show_equipment(u32 pi, bool ticks = false);
     void apply_effects(u32 pi);
     void drop(u32 pi, ItemStack stack, bool thrown, bool predicted);

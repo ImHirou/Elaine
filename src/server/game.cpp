@@ -1069,6 +1069,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
         ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, saved.glides);
     }
     for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
+    if (!joining) p.menu.looked_at_all();  // (the same InventoryMenu: what it had was found where it left, Game::take_out)
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
     p.menu.inv.selected = saved.selected;
     // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
@@ -1287,7 +1288,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
     bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
-    // ServerPlayer.initInventoryMenu: the whole menu.
+    // ServerPlayer.initInventoryMenu: the whole menu - and first, as its listener is added, everything that is in it.
+    Criteria::look(*this, pi);
     p.menu.send_all(out(pi), p.threshold);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
     // PrepareSpawnTask.Ready.spawn, behind placeNewPlayer: what it rode is there again, and it rides that.
@@ -1544,7 +1546,10 @@ void Game::respawn(u32 pi) {
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
     enter_push_grid(slot, x, z, entity_type::kInfo[entity_type::kPlayer].width);
     restart_view(pi, chunk_of(x), chunk_of(z));
-    p.menu.send_all(out(pi), p.threshold);  // initInventoryMenu
+    // initInventoryMenu, of a new InventoryMenu: whatever its player has kept is found once more.
+    p.menu.forget_looks();
+    Criteria::look(*this, pi);
+    p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kAttrDirty | kAttrFresh | kEquipDirty;
     // restartClientLoadTimerAfterRespawn: it waits no more, and nothing hurts it until its client has its level.
     p.dead = false;

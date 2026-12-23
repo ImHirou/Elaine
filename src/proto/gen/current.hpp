@@ -62,6 +62,8 @@
     "proto/gen/v777/advancements.hpp"  // how many advancements there are (through server/records/advancements.hpp)
 #define PROTO_GEN_ADVANCEMENT_TABLES_HPP \
     "proto/gen/v777/advancement_tables.hpp"  // ...and what each is (server/records/advancements.cpp only)
+#define PROTO_GEN_CRITERIA_HPP \
+    "proto/gen/v777/criteria.hpp"  // what each criterion of an advancement asks (through server/records/conditions.hpp)
 #define PROTO_GEN_RIDING_HPP \
     "proto/gen/v777/riding.hpp"  // who can sit on whom, and where (through entity/riding.hpp, phys/riding.hpp)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/items/loot.cpp only)
