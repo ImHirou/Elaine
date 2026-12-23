@@ -10,8 +10,8 @@
 // Game::add_shot makes it, Game::make_arrow says what the weapon does to it - how many it goes through, whether it burns.
 //
 // Who shoots is a row: a player, or a mob that has somebody to shoot at (shoot_crossbow's `target`: CrossbowAttackMob.
-// performCrossbowAttack shoots with 1.6 blocks a tick and RangedAttackMob.rangedAttackUncertainty). None does yet - a pillager
-// and a piglin with a crossbow have no goal for it -, and a mob's loading, which is its goal's, is not here.
+// performCrossbowAttack - server/mobs/item_use.cpp, where what else is a mob's of it is: what it has to load it with, and when
+// it begins and lets go).
 //
 // What is NOT here: the statistics, the advancements (SHOT_CROSSBOW).
 #include <algorithm>
@@ -76,12 +76,16 @@ i32 Game::drawn_at_once(const ItemStack& weapon, const ItemStack& ammo) {
 // who has everything, or where the weapon says so (infinity, of a plain arrow). What costs nothing is nobody's to pick up again
 // (INTANGIBLE_PROJECTILE).
 u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const {
-    const ItemStack ammo = ammo_at(pi, at);
+    return draw_ammo(weapon, ammo_at(pi, at), players_[pi].instabuild(), drawn);
+}
+
+// ...of whoever draws `ammo`. `free_of_it`: who has everything (hasInfiniteMaterials: no mob).
+u32 Game::draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, std::vector<ItemStack>& drawn) {
     const i32 n = drawn_at_once(weapon, ammo);
     u32 used = 0;
     ItemStack free;  // "copy.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE)", made when it is first asked for
     for (i32 i = 0; i < n; ++i) {
-        const i32 use = i > 0 || players_[pi].instabuild() ? 0 : item::ammo_use(weapon, ammo, 1);
+        const i32 use = i > 0 || free_of_it ? 0 : item::ammo_use(weapon, ammo, 1);
         if (use > static_cast<i32>(ammo.count())) continue;
         if (use > 0) {
             used = static_cast<u32>(use);
@@ -136,7 +140,7 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
             made = shoot_from(type, row, projectile.with_count(1), 0.0f, power, uncertainty, angle);
         } else {
             // CrossbowItem.shootProjectile: the way its holder looks - its head -, turned by the angle about what is up to it; of
-            // a mob, at a third of the way up its target and a fifth of the distance higher.
+            // a mob that is after somebody, at a third of the way up its target and a fifth of the distance higher.
             const double at[3] = {
                 ents_.x[row],
                 ents_.y[row] + static_cast<double>(size_of(row).eyes) - (rocket ? 0.15000000596046448 : 0.10000000149011612),
@@ -255,16 +259,16 @@ void Game::use_crossbow(u32 pi, const ItemStack& held, u32 hand) {
     start_using(pi, hand, static_cast<u32>(kWeaponUse));
 }
 
-// CrossbowItem.onUseTick: a fifth of the way it is heard, and again at half; drawn in full it is loaded, and that is heard too.
-void Game::crossbow_tick(u32 pi, u32 hand, i32 remaining) {
-    const Inventory& inv = players_[pi].menu.inv;
-    const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+// CrossbowItem.onUseTick, of whoever has drawn it for `used` ticks: a fifth of the way it is heard, and again at half; drawn in
+// full it is loaded, and that is heard too - as its holder is ("entity.getSoundSource()"; the two before it as a player's).
+void Game::crossbow_tick(u32 row, u32 hand, i32 used) {
+    const ItemStack& stack = equipment(row, slot_of(hand));
     // (Quick charge past its fourth level leaves no time to load at all: 0.0f / 0.0f in the first tick, which is no number and
     // passes none of these, and more than any in the next.)
-    const float percent = static_cast<float>(kWeaponUse - remaining) / static_cast<float>(item::crossbow_charge_ticks(stack));
+    const float percent = static_cast<float>(used) / static_cast<float>(item::crossbow_charge_ticks(stack));
     if (percent < 0.2f) crossbow_start_heard_ = crossbow_mid_heard_ = false;
     const item::ChargingSounds sounds = item::crossbow_charging_sounds(stack);
-    const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     if (percent >= 0.2f && !crossbow_start_heard_) {
         crossbow_start_heard_ = true;
         if (sounds.start != item::combat::kNoSound) play_sound(sounds.start, cb::Sound::kSourcePlayers, x, y, z, 0.5f, 1.0f);
@@ -273,8 +277,10 @@ void Game::crossbow_tick(u32 pi, u32 hand, i32 remaining) {
         crossbow_mid_heard_ = true;
         if (sounds.mid != item::combat::kNoSound) play_sound(sounds.mid, cb::Sound::kSourcePlayers, x, y, z, 0.5f, 1.0f);
     }
-    if (percent >= 1.0f && !item::charged(stack) && load_crossbow(pi, hand) && sounds.end != item::combat::kNoSound)
-        play_sound(sounds.end, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f / (random_float() * 0.5f + 1.0f) + 0.2f);
+    if (percent >= 1.0f && !item::charged(stack) &&
+        (row < players_.size() ? load_crossbow(row, hand) : mob_load_crossbow(row, hand)) && sounds.end != item::combat::kNoSound)
+        play_sound(sounds.end, gp::kEntity[ents_.type[row]].sound_source, x, y, z, 1.0f,
+                   1.0f / (random_float() * 0.5f + 1.0f) + 0.2f);
 }
 
 // CrossbowItem.tryLoadProjectiles: what is drawn goes into the stack. False: there is nothing to load it with - or, here, it

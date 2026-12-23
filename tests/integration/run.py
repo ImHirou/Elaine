@@ -21709,7 +21709,8 @@ def the_world_is_kept():
         assert "world saved" in srv.read_log()
         os.unlink(srv.log.name)
         assert os.path.exists(os.path.join(world, "world.json")) and os.path.exists(os.path.join(world, "session.lock"))
-        regions = os.listdir(os.path.join(world, "chunks", "minecraft", "overworld"))
+        # (Beside them what the points of interest are: which are held, and where a village is.)
+        regions = [name for name in os.listdir(os.path.join(world, "chunks", "minecraft", "overworld")) if name != "poi.bin"]
         assert regions and all(re.fullmatch(r"r\.-?\d+\.-?\d+\.rgn", name) for name in regions), regions
 
         srv = Server(EXE, world=world, level_seed=7)     # (a seed for a new world: this one has its own)
@@ -36673,7 +36674,9 @@ def a_herd_strolls(srv: Server):
     moved = [eid for eid, e in cows.items() if math.hypot(e.pos[0] - start[eid][0], e.pos[2] - start[eid][2]) > 1.0]
     # (One that walked out of the view is where it was last shown: on the ground like the rest.)
     assert len(moved) > 5 and all(e.pos[1] == SPAWN[1] for e in cows.values()), (len(moved), [e.pos for e in cows.values()][:5])
-    assert len(a.ambient_sounds) > 5 and {s[0] for s in a.ambient_sounds} == {mc.SOUND["kEntityCowAmbient"]}, (len(a.ambient_sounds), a.ambient_sounds[:3])
+    # (Which of the two voices a cow has is drawn as it is made: its sound variant.)
+    voices = {mc.SOUND["kEntityCowAmbient"], mc.SOUND["kEntityCowMoodyAmbient"]}
+    assert len(a.ambient_sounds) > 5 and {s[0] for s in a.ambient_sounds} <= voices, (len(a.ambient_sounds), a.ambient_sounds[:3])
 
 
 # A mob thrown along the ground at two blocks a tick, and what it is heard to do of that. Gravity brings it down in its
@@ -50198,7 +50201,8 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     b.send("player_loaded")
     settle(a, b)
     x, y, z = SPAWN
-    one = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,Temper:100,Tags:["one"]}}')
+    # (It stays where it is put till she sits on it: how high she is above the block she comes to is counted from there.)
+    one = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,Temper:100,Tags:["one"],{NO_SPEED}}}')
     give(a, 36, 0, 0)
     give(a, 37, I["kSaddle"])
     hold(a, 0)
@@ -50248,7 +50252,9 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     told = {name for name, eid, *_ in a.entity_log[mark:] if eid == one.id}
     assert told - {"set_entity_data"} <= {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head"}, told
     collect(a, 25)
-    said = [(sorted(what), what[mc.HORSE_DATA["kIdFlags"]][1]) for name, eid, what in a.entity_log[mark:] if (name, eid) == ("set_entity_data", one.id)]
+    # (Its health may be told beside: one tick in nine hundred it mends - AbstractHorse.aiStep -, from all it has to all it has.)
+    said = [(sorted(what), what[mc.HORSE_DATA["kIdFlags"]][1]) for name, eid, what in a.entity_log[mark:]
+            if (name, eid) == ("set_entity_data", one.id) and set(what) != {9}]
     assert said == [([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME | HORSE_STANDS), ([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME)], said
     assert max(abs(p - q) for p, q in zip(seen.pos, (from_x + 2.2, from_y, from_z))) < 0.001, (seen.pos, one.pos)
     # Up a block in its way it goes in one move (LivingEntity.maxUpStep: a block at the least, with a player on it), and down again.

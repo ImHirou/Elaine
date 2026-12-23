@@ -12,8 +12,7 @@
 // not grown up grow (server/mobs/ageable.cpp).
 //
 // What is NOT here:
-//   * the game rule mob_griefing and spawn protection (canDestroyEgg): whatever lives may break an egg, but a
-//     turtle and a bat (a zombie that sets out to: server/mobs/goals_blocks.cpp);
+//   * spawn protection (canDestroyEgg; a zombie that sets out to break one: server/mobs/goals_blocks.cpp);
 //   * a turtle's home (Turtle.setHomePos): data of its own, which nothing keeps of an entity here;
 //   * a falling block that lands in frogspawn (entityInside).
 #include <algorithm>
@@ -164,12 +163,13 @@ void Game::decrease_eggs(BlockState state, BlockPos pos) {
 }
 
 // TurtleEggBlock.destroyEgg, under what steps on the eggs (one time in a hundred) or comes down on them (one in
-// three): whatever lives, but a turtle and a bat (canDestroyEgg).
+// three): whatever lives, but a turtle and a bat (canDestroyEgg) - and of all but players, while the rule mob_griefing holds.
 void Game::trample_egg(u32 row, BlockPos pos, u32 randomness) {
     const BlockState state = state_for_client(pos);
     if (world::block_info_of(state).kind != block_kind::kTurtleEgg) return;
     const u32 type = ents_.type[row];
     if (type == entity_type::kTurtle || type == entity_type::kBat || !living(row)) return;
+    if (!mob_griefing_ && row >= players_.size()) return;
     if (random_int(randomness) == 0) decrease_eggs(state, pos);
 }
 

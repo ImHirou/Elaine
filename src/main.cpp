@@ -123,7 +123,8 @@ int main(int argc, char** argv) {
                 // The store of this thread's stacks, as above: before the game, and let go after it.
                 item::Patches game_stacks;
                 item::ThreadPatches game_threads(game_stacks);
-                server::Game game(s, reactors, mail, dimension, world, *workers[server::owner_of(dimension)], shared, ops);
+                server::Game game(s, reactors, mail, dimension, world, *workers[server::owner_of_dimension(dimension)], shared,
+                                  ops);
                 game.run();
             });
         }
