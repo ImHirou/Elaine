@@ -62,6 +62,7 @@ enum class Setting : u8 {
     kSpawnPatrols,
     kSpawnPhantoms,
     kSpawnWanderingTraders,
+    kLimitedCrafting,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first
@@ -75,6 +76,14 @@ enum class Setting : u8 {
     // The weather: SetHeader, then a WeatherWord - `/weather` (MinecraftServer.setWeatherParameters).
     // The game that has weather (can_have_weather) takes it; the others have none to set.
     kWeather,
+    // Who may come in (server/access.hpp: what follows the SetHeader of each). The hub writes the files, and puts out who is in
+    // another dimension than the one the command was typed in.
+    kBanned,           // the profile's UUID as its key: `/ban`, `/pardon`
+    kBannedIp,         // the address as its key: `/ban-ip`, `/pardon-ip`
+    kWhitelisted,      // the profile's UUID as its key: `/whitelist add`, `remove`
+    kUseWhitelist,     // a number: `/whitelist on`, `off`
+    kReloadWhitelist,  // a number, for the hub: `/whitelist reload`. What comes of it is...
+    kWhitelist,        // ...the list whole, as the hub read it: from the hub alone
     // The bars of `/bossbar` (server/custom_bars.hpp: what follows the SetHeader of each, and what its key is): that there is
     // one of an id, or none - and what is set of one, each by itself. They travel as MailKind::kBar.
     kBossBar,
@@ -153,10 +162,6 @@ struct Op {
     u8 level;
     bool bypasses_player_limit;
 };
-// ops.json, as vanilla keeps it: [{"uuid": ..., "name": ..., "level": 4, "bypassesPlayerLimit": false}].
-// No file: no operators. (server/hub.cpp: the file is the hub's.)
-void load_ops(const std::string& path, std::vector<Op>& out);
-void save_ops(const std::string& path, const std::vector<Op>& ops);
 
 // A game's own changes that the hub has not passed back yet: which of the hub's words it applies.
 class Unheard {

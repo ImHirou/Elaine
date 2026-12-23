@@ -54,6 +54,8 @@
 #define PROTO_GEN_POI_HPP \
     "proto/gen/v777/poi.hpp"  // points of interest: their types, and which a block state is (through world/poi.hpp)
 #define PROTO_GEN_STATS_HPP "proto/gen/v777/stats.hpp"  // the statistics there are (through server/records/stats.hpp)
+#define PROTO_GEN_RECIPE_BOOK_HPP \
+    "proto/gen/v777/recipe_book.hpp"  // the recipes by their numbers, and what a book shows (server/records/recipe_book.cpp only)
 #define PROTO_GEN_TRIGGERS_HPP \
     "proto/gen/v777/triggers.hpp"  // the triggers of advancements (through server/records/advancements.hpp)
 #define PROTO_GEN_CRITERIA_HPP \

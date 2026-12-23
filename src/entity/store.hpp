@@ -33,7 +33,7 @@
 // online, so its id is the same in every dimension's store and no other entity a client is shown
 // has it. (A seat does not rest: whoever is given it has to log in and load the world first.)
 // Everything else takes a slot from seats() up. The cost: the 127 one-byte ids are
-// players' alone, so with max-players above 127 (500 by default) no other entity has one.
+// players' alone, so with more than 127 seats (max-players is 500 by default) no other entity has one.
 //
 // An ender dragon takes NINE slots in a row: a client numbers its eight parts itself, the dragon's id and one to eight
 // (EnderDragon.recreateFromPacket), and names them when it hits one. The eight have no row - by_net_id finds nothing there,
@@ -94,7 +94,8 @@ inline constexpr u32 next_generation(u32 g) {
     return (g & ~kGenMask) | (low ? low : 1);
 }
 
-// Who hands out seats: a player's slot in every Store is its seat, a number below max-players
+// Who hands out seats: a player's slot in every Store is its seat, a number below
+// Settings::seats() (max-players, and those that ops.json lets in past it),
 // that is its own while it is online (see the top). The lowest free one, so that ids stay small -
 // the first 127 players have one-byte ids. The hub's (server/hub.hpp): one for the whole server,
 // whichever dimension the player is in. A join and a leave: a cold path.
@@ -396,7 +397,7 @@ class Store {
         u32 n = 0;
     };
 
-    // `seats`: max-players - the slots [0, seats) are players' (see the top). `dimension`: the
+    // `seats`: Settings::seats() - the slots [0, seats) are players' (see the top). `dimension`: the
     // index every handle of this store names, below kDimensions. `most`: how many slots there may be - fewer than a handle can
     // name in a test alone, which would need sixteen million rows to come to the end of them.
     explicit Store(u32 seats = 0, u32 dimension = 0, u32 most = kMaxEntities);

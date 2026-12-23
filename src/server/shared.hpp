@@ -26,6 +26,8 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "server/access.hpp"
+#include "server/names.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
 #include "worldgen/random.hpp"
@@ -83,6 +85,11 @@ class Shared {
     // never the other way about.
     Scoreboard& scoreboard() { return scoreboard_; }
 
+    // Who may come in, as a reactor's thread asks it of a login (server/access.hpp); whose a name is (server/names.hpp): each
+    // behind a mutex of its own, which nothing else is asked for under.
+    Door& door() { return door_; }
+    Names& names() { return names_; }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -98,6 +105,8 @@ class Shared {
     std::atomic<i32> last_map_;
     std::vector<MapStart> map_starts_;
     Scoreboard scoreboard_;
+    Door door_;
+    Names names_;
 };
 
 }  // namespace server

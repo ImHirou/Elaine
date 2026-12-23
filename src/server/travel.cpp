@@ -351,6 +351,7 @@ void Game::leave(u32 pi, Departure& d) {
     row.listed_ns = p.listed_ns;
     row.seen_credits = p.seen_credits;
     row.uuid = p.uuid;
+    row.address = p.address;
     row.name = p.name;
     row.profile = p.profile_wire;
     others_.put(seat, std::move(row));
@@ -930,7 +931,7 @@ void Game::settle(Traveller& t) {
 // same but for who came, went or changed its game mode in the loop it was on its way - in a dimension whose
 // word the other game had not read when it left: told here, to it alone, as PlayerList tells it.
 void Game::tell_tab(u32 pi, const Traveller& t) {
-    const u32 seats = static_cast<u32>(s_.max_players);
+    const u32 seats = s_.seats();
     std::vector<const Traveller::Listed*> listed(seats, nullptr);  // (once a crossing: not a tick's)
     for (const Traveller::Listed& l : t.tab)
         if (l.seat < seats) listed[l.seat] = &l;

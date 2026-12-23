@@ -92,8 +92,29 @@ inline constexpr u32 kNoRecipe = ~0u;
 
 // RecipeManager.getRecipeFor(RecipeType.CRAFTING, CraftingInput.of(width, height, grid)) and
 // Recipe.assemble: what the grid - `width` x `height` cells, row by row - makes. Empty when no
-// recipe matches. `recipe`: which one matched (for remaining), else kNoRecipe.
-ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world = nullptr, u32* recipe = nullptr);
+// recipe matches. `recipe`: which one matched (for remaining), else kNoRecipe. `hint` (getRecipeFor's recipeHint): the
+// recipe that is asked before all others.
+ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world = nullptr, u32* recipe = nullptr,
+                u32 hint = kNoRecipe);
+
+// Recipe.matches of that one recipe: a grid that another one is found first for, too.
+bool crafts(u32 recipe, const ItemStack* grid, u32 width, u32 height, const CraftWorld* world = nullptr);
+
+// ---- what a recipe asks for, as a recipe book lays it out
+// Which of the generated tables a recipe is a row of: what a crafting grid makes, what is cooked, cut, forged.
+enum class RecipeTable : u8 { kCrafting, kCooking, kStonecutting, kSmithing };
+// PlacementInfo: the ingredients, and which of them goes into each cell - row by row, of a shaped recipe the cells of its
+// pattern (width x height; 0: it is no ShapedRecipe).
+struct Placement {
+    static constexpr i8 kEmptySlot = -1;  // PlacementInfo.EMPTY_SLOT
+    u16 ingredients[9] = {};
+    i8 slots[9] = {};  // slotsToIngredientIndex
+    u8 count = 0;
+    u8 slot_count = 0;  // 0: isImpossibleToPlace
+    u8 width = 0, height = 0;
+};
+Placement placement_of(RecipeTable table, u32 row);  // Recipe.placementInfo
+bool accepts(u32 ingredient, u32 item);              // Ingredient.acceptsItem
 
 // Recipe.getRemainingItems of `recipe` (as craft found it for this grid): what each cell leaves behind when one of
 // it is used, by cell (`out`: width x height). Mostly the item's crafting remainder (CraftingRecipe.

@@ -37,6 +37,7 @@
 #include "phys/riding.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
+#include "server/access.hpp"
 #include "server/blocks/sleep.hpp"
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
@@ -215,6 +216,7 @@ class Game {
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
+    struct Gate;      // who may come in, as commands have it (server/commands/access.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -262,6 +264,7 @@ class Game {
 
     struct Player {
         u32 reactor = 0, slot = 0, gen = 0;
+        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as its connection's cipher)
         Uuid uuid;
         std::string name;
         std::vector<u8> profile_wire;  // uuid + name + properties as sent in tab-list entries; encoded once
@@ -808,6 +811,7 @@ class Game {
     void tell_hub(Setting setting, i64 value);
     void tell_hub(Setting setting, std::span<const u8> value, Uuid key = {});
     void hear_setting(std::span<const u8> record);
+    void hear_whitelist(std::span<const u8> value);
     void hear_number(Setting setting, i64 value);
     // The game rules by their rows (server/game_rules.hpp): for /gamerule and the hub's word. Whoever goes by one reads its
     // field.
@@ -1098,7 +1102,7 @@ class Game {
     i32 experience_of_type(u32 row);
     void drop_experience(u32 row);
     void furnace_used_recipe(Furnace& f, u32 recipe);
-    void pop_furnace_experience(Furnace& f, double x, double y, double z);
+    void pop_furnace_experience(Furnace& f, double x, double y, double z, std::vector<RecipeNumber>* recipes = nullptr);
 
     // ---- what flies (server/entities/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
@@ -3347,6 +3351,18 @@ class Game {
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
+    BookFrames book_frames_;        // what several players are told of their books, made once
+    // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
+    // by way of its MenuWorld, and of Effect::kRecipeUsed.
+    bool may_make(u32 pi, RecipeNumber recipe) const;
+    static bool menu_may_make(void* game, u32 pi, RecipeNumber recipe);
+    void recipe_used(u32 pi, RecipeNumber recipe, std::span<const ItemStack> items);
+    void furnace_taken(u32 pi);
+    void on_place_recipe(u32 pi, const proto::sb::PlaceRecipe& c);
+    void on_recipe_seen(u32 pi, const proto::sb::RecipeBookSeenRecipe& c);
+    void on_recipe_book_settings(u32 pi, const proto::sb::RecipeBookChangeSettings& c);
+    Used use_knowledge_book(u32 pi, const ItemStack& held, u32 hand);
+    bool limited_crafting_ = false;  // the game rule: only what a player knows can it craft (GameRules.LIMITED_CRAFTING)
     // The scoreboard (server/records/scoreboard.cpp): all of it to who has just joined (PlayerList.updateEntireScoreboard); what
     // of it changed since, in any dimension, to every player of this game - once a loop, and behind whatever here changed it.
     void send_scoreboard(u32 pi);
@@ -3408,7 +3424,7 @@ class Game {
     bool mob_teleports_randomly(u32 slot, float diameter);
     bool lands_at(double x, double& y, double z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
-    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body);
+    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);
     void kill(u32 row);
@@ -3775,6 +3791,16 @@ class Game {
         u32 waits = 0;  // a bit for each dimension that has not answered
         u64 since_ms = 0;
         std::vector<cmd::NamedList> found[kDimensionCount];
+        bool sent = false;  // the other games have been asked: what is left is run_found
+        // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
+        // first of them waits for what it asks itself, the rest behind it.
+        bool in_turn = false;
+        // It names somebody whom only Mojang knows: what it was asked (Names::ask), and of whom. Run when that is answered.
+        u64 question = 0;
+        std::string asked;
+        // Who typed it, wherever that player is by now; nobody: the console, a command block.
+        Uuid who{};
+        Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
     };
     // What the voice's handler counted, until the other games' counts are in (kActed).
     struct Report {
@@ -3794,7 +3820,8 @@ class Game {
     bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
                    bool say);
     void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
-    bool run_line(const cmd::Source& source, std::string_view line, const Share* share);
+    // `asked`: whom it names has been asked for (Held::question), and is not again.
+    bool run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked = false);
     bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
                     const std::vector<LineSelector>& selectors, const Share* share);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
@@ -3811,6 +3838,11 @@ class Game {
     void run_errands();
     void on_errand(Errand& e);
     void run_found(Held& held);
+    void carry_on(Held held);
+    // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
+    // and the log has the rest.
+    void run_last_lines();
+    void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
                  const text::Text* none = nullptr);
@@ -5603,7 +5635,7 @@ class Game {
     void map_crafted(ItemStack& stack, bool refused = false);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
-    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
+    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted, 0, &Game::menu_may_make};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();
@@ -6230,6 +6262,10 @@ class Game {
     cmd::Registry commands_;
     bool stop_requested_ = false;  // /stop was run here
     std::vector<Op> ops_;
+    Access access_;  // this game's copy: the hub's is what holds (server/setting.hpp)
+    // whitelist.json is being read again, and access_ has the list of before: nobody is put out by it. (The hub puts out who is
+    // not on the new one, wherever that is.)
+    bool whitelist_is_old_ = false;
     // The `commands` packet per permission level, framed: built when first asked for after a
     // change of the tree, then copied to whoever has that level.
     base::ByteBuf command_frames_[cmd::kOwners + 1];

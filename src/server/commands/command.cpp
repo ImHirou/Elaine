@@ -224,6 +224,7 @@ constexpr TypeName kTypes[] = {
     {"dimension", Type::kDimension},
     {"slot_source", Type::kSlotSource},
     {"loot_modifier", Type::kLootModifier},
+    {"recipe", Type::kRecipe},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -712,6 +713,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kAttributeModifier:
         case Type::kBossBar:
+        case Type::kRecipe:  // ResourceKeyArgument.parse: "Identifier.read(reader)"
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
         case Type::kAttribute: {  // ResourceArgument.parse over minecraft:attribute
             if (!read_identifier(r, out.text, err)) return false;
@@ -969,8 +971,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                                              : !n.offers.empty()           ? "minecraft:ask_server"
                                              : n.type == Type::kSound      ? "minecraft:available_sounds"
                                              : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-                                             // (A structure is asked for without the tree saying so: the
-                                             // argument's own suggestions are a registry's the client lacks.)
+                                             // (A structure and a recipe are asked for without the tree saying so:
+                                             // the argument's own suggestions are a registry's the client lacks.)
                                              : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
                                                      n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
                                                      n.type == Type::kBossBar
@@ -1058,6 +1060,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kPoiOrTag:
                     p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:point_of_interest_type");
                     break;
+                case Type::kRecipe: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:recipe"); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1119,6 +1122,11 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         if (n.level > level) continue;
         if (n.kind == Node::kLiteral) {  // LiteralCommandNode.listSuggestions
             if (lower(n.name).starts_with(typed)) offer(start, n.name);
+        } else if (n.offers.size() == 1 && n.offers[0].starts_with('@')) {  // ...suggest(Iterable<String>): a list of the game's
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
+            for (const std::string& text : asked)
+                if (matches_sub_str(typed, lower(text))) offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
@@ -1134,7 +1142,8 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const std::string_view u : {"d", "s", "t", ""})
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
-                   n.type == Type::kStructure || n.type == Type::kBossBar) {  // SharedSuggestionProvider.suggestResource
+                   n.type == Type::kStructure || n.type == Type::kBossBar ||
+                   n.type == Type::kRecipe) {  // SharedSuggestionProvider.suggestResource
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);

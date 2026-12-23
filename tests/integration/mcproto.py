@@ -1215,17 +1215,21 @@ class Client:
         finally:
             self._backlog = backlog + seen
 
-    def wait(self, name: str, rounds: int = 600) -> Reader:
+    def wait(self, name: str, rounds: int = 600, seconds: float = 10.0) -> Reader:
         """The next packet of that name, one that the model takes too - it has by then. Whatever else comes before it that is the
-        scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, without sending it does
-        not mean to; nor does one that answers none for as long as this client waits for anything (its timeout)."""
+        scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, and for so long,
+        without sending it does not mean to (vanilla answers a ping where it is read, beside its ticks: a hundred of them say nothing
+        of one); nor does one that answers none for as long as this client waits for anything (its timeout)."""
         import time
         for i, (got, r) in enumerate(self._backlog):
             if got == name:
                 del self._backlog[i]
                 return r
         came: dict[str, int] = {}
-        for asked in range(rounds):
+        asked, begun = -1, time.monotonic()
+        while (asked := asked + 1) < rounds or time.monotonic() - begun < seconds:
+            if asked >= 20:
+                time.sleep(0.002)
             token = struct.pack(">q", 0x4A17_0000_0000 + self._pings)
             self._pings += 1
             self.send("ping_request", token)
@@ -1424,8 +1428,9 @@ class Client:
                 body = frame[r.i:]
                 # A vanilla client takes a stored frame of any size (CompressionDecoder); a vanilla
                 # server never sends one that reaches the threshold, and neither does ours - but
-                # for player_chat, each recipient's own frame of one message, which it leaves as it is.
-                assert len(body) < self.threshold or (self.state == "play" and body[0] == IDS["play"]["cb"]["player_chat"]), \
+                # for player_chat, each recipient's own frame of one message, which it leaves as it is, and for a
+                # long recipe book that nobody else has been sent (BookFrames).
+                assert len(body) < self.threshold or (self.state == "play" and body[0] in (IDS["play"]["cb"]["player_chat"], IDS["play"]["cb"]["recipe_book_add"])), \
                     f"stored body of {len(body)} bytes >= threshold {self.threshold}"
             else:
                 self.deflated += 1

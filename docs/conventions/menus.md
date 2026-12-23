@@ -22,6 +22,9 @@ slots all of them have); one that is closed has handed on what it saw, so there 
 of them. An award comes in the middle of it: the look hands on copies and goes by index. What a look finds goes out ahead of the slots' own
 packets, where vanilla has them slot by slot: no client can tell. Another way to tell a menu looks first as well.
 
+A **grid** says which recipe made its result (`used_`), asks whether its player may make it (`MenuWorld::may_make`) and says when it is taken
+(`award_used`); a click in the recipe book fills it (`Menu::place_recipe`): `records.md`, "The recipe book".
+
 Who **opens what piglins think theirs** - a chest of any kind, a barrel, a shulker box, an ender chest, a cart or a boat with a chest - is
 minded by those at ease that see it: whatever opens one calls `piglins::anger_nearby(*this, pi, true)` behind `send_menu` (or behind the word
 that it is locked), where vanilla has `PiglinAi.angerNearbyPiglins`. A hopper, a dispenser, a furnace is nobody's. (Who breaks one, or a block of

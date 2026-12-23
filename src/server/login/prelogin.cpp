@@ -72,8 +72,8 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online)
-    : s_(s), online_(online), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door)
+    : s_(s), online_(online), door_(door), session_id_(crypto::random_uuid()) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
@@ -291,12 +291,31 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
     }
 }
 
+// PlayerList.canPlayerLogin: told here, before its client goes on to the configuration and the server has done anything for it.
+// (The hub asks the same once more when it is through with that: Hub::on_join.)
+bool Prelogin::may_come_in(Reactor& r, Conn& c, const Uuid& who, const std::string& name) {
+    const std::shared_ptr<const Door::Snapshot> door = door_.look();
+    const Address from = address_of_remote(c.remote);
+    if (from == Address{}) {  // (its socket is gone, or the system says nothing of it: no ban by address could be asked)
+        r.close(c);
+        return false;
+    }
+    if (const Refusal no = refusal(door->access, door->ops, who, from, wall_ms())) {
+        LOG_INFO("%s: login of '%s' refused: %s", c.remote.c_str(), name.c_str(), no.text().plain().c_str());
+        r.send(c, cb::LoginDisconnect{no.json()});
+        r.close_after_flush(c);
+        return false;
+    }
+    if (online_.load(std::memory_order_relaxed) >= s_.max_players && !bypasses_limit(door->ops, who)) {
+        refuse(r, c, "multiplayer.disconnect.server_full");
+        return false;
+    }
+    return true;
+}
+
 void Prelogin::finish_login(Reactor& r, Conn& c) {
     Pre& pre = *static_cast<Pre*>(c.pre);
-    if (online_.load(std::memory_order_relaxed) >= s_.max_players) {
-        refuse(r, c, "multiplayer.disconnect.server_full");
-        return;
-    }
+    if (!may_come_in(r, c, pre.uuid, pre.name)) return;
     if (s_.compression_threshold >= 0) {
         r.send(c, cb::LoginCompression{s_.compression_threshold});  // itself still uncompressed
         r.set_compression(c, s_.compression_threshold);

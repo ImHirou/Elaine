@@ -40,12 +40,12 @@
 //     mount (38 ..)   0 the saddle, 1 the body's armour, then its chest row by row: three times its columns, of which a
 //                     horse has none, a mule five; then inventory and hotbar
 //
-// What a click with a bundle does, or on one, is server/items/bundles.cpp's (Menu::bundle_click).
-//
-// Not here yet: the recipe book (place_recipe).
+// What a click with a bundle does, or on one, is server/items/bundles.cpp's (Menu::bundle_click); a recipe that is laid into a
+// grid, server/records/place_recipe.cpp's (Menu::place_recipe).
 #pragma once
 
 #include <algorithm>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,8 +57,11 @@
 #include "item/stations.hpp"
 #include "item/trading.hpp"
 #include "server/blocks/block_entity.hpp"
+#include "server/records/recipe_book.hpp"
 
 namespace server {
+
+class StackedItems;  // server/records/place_recipe.hpp
 
 namespace inv {  // inventory indices
 inline constexpr u32 kHotbarSize = 9, kItems = 36;
@@ -107,6 +110,10 @@ struct Effect {
         // ItemStack.onCraftedBy(player, count): the statistic ITEM_CRAFTED of the item `value` - air, too, of a stack that has
         // moved away whole -, by `slot` more: by nothing, where vanilla counts nothing (and says it all the same)
         kCrafted,
+        // ResultContainer.awardUsedRecipes, behind the statistic of what was taken: the recipe `value` (a RecipeNumber) made it,
+        // of what lay in the grid then - the `slot` stacks behind this one, a kRecipeItem each (Game::recipe_used)
+        kRecipeUsed,
+        kRecipeItem,
         // BrewingStandMenu$PotionSlot.onTake: "CriteriaTriggers.BREWED_POTION.trigger(player, potionContents)" - `value`: its
         // potion's id and one, 0: it names none
         kPotionTaken,
@@ -168,6 +175,9 @@ struct Inventory {
     bool add(i32 slot, ItemStack& stack, bool infinite);
     // placeItemBackInInventory(stack, Prediction.SERVER_ONLY): all of it, dropping what does not fit.
     void place_back(ItemStack stack, bool infinite, Effects& fx);
+    // ...(stack, false, SERVER_ONLY): its client is not told of it at once ("shouldSendSetSlotPacket"). `stack` is empty then -
+    // but for what was dropped, which vanilla leaves in it.
+    void put_back(ItemStack& stack, bool infinite, Effects& fx, bool tell = false);
     void pick_slot(i32 slot);        // pickSlot
     void add_and_pick(ItemStack s);  // addAndPickItem
 };
@@ -203,6 +213,9 @@ struct MenuWorld : item::CraftWorld {
     // Item.onCraftedBy(stack, player) - MapItem's: the map a stack was marked to become (MAP_POST_PROCESSING).
     void (*crafted)(void* game, ItemStack& stack) = nullptr;
     u32 player = 0;  // that player's row: whose menu asks (Game::menu_ctx says it before each operation)
+    // RecipeCraftingHolder.setRecipeUsed(player, recipe): may that player make what the recipe makes? (The rule
+    // limited_crafting.)
+    bool (*may_make)(void* game, u32 player, RecipeNumber recipe) = nullptr;
 };
 
 class Menu {
@@ -296,6 +309,9 @@ class Menu {
     // (PlayerList.remove) - so both cursors and the crafting grids are dropped
     // (dropOrPlaceInInventory), and the player's own menu is what is left.
     void leave(Effects& fx);
+    // ...and of who comes back from the dead (ServerPlayer.restoreFrom(old, false): a new inventory, a new menu): nothing is left
+    // in it, whatever its client has had put away since what it carried fell.
+    void forget();
     // InventoryMenu.removed, of a player that stays one - it changes dimension (Player.remove(CHANGED_DIMENSION),
     // before doCloseContainer): the cursor of its own menu and its crafting grid go back into the inventory,
     // whichever menu is open (dropOrPlaceInInventory: placed, and what does not fit dropped).
@@ -343,6 +359,13 @@ class Menu {
         c_ = cx.c;
         trade_changed(cx);
     }
+
+    // Is the menu that is open one with a recipe book (a RecipeBookMenu)?
+    bool has_book() const { return kind_ == Kind::kInventory || kind_ == Kind::kCrafting || kind_ == Kind::kFurnace; }
+    // RecipeBookMenu.handlePlacement, of one that has: the recipe - row `row` of `table` - laid into its grid out of the
+    // inventory, once more or (`all`: useMaxItems) as often as there is enough for; what lay there goes back first. True: there
+    // is not enough (PLACE_GHOST_RECIPE).
+    bool place_recipe(item::RecipeTable table, u32 row, bool all, const Ctx& cx);
 
     // AnvilMenu.setItemName, of the anvil that is open: the name its result is to have (what the client's text
     // field says; nothing: the item's own). False: one that is too long, or the name it had already.
@@ -492,7 +515,15 @@ class Menu {
     bool quick_replace(i32 slot, const ItemStack& s) const;  // canItemQuickReplace(slot, stack, true)
     void equip_hook(u32 equip_slot, const ItemStack& old, const ItemStack& now, const Ctx& cx);  // LivingEntity.onEquipItem
     void moved_whole(const ItemStack& place) { inv.hand_moved += &place == &inv.selected_item(); }
-    void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
+    // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid. `hint`: its recipeHint
+    void grid_changed(const Ctx& cx, u32 hint = item::kNoRecipe);
+    // ResultContainer.awardUsedRecipes: what recipe made the result that is taken, and is so no more.
+    void award_used(item::RecipeTable table, std::span<const ItemStack> items, const Ctx& cx);
+    // ServerPlaceRecipe (server/records/place_recipe.cpp), of the cells first .. first + n of the menu that is open.
+    bool grid_can_be_cleared(i32 first, i32 n) const;
+    void clear_grid(i32 first, i32 n, const Ctx& cx);
+    void lay_recipe(StackedItems& have, const item::Placement& needs, bool there, bool all, i32 first, u32 side, const Ctx& cx);
+    i32 move_to_grid(i32 slot, u32 item, i32 count, const Ctx& cx);
     void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/blocks/anvil.cpp)
     void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake
     // MerchantContainer.updateSellItem: what the two slots buy now. trade_pays: MerchantResultSlot.mayPickup. trade_taken: its
@@ -525,6 +556,10 @@ class Menu {
     // written - is `times` as much.)
     static constexpr u32 kBundleShare = 8;
     static constexpr u32 kOfferAsked = 32;  // ...and to ask an offer whether two stacks pay for it is as much as so many bytes
+    // ...and to lay a recipe into the grid as so many, with a few for each step of the search for what serves which ingredient
+    // (place_recipe). The most that any recipe there is comes to, with forty-five kinds of what it takes: 4809 steps, 22 us (the
+    // logs of a soul campfire). Of a plain one some six are paid for with a tick.
+    static constexpr u32 kPlacing = 16u << 10, kPlacingStep = 8;
     void works(const ItemStack* in, u32 n, u32 times = 1) {
         for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;
     }
@@ -562,6 +597,10 @@ class Menu {
     u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;
+    // ResultContainer.recipeUsed, of the player's own menu and of the one that is open: which recipe made what is in its result
+    // slot - of crafting, stonecutting or smithing, by the row (item::kNoRecipe: none).
+    u32 used_[2] = {item::kNoRecipe, item::kNoRecipe};
+    bool placing_ = false;   // CraftingMenu.placingRecipe
     ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
     ItemStack seen_[inv::kOffhand + 1];  // AbstractContainerMenu.lastSlots, by the inventory's index (look)
     Sync own_;               // of the player's own menu
