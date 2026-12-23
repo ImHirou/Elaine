@@ -3,61 +3,31 @@
 Four systems that nearly everything a player does speaks to, and that share how they are reached: whoever makes something happen says so
 in one line, where vanilla's method says it, and knows nothing of who listens.
 
+In this order: what all four share (where things are, whose they are, how something is said to have happened, the numbers); each of them -
+statistics, advancements and their triggers, the recipe book, the scoreboard and its teams -; where what happens is said, by who says it;
+how it is tested; what is left out.
+
 ## Where things are
 
 | Where | What |
 |---|---|
 | `src/server/records/records.hpp` | `Records`, what a `Player` has of its own: `Stats`, `Advancements`, `RecipeBook` |
 | `src/server/records/stats.*` | a statistic's number (`stat::Id`), a player's counts, `Game::award_stat` / `reset_stat` |
-| `src/server/records/criteria.hpp`, `criteria.cpp` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each asks |
-| `src/server/records/conditions.hpp`, `conditions.cpp` | what a condition of a criterion means: the predicates, over the table |
 | `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards |
-| `src/server/records/recipe_book.*` | which recipes it knows, how its client shows them, a recipe laid into a grid |
+| `src/server/records/criteria.*` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each hands over |
+| `src/server/records/conditions.*` | what a condition of a criterion means: the predicates, over the table |
+| `src/server/records/deeds.hpp`, `tracks.*` | `Game::Tracks`: how far a player has gone in what it is in the middle of, who is credited with a death |
+| `src/server/records/recipe_book.*`, `place_recipe.*` | which recipes a player knows, how its client shows them; a recipe laid into a grid |
 | `src/server/records/scoreboard.*`, `scoreboard_state.hpp`, `scoreboard_file.cpp`, `name_table.hpp` | objectives, scores, display slots, teams: the server's one; its tables; its file, a vanilla world's; the tables' order |
 | `src/server/records/scores.hpp`, `scoreboard_game.cpp`, `score_holders.hpp` | `Game::Scores`: a game's look at it - who is told what, what is counted, whom an argument means, a score in a text |
+| `src/server/records/teams.*`, `src/entity/teams.hpp` | `Game::Teams`: what follows from being of a team; whose team who is in a slot is of |
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
+| `tools/mcgen/gen_advancements.py` | `advancements.hpp`, `advancement_tables.hpp`, `advancements.bin`: every advancement as a row, and as the bytes of its packet |
 | `tools/mcgen/gen_criteria.py` | `criteria.hpp`: what each criterion asks, and by what it is found |
+| `tools/mcgen/gen_recipe_book.py` | `recipe_book.hpp`, `recipe_book.bin`: every recipe's displays as packet bytes |
 
 New files of `src/server/records/` and `tests/unit/records/` are found by CMake by themselves.
-
-## Saying that something happened
-
-- **A statistic**: `award_stat(pi, stat::used(item))`, `award_stat(pi, stat::gen::kJump)`, `reset_stat(...)` - where vanilla says `awardStat`
-  and `resetStat`, in its order among what else that method does, and nowhere else. Never `Player::records.stats` directly: the
-  scoreboard hears of a statistic by these two.
-- **A trigger**: `Criteria::consume_item(*this, pi, stack)` - where vanilla says `CriteriaTriggers.CONSUME_ITEM.trigger(...)`, with what it
-  says there and at that moment (before the stack shrinks, or after). The first thing in it is a bit test (`Player::listens`), so a call may
-  stand in a tick; what is only made to be handed over stands behind `if (Criteria::heard(*this, pi, trigger::kX))`.
-- Only for a player: "instanceof ServerPlayer" in vanilla is `row < players_.size()` here. A player of another dimension is nobody
-  here (`dimensions.md`): what it is credited with from afar is said in "What is left out".
-- What is awarded is experience, stacks and recipes: **a stack held by reference into an inventory may be another's place after a
-  trigger** (a reward goes into the inventory). Read what is needed of it before, or copy it.
-
-## What items and menus say
-
-- **A use on a block is counted in one place**, `Game::on_use_item_on`: `ItemStack.useOn` counts `ITEM_USED` of whatever succeeded, a CONSUME too,
-  and then says `ITEM_USED_ON_BLOCK`. An item's own `use..._on` counts nothing. **A use on no block is counted by each item** (`Item.use` of its
-  class), in its order among sound, wear and consume - an item that is entered anew has to say it itself.
-- **A click that the block took** is told of as `ITEM_USED_ON_BLOCK` where its `useItemOn` took it and as `DEFAULT_BLOCK_USE` where its
-  `useWithoutItem` did. A class that has only the first is in `only_takes_items` (`block_actions.cpp`); one that has both returns
-  `of_item(Used::...)` from the branch that is its `useItemOn`; the rest need nothing. The statistic of such a click is the block's.
-- **Menus say it by effects**: `Effect::kCrafted`, `kPotionTaken` and `kTraded` come out of `Menu::taken_out` - vanilla's `onTake`, whole: what is
-  counted, then `on_take`, which uses up what it was made of - and are said in `Game::apply_effects` once the click is done. It is handed what
-  vanilla's is, which behind a shift-click is what is *left* of the stack: so
-  `crafted: air` by nought is a statistic a client is told of, and is passed on.
-- `removeCount` counts what was asked for, not what came: a result is taken whole by the right button and counted by half. Anvil, grindstone,
-  loom and cartography table count nothing.
-- `Game::wear` says `ITEM_DURABILITY_CHANGED` with the number before it is held to what the stack can take, and `wear_to` counts
-  `ITEM_BROKEN` (`item_broke`). Whoever wears a stack by another way says the trigger itself: a trident that is let go of or lies in no hand, a
-  crossbow's shot.
-- `unpack_loot` has two players: `by`, whose the maps are, and `finder`, whom vanilla hands to `unpackLootTable` - nobody for a hopper, a block
-  that breaks, a creative player's shulker box. It is said of who asks first and in that tick, though a chest that waits for a map is
-  filled later.
-- **What a click hands on is the stack it began with** (`ANY_BLOCK_USE`): who puts another stack into the hand that was used sets
-  `put_out_of_hand_` to what has become of that one (`filled_result` does).
-
-Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_thrown`, `items_told`.
 
 ## Whose it is
 
@@ -69,12 +39,30 @@ On disk it is three runs of bytes near the end of the player's file (version 18;
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
+## Saying that something happened
+
+- **A statistic**: `award_stat(pi, stat::used(item))`, `award_stat(pi, stat::gen::kJump)`, `reset_stat(...)` - where vanilla says `awardStat`
+  and `resetStat`, in its order among what else that method does, and nowhere else. Never `Player::records.stats` directly: the
+  scoreboard hears of a statistic by these two.
+- **A trigger**: `Criteria::consume_item(*this, pi, stack)` - where vanilla says `CriteriaTriggers.CONSUME_ITEM.trigger(...)`, with what it
+  says there and at that moment (before the stack shrinks, or after). The first thing in it is a bit test (`Player::listens`), so a call may
+  stand in a tick; what is only made to be handed over stands behind `if (Criteria::heard(*this, pi, trigger::kX))`.
+- Only for a player: "instanceof ServerPlayer" in vanilla is `row < players_.size()` here. A player of another dimension is nobody
+  here (`dimensions.md`): what it is credited with from afar is said in "What is left out".
+- **What was used may be air.** Vanilla asks some stacks what they were after they have been used up, and that is kept: `used/minecraft:air` is
+  counted for the last bottle of water poured onto a cauldron of water (into an empty one it was asked in time), for the last fire charge that
+  lights a sulfur cube, and for a crossbow that its shot broke.
+- **What is no longer there is nobody** (`Criteria::kNobody`), or goes by its type: the zombie that is a villager now, the fish that is in the bucket, a wind
+  charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed (`Pierced::killed`), whom a bolt struck. Vanilla hands over the object it has let go of;
+  no advancement of the jar's asks for more of one than its type.
+- What is awarded is experience, stacks and recipes: **a stack held by reference into an inventory may be another's place after a
+  trigger** (a reward goes into the inventory). Read what is needed of it before, or copy it.
+
 ## The numbers
 
-An advancement's number is its place among all: those with a `display` first, by id, then the rest (1740 recipes' advancements, which no
-client is ever told of). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its file - so an
-advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
-recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1740 of the recipes: a client is told of
+one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its
+file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
 ## Statistics
 
@@ -180,7 +168,8 @@ that reads it; its case in `conditions.hpp`; what a `World` has to answer for it
   built in, or in a chunk that is not there, has no biome, no structure and no block (`Level.isLoaded`). What may be gone by then - who fell to
   an arrow, what blew up - is handed over as its type, and the generator lets nothing else be asked of it.
 - **In a structure** is in the box of one of its pieces, and the chunk has those (`Chunk::structure_boxes`, `spawning.md`): of the structures an
-  advancement asks for (`gen_criteria.structures_asked`), and of no other.
+  advancement asks for (`gen_criteria.structures_asked`), and of no other. (In a chunk that was imported before chunks kept those of a bastion, an end
+  city and a stronghold they are where this version's generator would put one, for nothing was kept then of what the import's files said.)
 
 **Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`); `LOCATION` with every twentieth of its ticks
 (`Game::tick_players`), and of where its own travel has just taken it (`phys::OwnWay::at`), for it is put back behind that: who hangs in the air is found up to
@@ -189,9 +178,49 @@ each slot of the player's own inventory whose stack is another than when it was 
 its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
 No tick asks any of the three of who is out of the level (`flag::kGone`: on its way to another dimension, or its death is over): a level ticks who is in it, and
 nobody else (`ServerPlayer.tick`, `Entity.commonTick`), so that waits for the arrival, or the respawn. (What a command gives it is looked at there and then: `tell_menu`.)
+What was seen is one memory for all menus of a player (vanilla: one a menu, handed on as it closes). The two differ only where an advancement is revoked
+while another menu is open and its creative client then sets a slot.
 
 Compared by `compare.py records_probe -k asks`: a newcomer's stacks one by one with the recipes in their order, menus that open and shut, where it is,
 what it looks at. `tests/unit/records/criteria_test.cpp` holds the table to the pack's words, and says what a slot costs.
+
+## The recipe book
+
+**Two numbers.** A recipe is `RecipeNumber`, its place among all ids (above): what is known, kept on disk, given and awarded goes by it. What a
+client calls it by is a **display**'s number, and only the packets have those: a recipe may be shown in several ways (`map_cloning` in eight), a
+special one (`CustomRecipe`, and what is brewed) in none. They are numbered as `RecipeManager.unpackRecipeInfo` does, recipe by recipe in the order
+of the ids, and so are the groups. `tools/mcgen/gen_recipe_book.py` writes each display out as the bytes of its `RecipeDisplayEntry`, from the
+classes it holds to a digest (`PORTED`: a version that changes one of them stops the generator); nothing is encoded at run time. Only
+`recipe_book.cpp` reads that table.
+
+- **Which recipe it was.** Whatever makes something finds a row of a table of `item/recipes.hpp` - `item::craft`'s `recipe`, `item::Smelting::recipe`,
+  `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself (`Menu::award_used`): behind the statistic of what is taken, an effect with what lay in the grid
+  (`Effect::kRecipeUsed`), done with the click's others in their order; a furnace by `Game::furnace_taken`. A new place that crafts for a player asks
+  `Game::may_make` before it shows a result and calls `Game::recipe_used` when it is taken (`RecipeCraftingHolder`).
+- **Learning goes through `Game::award_recipes`**, forgetting through `reset_recipes`: they tell the client, count what vanilla counts - displays,
+  not recipes - and say `RECIPE_UNLOCKED`, which may award, and so come back in before the packet has gone out. For one that is known
+  it is a bit test and allocates nothing: every stick that is made asks.
+- **What a book is told of many recipes is made once** (`BookFrames`): a frame is known by the bits of what is in it and kept for whoever is to be told the
+  very same - all whom `/recipe give @a *` reaches, all who join knowing the same. A long one is stored for the first, who may be the only one, and
+  deflated for the second (the numbers: `recipe_book.hpp`).
+- **A recipe laid into a grid** (`Menu::place_recipe`, `place_recipe.cpp`) is `ServerPlaceRecipe` whole. What serves which ingredient is
+  `StackedItems`, vanilla's search by words of bits; of several items that would do vanilla takes whichever its hash map has first, and here it is the
+  one that lies first in the inventory. While a crafting table's grid is filled its result is not worked out (`placing_`); the player's own is told with
+  every cell, as in vanilla. What it costs is counted (`Menu::kPlacing`) and paid as whatever else a menu makes for its client: past that a click does
+  nothing, and the menu is shown.
+- **`limited_crafting`**: a grid asks `may_make` when it changes, not when the rule does or a recipe is learnt - what lies there stays as it is until it
+  is touched, as in vanilla. Every client is told by game event 12, one that joins in its login.
+- On disk (`RecipeBook::save`, version 1): the settings, how many recipes there are - another number is another data version, whose bits mean
+  other recipes: begun anew - and two bits a recipe. Nobody who knows nothing has any bytes there.
+
+Compared by `compare.py records_probe -k recipe` (and `-k knowledge_book`, `-k limited_crafting`): `recipe_table` holds every display to the real server's,
+field by field.
+
+**Where this differs from vanilla.** A recipe of another kind than the menu's - no client's book shows one there -: nothing is done. Vanilla lays none
+either: with enough for it it throws (`recipeMatches` casts it to what it is not), and only where there is not enough it clears the grid and sends the ghost.
+
+`limited_crafting` is told where vanilla tells it, when it changes and at the join, and at no crossing: a client forgets it with every `respawn`
+(`ClientPacketListener.handleRespawn`), on either server, and nothing in it reads it.
 
 ## The scoreboard: one for the server
 
@@ -214,7 +243,7 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
   may be another's, or its player in another dimension, before the loop ends. The loop's end writes them all, in their order, in one hold
   (`write_counted`). Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
   game reads or writes the store in between - a command, a selector, a text, somebody who joins - reaches it through **`Game::scoreboard()`**, which
-  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex.
+  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex, and `follow_teams`, which reads the teams: nothing that is counted writes those.
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
   and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
   something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
@@ -297,6 +326,32 @@ What a team is lies in the scoreboard; what follows from being of one is `src/se
 
 Its scenarios are `tests/integration/scenarios/teams.py`, its steps against vanilla `tools/vanilla/record_steps/teams.py` (`compare.py records_probe -k team`).
 
+## What items and menus say
+
+- **A use on a block is counted in one place**, `Game::on_use_item_on`: `ItemStack.useOn` counts `ITEM_USED` of whatever succeeded, a CONSUME too,
+  and then says `ITEM_USED_ON_BLOCK`. An item's own `use..._on` counts nothing. **A use on no block is counted by each item** (`Item.use` of its
+  class), in its order among sound, wear and consume - an item that is entered anew has to say it itself.
+- **A click that the block took** is told of as `ITEM_USED_ON_BLOCK` where its `useItemOn` took it and as `DEFAULT_BLOCK_USE` where its
+  `useWithoutItem` did. A class that has only the first is in `only_takes_items` (`block_actions.cpp`); one that has both returns
+  `of_item(Used::...)` from the branch that is its `useItemOn`; the rest need nothing. The statistic of such a click is the block's.
+- **Menus say it by effects**: `Effect::kCrafted`, `kPotionTaken` and `kTraded` come out of `Menu::taken_out` - vanilla's `onTake`, whole: what is
+  counted, then `on_take`, which uses up what it was made of - and are said in `Game::apply_effects` once the click is done. It is handed what
+  vanilla's is, which behind a shift-click is what is *left* of the stack: so
+  `crafted: air` by nought is a statistic a client is told of, and is passed on.
+- `removeCount` counts what was asked for, not what came: a result is taken whole by the right button and counted by half. Anvil, grindstone,
+  loom and cartography table count nothing.
+- `Game::wear` says `ITEM_DURABILITY_CHANGED` with the number before it is held to what the stack can take, and `wear_to` counts
+  `ITEM_BROKEN` (`item_broke`). Whoever wears a stack by another way says the trigger itself: a trident that is let go of or lies in no hand, a
+  crossbow's shot.
+- `unpack_loot` has two players: `by`, whose the maps are, and `finder`, whom vanilla hands to `unpackLootTable` - nobody for a hopper, a block
+  that breaks, a creative player's shulker box. It is said of who asks first and in that tick, though a chest that waits for a map is
+  filled later.
+- **What a click hands on is the stack it began with** (`ANY_BLOCK_USE`): who puts another stack into the hand that was used sets
+  `put_out_of_hand_` to what has become of that one (`filled_result` does).
+- An eye of ender that waits for the strongholds to be found (the first seconds of a world) is counted when it flies, not when it is used.
+
+Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_thrown`, `items_told`.
+
 ## What blocks say
 
 A block says it in the function that is its class's method here (`server/blocks/`, `server/redstone/`, `server/end/`), at the place that
@@ -320,12 +375,12 @@ method has it. What is shared:
   is dying is in no block and slides down none (`isAlive`, in `checkInsideBlocks`).
 - **Nearly everybody listens for a block for good**: the gateway's advancement is few people's. So what `enter_block` does with a state no
   criterion names has to be a lookup, for who swims says "water" twenty times a second.
-- **What was used may be air.** Of the last bottle of water poured onto water `CauldronInteractions` asks the stack what it was after it has
-  been used up: `used/minecraft:air`. Poured into an empty cauldron it was asked in time. Both are kept.
 - **Who sneaks by**: a sensor or a warden within its reach that would have heard the same of who does not sneak, and has nothing on its way to
   it yet. A shrieker does not listen to what one can sneak past. One call an event, however many there are.
 - A trial spawner's `resetStatistics` is its own count of mobs, and no statistic. A respawn anchor, an end portal's frame, a conduit, an
   enchanting table and the click on a crafter say nothing in vanilla either.
+
+Compared by `records_probe -k blocks`.
 
 ## What mobs, their keepers and their traders say
 
@@ -346,18 +401,16 @@ Shared places first; a class says it itself where vanilla's class does.
 | `allay_drop_item_on_block` | the allay's `throw_one` |
 | `fishing_rod_hooked`, `fish_caught` | `Game::draw_in_hook` |
 
-- **What is no longer there is nobody**: the zombie that is a villager now, the fish that is in the bucket. Vanilla hands over the object
-  it has let go of; no advancement of the jar's asks for one of these.
 - **A stack that `Inventory.add` has taken is empty.** Vanilla goes on with the very stack it gave away: of a fish that a creative player
   takes up `filled_bucket` hears of nothing, so in creative mode there is no `tactical_fishing`. That is kept (`take_into_bucket`).
 - **What nobody can see**: no advancement of the jar's asks for the shears of a sulfur cube, for a cube in a bucket, or for what a fox, a
   dolphin, a panda, an allay, a villager or a raider picks up. Those calls are read from the jar, and no client can tell whether they are
   right: no scenario and no probe asks for them.
-- **What was used may be air**: the sulfur cube counts `ITEM_USED` of the stack behind its use, which of the last fire charge is
-  `used/minecraft:air`. That is kept too.
 - Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest
   holds is `player_generates_container_loot`. The entity `interaction` answers no hand and no blow here, so what it says of one
   (`player_hurt_entity`) is not said.
+
+Compared by `records_probe -k keepers`.
 
 ## What a body, a fight and a death say
 
@@ -384,8 +437,6 @@ What `ServerPlayer`, `Player` and `LivingEntity` say of a player's body, where i
   `end_fall(b)`. A landing is no such: the fall is over behind `Block.fallOn`, and whoever that killed has none to tell of - so whoever takes
   `Body::landed` ends it.
 - **An effect's source** is the third argument of `add_effect`: `EFFECTS_CHANGED` has it. What goes together is one change (`remove_all_effects`).
-- **What is gone and vanilla still holds** goes by its type: a wind charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed
-  (`Pierced::killed`), whom a bolt struck.
 - `entered_nether_pos`, `last_explosion_impact_pos` and `current_explosion_impact_pos` with its grace are in the player's file, behind the three
   runs of version 18. The rest of `Deeds` vanilla keeps nowhere either.
 
@@ -424,67 +475,26 @@ out by hand, without a server: run it after a change of either. What to know whe
 - A module that breaks off, or is not through in four minutes, loses none of the steps it had - if it has one part, keeps a dict of its parts,
   or puts them into `p.steps(part)` -, and the next one is played. A loop of a module's own that waits for something counts its rounds.
 
-## The recipe book
-
-**Two numbers.** A recipe is `RecipeNumber`, its place among all ids (above): what is known, kept on disk, given and awarded goes by it. What a
-client calls it by is a **display**'s number, and only the packets have those: a recipe may be shown in several ways (`map_cloning` in eight), a
-special one (`CustomRecipe`, and what is brewed) in none. They are numbered as `RecipeManager.unpackRecipeInfo` does, recipe by recipe in the order
-of the ids, and so are the groups. `tools/mcgen/gen_recipe_book.py` writes each display out as the bytes of its `RecipeDisplayEntry`, from the
-classes it holds to a digest (`PORTED`: a version that changes one of them stops the generator); nothing is encoded at run time. Only
-`recipe_book.cpp` reads that table.
-
-- **Which recipe it was.** Whatever makes something finds a row of a table of `item/recipes.hpp` - `item::craft`'s `recipe`, `item::Smelting::recipe`,
-  `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself (`Menu::award_used`): behind the statistic of what is taken, an effect with what lay in the grid
-  (`Effect::kRecipeUsed`), done with the click's others in their order; a furnace by `Game::furnace_taken`. A new place that crafts for a player asks
-  `Game::may_make` before it shows a result and calls `Game::recipe_used` when it is taken (`RecipeCraftingHolder`).
-- **Learning goes through `Game::award_recipes`**, forgetting through `reset_recipes`: they tell the client, count what vanilla counts - displays,
-  not recipes - and say `RECIPE_UNLOCKED`, which may award, and so come back in before the packet has gone out. For one that is known
-  it is a bit test and allocates nothing: every stick that is made asks.
-- **What a book is told of many recipes is made once** (`BookFrames`): a frame is known by the bits of what is in it and kept for whoever is to be told the
-  very same - all whom `/recipe give @a *` reaches, all who join knowing the same. A long one is stored for the first, who may be the only one, and
-  deflated for the second (the numbers: `recipe_book.hpp`).
-- **A recipe laid into a grid** (`Menu::place_recipe`, `place_recipe.cpp`) is `ServerPlaceRecipe` whole. What serves which ingredient is
-  `StackedItems`, vanilla's search by words of bits; of several items that would do vanilla takes whichever its hash map has first, and here it is the
-  one that lies first in the inventory. While a crafting table's grid is filled its result is not worked out (`placing_`); the player's own is told with
-  every cell, as in vanilla. What it costs is counted (`Menu::kPlacing`) and paid as whatever else a menu makes for its client: past that a click does
-  nothing, and the menu is shown.
-- **`limited_crafting`**: a grid asks `may_make` when it changes, not when the rule does or a recipe is learnt - what lies there stays as it is until it
-  is touched, as in vanilla. Every client is told by game event 12, one that joins in its login.
-- On disk (`RecipeBook::save`, version 1): the settings, how many recipes there are - another number is another data version, whose bits mean
-  other recipes: begun anew - and two bits a recipe. Nobody who knows nothing has any bytes there.
-
-Compared by `compare.py records_probe -k recipe` (and `-k knowledge_book`, `-k limited_crafting`): `recipe_table` holds every display to the real server's,
-field by field.
-
-**Where this differs from vanilla.** A recipe of another kind than the menu's - no client's book shows one there -: nothing is done. Vanilla lays none
-either: with enough for it it throws (`recipeMatches` casts it to what it is not), and only where there is not enough it clears the grid and sends the ghost.
-
-`limited_crafting` is told where vanilla tells it, when it changes and at the join, and at no crossing: a client forgets it with every `respawn`
-(`ClientPacketListener.handleRespawn`), on either server, and nothing in it reads it.
-
 ## What is left out
 
-- **Whoever fed an animal and is in another dimension when it is bred**: in vanilla the statistic and the criterion are that player's all the
-  same (`Animal.getLoveCause` looks in every dimension). Here they are nobody's - not the other parent's keeper's either. So with an
-  item that a mob takes up whose thrower has gone to another dimension (`ItemEntity.getOwner`).
+(Entered by whoever leaves it out, with why. What only comes a loop later is the list of `dimensions.md`.)
 
-(Entered by whoever leaves it out, with why.)
-
+- **Whoever has gone to another dimension meanwhile.** Vanilla finds the owner of what flies, whoever hurt a mob last, who fed an animal and who
+  threw an item in every dimension (`EntityReference.getEntity`: `Level.getEntityInAnyDimension`; `Animal.getLoveCause`; `ItemEntity.getOwner`;
+  `getKillCredit`), and counts what comes of it theirs. Here a player of another dimension is no row, and it is nobody's:
+  - a target or a bell that an arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", and a
+    pearl that flies into a gateway then is nobody's step into it;
+  - a kill, and so a mob that dies beside a catalyst, is credited to nobody. (The scoreboard keeps a player by its name, so its kill criteria are
+    counted for one who is elsewhere: `Scores::kill_from_afar`.) A bolt's caller is nobody either;
+  - an animal is bred by nobody - not by the other parent's keeper either -, and an item that a mob or a player takes up was thrown by nobody.
+- **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
+  its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
+- **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
 - **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
   data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
   in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is
   measured by its bytes, not by the letters of its JSON.
-- The statistics of a vanilla world's players (`stats/<uuid>.json`) are not imported: its players are not.
-- Who is between two dimensions as the server stops has not left: its file is the one it was sent off with, and `leave_game` in it is one less
-  than vanilla's.
-- **Whoever has gone to another dimension meanwhile**: vanilla finds the owner of what flies and whoever hurt a mob last in every dimension
-  (`EntityReference.getEntity`: `Level.getEntityInAnyDimension`), and counts it theirs. Here they are nobody's: a target or a bell that an
-  arrow hits once its shooter has gone through a portal gives neither `target_hit`, `bell_ring` nor "Bullseye", a pearl that flies into a
-  gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.
-- **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
-  Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
-  (The scoreboard keeps a player by its name, so its kill criteria are counted for one who is elsewhere: `Scores::kill_from_afar`.)
 - **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
   has not. No advancement of the jar asks for a player there.
