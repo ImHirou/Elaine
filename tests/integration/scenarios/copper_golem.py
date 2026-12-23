@@ -442,6 +442,7 @@ def test_copper_golem_goes_green(srv: Server):
         del a.sounds[:]
         run_command(a, "damage @e[tag=one,limit=1] 1 minecraft:cactus")
         assert _golem_heard(a, hurt) == 1, (age, a.sounds)
+        step_game(a, 22)        # (who has just been hurt dies unheard)
         run_command(a, "kill @e[tag=one]")
         assert _golem_heard(a, dies) == 1, (age, a.sounds)
         step_game(a, 22)
