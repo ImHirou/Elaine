@@ -40545,7 +40545,10 @@ def _as_made(kind: str, entries: dict) -> dict:
     drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
     told = {key: value for key, value in entries.items() if key not in ("attributes", "Passengers")}    # (nor who came on it)
     told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
-    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
+    # (Who holds something of those that may has its attack damage among its attributes, for the weapon's modifier asked for it.)
+    some = DRAWN_OF_SOME.get(kind, set())
+    some = some | {"attack_damage"} if "equipment" in some else some
+    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in some}
 
 
 def by_themselves(c: Client, made: list) -> list:
