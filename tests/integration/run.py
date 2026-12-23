@@ -38010,7 +38010,7 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse")      # (...ten and five of the plain's 515: one, some nights)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager")      # (...ten, five and five of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
@@ -40285,7 +40285,7 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    # (Some of the monsters have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
@@ -40454,13 +40454,11 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
          "turtle": {"home_pos"}}      # (where each was made: Turtle.finalizeSpawn)
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
-# that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
-# holds: AttributeMap makes the entry with the first that asks for it.)
+# that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
-                 "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -40759,7 +40757,7 @@ def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in
     #burn_in_daylight) do not, nor - in the tag, and immune to fire - a wither skeleton. So do a zombie villager and a
-    drowned, which have no mind here yet - and not one with a roof over it, or with something on its head. By night nothing
+    drowned - and not one with a roof over it, or with something on its head. By night nothing
     does; and when it is day again, they that have stood there since do."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
@@ -40772,11 +40770,11 @@ def the_sun_burns_what_is_undead(srv: Server):
     husk = _mob(a, "kHusk", f"summon husk {x - 4} {y} {z - 3} {{{NO_SPEED}}}")
     wither = _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x} {y} {z - 4} {{{NO_SPEED}}}")
     # (With a tag, and so with nothing on its head at Halloween.)
-    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6} {{PersistenceRequired:1b}}")
-    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6} {{PersistenceRequired:1b}}")
+    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
+    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6} {{{NO_SPEED},PersistenceRequired:1b}}")
     setblock(a, (math.floor(x) - 4, math.floor(y) + 3, math.floor(z) + 6), "stone")
-    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
-    capped = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z - 6} {{equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
+    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
+    capped = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z - 6} {{{NO_SPEED},equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
     lit = set()
     for _ in range(40):
         step_game(a, 10)
@@ -40796,12 +40794,12 @@ def the_sun_burns_what_is_undead(srv: Server):
     run_command(a, "time set 18000")
     step_game(a, 24)
     dark = [_mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED},PersistenceRequired:1b}}"),
-            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3} {{PersistenceRequired:1b}}"),
-            _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 3} {{PersistenceRequired:1b}}")]
-    roofed = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
+            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b}}"),
+            _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 3} {{{NO_SPEED},PersistenceRequired:1b}}")]
+    roofed = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
     step_game(a, 200)
     assert not any(burning(e) for e in dark)
-    # (Both bodies are at rest since long: nothing about them changes but the light.)
+    # (All of them are at rest since long: nothing about them changes but the light.)
     run_command(a, "time set 6000")
     lit = set()
     for _ in range(40):
@@ -41161,8 +41159,8 @@ def a_villager_is_of_its_biomes_kind():
 
 
 @test()
-def a_zombie_without_a_mind_is_made_as_any_other(srv: Server):
-    """A zombie villager and a drowned have no mind here yet, and are finished as every zombie is (Zombie.finalizeSpawn): on hard in
+def a_zombie_villager_and_a_drowned_are_made_as_any_zombie(srv: Server):
+    """A zombie villager and a drowned are finished as every zombie is (Zombie.finalizeSpawn): on hard in
     an old world half of those that eggs make pick up loot, some break doors, and one in twenty is young - small, and quick. What the
     egg's tag says goes over all of that. A zombie villager is of any trade, which nobody is told on the plains, and some wear what
     zombies wear; no drowned does, but one in ten holds a trident or a fishing rod (its populateDefaultEquipmentSlots), and what one
@@ -47298,9 +47296,14 @@ OWN_KEYS = {
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
-    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b"},
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
+    # (No offers are {}: "optionalFieldOf("Recipes", List.of())". Neither ever counts a zombie's tracker: convertsInWater.)
+    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
+                        "VillagerDataFinalized": "1b", "Offers": "{}", "Gossips": "[]", "ConversionTime": "3000", "Xp": "9",
+                        "IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
@@ -47308,7 +47311,7 @@ OWN_KEYS = {
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
+    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
@@ -47316,11 +47319,6 @@ OWN_KEYS = {
                  "Offers": "{Recipes: []}", "Inventory": "[]",
                  "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
-                        "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
-                        "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
-                        "DrownedConversionTime": "6000"},
-    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},
     "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
@@ -47335,8 +47333,8 @@ OWN_KEYS = {
                "SpellTicks": "5"},
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
-# ...and what is shown of them that no tag changes here: a camel is always tame, a zombie's own tracker counts nothing, and how
-# long one has been under water, or in powder snow, is -1 of one that is not.
+# ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
+# powder snow, is -1 of one that is not.
 SAME_WHATEVER = {"Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
 
 

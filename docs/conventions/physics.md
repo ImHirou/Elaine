@@ -127,7 +127,7 @@ One at rest does not push, so whoever comes to touch it wakes it: a player befor
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
 it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
-villager, a drowned: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
+nautilus, a phantom: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
 by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. Those of a structure stay for good,
 and there are more of them the further somebody has walked. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
@@ -236,7 +236,7 @@ its classes say of how it goes in water is a row by then, each held to the lines
 (`class_hooks.hpp`) and changes it there - a guardian that is moving sets `b.keeps_up`, a turtle on its way home `b.has_berth` and
 `b.berth` (`false` again once it is not): whether it is within twenty blocks of there is asked where its move ends. A drowned's `wantsToSwim` is the
 hook `wants_to_swim`, asked twice a tick: as it begins (`updateSwimming`, which is also what its viewers see, and by which a current carries it or not
-from the next tick on) and as it moves.
+from the next tick on; of one at rest `think_at_rest` asks, ahead of its thought, and wakes it where the answer is another) and as it moves.
 
 **Its controls** (`src/ai/control.hpp`), from its constructor: `"smooth_swim"` and `"smooth_look"` in its entry are the numbers of a
 `SmoothSwimmingMoveControl` and a `SmoothSwimmingLookControl`, and `Game::think` ticks them; `AbstractFish.FishMoveControl` is

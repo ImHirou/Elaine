@@ -130,9 +130,6 @@ void read_anger(nbt::Tag tag, Tag& out) {
 // to trade with: whoever gets one reads its keys itself, and leaves this list.
 constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
                                               "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
-constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
-                                                    "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
-constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
 constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
@@ -149,7 +146,6 @@ constexpr struct {
     {entity_type::kAllay, kAllayKeys},
     {entity_type::kAxolotl, kBrainKeys},
     {entity_type::kCat, kCatKeys},
-    {entity_type::kDrowned, kDrownedKeys},
     {entity_type::kEvoker, kRaiderKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
@@ -158,7 +154,6 @@ constexpr struct {
     {entity_type::kVillager, kVillagerKeys},
     {entity_type::kWitch, kRaiderKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
-    {entity_type::kZombieVillager, kZombieVillagerKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
                           [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
@@ -447,30 +442,22 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.no_trade = true;
         if (c.villager_settled) c.villager_level = 1;
     }
-    // (What a body does something about: server/mobs/mob_zombie_villager.cpp.)
-    if (entity::is_zombie_body(type) && flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
-    if (type == entity_type::kZombieVillager) {
-        out.cure_time = number(tag, "ConversionTime", -1);
-        out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
-    }
     read_bucketed_tag(type, tag, c);  // (server/items/mob_buckets.cpp)
     keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
         out.has_brain = read_brain_tag(tag, out.memories);
-    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
-    // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
+    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors", and its
+    // drowningTracker's "InWaterTime" and "DrownedConversionTime"; Skeleton's tracker; Bogged's "sheared"; Creeper's
     // "powered", "ignited", "Fuse" and "ExplosionRadius"; Endermite's "Lifetime".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const mobs::ClassMask classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            if (classes & (mobs::kClassHusk | mobs::kClassZombifiedPiglin)) {  // ConversionTracker.readAdditionalSaveData:
-                out.affliction_time = number(tag, "InWaterTime", 0);           // "getIntOr(..., 0)", "(..., -1)"
-                out.conversion_time = number(tag, "DrownedConversionTime", -1);
-            }
+            out.affliction_time = number(tag, "InWaterTime", 0);              // ConversionTracker.readAdditionalSaveData:
+            out.conversion_time = number(tag, "DrownedConversionTime", -1);   // "getIntOr(..., 0)", "(..., -1)"
             if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
@@ -783,9 +770,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (UNLIKELY(entity::is_cart(type))) take_cart_tag(slot, std::move(t.cart));
         if (UNLIKELY(entity::is_horse(type))) take_horse_tag(slot, std::move(t.horse));
         if (UNLIKELY(entity::is_tamable(type))) tame_loaded(ents_.by_slot(slot));
-        if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
-            zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
-                               t.has_cure_starter ? &t.cure_starter : nullptr);
         const ai::Mind* m = mind_of(slot);
         if (!m) return;
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
@@ -1189,7 +1173,6 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_own_tag(row, w, false);
-    write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
     write_bucketed_tag(row, w, false);
     write_hung_tag(row, w);

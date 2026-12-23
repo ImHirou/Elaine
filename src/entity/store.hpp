@@ -192,13 +192,6 @@ struct Columns {
     const u32* slot;  // a player's is its seat
 };
 
-// What is a zombie and has no mind here: its body is a zombie's all the same - it may be young, which is seen, and makes it
-// smaller and quicker (Zombie.setBaby). (The day one of them gets a mind, its row in the kept keys has to go, and it out of here:
-// server/save/entity_tags.cpp stops the build.)
-constexpr bool is_zombie_body(u32 type) {
-    return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
-}
-
 // "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
 // BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A lead's
 // knot is one too, but is put to no side of a block and has nothing of a Hung's: Game::attached, server/entities/leashes.cpp.)

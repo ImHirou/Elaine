@@ -551,6 +551,10 @@ bool Game::think_at_rest(u32 slot) {
         const PoseSize size = size_of(at);
         phys::resize(own, size.width, size.height, size.eyes);
     }
+    // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
+    if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
+        if (const bool swims = wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
+            movers_[slot].body.wants_to_swim = swims, wake(slot);
     ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
     MobTick t = tick_of(slot, at, m, *kind);
