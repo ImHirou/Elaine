@@ -381,6 +381,55 @@ def criteria_of_a_click_and_a_blow(srv: Server):
 
 
 @test()
+def criteria_of_what_is_made(srv: Server):
+    """RECIPE_CRAFTED asks which recipe it was, and of what: "Careful Restoration" names four sherds, and each of them takes one of the
+    stacks that went into the pot for itself - so three and a brick are not enough. "Crafting a New Look" is for any trim: not for an axe
+    that is made of netherite at the same table, and a trim that is easier to come by is none of "Smithing with Style"."""
+    a = _asks_start(srv)
+    restored, looks, style = ("adventure/" + name for name in ("craft_decorated_pot_using_only_sherds", "trim_with_any_armor_pattern",
+                                                               "trim_with_all_exclusive_armor_patterns"))
+    run_command(a, "setblock 10 -60 8 crafting_table")
+    run_command(a, "setblock 10 -60 10 smithing_table")
+    for i, kind in enumerate(("kAnglerPotterySherd", "kArmsUpPotterySherd", "kBladePotterySherd", "kBrick", "kFlowPotterySherd")):
+        give(a, 36 + i, I[kind], 2)
+    hold(a, 8)
+    click(a, (10, -60, 8), 1, seq=1)
+    collect(a)
+    assert a.window and a.window["type"] == "kCrafting", a.window
+    for fourth, enough in ((3, False), (4, True)):
+        for cell, which in ((2, 0), (4, 1), (6, 2), (8, fourth)):       # one of each onto its side of the pot, the other back
+            menu_click(a, inv(a.window, 36 + which), 0, PICKUP)
+            menu_click(a, cell, 1, PICKUP)
+            menu_click(a, inv(a.window, 36 + which), 0, PICKUP)
+        settle(a)
+        assert a.window["slots"][0] and a.window["slots"][0][0] == I["kDecoratedPot"], a.window["slots"][:10]
+        assert not _asks_has(a, restored), "it is not made yet"
+        menu_click(a, 0, 0, QUICK_MOVE)
+        assert _asks_has(a, restored) == enough, a.window["slots"]
+        assert not any(a.window["slots"][:10]), a.window["slots"][:10]
+    close_window(a)
+
+    for i, kind in enumerate(("kNetheriteUpgradeSmithingTemplate", "kDiamondAxe", "kNetheriteIngot",
+                              "kCoastArmorTrimSmithingTemplate", "kIronChestplate", "kNetheriteIngot")):
+        give(a, 36 + i, I[kind])
+    settle(a)
+    click(a, (10, -60, 10), 1, seq=2)
+    collect(a)
+    assert a.window and a.window["type"] == "kSmithing", a.window
+    for first, made in ((0, "kNetheriteAxe"), (3, "kIronChestplate")):
+        for k in range(3):
+            menu_click(a, inv(a.window, 36 + first + k), 0, QUICK_MOVE)
+        settle(a)
+        assert a.window["slots"][3] and a.window["slots"][3][0] == I[made], a.window["slots"][:4]
+        assert not _asks_has(a, looks), made
+        menu_click(a, 3, 0, QUICK_MOVE)
+        settle(a)
+    assert _asks_has(a, looks)
+    assert _asks_met(a, style) == set()
+    close_window(a)
+
+
+@test()
 def criteria_of_who_comes_back(srv: Server):
     """What a player has is found as its own menu is made (ServerPlayer.initInventoryMenu): when it joins, and when it comes back from
     death with what it kept. Who only goes to another dimension has the one it had, which is told anew and finds nothing."""
