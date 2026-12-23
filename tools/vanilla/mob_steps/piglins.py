@@ -557,8 +557,8 @@ def record(p) -> dict:
         step(5)
         out.append(("a brute comes, tick by tick", comes(tag, 90)))
 
-        # ---- it goes home, twelve blocks: half of them are there after two hundred ticks, and one in twenty thousand is not after
-        # three thousand (tests/integration/scenarios/piglins.py, test_piglins_brutes_go_home)
+        # ---- it goes home, twelve blocks: by a simulation half of them are there after some two hundred ticks, and next to none is
+        # not after three thousand (tests/integration/scenarios/piglins.py, test_piglins_brutes_go_home)
         begin()
         x, y, z = w((14, 0, 8))
         home = f'"minecraft:home":{{value:{{dimension:"minecraft:overworld",pos:[I;{x},{y},{z}]}}}}'
