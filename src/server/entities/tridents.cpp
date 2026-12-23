@@ -16,13 +16,14 @@
 //   * it is there for its owner alone (Game::pick_up_arrows).
 //
 // The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). A drowned throws one too
-// (server/mobs/mob_drowned.cpp), and keeps it. What nothing here has: the statistic of an item used.
+// (server/mobs/mob_drowned.cpp), and keeps it.
 #include <cmath>
 
 #include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_COMBAT_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -85,10 +86,14 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     if (UNLIKELY(thrown && ents_.full())) return;
     if (UNLIKELY(!may_use(pi, inv.items[at]))) return;  // (it is made anew, as worn as it is now)
     const u32 sound = item::trident_sound(inv.items[at]);
+    award_stat(pi, stat::used(inv.items[at].item()));
     if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
-        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0)
-            wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand,
-                    std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1));
+        // hurtWithoutBreaking
+        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0) {
+            const i32 now = std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1);
+            Criteria::item_durability_changed(*this, pi, stack, now);
+            wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand, now);
+        }
     }
     if (thrown) {
         const ItemStack stack = inv.items[at].with_count(1);  // "itemStack.consumeAndReturn(1, player)"

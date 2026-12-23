@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -55,12 +56,15 @@ bool Game::wax_block(BlockPos pos, BlockState& waxed) {
     return true;
 }
 
-// HoneycombItem.useOn.
+// HoneycombItem.useOn. (An advancement hears of it twice, as of whatever transforms a block: here, of the block as it was, and
+// from Game::on_use_item_on, of what it is then.)
 Game::Used Game::use_honeycomb(u32 pi, const sb::UseItemOn& u) {
     const BlockPos pos = u.pos;
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& was = world::block_info_of(old);
     BlockState waxed;
+    if (!world::waxed_block(world::block_of(old))) return Used::kPass;
+    Criteria::item_used_on_block(*this, pi, pos, equipment(pi, u.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand));
     if (!wax_block(pos, waxed)) return Used::kPass;
     game_event(events::kBlockChange, pos, pi, waxed);
     // (Its holder's client did both by itself.)
@@ -98,6 +102,7 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     // ...or the state a rule names as it is (the hoe's farmland).
     BlockState now = static_cast<BlockState>(transform.exact ? transform.into : transform.into + (old - was.first_state));
     if (transform.from_neighbors) now = update_from_neighbour_shapes(now, pos);
+    Criteria::item_used_on_block(*this, pi, pos, held);  // (of the block as it was)
     // "loot.ifPresent(... Block.dropFromBlockInteractLootTable ...)": what the old block gives the tool, out of
     // its middle or out of the face that was clicked (DropStrategy) - the roots of rooted dirt.
     if (transform.loot) {

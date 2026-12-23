@@ -27,11 +27,11 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
         for (const gen::pot::Row& row : gen::pot::kRows)
             if (row.item == held.item()) potted = &row;
     if (potted) {
-        if (!is_empty) return Used::kConsume;
+        if (!is_empty) return of_item(Used::kConsume);
         set_block(pos, static_cast<BlockState>(potted->state));
         game_event(events::kBlockChange, pos, pi);
         consume(pi, hand);
-        return Used::kSuccess;
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;  // (TRY_WITH_EMPTY_HAND: the main hand's alone)
     if (is_empty) return Used::kConsume;

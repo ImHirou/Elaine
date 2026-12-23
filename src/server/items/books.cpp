@@ -14,8 +14,7 @@
 //   * the text filter (ServerPlayer.getTextFilter: a server without one passes everything, and then no page has a second form);
 //   * the selectors, scores and tags that a page may name (WrittenBookContent.resolve): a text that has them is none this server
 //     holds (text/component.hpp), and any other comes out of ComponentUtils.resolve as it went in - so to resolve a book is to
-//     mark it resolved, which is all vanilla does of one with a page that is too long, too;
-//   * statistics (ITEM_USED).
+//     mark it resolved, which is all vanilla does of one with a page that is too long, too.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -65,7 +64,8 @@ bool resolve_book(ItemStack& book) {
 }
 
 // WritableBookItem.use, WrittenBookItem.use: "player.openItemGui(itemStack, hand)" - ServerPlayer's, which asks what is written
-// in it and not which item it is: a book and quill its client has opened by itself. Then SUCCESS: the arm swings.
+// in it and not which item it is: a book and quill its client has opened by itself. Then it is counted, and SUCCESS: the arm
+// swings (Game::on_use_item).
 void Game::open_book(u32 pi, u32 hand) {
     Player& p = players_[pi];
     ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];

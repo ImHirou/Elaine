@@ -89,7 +89,7 @@ Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, 
         world_.mark_dirty(pos.x, pos.z);
         container_changed(pos);
         game_event(events::kBlockChange, pos, pi);
-        return Used::kSuccess;
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
     play_sound(gen::sound::kBlockDecoratedPotInsertFail, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);

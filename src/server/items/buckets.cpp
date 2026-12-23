@@ -22,6 +22,7 @@
 
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "world/collide.hpp"
 #include "world/fluid.hpp"
 
@@ -56,25 +57,29 @@ world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {
 // and `made` takes its place - in the hand if that was the last, else in the inventory, or on the
 // ground. A creative player keeps what it held, and gets `made` if it has none like it.
 // (`limit_creative` false - a banner, a shulker box washed in a cauldron: a creative player gets `made` whatever it has.)
-void Game::filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative) {
+void Game::filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative, ItemStack* left) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     touch_inventory(pi);
     if (p.instabuild() && !limit_creative) {  // (ItemStack.consume takes nothing of it)
         inv.add(-1, made, true);
+        if (left) *left = std::move(made);
         return;
     }
     if (p.instabuild()) {
         bool has = false;  // Inventory.contains
         for (const ItemStack& s : inv.items) has = has || (!s.empty() && item::same_item_same_components(s, made));
         if (!has) inv.add(-1, made, true);
+        if (left) *left = std::move(made);
         return;
     }
     stack.shrink(1);
-    if (stack.empty())
+    const bool into_hand = stack.empty(), falls = !into_hand && (!inv.add(-1, made, false) || !made.empty());
+    if (left) *left = made;
+    if (into_hand)
         stack = std::move(made);
-    else if (!inv.add(-1, made, false) || !made.empty())
+    else if (falls)
         drop(pi, std::move(made), false, true);  // Prediction.PREDICTED
 }
 
@@ -93,6 +98,8 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
         const BlockPos into = (st::kFluidFacts[clicked] & st::kFluidContainer) && content == fluid::kWater ? pos : beside;
         // (FAIL where it went nowhere: to the server that is what PASS is - no arm swings.)
         if (!empty_bucket(pi, content, into, &hit)) return Used::kPass;
+        Criteria::placed_block(*this, pi, into, held);  // ("placePos": there, wherever it went)
+        award_stat(pi, stat::used(item));
         // createFilledResult(stack, player, getEmptySuccessItem): an empty bucket - or, for a
         // creative player, the stack itself: its bucket is as it was.
         if (!players_[pi].instabuild()) filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
@@ -102,13 +109,16 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     // holds water its water.
     const u32 taken = pickup_block(pos, clicked, players_[pi].instabuild());
     if (!taken) return Used::kPass;
+    award_stat(pi, stat::used(item));
     // getPickupSound, as Player.playSound: where the player is, to everyone else.
     play_sound(taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
                : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
                                                        : gen::sound::kItemBucketFill,
                cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     game_event(events::kFluidPickup, pos, pi);
-    filled_result(pi, hand, ItemStack(taken, 1));
+    ItemStack full;
+    filled_result(pi, hand, ItemStack(taken, 1), true, &full);
+    Criteria::filled_bucket(*this, pi, full);  // ("taken", which is nothing any more where it went into the inventory)
     return Used::kSuccess;
 }
 

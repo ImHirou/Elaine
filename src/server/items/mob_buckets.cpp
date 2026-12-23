@@ -12,7 +12,7 @@
 // They all think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp, mob_sulfur_cube.cpp): what their minds make of
 // it - that one that was in a bucket is never removed for being far from everybody, that an axolotl's bucket keeps for how long
 // it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. That one has no gravity is not known of
-// it as it comes out: no bucket says so. Nor are here: statistics and advancements.
+// it as it comes out: no bucket says so. Nor is here: the advancement of whoever fills one.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
 
@@ -221,6 +222,9 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
         owe_menu(pi);
         return Used::kSuccess;
     }
+    // BucketItem.use: "if (player instanceof ServerPlayer && content != Fluids.EMPTY) CriteriaTriggers.PLACED_BLOCK.trigger(...)"
+    if (bucket->water) Criteria::placed_block(*this, pi, into, held);
+    award_stat(pi, stat::used(held.item()));
     if (!players_[pi].instabuild()) filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
     return Used::kSuccess;
 }

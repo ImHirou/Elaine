@@ -37,6 +37,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/piglins.hpp"
+#include "server/records/criteria.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 #include "worldgen/climate.hpp"
@@ -224,7 +225,7 @@ Game::Used Game::cannot_watch(u32 pi) {
 // A table that makes a map has to know where the map leads, and that is a search (server/items/maps.cpp):
 // which maps the table makes is found by running it dry, the searches go to a worker, and the chest
 // is filled when they are back - this answers false until then.
-bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
+bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) {
     Chest& c = chests_[chest];
     if (c.keep == kNone) return true;
     nbt::Doc doc;
@@ -265,6 +266,7 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
         if (spilling) spill_map_work(*work);
         return false;
     }
+    if (finder != kNone) Criteria::player_generates_container_loot(*this, finder, name);
     // ---- setLootTable(null): the rest of what is kept beside it stays
     base::ByteBuf rest;
     nbt::Writer w(rest);
@@ -574,7 +576,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             // CakeBlock.useItemOn: a candle on a whole cake makes the cake of that candle (server/blocks/candles.cpp).
             if (state == world::block_info_of(state).first_state && item::is_candle(held.item()) &&
                 candle_on_cake(pi, pos, held, hand))
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             // ...and anything else is TRY_WITH_EMPTY_HAND: useWithoutItem, which the main hand alone is asked.
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             return eat_cake(pi, pos, state) ? Used::kSuccess : Used::kPass;
@@ -701,7 +703,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                                                                                       : "container.dispenser"));
                 return Used::kSuccess;
             }
-            if (!unpack_loot(id, false, 0, pi)) {
+            if (!unpack_loot(id, false, 0, pi, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -742,7 +744,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
             // still being looked for opens when it is found.
-            if (!unpack_loot(barrel, false, 0, pi)) {
+            if (!unpack_loot(barrel, false, 0, pi, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -807,8 +809,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)" - and a
             // chest whose map is still being looked for opens when it is found.
             {
-                const bool first_filled = unpack_loot(first, false, 0, pi);
-                const bool second_filled = second == kNone || unpack_loot(second, false, 0, pi);
+                const bool first_filled = unpack_loot(first, false, 0, pi, pi);
+                const bool second_filled = second == kNone || unpack_loot(second, false, 0, pi, pi);
                 if (!first_filled) wait_for_loot({chests_[first].x, chests_[first].y, chests_[first].z}, pi, hand, face);
                 if (!second_filled) wait_for_loot({chests_[second].x, chests_[second].y, chests_[second].z}, pi, hand, face);
                 if (!first_filled || !second_filled) return Used::kSuccess;
