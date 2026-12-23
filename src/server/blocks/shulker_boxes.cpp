@@ -19,7 +19,7 @@
 // It opens only where the half block before its lid is free.
 //
 // What is NOT here:
-//   * piglins that are angered by who opens one, the statistic;
+//   * the statistic;
 //   * a dispenser places it into what `is_replaceable` alone (a single layer of snow stays);
 //   * the lid's state is not kept with the chunk - vanilla's is not either: a box is shut when it is read.
 #include <algorithm>
