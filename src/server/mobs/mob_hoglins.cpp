@@ -25,9 +25,8 @@
 //   * attackAnimationRemainingTicks: a client's (it is told with the entity event of the blow), and so is the shaking of
 //     one that converts, which no packet tells: HoglinRenderer.isShaking asks Hoglin.isConverting of the client's own
 //     entity - DATA_IMMUNE_TO_ZOMBIFICATION, NoAI's flag and the place (read in the client's jar);
-//   * the piglins, whose brains are not built (docs/conventions/mob-ai.md, "The Brain"): one that stands there is seen,
-//     counted, kept away from and fled from, and nobody hunts a hoglin (canBeHunted is kept, and not asked). What is
-//     behind a piglin's mind is not read either: a young one (its IsBaby) is counted, and kept away from, as a grown one.
+//   * what the piglins do of it: that they hunt hoglins, feast on one, and are outnumbered in their turn (canBeHunted is theirs
+//     to ask) - server/mobs/mob_piglins.cpp.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -69,7 +68,7 @@ double distance_sqr(const entity::Store& ents, u32 from, u32 to) {
 struct Run {
     u32 first, count;
 };
-bool repels(world::BlockState s) {
+bool repels_hoglins(world::BlockState s) {
     static const auto runs = [] {
         std::array<Run, std::size(mobs::kHoglinRepellents)> made{};
         for (usize i = 0; i < made.size(); ++i) {
@@ -84,14 +83,23 @@ bool repels(world::BlockState s) {
 }
 // LevelChunkSection.maybeHas: whether a section's palette has one. (A state whose blocks are all gone may be in it
 // still: then its cells are looked at, and none is found.)
-bool may_repel(const world::Section& s) {
+bool may_repel(const world::Section& s, bool (*repels)(world::BlockState)) {
     if (s.bits == 0) return repels(s.single);
     if (s.bits > world::Section::kMaxPaletteBits) return true;
     return std::any_of(s.palette, s.palette + s.palette_len, repels);
 }
-// The first cell of #hoglin_repellents as BlockPos.withinBoxByManhattanDistance(origin, 8, 4, 8) hands them out: by how
-// far it is in steps, then from -x, from -y, and z before -z.
-bool nearest_repellent(const world::Dimension& blocks, BlockPos origin, BlockPos& found) {
+
+}  // namespace
+
+// The first cell that `repels` as BlockPos.withinBoxByManhattanDistance(origin, 8, 4, 8) hands them out - by how far it is in
+// steps, then from -x, from -y, and z before -z -: what a hoglin and a piglin keep away from
+// ("level.findBlocksInBoxByManhattanDistance(body.blockPosition(), 8, 4).filterState(...).findFirst()").
+//
+// Of 17 x 9 x 17 cells. Vanilla asks a section's palette first whether there can be one in it (LevelChunkSection.maybeHas), and
+// so does this: the box touches eight sections at the most, and where no palette has one - nearly everywhere - no cell is looked
+// at. A chunk that is not loaded holds none, and is not asked for.
+bool Behaviors::nearest_repellent(const world::Dimension& blocks, BlockPos origin, bool (*repels)(world::BlockState),
+                                  BlockPos& found) {
     constexpr i32 kReachXz = 8, kReachY = 4, kDepth = kReachXz + kReachY + kReachXz;
     // The sections the box touches: two each way at the most (17 cells, 9 cells).
     const i32 cx = (origin.x - kReachXz) >> 4, cz = (origin.z - kReachXz) >> 4, cy = (origin.y - kReachY) >> 4;
@@ -102,7 +110,7 @@ bool nearest_repellent(const world::Dimension& blocks, BlockPos origin, BlockPos
         if (!c) continue;
         for (i32 k = 0; k < 2; ++k) {
             const u32 si = static_cast<u32>(cy + k - (blocks.min_y() >> 4));
-            if (si < blocks.sections() && may_repel(c->sections[si])) may[i | k << 2] = &c->sections[si], any = true;
+            if (si < blocks.sections() && may_repel(c->sections[si], repels)) may[i | k << 2] = &c->sections[si], any = true;
         }
     }
     if (LIKELY(!any)) return false;
@@ -127,8 +135,6 @@ bool nearest_repellent(const world::Dimension& blocks, BlockPos origin, BlockPos
     }
     return false;
 }
-
-}  // namespace
 
 // ---------------------------------------------------------------------------- the zoglin
 
@@ -288,19 +294,14 @@ void Game::hoglin_step(MobTick& t) {
 
 // ---------------------------------------------------------------------------- what it knows
 
-// HoglinSpecificSensor.doTick: the nearest of #hoglin_repellents; then, of those it sees that are grown, the first piglin -
-// a Piglin, no brute - and how many there are, and every hoglin.
-//
-// The nearest: "level.findBlocksInBoxByManhattanDistance(body.blockPosition(), 8, 4).filterState(...).findFirst()" - the
-// first in the order BlockPos.withinBoxByManhattanDistance walks the box in, of 17 x 9 x 17 cells. Vanilla asks a
-// section's palette first whether there can be one in it (LevelChunkSection.maybeHas), and so does this: the box touches
-// eight sections at the most, and where no palette has one - nearly everywhere - no cell is looked at. A chunk that is
-// not loaded holds none, and is not asked for.
+// HoglinSpecificSensor.doTick: the nearest of #hoglin_repellents (nearest_repellent); then, of those it sees that are grown, the
+// first piglin - a Piglin, no brute - and how many there are, and every hoglin.
 void Behaviors::sense_hoglins(T& t) {
     Game& g = t.g;
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    if (proto::BlockPos at; nearest_repellent(g.world_, {floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)}, at))
+    if (proto::BlockPos at;
+        nearest_repellent(g.world_, {floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)}, repels_hoglins, at))
         ai::set_pos(b, d, mobs::kMemoryNearestRepellent, at);
     else
         ai::erase_memory(b, d, mobs::kMemoryNearestRepellent);
@@ -362,10 +363,11 @@ void Behaviors::hoglin_avoids(Game& g, ai::Brain& b, const ai::BrainDef& d, cons
     ai::set_remembered(b, d, mobs::kMemoryAvoidTarget, whom, static_cast<i64>(g.random_int(301)) + 100);
 }
 
-// HoglinAi.retreatFromNearestTarget: from the nearest of the new one, the one it flees from already and the one it is after
-// (BehaviorUtils.getNearestTarget, twice: of two as near, the new one). One it is after and that is gone is not asked for:
-// where it was is not kept, and its fight lets it be within the tick (StopAttackingIfTargetInvalid).
-void Behaviors::hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from) {
+// Whom one that retreats flees from, a hoglin and a piglin (retreatFromNearestTarget): the nearest of the new one, the one it
+// flees from already and the one it is after (BehaviorUtils.getNearestTarget, twice: of two as near, the new one). One it is
+// after and that is gone is not asked for: where it was is not kept, and its fight lets it be within the tick
+// (StopAttackingIfTargetInvalid).
+ai::Remembered Behaviors::nearest_to_flee(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from) {
     const auto distance = [&](const ai::Remembered& who) {
         const double dx = g.ents_.x[row] - who.at[0], dy = g.ents_.y[row] - who.at[1], dz = g.ents_.z[row] - who.at[2];
         return dx * dx + dy * dy + dz * dz;
@@ -378,7 +380,10 @@ void Behaviors::hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainD
     if (const ai::Memory* m = ai::memory_of(b, d, mobs::kMemoryAttackTarget))
         if (const u32 current = g.ents_.resolve(m->v.entity); current != entity::kNone)
             if (const ai::Remembered who = remember(g, current); distance(who) < distance(nearest)) nearest = who;
-    hoglin_avoids(g, b, d, nearest);
+    return nearest;
+}
+void Behaviors::hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from) {
+    hoglin_avoids(g, b, d, nearest_to_flee(g, row, b, d, from));
 }
 
 // HoglinAi.setAttackTarget

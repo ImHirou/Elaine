@@ -7,8 +7,9 @@
 // player, whichever chest is opened). The block's is the lid: a Chest entry that only counts who has it open
 // (chest_opened, chest_closed, recheck_chest: a chest's ways, with this block's sounds).
 //
-// What is NOT here: statistics, the piglins it angers.
+// What is NOT here: statistics.
 #include "server/game.hpp"
+#include "server/mobs/piglins.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -36,6 +37,7 @@ Game::Used Game::use_ender_chest(u32 pi, BlockPos pos, u32 hand) {
     p.open_data[0] = chest;
     p.open_ender = true;
     send_menu(pi);
+    piglins::anger_nearby(*this, pi, true);
     return Used::kSuccess;
 }
 

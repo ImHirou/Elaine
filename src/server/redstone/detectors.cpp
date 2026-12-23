@@ -170,6 +170,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
         case block_kind::kHopper: hopper_entity_inside(row, pos); break;
         case block_kind::kBigDripleaf: dripleaf_entity_inside(row, state, pos); break;  // server/blocks/dripleaf.cpp
         case block_kind::kCampfire: campfire_entity_inside(row, state, info); break;    // server/blocks/campfires.cpp
+        case block_kind::kEyeblossom: eyeblossom_entity_inside(row, info); break;       // server/blocks/dripleaf.cpp
         case block_kind::kNetherPortal:
         case block_kind::kEndPortal:
         case block_kind::kEndGateway: portal_entity_inside(row, info, pos); break;  // server/blocks/portal_blocks.cpp

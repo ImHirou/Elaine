@@ -96,6 +96,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     if (d.has_raid_omen_at)
         for (const i32 v : {d.raid_omen_at.x, d.raid_omen_at.y, d.raid_omen_at.z}) p = proto::put_be32(p, static_cast<u32>(v));
     out.commit(p);
+    out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.since_rest)));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -309,6 +310,11 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         constexpr i32 kFar = static_cast<i32>(kMaxHorizontal), kDeep = static_cast<i32>(kMaxVertical);
         const proto::BlockPos at = out.raid_omen_at;
         if (at.x < -kFar - 1 || at.x > kFar || at.z < -kFar - 1 || at.z > kFar || at.y < -kDeep - 1 || at.y > kDeep) return false;
+    }
+    out.since_rest = 0;
+    if (version >= 17) {
+        out.since_rest = static_cast<i32>(r.be32());
+        if (!r.ok || out.since_rest < 0) return false;
     }
     return r.done();
 }

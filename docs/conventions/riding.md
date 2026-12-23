@@ -14,7 +14,7 @@ something that may be ridden. Vanilla's side is `Entity.startRiding` ... `positi
 | The arithmetic: a point turned and scaled, a camel's back, the way out | `src/phys/riding.*`, pure |
 | On, off, sit, steer, tick, packets | `src/server/riding.cpp` |
 | Boats and carts: hit, broken, what one holds behind a screen | `src/server/entities/vehicles.*` |
-| A boat; a cart; pig, strider, camel; horses | `server/entities/boats.*`, `server/entities/minecarts.*`, `server/mobs/mounts.*`, `server/mobs/mob_horse.cpp` + `horses.hpp` |
+| A boat; a cart; pig, strider, camel; horses; a nautilus | `server/entities/boats.*`, `server/entities/minecarts.*`, `server/mobs/mounts.*`, `server/mobs/mob_horse.cpp` + `horses.hpp`, `server/mobs/mob_nautilus.cpp` |
 | What a boat and a cart show (`VehicleEntity` and below) | `entity::Hull`, `ents_.hulls`, written by `Store::set_*` only |
 | What a mount shows | `Cold`: `boost_time`, `mount` (`mount::kDash`, `kSuffocating`, `kChest`), `horse`, `horse_variant`, `llama_strength`; `Store::set_boost_time`, `set_mount_bit`, `set_horse_flag`, `set_horse_variant`, `set_llama_strength`. The tracker knows all of these already |
 
@@ -122,10 +122,10 @@ slot: whoever calls one of these asks for the row again.
   middle of its `finalizeSpawn`, and the zombie with it as it is then: with no weapon, no shell, none of its attributes (`worldgen/mobs.cpp`; drawn all the same). A loot table may ask what somebody dies on (`loot::Who::vehicle`): a zombie
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
-  `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
+  `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a nautilus, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
   `Drowned`, `ZombieHorse`, `ConversionType` (above); `Raid`, of who comes on a ravager (`raids.cpp`: `spawn_wave`). `SkeletonTrapGoal` is a skeleton horse's
-  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `HappyGhast` and
-  `AbstractNautilus` (no mind), a leash.
+  (`mob_horse.cpp`), `Mount` a young piglin's on a young hoglin (`behaviors_piglins.cpp`; it gets off by `DismountOrSkipMounting`, and
+  where its brain is about no ride any more). In nobody: `HappyGhast` (no mind), a leash.
 
 ## What a client says
 
@@ -134,7 +134,8 @@ slot: whoever calls one of these asks for the row again.
   sends it back (`cb::MoveVehicle`). It is listened to only of what that player steered as its last tick ended (`Player::steers`). The
   way it went is left in the vehicle's `Body` (`moves`, `last[0]`; two packets in a tick are one way), for the blocks on it, which the
   vehicle's tick asks; `Kind::steered` is what makes `phys::move` leave the ground and the fall to `steered_moved`. `paddle_boat`: `boat_paddles`. `player_command`: `on_riding_command` - a jump begins or ends
-  (`horse_jump`, `mount_jump`), the inventory of what one sits on (`open_hold`, `open_horse_inventory`).
+  (`horse_jump`, `mount_jump`), the inventory of what one sits on (`open_hold`, `open_horse_inventory`) -, each of a class entered by family by
+  its hooks (`can_jump` and `jump`, `open_screen`).
 - A rider's own movement packets turn it and nothing else.
 
 ## What others are told
@@ -173,8 +174,8 @@ touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its 
 | How many, and when none | `room`, `eyes` | `boat_eyes_in_water`, `mount_eyes_in_lava` |
 | Who steers | `driver` | - |
 | Where one gets off | `exit` | `cart_direction` |
-| Its tick | - | `tick_boat`, `tick_minecart`; `mount_ridden`, `mount_step`, `horse_ridden` |
-| The right button | - | `boat_interact`, `cart_interact`, `mount_interact`, `horse_interact` (`kPass`: the rest is asked) |
+| Its tick | - | `tick_boat`, `tick_minecart`; `mount_ridden`, `mount_step`, `horse_ridden`; `ClassHooks::ridden`, `after` |
+| The right button | - | `boat_interact`, `cart_interact`, `mount_interact`, `horse_interact` (`kPass`: the rest is asked); `ClassHooks::interact` |
 | It is made, it is removed | - | `boat_made` / `boat_gone`, `cart_made` / `cart_gone`, `horse_made` / `horse_gone`, `mount_gone`: called for you by `summon`, by a chunk that comes, by `remove_entity` |
 | Its item, a dispenser with it | - | `use_boat`, `dispense_boat`; `use_minecart_on`, `dispense_minecart`; `use_food_on_stick`; `dispense_chest` |
 | Its tag | - | `read_*_tag` (into `EntityTag::boat`, `cart`, `horse`, or its `cold`), `take_*_tag` once it is there, `write_*_tag` (`all`: every key, as `/data get` has them; else what is not as it is made) |
@@ -185,7 +186,7 @@ stack's name on it. **Hit**: `hurt` comes to `hurt_vehicle`, which is written; a
 (`server/mobs/put_on_others.cpp`), from a dispenser `dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact`
 lets such a click pass. Which items is the table's (`gen_combat.py`: `kPutOnOthers`, `kShornOff` and the sound of it - a horse's armor and a
 llama's carpet are put on in a screen, and shorn off as the rest); who may wear what is `can_use_slot` (`server/mobs/pickup.cpp`),
-`saddled(row)` asks. Shears take one piece a click, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
+`saddled(row)` asks - and a class entered by family says it by its hooks: `can_use_slot`, `dispenser_slot`, `equip_sound`. Shears take one piece a click, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
 cursed to stay but for a creative player; what is taken falls from the middle of the seats (`phys::mean_point`).
 **What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
 the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
@@ -222,8 +223,6 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   has players leave in between.
 - `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
   player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
-  Of its steps two differ: a young piglin is made a grown one here, for its `IsBaby` is not read yet (`kUnread`, `save/entity_tags.cpp`), and
-  sits, and is sat on, as one.
 
 ## A cart
 
@@ -277,16 +276,31 @@ one, a dispenser) and `physics_probe` (the run).
   player who does not steer, they do - and `RandomStrollGoal` asks `hasControllingPassenger` (`Goals::steered`), `LookAtPlayerGoal` and
   `SetEntityLookTarget` leave out who sits on it, a camel's look control and `RandomSitting` who steers it.
 - **Water** bears a horse and a camel that carry somebody (`phys::Kind::floats_ridden`), if nobody steers it: else it is its client's to float.
-- **Happy ghasts and nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. A happy ghast is not moved
-  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so a harness (which a click
-  puts on, `put_on_others.cpp`) is of no use to the one, and neither has its taming, the still flight and the four seats of the one, the dash and the breath of the other.
+- **A happy ghast** is in `gen_riding`'s rows and nowhere else: nobody gets on one. It is not moved (`gen_physics.OWN_MOVEMENT`: it flies) and
+  its class is not ported, so a harness (which a click puts on, `put_on_others.cpp`) is of no use to it.
 - Compared by `mount_probe.py` (`-k pig|stick|strider|camel|dash|husk`). What carries a player has a tick with every loop, in a frozen game too:
   what comes of a step is asked once it has come to rest, and what is counted is counted when nobody sits on it.
 
+## A nautilus (`server/mobs/mob_nautilus.cpp`)
+
+All of it is behind its class's hooks (`mob-ai.md`), and of both, the living and the zombie: a mount that comes by family is written like it.
+
+- **Tame, a hand that holds no food of it gets on**, saddle or none - and who gets on is steering it only with one (`kDriverSaddle`): else its
+  brain swims about with them. One that did not get on after all takes its home from it (`doPlayerRide`).
+- **It is turned half the way** to where its rider looks, every tick (`ridden`); a horse the whole.
+- **Its dash** (`NautilusOwn`): `set_dashing` is the one writer of DASH, for a change of it, on or off, begins the forty ticks of its cooldown
+  where none runs (`onSyncedDataUpdated`). It is seen for six ticks, wherever it goes; when the forty are over it is heard. The server refuses
+  none for its cooldown, and what a dash does to where it goes is its client's: `on_move_vehicle` takes that for what it is.
+- **The player in front breathes** (`BREATH_OF_THE_NAUTILUS`, sixty ticks, ambient): given where they have none and in each fortieth tick of the
+  game, by its tick and not by getting on - so a rider of one that is not saddled has it too, and a mob none.
+- **Its home** (`leashes.md`, "A home") is where it is as nobody rides or leads it: thirty-two blocks, sixteen of one with a saddle on, which
+  move with it once it is eight more than that away. What is ridden keeps the one it had.
+- **Its screen** is a horse's without a chest (`open_mount_screen`): `NautilusInventoryMenu` has the same two places.
+- Compared by `mob_probe.py -k nautilus` (`tools/vanilla/mob_steps/nautiluses.py`).
+
 ## Not here
 
-Who rides a happy ghast by its harness; a wolf's armor under its owner's shears, a nautilus that is tame; `NewMinecartBehavior`
-(an experiment that is off).
+Who rides a happy ghast by its harness; `NewMinecartBehavior` (an experiment that is off).
 
 ## A boat
 
@@ -339,12 +353,13 @@ stack's name and data on it.
 
 **What is told of it** (`game-events.md`): `ENTITY_PLACE` by `use_boat`, `ENTITY_DAMAGE` by `hurt_vehicle`, `SPLASH` for each cell of a column under
 it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told, never heard). A hold's `CONTAINER_OPEN` is posted by whoever calls
-`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`.
+`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`. The same callers have
+the piglins about mind it, a chest's (`piglins::anger_nearby`; whoever breaks one that holds something by hand, a hopper's too: `destroy_vehicle`).
 
 **On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
 only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
 
-Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a fish: `kMoverNone`) neither pushes a boat
+Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a sulfur cube: `kMoverNone`) neither pushes a boat
 nor is pushed by one, as with everybody else.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,

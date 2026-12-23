@@ -471,6 +471,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             }
         }
         set_block(pos, world::kAir);        // setBlockAndUpdate: a chest spills, the neighbours hear of it
+        if (UNLIKELY(info.kind == block_kind::kBeehive)) anger_bees_near(pos);  // BeehiveBlock.onExplosionHit, behind Block's
         if (info.kind == block_kind::kTnt)  // TntBlock.wasExploded: a short fuse, 10 to 29 ticks
             prime_tnt(pos, static_cast<i32>(random_int(static_cast<u32>(std::max(1, kFuse / 4)))) + kFuse / 8, false);
     }

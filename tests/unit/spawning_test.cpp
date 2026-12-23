@@ -165,10 +165,19 @@ TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
     EXPECT_EQ(sp::kTypes[entity_type::kOakBoat].klass, sp::kTypes[entity_type::kBirchBoat].klass);
     EXPECT_NE(sp::kTypes[entity_type::kOakBoat].klass, sp::kTypes[entity_type::kOakChestBoat].klass);
     EXPECT_NE(sp::kTypes[entity_type::kHorse].klass, sp::kTypes[entity_type::kDonkey].klass);
-    // What is not entered spawns nowhere by itself: a school's size (AbstractSchoolingFish.getMaxSpawnClusterSize),
-    // a tropical fish's group (TropicalFish.isMaxGroupSizeReached).
-    EXPECT_FALSE(sp::kTypes[entity_type::kCod].flags & sp::kNatural);
-    EXPECT_FALSE(sp::kTypes[entity_type::kTropicalFish].flags & sp::kNatural);
+    // A school is as many as follow one (AbstractSchoolingFish.getMaxSpawnClusterSize: getMaxSchoolSize) - a salmon's
+    // five, another's the eight of every fish -, and a tropical fish of no common kind ends its group (isMaxGroupSizeReached:
+    // SpawnGroup::full).
+    for (const auto& [type, cluster] : {std::pair{entity_type::kCod, 8},
+                                        {entity_type::kTropicalFish, 8},
+                                        {entity_type::kPufferfish, 8},
+                                        {entity_type::kSalmon, 5}}) {
+        EXPECT_TRUE(sp::kTypes[type].flags & sp::kNatural) << type;
+        EXPECT_EQ(sp::kTypes[type].cluster, cluster) << type;
+        EXPECT_NE(proto::gen::mobs::kMobOf[type], proto::gen::mobs::kNoMob) << type;
+        EXPECT_FALSE(proto::gen::mobs::kMobs[proto::gen::mobs::kMobOf[type]].stays)
+            << type;  // (AbstractFish's hook says who does)
+    }
     EXPECT_TRUE(sp::kTypes[entity_type::kBat].flags & sp::kNatural);
     // A polar bear spawns now that it has a mind (spawning.cpp's `natural`: both): its rule,
     // PolarBear.checkPolarBearSpawnRules, was entered before it.

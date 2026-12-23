@@ -16,12 +16,12 @@
 // of either before the tick is over.
 //
 // What is NOT here:
-//   * piglins on hoglins (Mount, of the brain of a piglin that hunts: it has no mind yet);
+//   * young piglins on young hoglins, who get on by themselves (Mount, of a piglin's brain: behaviors_piglins.cpp);
 //   * who comes on a ravager with a raid's wave (server/mobs/raids.cpp: Game::spawn_wave);
 //   * the skeletons that a bolt of lightning leaves on their horses (SkeletonTrapGoal, a skeleton horse's:
 //     server/mobs/mob_horse.cpp);
 //   * a strider's, which are its class's (mob_strider.cpp, where that is);
-//   * a drowned's draw of a structure's (worldgen/mobs.cpp makes both there), and what a zombie nautilus remembers.
+//   * a drowned's draw of a structure's (worldgen/mobs.cpp makes both there).
 #include "server/mobs/jockeys.hpp"
 
 #include <algorithm>

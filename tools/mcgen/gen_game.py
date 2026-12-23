@@ -320,8 +320,8 @@ PORTED_BLOCKS = {
     # Shears make a carved pumpkin of it, turned to who did it, and the seeds fall out (server/blocks/block_entities.cpp).
     "PumpkinBlock": ("kPumpkin", "kPlaceDefault", {"useItemOn"}),
     # A carved pumpkin and a jack o'lantern: turned to who places it, and - on two blocks of snow, or on
-    # the T of iron - the golem those make (server/blocks/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
-    # copper golem it makes of a block of copper is not made: see the file.
+    # the T of iron - the golem those make (server/blocks/golems.cpp: CarvedPumpkinBlock.trySpawnGolem),
+    # and on a block of copper the copper golem and its chest.
     "CarvedPumpkinBlock": ("kCarvedPumpkin", "kPlaceHorizontal", {
         "mirror", "onPlace", "rotate", "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- what grows by itself (server/blocks/growers.cpp). Sugar cane and the cactus: a column of up to three, the top one
@@ -524,7 +524,7 @@ PORTED_BLOCKS = {
     "WitherRoseBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside"}),
     # The eyeblossom (server/blocks/dripleaf.cpp): a flower that is open while gameplay/eyeblossom_open says so where it
     # stands - at a random tick, heard at length; and the ones around it follow, each at a tick it is asked for,
-    # heard shortly. entityInside poisons a bee: no bee flies here. animateTick is the client's.
+    # heard shortly. entityInside poisons a bee (the block is told, gen_physics). animateTick is the client's.
     "EyeblossomBlock": ("kEyeblossom", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside", "randomTick", "tick"}),
     # The big dripleaf and its stem (server/blocks/dripleaf.cpp): a leaf on a column of stems on what #supports_big_dripleaf
     # has, turned as what it is put on or to its placer, wet in a source of water. What stands on the leaf tilts it
@@ -867,8 +867,8 @@ PORTED_BLOCKS = {
     # ---- the bee nest and the beehive (server/blocks/hives.cpp): turned to who places them; full of honey, shears give its
     # combs and a bottle its honey (useItemOn) - and the bees come out, angry, unless a campfire smokes under it; the
     # bees in it come out when it is broken (playerDestroy, getDrops of an explosion), when fire is beside it
-    # (updateShape), and on their own when their time is up (its block entity's tick) - once a bee has a mind. A
-    # comparator reads its honey. Bees angered by an explosion (onExplosionHit) are bees with a mind: none yet.
+    # (updateShape), and on their own when their time is up (its block entity's tick). A comparator reads its honey. An
+    # explosion of any kind angers the bees about it (onExplosionHit: Game::anger_bees_near).
     "BeehiveBlock": ("kBeehive", "kPlaceRedstone", {
         "getAnalogOutputSignal", "getCloneItemStack", "getDrops", "getMenuProvider", "hasAnalogOutputSignal", "mirror",
         "onExplosionHit", "rotate", "triggerEvent", "updateShape", "useItemOn", "animateTick", "createBlockStateDefinition",

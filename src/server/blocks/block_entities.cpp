@@ -22,12 +22,11 @@
 //     (the recipe book: there is none);
 //   * comparators (affectNeighborsAfterRemoval, getAnalogOutputSignal): there are none;
 //   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
-//   * wax and axes: a copper chest is waxed, scraped or made by no item here (HoneycombItem,
-//     AxeItem; the copper golem that sorts into them does not exist);
 //   * what a leaving player has on a menu's cursor or in a crafting grid is not dropped: a
 //     player's inventory is not kept either;
 //   * ContainerOpenersCounter counts by a box around the chest; here a player counts while its
-//     menu is open on the chest - and that closes when it walks away (stillValid).
+//     menu is open on the chest - and that closes when it walks away (stillValid). A copper golem
+//     counts as it does there (Game::golems_at_chest).
 #include <algorithm>
 #include <cstring>
 
@@ -37,6 +36,7 @@
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/mobs/piglins.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 #include "worldgen/climate.hpp"
@@ -173,6 +173,11 @@ bool Game::copper_chest_may_weather(BlockState state, BlockPos pos) const {
     if (chest_state(state).type == kRight) return false;
     const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
     return be && ((be->data & kOpaqueBlockEntity) || chests_[be->data].open == 0);
+}
+
+// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut. (Or a cat that sits there.)
+bool Game::chest_blocked(BlockPos at) const {
+    return (world::flags_of(world_.block(at.x, at.y + 1, at.z)) & world::state::kRedstoneConductor) != 0;
 }
 
 // ChestBlock.getConnectedBlockPos, of a chest that is half of a pair: where the other half is.
@@ -412,41 +417,27 @@ void Game::drop_contents(BlockPos pos, ItemStack* items, u32 n) {
     }
 }
 
-// ChestBlock.getStateForPlacement: a chest faces the one who places it, and joins a single chest
-// beside it that faces the same way - or, placed sneaking against the side of one, that one.
-BlockState Game::chest_for_placement(u32 pi, const world::BlockInfo& block, BlockPos at, u32 face) const {
-    // candidatePartnerFacing: the facing of a single chest in direction `dir`, kNone without one.
-    const auto partner = [&](u32 dir) {
-        const BlockPos n = step(at, dir);
-        const BlockState s = world_.block(n.x, n.y, n.z);
-        if (!chest_connects(block, s)) return kNone;
-        const ChestState c = chest_state(s);
-        return c.type == kSingle ? c.facing : kNone;
-    };
-    // Waterlogged when it replaces a water source. (There is no water yet; the rule is the block's.)
-    const BlockState replaced = world_.block(at.x, at.y, at.z);
-    ChestState c{world::opposite(horizontal_direction(ents_.yaw[pi])), kSingle,
-                 world::state::fluid_legacy_of(replaced) == gen::block::kWater && replaced != world::kAir};
-    const bool sneaking = players_[pi].shift;  // BlockPlaceContext.isSecondaryUseActive
-    const bool horizontal_face = face >= world::kNorth;
-    if (horizontal_face && sneaking) {
-        const u32 facing = partner(world::opposite(face));
-        if (facing != kNone && (facing - world::kNorth) / 2 != (face - world::kNorth) / 2) {  // not along the face's axis
-            c.facing = facing;
-            c.type = kCounterClockwise[facing] == world::opposite(face) ? kRight : kLeft;
-        }
-    }
-    if (c.type == kSingle && !sneaking) {  // getChestType
-        if (c.facing == partner(kClockwise[c.facing]))
-            c.type = kLeft;
-        else if (c.facing == partner(kCounterClockwise[c.facing]))
-            c.type = kRight;
-    }
-    // CopperChestBlock.getLeastOxidizedChestOfConnectedBlocks: half of a pair is the block of
-    // the less weathered of the two - and of neither's wax, if only one of them has any.
+namespace {
+
+// ChestBlock.candidatePartnerFacing: the facing of a single chest in direction `dir` of `at`, ~0 without one.
+u32 partner_facing(const world::Dimension& w, const world::BlockInfo& block, BlockPos at, u32 dir) {
+    const BlockPos n = step(at, dir);
+    const BlockState s = w.block(n.x, n.y, n.z);
+    if (!chest_connects(block, s)) return ~0u;
+    const ChestState c = chest_state(s);
+    return c.type == kSingle ? c.facing : ~0u;
+}
+// ChestBlock.getChestType(level, pos, facing)
+u32 chest_type(const world::Dimension& w, const world::BlockInfo& block, BlockPos at, u32 facing) {
+    if (facing == partner_facing(w, block, at, kClockwise[facing])) return kLeft;
+    return facing == partner_facing(w, block, at, kCounterClockwise[facing]) ? kRight : kSingle;
+}
+// CopperChestBlock.getLeastOxidizedChestOfConnectedBlocks: half of a pair is the block of
+// the less weathered of the two - and of neither's wax, if only one of them has any.
+BlockState least_weathered(const world::Dimension& w, const world::BlockInfo& block, const ChestState& c, BlockPos at) {
     if (c.type != kSingle && copper_chest(block)) {
         const BlockPos n = step(at, connected_direction(c));
-        const world::BlockInfo& other = world::block_info_of(world_.block(n.x, n.y, n.z));
+        const world::BlockInfo& other = world::block_info_of(w.block(n.x, n.y, n.z));
         if (other.kind == block_kind::kChest && copper_chest(other)) {
             const bool waxed = block.alt[2] != 0, other_waxed = other.alt[2] != 0;
             const world::BlockInfo& mine =
@@ -457,6 +448,34 @@ BlockState Game::chest_for_placement(u32 pi, const world::BlockInfo& block, Bloc
         }
     }
     return chest_block(block, c);
+}
+
+}  // namespace
+
+// CopperChestBlock.getFromCopperBlock, of the chest a block of copper becomes (`block`: Game::try_spawn_golem has which):
+// turned as it is told, and half of a pair where it stands beside one.
+BlockState Game::copper_chest_at(const world::BlockInfo& block, u32 facing, BlockPos at) const {
+    return least_weathered(world_, block, {facing, chest_type(world_, block, at, facing), false}, at);
+}
+
+// ChestBlock.getStateForPlacement: a chest faces the one who places it, and joins a single chest
+// beside it that faces the same way - or, placed sneaking against the side of one, that one.
+BlockState Game::chest_for_placement(u32 pi, const world::BlockInfo& block, BlockPos at, u32 face) const {
+    // Waterlogged when it replaces a water source. (There is no water yet; the rule is the block's.)
+    const BlockState replaced = world_.block(at.x, at.y, at.z);
+    ChestState c{world::opposite(horizontal_direction(ents_.yaw[pi])), kSingle,
+                 world::state::fluid_legacy_of(replaced) == gen::block::kWater && replaced != world::kAir};
+    const bool sneaking = players_[pi].shift;  // BlockPlaceContext.isSecondaryUseActive
+    const bool horizontal_face = face >= world::kNorth;
+    if (horizontal_face && sneaking) {
+        const u32 facing = partner_facing(world_, block, at, world::opposite(face));
+        if (facing != kNone && (facing - world::kNorth) / 2 != (face - world::kNorth) / 2) {  // not along the face's axis
+            c.facing = facing;
+            c.type = kCounterClockwise[facing] == world::opposite(face) ? kRight : kLeft;
+        }
+    }
+    if (c.type == kSingle && !sneaking) c.type = chest_type(world_, block, at, c.facing);
+    return least_weathered(world_, block, c, at);
 }
 
 // ---------------------------------------------------------------------------- clicking a block
@@ -704,6 +723,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(shulker ? "container.shulkerBox" : "container.barrel"));
+                piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
@@ -721,16 +741,15 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_pos = pos;
             p.open_data[0] = barrel;
             send_menu(pi);
+            // PiglinAi.angerNearbyPiglins(serverLevel, player, true), behind openMenu - whether it opened or was locked. (Once an
+            // opening: a click that waited for what is in it is made again.)
+            if (!watching) piglins::anger_nearby(*this, pi, true);
             return Used::kSuccess;
         }
         case block_kind::kChest: {  // ChestBlock.useWithoutItem -> getMenuProvider -> DoubleBlockCombiner
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
-            // isChestBlockedAt: something solid on top keeps the lid shut. (Or a cat.)
-            const auto blocked = [&](BlockPos at) {
-                return (world::flags_of(world_.block(at.x, at.y + 1, at.z)) & world::state::kRedstoneConductor) != 0;
-            };
-            if (!be || blocked(pos)) return Used::kSuccess;
+            if (!be || chest_blocked(pos)) return Used::kSuccess;
             u32 first = be->data, second = kNone;
             const ChestState c = chest_state(state);
             if (c.type != kSingle) {
@@ -741,7 +760,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                     const world::BlockEntityRef* obe = world_.block_entity(other.x, other.y, other.z);
                     if (o.type != kSingle && o.type != c.type && o.facing == c.facing) {
                         // (A half that is kept as the tag it came with keeps the pair shut.)
-                        if (blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
+                        if (chest_blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
                         // The right half is the first 27 slots (DoubleBlockCombiner.BlockType.FIRST).
                         if (obe) second = obe->data;
                         if (obe && c.type != kRight) std::swap(first, second);
@@ -767,6 +786,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, a.x + 0.5 + dx, a.y + 0.5, a.z + 0.5 + dz,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(second == kNone ? "container.chest" : "container.chestDouble"));
+                piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
             // new ChestMenu: Container.startOpen comes before the screen opens.
@@ -791,6 +811,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_data[0] = first;
             p.open_data[1] = second;
             send_menu(pi);
+            if (!watching) piglins::anger_nearby(*this, pi, true);  // (likewise)
             return Used::kSuccess;
         }
         // FenceBlock.useWithoutItem -> LeadItem.bindPlayerMobs: the mobs the player leads are tied
@@ -885,6 +906,14 @@ bool Game::unlocks(u32 keep, const ItemStack& held) const {
     nbt::Doc doc;
     const nbt::Tag lock = kept_entry(keep, "lock", doc);
     return !lock || predicate_matches(lock, held);
+}
+
+// BaseContainerBlockEntity.isLocked: "!lockKey.equals(LockCode.NO_LOCK)" - whatever it is that would open it. (One that asks
+// nothing of what opens it is NO_LOCK.)
+bool Game::has_lock(u32 keep) const {
+    nbt::Doc doc;
+    const nbt::Tag lock = keep == kNone ? nbt::Tag{} : kept_entry(keep, "lock", doc);
+    return lock.type == nbt::kCompound && lock.size() != 0;
 }
 
 void Game::chest_locked(u32 pi, double x, double y, double z, const text::Text& name) {
@@ -1345,18 +1374,28 @@ void Game::chest_closed(u32 chest, u32 by) {
     if (before != chests_[chest].open) trapped_chest_count_changed(pos);
 }
 
+// ContainerOpenersCounter.getEntitiesWithContainerOpen, how many: the players whose menu is open on it - who watches is none of
+// them ("!getLivingEntity().isSpectator()") - and the copper golems that stand at it (server/mobs/mob_copper_golem.cpp).
+u32 Game::chest_users(BlockPos pos, u32 chest) {
+    u32 n = 0;
+    for (const Player& p : players_)
+        n += p.menu.kind() == Menu::Kind::kChest && (p.open_data[0] == chest || p.open_data[1] == chest) && !p.spectator();
+    return UNLIKELY(!chest_golems_.empty()) ? n + golems_at_chest(pos) : n;
+}
+
 // ChestBlock.tick / BarrelBlock.tick -> recheckOpen -> ContainerOpenersCounter.recheckOpeners:
 // every five ticks an open chest counts again who has it open and says so - which is how someone
-// who comes into view later sees its lid up.
+// who comes into view later sees its lid up, and how the lids of a double chest come down behind a
+// copper golem.
 void Game::recheck_chest(BlockPos pos) {
     const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
     const bool barrel = be && be->type == be_type::kBarrel;
-    if (!be || (be->type != be_type::kChest && be->type != be_type::kEnderChest && !barrel) || (be->data & kOpaqueBlockEntity))
+    if (!be ||
+        (be->type != be_type::kChest && be->type != be_type::kTrappedChest && be->type != be_type::kEnderChest && !barrel) ||
+        (be->data & kOpaqueBlockEntity))
         return;
     const u32 chest = be->data;
-    u32 open = 0;
-    for (const Player& p : players_)
-        open += p.menu.kind() == Menu::Kind::kChest && (p.open_data[0] == chest || p.open_data[1] == chest);
+    const u32 open = chest_users(pos, chest);
     if (const u32 was = chests_[chest].open; open != was) {
         chests_[chest].open = static_cast<u16>(open);
         if (open != 0 && was == 0)

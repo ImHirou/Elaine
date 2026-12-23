@@ -20,7 +20,8 @@ made yet are another part of its bytes (`Chunk::made_entities`, version 5): a ch
 they are told apart as it is read by the `UUID` that every entity which was ever saved has - and are finalized there, on the worker, as the
 generator would finalize them now (`ChunkGenerator::finalize_entities`: the last thing of its reading, for a cat's coat goes by the
 boxes of the chunk's structures), for such a chunk was made before anything did. **What a chunk came
-to know after it was first saved** is a flag and a part behind the last (`Chunk::structure_boxes`, flag 16; `Chunk::inhabited`, flag 32: `spawning.md`), not a version: bytes
+to know after it was first saved** is a flag and a part behind the last (`Chunk::structure_boxes`, flag 16; `Chunk::inhabited`, flag 32: `spawning.md` - of a chunk that was imported before it was read, the number is
+in `Chunk::keep`, and it begins at nought), not a version: bytes
 without the flag are a chunk of which it is not known, and whoever made the chunk is asked once, as it is read
 (`ChunkGenerator::find_structure_boxes`). What a player keeps is `server/save/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
@@ -32,13 +33,14 @@ file names it; the maps' numbers are the server's, `server::Shared`); a player's
 are the hub's, which a game hands bytes; `portals.bin`, beside a dimension's chunks, is its game's (where its nether
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing
 but a search - `Game::load_portals`, `save_portals`, `index_portals`). So is `poi.bin`: every point of
-interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`. So is `raids.bin`: the raids that go on there, and the last number one was given
+interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`, with nobody holding any (`import.hpp`). So is `raids.bin`: the raids that go on there, and the last number one was given
 (`raids.md`) - who is of one is in each raider's tag. It is read before any chunk is, and one that is refused is a dimension without raids. So is `dragon_fight.bin`, beside the end's: what has
 become of the dragon (`end.md`; `server/end/fight.cpp`). An end without it - of a world from before there was a fight, or a new one -
 is looked at and the file made; one that is refused is as good as none. A player's file begins with its version and then the dimension the player
 is in - the hub reads those two bytes to know whose player it is, and no more. `world.json` keeps one thing of each
 kind for the server (the spawn and its dimension, the weather, the sequences, the boss bars of `/bossbar`, the
-game rules somebody has set: `game_rules`, by name, the hub's copy) and one for each dimension where each
+game rules somebody has set: `game_rules`, by name, the hub's copy; when a wandering trader may come: `wandering_trader`,
+the overworld's word) and one for each dimension where each
 has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name): what is
 added there says which of the two it is, and a game hands over only what is its own (`WorldState`).
 Its `generator` says what makes the world where the files have nothing: the overworld's `type` (flat with its `layers`,

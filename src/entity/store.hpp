@@ -304,6 +304,7 @@ struct Cold {
     // low four bits, 16 for one that is shorn.
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
+    u8 stingers = 0;  // ...DATA_STINGER_COUNT_ID: the stings that bees left in it (set_stinger_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
     // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...; a
@@ -369,7 +370,7 @@ struct Cold {
     // MushroomCow.stewEffects: what the flower a brown one was fed gives its next stew - a value of the component
     // suspicious_stew_effects as a stack keeps it. Empty: null.
     std::vector<u8> stew;
-    // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
+    // What its class saves of it and nothing here reads yet - a villager's trades and its gossips -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
     // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
@@ -627,6 +628,13 @@ class Store {
         if (count == arrow_count(ei)) return;
         make_cold(ei).arrows = static_cast<u8>(count > 255 ? 255 : count);
         dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kArrowCount;
+    }
+    // ...and getStingerCount / setStingerCount.
+    void set_stinger_count(u32 ei, u32 count) {
+        const Cold* c = cold(ei);
+        if (count == (c ? c->stingers : 0u)) return;
+        make_cold(ei).stingers = static_cast<u8>(count > 255 ? 255 : count);
+        dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kStingerCount;
     }
     // What a monster shows - cold::kAggressive ... - and the synchronized value the bit is told with (`data`: an
     // accessor of its class), where it is another than it was.

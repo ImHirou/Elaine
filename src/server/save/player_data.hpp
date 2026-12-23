@@ -55,6 +55,7 @@
 //             chunk's entities, the uuid of whom of them it sat on itself (Attach), then the vehicle and whoever else
 //             rides it as a chunk's bytes have them (server/save/persist.cpp)                         not before version 16
 //     u8      1: where a raid omen came of (ServerPlayer.raidOmenPosition), i32 x3 the block; 0: none  not before version 17
+//     i32     for how many ticks it has not slept (Stats.TIME_SINCE_REST), not negative            - not before version 17
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -136,6 +137,9 @@ struct PlayerData {
     // ServerPlayer.raidOmenPosition. None where the file says nothing of it (of a version before 17).
     bool has_raid_omen_at = false;
     proto::BlockPos raid_omen_at{};
+    // For how many ticks it has not slept, nor died: Player::since_rest. 0 where the file says nothing of it (of a version
+    // before 17).
+    i32 since_rest = 0;
 };
 
 namespace record {

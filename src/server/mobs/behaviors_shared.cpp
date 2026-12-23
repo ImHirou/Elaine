@@ -103,6 +103,20 @@ bool Behaviors::can_pick_up_loot(const T& t) {
     return cold && (cold->bits & entity::cold::kPickUpLoot);
 }
 
+// BehaviorUtils.throwItem(thrower, stack, targetPos, [throwVelocity, handYDistanceFromEye]): out of its hand, the way of the
+// place - and down, where that is the place it stands at. It is an item it has thrown (setThrower). (Rows move.)
+void Behaviors::throw_item(Game& g, u32 slot, item::ItemStack stack, const double (&at)[3], const double (&speed)[3],
+                           float below_eyes) {
+    const u32 row = g.ents_.by_slot(slot);
+    const double from[3] = {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]};
+    double v[3];
+    pickup::throw_velocity(from, at, speed, v);
+    const double hand = from[1] + static_cast<double>(g.size_of(row).eyes) - static_cast<double>(below_eyes);
+    const Uuid thrower = g.ents_.uuid[row];
+    const u32 item = g.spawn_item(std::move(stack), from[0], hand, from[2], v[0], v[1], v[2], 10);  // setDefaultPickUpDelay
+    if (item != kNone) g.set_item_thrower(item, thrower);
+}
+
 // ---------------------------------------------------------------------------- NearestItemSensor
 
 // doTick: of the items that touch its box made wider by 32 to its sides and by 16 up and down, the nearest it would pick up

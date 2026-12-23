@@ -100,6 +100,7 @@ phys::World Game::phys_world(u32 mover) {
             if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
+    w.climbs_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->climbable({x, y, z}); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
     if (UNLIKELY(raining()))
         w.rains_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->raining_at({x, y, z}); };
@@ -431,7 +432,7 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
-// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
+// Whether nothing here moves it (gen::physics::kMoverNone: a mannequin). A velocity it was given would stay with it for
 // good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
 // given none, whatever throws it. Nor is a crystal of the end, or an evoker's fangs, whose tick takes them nowhere.
 bool Game::stays_put(u32 row) const {
@@ -752,9 +753,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
                  mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         // (What keeps its air - an iron golem - and has all of it loses none: nothing to do.)
-        const bool holds_breath =
-            (mvp->body.hurts & phys::kEyesInWater) &&
-            !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
+        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
+                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kKeepsAir) && !breathes_water(row);
         // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
         const bool gasps = (mvp->body.hurts & phys::kDry) && (kind.gills == gen::damage::kGillsWater || !no_ai(row));
         hurting = burnt.any() || (mvp->body.hurts & ~(phys::kEyesInWater | phys::kDry)) || mvp->body.landed ||
@@ -891,8 +891,11 @@ void Game::wake_near(BlockPos pos) {
         push_grid_.for_each(push_cell_of(pos.x - reach), push_cell_of(pos.z - reach), push_cell_of(pos.x + 1.0 + reach),
                             push_cell_of(pos.z + 1.0 + reach), [&](u32 slot) {
                                 if (slot >= movers_.size() || !movers_[slot].asleep) return;
-                                const entity_type::Info& info = entity_type::kInfo[ents_.type[ents_.by_slot(slot)]];
-                                if (in_reach(slot, info.width, info.height)) wake(slot);
+                                const u32 row = ents_.by_slot(slot);
+                                const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+                                PoseSize size{info.width, info.height, info.eye_height};
+                                if (UNLIKELY(sized_by_class(ents_.type[row]))) size = size_of(row);  // (it may be larger)
+                                if (in_reach(slot, size.width, size.height)) wake(slot);
                             });
     }
 }
@@ -1064,7 +1067,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;       // (and no player by another: see above)
+        if (row < np && other < np) continue;                                      // (and no player by another: see above)
+        if (UNLIKELY(sleeping(other))) continue;                                   // LivingEntity.push: "if (!isSleeping())"
         if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
@@ -1095,15 +1099,34 @@ float Game::side_of(u32 type, float width) {
 // search look further for as long as the server runs. (All the types there are, looked through once.) `still`: which grid.
 void Game::left_grid(u32 type, float& widest, bool still) {
     count_type(type, -1);
-    if (LIKELY(type_count(type) != 0 || side_of(type, entity_type::kInfo[type].width) < widest)) return;
+    if (LIKELY(type_count(type) != 0)) return;
+    const bool grown = !still && UNLIKELY(grown_half_width_ != 0.0f);
+    const float side = side_of(type, entity_type::kInfo[type].width);
+    if (LIKELY((grown && sized_by_class(type) ? std::max(side, grown_half_width_) : side) < widest)) return;
     widest = still ? 0.0f : 0.3f;  // (a player's side)
+    bool any_grown = false;
     for (u32 left = 0; left < type_counts_.size(); ++left) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
         const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand ||
                             mover == gp::kMoverDragon || mover == gp::kMoverBoat || mover == gp::kMoverMinecart;
-        if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        if (pushed == still) continue;
+        widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        any_grown |= grown && sized_by_class(left);
     }
+    if (any_grown)
+        widest = std::max(widest, grown_half_width_);
+    else if (grown)
+        grown_half_width_ = 0.0f;
+}
+
+// One that something moves, and whose class says how large it is (ClassHooks::size), is said to be another size: whoever looks
+// for it by its box looks as far as it reaches by now.
+void Game::grew_wider(u32 row) {
+    const float half = size_of(row).width / 2.0f;
+    if (half <= side_of(ents_.type[row], entity_type::kInfo[ents_.type[row]].width)) return;
+    grown_half_width_ = std::max(grown_half_width_, half);
+    push_half_width_ = std::max(push_half_width_, half);
 }
 
 // Mobs and players, and boats and carts, by 4-block cell: who could be touching whom.
@@ -1117,12 +1140,14 @@ void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     count_type(type, 1);
     push_half_width_ = std::max(push_half_width_, side_of(type, width));
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));
+    if (UNLIKELY(hooks_of(type).ear != nullptr)) enter_mob_ears(slot, mob_listener(type));  // (one that listens: game_events.cpp)
 }
 
 void Game::leave_push_grid(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].in_grid) return;
     Mover& mv = movers_[slot];
     if (UNLIKELY(mv.wall != kNone)) leave_wall_grid(slot);
+    if (UNLIKELY(mv.ear != kNone)) leave_mob_ears(slot, mob_listener(ents_.type[ents_.by_slot(slot)]));
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
@@ -1135,11 +1160,16 @@ void Game::move_in_push_grid(u32 slot, double x, double z) {
     if (LIKELY(gx == mv.gx && gz == mv.gz) || !mv.in_grid) return;
     const bool wall = mv.wall != kNone;
     if (UNLIKELY(wall)) leave_wall_grid(slot);
+    // (Who listens is listed by its column of chunks: four cells of this grid.)
+    const bool listens = mv.ear != kNone && ((gx ^ mv.gx) >> 2 | (gz ^ mv.gz) >> 2) != 0;
+    const Listeners::Kind kind = UNLIKELY(listens) ? mob_listener(ents_.type[ents_.by_slot(slot)]) : Listeners::kKinds;
+    if (UNLIKELY(listens)) leave_mob_ears(slot, kind);
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.gx = gx, mv.gz = gz;
     mv.cell = push_grid_.add(gx, gz, slot);
     if (UNLIKELY(wall)) enter_wall_grid(slot);
+    if (UNLIKELY(listens)) enter_mob_ears(slot, kind);
 }
 
 // ---------------------------------------------------------------------------- who is a wall

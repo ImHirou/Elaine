@@ -43,6 +43,10 @@ TypeHooks::TypeHooks() {
 const TypeHooks kTypeHooks;
 
 bool Game::sized_by_class(u32 type) { return hooks_of(type).size != nullptr; }
+float Game::scale_by_class(u32 row) const {
+    const auto fn = hooks_of(ents_.type[row]).scale;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row) : 1.0f;
+}
 
 // ServerEntity.addPairing, removePairing: "entity.startSeenByPlayer(player)", "entity.stopSeenByPlayer(player)", of the types
 // whose class has a word of its own on it - which the tracker keeps a list of (entity::Tracker::sightings).
@@ -60,6 +64,11 @@ void Game::tell_seen() {
         if (const auto fn = hooks_of(ents_.type[row]).seen) fn(*this, row, pi, s.sees);
     }
     seen.clear();
+}
+
+bool Game::sleeps_as_it_is(u32 row) const {
+    const auto fn = hooks_of(ents_.type[row]).sleeps;
+    return UNLIKELY(fn != nullptr) && fn(*this, row);
 }
 
 std::span<const unsigned short> Game::touching_types() {
