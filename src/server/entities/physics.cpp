@@ -223,7 +223,6 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
-    if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
@@ -431,7 +430,7 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
-// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid). A velocity it was given would stay with it for
+// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
 // good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
 // given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
 bool Game::stays_put(u32 row) const {
@@ -650,7 +649,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 }
             }
         }
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
+        // (Of one that has thought it was asked before it did: think_at_rest.)
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
+            mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
@@ -786,7 +787,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (Of one at
+    // ...and of a body that has no mind here, where it is one that the sun burns. (Of one at
     // rest too: burn_at_rest. One that has just been set alight has a tick in full before it.)
     if (UNLIKELY(sunned)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;

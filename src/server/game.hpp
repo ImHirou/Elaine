@@ -15,6 +15,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -283,6 +284,10 @@ class Game {
         // (vehicleLastGoodX), and the tick its client was last told where that is (vehiclePositionLastResetAt).
         entity::Handle steers = 0;
         std::array<double, 3> vehicle_first{}, vehicle_good{};
+        // Entity.computeSpeed: where it was as its last tick looked (x, z), and - of who sits on something - whether that is
+        // elsewhere than the tick before (hasMovedHorizontallyRecently). No number before its first tick: nobody moves in that.
+        std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+        bool went_across = false;
         u32 vehicle_told = 0;
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
@@ -1507,7 +1512,7 @@ class Game {
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1848,6 +1853,7 @@ class Game {
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
+    void both_bred(MobTick& t, u32 partner);
     void mob_ate(u32 row);
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
@@ -1976,6 +1982,7 @@ class Game {
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
+    bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
@@ -2081,28 +2088,12 @@ class Game {
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
-    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
-    struct Curing {
-        entity::Handle who;
-        i32 left;          // villagerConversionTime
-        bool has_starter;  // conversionStarter: the player who gave it the apple
-        Uuid starter;
-    };
-    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    // ---- a villager that a zombie kills (server/mobs/mob_zombie_villager.cpp)
     bool zombie_killed(u32 zombie, u32 row);
-    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
-    void start_curing(u32 row, const Uuid* starter, i32 time);
-    i32 cure_progress(u32 row);
-    void tick_curing();
-    bool finish_curing(u32 row, const Curing& how);
-    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
-    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
-    void finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason);
     // ...and what a villager and a zombie villager are (VillagerDataHolder)
     void draw_trade(u32 row);
     void finalize_villager_kind(u32 row);
     void settle_villager(u32 row, u32 kind);
-    void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
@@ -2328,7 +2319,7 @@ class Game {
     bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
     void set_player_created(u32 row, bool created);
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
-    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
+    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); a camel husk is one
     PoseSize camel_size(u32 row) const;
     static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
@@ -2728,7 +2719,7 @@ class Game {
     struct MapWork;  // (a search for where a map leads: below, with the maps)
     void merchant_map_found(MapWork& work);
     void take_merchant_tag(u32 row, MerchantTag&& tag);
-    void write_merchant_tag(u32 row, nbt::Writer& w) const;
+    void write_merchant_tag(u32 row, nbt::Writer& w, bool all) const;
     void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
     // ...and what a villager says of itself there (server/mobs/villager.hpp; its row of kMerchants)
     void villager_update_trades(u32 row);
@@ -2736,11 +2727,17 @@ class Game {
     void villager_rewards(u32 row, const item::Offer& sold);
     i32 villager_level(u32 row) const;
     i32 villager_xp(u32 row) const;
+    // ...and the wandering trader (server/mobs/mob_wandering_trader.cpp): what it sells and what a trade is worth (its row of
+    // kMerchants), how long it stays yet (getDespawnDelay), and where and for how long whoever brought it sends it.
+    void trader_update_trades(u32 row);
+    void trader_rewards(u32 row, const item::Offer& offer);
+    i32 trader_stays(u32 row) const;
+    void trader_sent(u32 row, i32 ticks, proto::BlockPos to);
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
     void llama_spit(MobTick& t, u32 target);
-    bool traders_own(u32 row) const;
+    u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
@@ -3056,6 +3053,8 @@ class Game {
     void tick_village_siege(bool enemies);
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
+    // EntityType.spawn(level, pos, reason): one of a type at the foot of a block, turned any way, finished and heard. Its slot.
+    u32 spawn_type(u32 type, proto::BlockPos at, SpawnReason why);
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
     // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
     i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
@@ -3588,6 +3587,8 @@ class Game {
     void stop_locating();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
+    using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
+    bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);
@@ -3650,11 +3651,8 @@ class Game {
         bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         i8 creeper_radius = 3;
-        // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
+        // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
-        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
-        Uuid cure_starter{};
-        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;

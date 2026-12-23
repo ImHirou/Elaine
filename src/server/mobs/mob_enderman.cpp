@@ -769,8 +769,8 @@ void Game::loaded_without_tag(u32 slot) {
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false)); persistenceRequired =
-    // input.getBooleanOr("PersistenceRequired", false)", whatever its constructor said (a villager's of the first, an elder
-    // guardian's of the second).
+    // input.getBooleanOr("PersistenceRequired", false)", whatever its constructor said (of the first a villager's and a dolphin's,
+    // of the second an elder guardian's).
     constexpr u16 kSaid = cold::kPickUpLoot | cold::kPersistent;
     if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & kSaid))
         ents_.make_cold(row).bits &= static_cast<u16>(~kSaid);

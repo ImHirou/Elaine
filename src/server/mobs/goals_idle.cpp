@@ -43,10 +43,6 @@ struct TemptState {
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
 };
-struct LookAtState {
-    u64 look_at;    // lookAt: an entity handle
-    i32 look_time;  // lookTime
-};
 struct LookAroundState {
     double rel_x, rel_z;
     i32 look_time;
@@ -123,23 +119,23 @@ void Goals::float_tick(T& t, const Row&, void*) {
 
 // ---------------------------------------------------------------------------- PanicGoal
 
-// PanicGoal.lookForWater(level, mob, 5) and AnimalPanic.lookForWater: from a cell that is no block's, the nearest
-// cell of water within five blocks and one up or down - nearest as BlockPos.withinBoxByManhattanDistance walks
-// them. `wide`: AnimalPanic's, of a mob two blocks wide ("Mth.ceil(mob.getBbWidth()) == 2") - water with water
-// south, east and south-east of it.
-bool Goals::look_for_water(T& t, bool wide, BlockPos& found) {
+// PanicGoal.lookForWater(level, mob, xzDist) and AnimalPanic.lookForWater: from a cell that is no block's, the nearest
+// cell of water within so many blocks - five, of all but a turtle - and one up or down - nearest as
+// BlockPos.withinBoxByManhattanDistance walks them. `wide`: AnimalPanic's, of a mob two blocks wide ("Mth.ceil(
+// mob.getBbWidth()) == 2") - water with water south, east and south-east of it.
+bool Goals::look_for_water(T& t, bool wide, BlockPos& found, i32 reach) {
     const i32 ox = floor_i(t.self.x), oy = floor_i(t.self.y), oz = floor_i(t.self.z);
     const world::Dimension& w = t.g.world_;
     double top;
     if (ai::collision_top(w, ox, oy, oz, w.block(ox, oy, oz), top)) return false;
-    constexpr i32 kReachXz = 5, kReachY = 1, kDepth = kReachXz + kReachY + kReachXz;
-    for (i32 depth = 0; depth <= kDepth; ++depth) {
-        const i32 max_x = std::min(kReachXz, depth);
+    constexpr i32 kReachY = 1;
+    for (i32 depth = 0; depth <= reach + kReachY + reach; ++depth) {
+        const i32 max_x = std::min(reach, depth);
         for (i32 x = -max_x; x <= max_x; ++x) {
             const i32 max_y = std::min(kReachY, depth - std::abs(x));
             for (i32 y = -max_y; y <= max_y; ++y) {
                 const i32 z = depth - std::abs(x) - std::abs(y);
-                if (z > kReachXz) continue;
+                if (z > reach) continue;
                 for (const i32 zz : {z, -z}) {
                     const i32 px = ox + x, py = oy + y, pz = oz + zz;
                     if (world::holds_water(w.block(px, py, pz)) &&
@@ -156,18 +152,22 @@ bool Goals::look_for_water(T& t, bool wide, BlockPos& found) {
     return false;
 }
 
-bool Goals::panic_can_use(T& t, const Row& row, void* state) {
-    PanicState& s = *static_cast<PanicState*>(state);
-    // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(panicCausingDamageTypes.apply(mob))" - what
-    // hurt it within the last forty ticks, of the tag PANIC_CAUSES; of a polar bear's (the row's first float) a grown
-    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES") - and of a goal that was
-    // given that tag (the second: a wolf's), whatever its age.
+// shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(panicCausingDamageTypes.apply(mob))" - what
+// hurt it within the last forty ticks, of the tag PANIC_CAUSES; of a polar bear's (the row's first float) a grown
+// one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES") - and of a goal that was
+// given that tag (the second: a wolf's), whatever its age.
+bool Goals::should_panic(const T& t, const Row& row) {
     const entity::Vitals& v = t.g.movers_[t.slot].vitals;
     if (!v.has_last_damage || t.g.time_ - v.last_damage_stamp > 40) return false;
     const u64 causes = UNLIKELY(row.f[1] != 0.0f || (row.f[0] != 0.0f && t.g.age_of(t.row) >= 0))
                            ? dmg::kTagPanicEnvironmentalCauses
                            : dmg::kTagPanicCauses;
-    if (!(dmg::kTypes[v.last_damage_type].tags & causes)) return false;
+    return (dmg::kTypes[v.last_damage_type].tags & causes) != 0;
+}
+
+bool Goals::panic_can_use(T& t, const Row& row, void* state) {
+    PanicState& s = *static_cast<PanicState*>(state);
+    if (!should_panic(t, row)) return false;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
         if (BlockPos water; look_for_water(t, false, water)) {

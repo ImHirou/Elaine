@@ -14,6 +14,7 @@
 #include "item/container.hpp"
 #include "server/game.hpp"
 #include "server/items/trades.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_LOOT_HPP
@@ -24,23 +25,23 @@ namespace server {
 
 using namespace proto;
 namespace entity_type = proto::gen::entity_type;
-namespace mobs = proto::gen::mobs;
+namespace ed = proto::gen::entity_data;
 namespace snd = proto::gen::sound;
 
 namespace {
-
-constexpr MerchantClass kMerchants[] = {
-    // Villager (its mind's: server/mobs/mob_villager.cpp). showProgressBar is AbstractVillager's, "return true".
-    {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, nullptr, nullptr, nullptr, nullptr,
-     nullptr, nullptr},
-    // WanderingTrader
-    {entity_type::kWanderingTrader, false, false, snd::kEntityWanderingTraderYes, snd::kEntityWanderingTraderNo, nullptr, nullptr,
-     nullptr, nullptr, nullptr, nullptr},
-};
-
-}  // namespace
+constexpr u32 kNone = entity::kNone;
+}
 
 const MerchantClass* Game::merchant_class(u32 type) {
+    static constexpr MerchantClass kMerchants[] = {
+        // (server/mobs/mob_villager.cpp.) showProgressBar is AbstractVillager's, "return true"; and of stopTrading it has none of
+        // its own: the prices it let the last one off for stay in its offers.
+        {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, &Game::villager_update_trades,
+         &Game::villager_trades_updated, &Game::villager_rewards, nullptr, &Game::villager_level, &Game::villager_xp},
+        // (server/mobs/mob_wandering_trader.cpp)
+        {entity_type::kWanderingTrader, false, false, snd::kEntityWanderingTraderYes, snd::kEntityWanderingTraderNo,
+         &Game::trader_update_trades, nullptr, &Game::trader_rewards, nullptr, nullptr, nullptr},
+    };
     for (const MerchantClass& c : kMerchants)
         if (c.type == type) return &c;
     return nullptr;
@@ -76,6 +77,7 @@ bool Game::offers_ready(u32 pi, u32 row, u32 hand) {
     Merchant* const m = merchants_.find(slot);
     if (!offers->empty() || m->due.empty()) return true;
     m->asker = ents_.handle(pi), m->asker_hand = static_cast<u8>(hand);
+    m->asker_held = equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
     return false;
 }
 
@@ -113,6 +115,13 @@ void Game::drop_offers(u32 row) {
     Merchant* const m = merchants_.find(ents_.slot[row]);
     if (!m) return;
     if (m->searching) end_merchant_map(ents_.handle(row));
+    // Who trades has the result of an offer before it that is none any more, and which offer that was is a number in a list.
+    // (Vanilla goes on selling it - `activeOffer` is the offer itself -, whatever its merchant sells by now: here its screen has
+    // nothing to take until somebody pays anew, or it is shown the others - show_offers.)
+    if (const u32 pi = trading_player(row); pi != kNone && players_[pi].open_entity == ents_.handle(row)) {
+        players_[pi].menu.forget_trade();
+        dirty_[pi] |= kMenuDirty;
+    }
     m->has_offers = m->searching = m->waits = false;
     m->offers.clear(), m->due.clear(), m->maps.clear();
     m->asker = m->payer = 0;
@@ -155,12 +164,15 @@ void Game::draw_due_offers(u32 slot) {
     m.payer = 0;
     const entity::Handle asker = std::exchange(m.asker, entity::Handle{0});
     const u32 hand = m.asker_hand;
+    const ItemStack held = std::exchange(m.asker_held, ItemStack());
     if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->trades_updated) (this->*c->trades_updated)(row);
     if (!asker) return;
-    // Who clicked and had to wait: the same click, if it is still beside it. (What it did the first time - its arm - is not done
-    // again.)
+    // Who clicked and had to wait: the same click, if it is still beside it and has the same in that hand - another thing is
+    // another click, which nobody made (a name tag, an egg). (What it did the first time - its arm - is not done again.)
     const u32 pi = ents_.resolve(asker), now = ents_.by_slot(slot);
     if (pi == kNone || pi >= players_.size() || now == kNone || players_[pi].dead || !within_entity_reach(pi, now, 3.0)) return;
+    const u32 in = hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
+    if (!item::same_item_same_components(equipment(pi, in), held)) return;
     interact_on(pi, now, hand, 0.0);
 }
 
@@ -325,7 +337,8 @@ void Game::merchant_menu_closed(entity::Handle of, u32) {
 // moved goes out with the next look at the menu.
 void Game::on_select_trade(u32 pi, i32 selection) {
     Player& p = players_[pi];
-    if (p.menu.kind() != Menu::Kind::kMerchant || !merchant_menu_valid(pi) || !may_work(p, -1)) return;
+    if (p.menu.kind() != Menu::Kind::kMerchant || !merchant_menu_valid(pi)) return;
+    if (!may_work(p, -1)) return owe_menu(pi);  // (MerchantScreen.postButtonClick: its client has moved the stacks already)
     p.menu.select_trade(selection, menu_ctx(pi));
     apply_effects(pi);
     dirty_[pi] |= kEquipDirty;  // (what it held in its hand may lie on the counter now)
@@ -359,15 +372,9 @@ void Game::merchant_heard(u32 pi, bool valid) {
 
 // ---------------------------------------------------------------------------- what else it keeps
 
-i32 Game::unhappy_counter(u32 row) const {
-    const Merchant* const m = merchants_.find(ents_.slot[row]);
-    return m ? m->unhappy : 0;
-}
-void Game::set_unhappy_counter(u32 row, i32 ticks) {
-    if (ticks == unhappy_counter(row)) return;
-    merchants_.make(ents_.slot[row]).unhappy = ticks;
-    // (DATA_UNHAPPY_COUNTER is told by the values a class shows: with its mind.)
-}
+// (DATA_UNHAPPY_COUNTER is where it is kept, as in vanilla: whoever sees it is told of every tick of it.)
+i32 Game::unhappy_counter(u32 row) const { return static_cast<i32>(ents_.shown(row, ed::abstract_villager::kUnhappyCounter)); }
+void Game::set_unhappy_counter(u32 row, i32 ticks) { ents_.set_shown(row, ed::abstract_villager::kUnhappyCounter, ticks); }
 
 ItemStack* Game::merchant_inventory(u32 row) { return merchants_.make(ents_.slot[row]).inventory; }
 
@@ -416,8 +423,9 @@ void Game::take_merchant_tag(u32 row, MerchantTag&& tag) {
     std::ranges::move(tag.inventory, m.inventory);
 }
 
-// addAdditionalSaveData: `Offers` if it was asked for them, and `Inventory` whatever it holds.
-void Game::write_merchant_tag(u32 row, nbt::Writer& w) const {
+// addAdditionalSaveData: `Offers` if it was asked for them, and `Inventory` whatever it holds (`all`) - else if it holds
+// anything.
+void Game::write_merchant_tag(u32 row, nbt::Writer& w, bool all) const {
     static const Merchant kNothing;
     const Merchant* m = merchants_.find(ents_.slot[row]);
     if (!m) m = &kNothing;
@@ -427,6 +435,7 @@ void Game::write_merchant_tag(u32 row, nbt::Writer& w) const {
         for (const u8 set : m->due) w.put_string(trades::set_name(set));
     }
     const u32 n = static_cast<u32>(std::ranges::count_if(m->inventory, [](const ItemStack& s) { return !s.empty(); }));
+    if (n == 0 && !all) return;
     w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
     for (const ItemStack& s : m->inventory) {
         if (s.empty()) continue;
@@ -435,5 +444,27 @@ void Game::write_merchant_tag(u32 row, nbt::Writer& w) const {
         w.end_compound();
     }
 }
+
+// ---------------------------------------------------------------------------- the class's hooks
+
+struct AbstractVillager;
+template <>
+struct ClassCode<AbstractVillager> {
+    static void loaded(Game& g, u32 row, ai::Mind&, const nbt::Tag& tag) {
+        MerchantTag said;
+        read_merchant_tag(tag, said);
+        g.take_merchant_tag(row, std::move(said));
+    }
+    static void write(const Game& g, u32 row, const ai::Mind&, nbt::Writer& w, bool all) { g.write_merchant_tag(row, w, all); }
+    // die: "super.die(source); stopTrading()"; teleport: "stopTrading(); return super.teleport(transition)".
+    static void died(Game& g, u32 row, const entity::DamageSource&) { g.set_trading_player(row, kNone); }
+    static void teleports(Game& g, u32 row) { g.set_trading_player(row, kNone); }
+};
+constinit const ClassHooks kHooksAbstractVillager = {
+    .die = ClassCode<AbstractVillager>::died,
+    .teleports = ClassCode<AbstractVillager>::teleports,
+    .loaded = ClassCode<AbstractVillager>::loaded,
+    .write = ClassCode<AbstractVillager>::write,
+};
 
 }  // namespace server

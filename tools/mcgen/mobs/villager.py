@@ -5,7 +5,6 @@ tools/mcgen/mobs/villager_brain.py's.
 emit() has what a VillagerProfession says of itself (what it asks others for, which blocks beside its workplace it minds, what
 is heard as it works), what a GossipType weighs, the experience a level takes, and the two item tags the class asks - in
 `gen::mobs::villager`."""
-import importlib.util
 import re
 
 from mcgen import die
@@ -72,20 +71,6 @@ CLASSES = {
 # Its brain is the family villager_brain's, which enters this key again: until it does a villager is a class with no mind
 # (gen_brains: a brain that is `left_out` is no brain yet, and a type of such a class does not think).
 BRAINS = {"Villager": {"left_out": "tools/mcgen/mobs/villager_brain.py has it"}}
-
-# (AbstractVillager is the family merchant's, which is not here yet: the least that lets a class below it be entered. It goes with
-# the merge that brings that family.)
-if importlib.util.find_spec("mobs.merchant") is None:
-    CLASSES = {"AbstractVillager": {
-        "class": NPC + "villager.AbstractVillager",
-        "declares": dict.fromkeys([
-            "finalizeSpawn", "getUnhappyCounter", "setUnhappyCounter", "getVillagerXp", "defineSynchedData", "setTradingPlayer",
-            "getTradingPlayer", "isTrading", "getOffers", "overrideOffers", "overrideXp", "notifyTrade", "rewardTradeXp",
-            "showProgressBar", "notifyTradeUpdated", "getNotifyTradeSound", "getTradeUpdatedSound", "playCelebrateSound",
-            "addAdditionalSaveData", "readAdditionalSaveData", "teleport", "stopTrading", "die", "addParticlesAroundSelf",
-            "canBeLeashed", "getInventory", "getSlot", "updateTrades", "addOffersFromTradeSet", "addOffersFromItemListings",
-            "addOffersFromItemListingsWithoutDuplicates", "getRopeHoldPosition", "isClientSide", "stillValid"], "elsewhere"),
-    }} | CLASSES
 
 HELD = {
     # (Villager itself too: its methods are read one by one, and one that reads otherwise is to be read again.)

@@ -10545,7 +10545,7 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a turtle.
+    is left of a portal's cooldown (Entity.portalCooldown).
     Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
     grown with its twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
@@ -31917,8 +31917,12 @@ def turtle_eggs(srv: Server):
     BABY = mc.AGEABLE_DATA["kBaby"]
     turtles = of_type(a, "kTurtle")
     assert len(turtles) == 3 and all(t.data[BABY] == (BOOL, True) for t in turtles.values()), turtles
-    at = sorted(t.pos for t in turtles.values())      # a fifth of a block apart, from three tenths in
-    assert [(round(x, 9), y, round(z, 9)) for x, y, z in at] == [(12.3, -60.0, 11.3), (12.5, -60.0, 11.3), (12.7, -60.0, 11.3)], at
+    # A fifth of a block apart, from three tenths in - and each a little further, for they push one another from their first tick on.
+    at = sorted(t.spawned[0] for t in turtles.values())
+    assert all(math.dist(place, (x, -60.0, 11.3)) < 0.06 for place, x in zip(at, (12.3, 12.5, 12.7))), at
+    # Where its egg lay is its home ("turtle.setHomePos(pos)").
+    homes = [_entity_tag(a, _dashed(t), "home_pos") for t in turtles.values()]
+    assert homes == ["[I; 12, -60, 11]"] * 3, homes
     heard = [s[0] for s in a.sounds]
     assert heard.count(S["kEntityTurtleEggCrack"]) == 2 and heard.count(S["kEntityTurtleEggHatch"]) == 1, heard
     got = said_one(a, "data get entity @e[type=turtle,limit=1] Age")
@@ -37933,7 +37937,7 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse")      # (...ten and five of the plain's 515: one, some nights)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager")      # (...ten, five and five of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
@@ -40208,7 +40212,7 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    # (Some of the monsters have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
@@ -40374,15 +40378,14 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
-         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         "turtle": {"home_pos"}}      # (where each was made: Turtle.finalizeSpawn)
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
-# that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
-# holds: AttributeMap makes the entry with the first that asks for it.)
+# that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
-                 "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -40409,8 +40412,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Two values are others, as in
-    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it -, and whether what
-    its constructor has stay does (an elder guardian: /summon has loaded a tag that does not say so)."""
+    vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
+    constructor has stay does (an elder guardian), and whether a dolphin, which is made to, picks things up."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40441,6 +40444,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
         if kind == "elder_guardian":
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
+        if kind == "dolphin":
+            assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
@@ -40681,7 +40686,7 @@ def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in
     #burn_in_daylight) do not, nor - in the tag, and immune to fire - a wither skeleton. So do a zombie villager and a
-    drowned, which have no mind here yet - and not one with a roof over it, or with something on its head. By night nothing
+    drowned - and not one with a roof over it, or with something on its head. By night nothing
     does; and when it is day again, they that have stood there since do."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
@@ -40694,11 +40699,11 @@ def the_sun_burns_what_is_undead(srv: Server):
     husk = _mob(a, "kHusk", f"summon husk {x - 4} {y} {z - 3} {{{NO_SPEED}}}")
     wither = _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x} {y} {z - 4} {{{NO_SPEED}}}")
     # (With a tag, and so with nothing on its head at Halloween.)
-    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6} {{PersistenceRequired:1b}}")
-    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6} {{PersistenceRequired:1b}}")
+    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
+    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6} {{{NO_SPEED},PersistenceRequired:1b}}")
     setblock(a, (math.floor(x) - 4, math.floor(y) + 3, math.floor(z) + 6), "stone")
-    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
-    capped = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z - 6} {{equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
+    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
+    capped = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z - 6} {{{NO_SPEED},equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
     lit = set()
     for _ in range(40):
         step_game(a, 10)
@@ -40718,12 +40723,12 @@ def the_sun_burns_what_is_undead(srv: Server):
     run_command(a, "time set 18000")
     step_game(a, 24)
     dark = [_mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED},PersistenceRequired:1b}}"),
-            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3} {{PersistenceRequired:1b}}"),
-            _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 3} {{PersistenceRequired:1b}}")]
-    roofed = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
+            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b}}"),
+            _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 3} {{{NO_SPEED},PersistenceRequired:1b}}")]
+    roofed = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z + 6} {{{NO_SPEED},PersistenceRequired:1b}}")
     step_game(a, 200)
     assert not any(burning(e) for e in dark)
-    # (Both bodies are at rest since long: nothing about them changes but the light.)
+    # (All of them are at rest since long: nothing about them changes but the light.)
     run_command(a, "time set 6000")
     lit = set()
     for _ in range(40):
@@ -41084,8 +41089,8 @@ def a_villager_is_of_its_biomes_kind():
 
 
 @test()
-def a_zombie_without_a_mind_is_made_as_any_other(srv: Server):
-    """A zombie villager and a drowned have no mind here yet, and are finished as every zombie is (Zombie.finalizeSpawn): on hard in
+def a_zombie_villager_and_a_drowned_are_made_as_any_zombie(srv: Server):
+    """A zombie villager and a drowned are finished as every zombie is (Zombie.finalizeSpawn): on hard in
     an old world half of those that eggs make pick up loot, some break doors, and one in twenty is young - small, and quick. What the
     egg's tag says goes over all of that. A zombie villager is of any trade, which nobody is told on the plains, and some wear what
     zombies wear; no drowned does, but one in ten holds a trident or a fishing rod (its populateDefaultEquipmentSlots), and what one
@@ -47199,7 +47204,9 @@ OWN_KEYS = {
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
-    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
+    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
+                   "InLove": "500",         # (which comes to nothing: CamelHusk.canMate)
+                   "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
     # AbstractHorse's and Horse's
     "horse": {**HORSES_KEYS, "Variant": "517"},
     # ...AbstractChestedHorse's (what is in the chest: a_donkey_carries_what_is_put_into_its_chest); SkeletonHorse's; Llama's, and
@@ -47212,6 +47219,9 @@ OWN_KEYS = {
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
+    "turtle": {"home_pos": "[I; 1, -60, 3]", "has_egg": "1b"},
+    "glow_squid": {"DarkTicksRemaining": "77"},
+    "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
@@ -47219,29 +47229,31 @@ OWN_KEYS = {
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
-    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b"},
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
+    # (No offers are {}: "optionalFieldOf("Recipes", List.of())". Neither ever counts a zombie's tracker: convertsInWater.)
+    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
+                        "VillagerDataFinalized": "1b", "Offers": "{}", "Gossips": "[]", "ConversionTime": "3000", "Xp": "9",
+                        "IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
     # PatrollingMonster's, Raider's, Vindicator's
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
-    # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
-    # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
+    # AbstractVillager's and Villager's. (What one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
-                 "Offers": "{}", "Inventory": "[]",         # (no offers are {}: "optionalFieldOf("Recipes", List.of())")
-                 "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
-                 "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
-                        "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
-                        "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
-                        "DrownedConversionTime": "6000"},
-    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
+                 "Offers": '{Recipes: [{maxUses: 5, buyB: {count: 2, id: "minecraft:stick"}, buy: {count: 3, id: "minecraft:emerald"}, '
+                           'sell: {count: 1, id: "minecraft:bone"}, xp: 7, uses: 2, specialPrice: -3, priceMultiplier: 0.5f, demand: 4, '
+                           'rewardExp: 0b}]}',
+                 "Inventory": '[{count: 3, id: "minecraft:bread"}]', "FoodLevel": "3b",
+                 "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
+                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
+    # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
+    # it was said (entity_tags.cpp, kUnread). TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's;
+    # AbstractPiglin's and Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},
     "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
@@ -47256,8 +47268,8 @@ OWN_KEYS = {
                "SpellTicks": "5"},
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
-# ...and what is shown of them that no tag changes here: a camel is always tame, a zombie's own tracker counts nothing, and how
-# long one has been under water, or in powder snow, is -1 of one that is not.
+# ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
+# powder snow, is -1 of one that is not.
 SAME_WHATEVER = {"Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
 
 
@@ -47281,7 +47293,7 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
     made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7"), ("chicken", "EggLayTime", "-2147483648")]
-    # (...and a love below nought is no love, and is that much below still: also of the one that has no mind.)
+    # (...and a love below nought is no love, and is that much below still.)
     made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
@@ -48470,7 +48482,7 @@ def a_camel_is_got_up(srv: Server):
     """What hurts a camel that lies has it on its feet at once, unheard, and as if it had been for fifty-three ticks
     (Camel.actuallyHurt, standUpInstantly) - what does not hurt it does not; and so does water. From what it panics of it
     runs (CamelAi.CamelPanic) once its sensor has had its next turn (HurtBySensor: every twenty ticks), not before. A
-    camel husk has no mind here, and the same body."""
+    camel husk has the same body."""
     a = camel_start(srv)
     x, y, z = SPAWN
     S = mc.SOUND
@@ -48490,7 +48502,7 @@ def a_camel_is_got_up(srv: Server):
     # (Nobody panics of `generic`, and one that does nothing is left alone.)
     step_game(a, 25)
     assert _posed(hit) == (STANDING, now - 53) and _posed(safe) == (SITTING, 100 - now), (hit.data, safe.data)
-    assert _brain(a, husk) == {} and _flat_distance(husk, x + 5, z + 4) == 0.0, (_brain(a, husk), husk.pos)
+    assert _posed(husk) == (STANDING, now - 53), husk.data
 
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
@@ -49059,23 +49071,29 @@ def a_camel_carries_two_and_dashes(srv: Server):
 
 @test()
 def water_bears_who_carries_somebody(srv: Server):
-    """A camel husk has no mind to swim by, and sinks in water; with somebody on it who does not steer it - it has no saddle - it
-    stays up (LivingEntity.floatInLiquidWhileRidden, #can_float_while_ridden), and sinks when they get off."""
+    """What carries somebody who does not steer it - a camel husk without a saddle - is held up by the water itself
+    (LivingEntity.floatInLiquidWhileRidden, #can_float_while_ridden), and not only by its Brain that swims: this one grazes, as its tag
+    says, and wants nothing for fifty ticks (AbstractHorse.isImmobile). The same one with nobody on it sinks meanwhile. (`/ride`: who
+    gets on by hand has it stop grazing.)"""
     a = wet_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     run_command(a, f"fill {x + 1} {y - 3} {z - 3} {x + 7} {y - 1} {z + 3} water")
     step_game(a, 120)
-    husk = _mob(a, "kCamelHusk", f"summon camel_husk {x + 4.5} {y - 0.9} {z + 0.5} {{LastPoseTick:{_game_time(a) - 60}L}}")
-    hold(a, 1)
-    assert gets_on(a, husk)
+    grazes = lambda: _mob(a, "kCamelHusk", f"summon camel_husk {x + 4.5} {y - 0.9} {z + 0.5} "        # noqa: E731
+                                           f"{{EatingHaystack:1b,LastPoseTick:{_game_time(a) - 60}L}}")
+    husk = grazes()
+    step_game(a, 45)        # (a fortieth of a block a tick, once it is on its way: gravity's sixteenth, and a fifth of its fall lost)
+    assert husk.pos[1] < y - 1.5, husk.pos
+    run_command(a, "kill @e[type=camel_husk]")
+    step_game(a, 22)
+    husk = grazes()
+    run_command(a, "ride @s mount @e[type=camel_husk,limit=1]")
+    assert a.rides() == husk.id
     lowest = y
-    for _ in range(100):
+    for _ in range(35):
         collect(a, 1, teleports=[])
         lowest = min(lowest, husk.pos[1])
     assert lowest > y - 1.2 and a.rides() == husk.id, lowest
-    gets_off(a)
-    step_game(a, 200)       # (a fortieth of a block a tick: gravity's sixteenth, and a fifth of its fall lost)
-    assert abs(husk.pos[1] - (y - 3)) < 0.01, husk.pos
 
 
 @test()

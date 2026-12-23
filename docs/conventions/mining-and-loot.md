@@ -32,7 +32,8 @@ chest broken unopened; `-k tables|seeds|double|barrel|break`), and what the jar 
 search (`worldgen::Search`, the one `/locate` runs, with what a map asks besides: a radius, the starts earlier maps were made to, the
 start the container stands in), and a search is a worker's: `unpack_loot` runs the table dry to learn which maps it makes, answers false,
 and the container is filled - and opens for who clicked, or spills where it stood - when the answers are back (`Game::MapWork`). Nothing
-that fills a container may look for a structure on the tick thread. A map is `MapItemSavedData` (`MapData`: its colours, its marks, who
+that fills a container may look for a structure on the tick thread. (Nor does a dolphin that was given a fish: it asks the same queue, by
+`Game::queue_search_for` - an entity, and what is called with the answer -, and waits where it is.) A map is `MapItemSavedData` (`MapData`: its colours, its marks, who
 carries it and what each has still to be told), kept in a file of its own (`<world>/maps/<id>.bin`), its number and the starts maps led
 to in `world.json`; `tick_maps` is `Inventory.tick` and `synchronizeSpecialItemUpdates` for the maps a player carries - a world without
 maps does not ask. A map is there for good, so whatever makes one asks a `MapThrottle` first: a container's loot table that of the player

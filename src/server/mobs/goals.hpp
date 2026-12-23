@@ -127,6 +127,11 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// BreedGoal, and every class of it (goals_animals.cpp).
+struct BreedState {
+    u64 partner;    // partner: an entity handle
+    i32 love_time;  // loveTime
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -187,6 +192,10 @@ struct TargetState {
     i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
     // (A DefendVillageTargetGoal's potentialTarget is `target`, and which of its lives that player was in, `timestamp`.)
 };
+struct LookAtState {  // LookAtPlayerGoal, and the classes of it
+    u64 look_at;      // lookAt: an entity handle
+    i32 look_time;    // lookTime
+};
 struct EndermiteOwn {  // Endermite
     i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
 };
@@ -237,6 +246,20 @@ struct MoveToBlockState {
     i32 try_ticks;       // tryTicks: up while it is on its way, down while it is there
     i32 max_stay;        // maxStayTicks
     bool reached;        // reachedTarget
+};
+// The fields of MeleeAttackGoal and of RangedAttackGoal (goals_attack.cpp): a goal that is one begins with them.
+struct MeleeState {
+    ai::Path* path;       // path: from canUse to start
+    double pathed[3];     // pathedTargetX, Y, Z: where the target was when the way to it was last asked for
+    i64 last_can_use;     // lastCanUseCheck
+    i32 until_recalc;     // ticksUntilNextPathRecalculation
+    i32 until_attack;     // ticksUntilNextAttack
+    i32 raise_arm_ticks;  // ZombieAttackGoal.raiseArmTicks
+};
+struct RangedState {
+    u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
+    i32 attack_time1;  // attackTime + 1: -1 as it is made
+    i32 see_time;      // seeTime
 };
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
@@ -379,7 +402,7 @@ struct GoalOps {
 };
 // Whom a goal of a family takes and nobody else (its `selector`: a word of the family's SELECTORS): `bool kSelectFn<word>(t,
 // who)`, asked of a type the row names - by a NearestAttackableTargetGoal, a NonTameRandomTargetGoal, an AvoidEntityGoal, a
-// LookAtPlayerGoal.
+// LookAtPlayerGoal; and of who hurt it by a HurtByTargetGoal (toIgnoreDamage: whose hit it does not let be).
 #define MOBS_DECLARE_SELECTOR(word) bool kSelectFn##word(const Game::MobTick& t, u32 who);
 MOBS_SELECTORS(MOBS_DECLARE_SELECTOR)
 #undef MOBS_DECLARE_SELECTOR
@@ -426,7 +449,8 @@ struct Goals {
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);
     static void float_made(ai::Mind& mind, const Row& row);
-    static bool look_for_water(T& t, bool wide, proto::BlockPos& found);
+    static bool look_for_water(T& t, bool wide, proto::BlockPos& found, i32 reach = 5);
+    static bool should_panic(const T& t, const Row& row);
     static bool panic_can_use(T& t, const Row& row, void* state);
     static bool panic_can_continue(T& t, const Row& row, void* state);
     static void panic_start(T& t, const Row& row, void* state);
@@ -653,6 +677,8 @@ struct Goals {
     static void caravan_stop(T& t, const Row& row, void* state);
     static void caravan_tick(T& t, const Row& row, void* state);
     static const u16 kCaravanState;
+    static bool defend_trader_can_use(T& t, const Row& row, void* state);  // (a trader llama's)
+    static void defend_trader_start(T& t, const Row& row, void* state);
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
@@ -688,6 +714,7 @@ struct Goals {
     static void place_of(T& t, u64 who, double at[4]);
     static void wade(T& t, bool freely);
     static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool may_attack(T& t, u32 target);
     static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
     static void owner_hurt_by_start(T& t, const Row& row, void* state);
     static bool owner_hurt_can_use(T& t, const Row& row, void* state);

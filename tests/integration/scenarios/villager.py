@@ -227,9 +227,10 @@ def villager_asks_less_of_whom_it_likes(srv: Server):
 @test()
 def villager_tells_of_who_killed_another(srv: Server):
     """Villager.tellWitnessesThatIWasMurdered: whoever of the villagers one sees when it is killed thinks the worst of who did it
-    (MAJOR_NEGATIVE, 25) - not one in a cell with no window, and nobody where nobody did it. A golem beside a witness is after a
-    player for that and no more than a bad price: a hundred worse than nothing, by the weight of five."""
-    a = wet_start(srv)
+    (MAJOR_NEGATIVE, 25) - not one in a cell with no window, and nobody where nobody did it. That weighs five times as much, and is more
+    than the hundred below nothing at which an iron golem is after a player: one beside the witness is, for this one killing
+    (DefendVillageTargetGoal), and was not for one that was nobody's."""
+    a = monster_start(srv, night=False)
     x, y, z = (math.floor(v) for v in SPAWN)
     alice = _uuid_shown(mc.offline_uuid("Alice"))
     run_command(a, f"fill {x + 4} {y - 1} {z + 6} {x + 6} {y + 2} {z + 8} stone hollow")
@@ -237,12 +238,25 @@ def villager_tells_of_who_killed_another(srv: Server):
                     ("next", f"{x + 5.5} {y} {z - 5.5}")):
         _villager(a, f',Tags:["{tag}"]', at=at)
     one = lambda tag: f"@e[tag={tag},limit=1]"          # noqa: E731
+    run_command(a, "effect give @s resistance 1000 4 true")
+    change_mode(a, "gamemode survival")
+    golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 5.5} {y} {z + 3.5} {{{NO_SPEED}}}")
+
+    def after_somebody(ticks: int) -> bool:
+        for _ in range(ticks):
+            step_game(a, 1)
+            if "MeleeAttackGoal" in _running(a, golem):
+                return True
+        return False
+
     step_game(a, SETTLED)
     run_command(a, f"kill {one('next')}")
     assert not any(_trader_is(a, one(tag), "Gossips[0]") for tag in ("dies", "sees", "walled")), "of a death that is nobody's"
+    assert not after_somebody(45)
     run_command(a, f"damage {one('dies')} 100 minecraft:player_attack by Alice")
     assert _gossip(a, one("sees"), 0) == (alice, '"major_negative"', "25") and not _trader_is(a, one("sees"), "Gossips[1]")
     assert not _trader_is(a, one("walled"), "Gossips[0]")
+    assert after_somebody(45)
 
 
 @test()
