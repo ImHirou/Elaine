@@ -162,8 +162,8 @@ An armor stand pushes a cart, once a tick, from the cart's side (`stands_push`):
 **How somebody moves** - what a shot is given of who shoots it, how hard a spear comes on, what a berry bush and a relative `/tp` ask - is
 `known_movement(row)` and `known_speed(row)`, never `Player::known` or a row's velocity by itself: a player that does not steer moves as
 what it sits on does, and what a player steers as that player's client says. How fast a cart goes is how far it came in its last tick
-(`Cart::went`: `computeSpeed`), for its rail may leave it five times that as velocity; anybody else's is the velocity here
-(`architecture.md`, "What differs"). A held spear that comes on fast enough gets whoever it
+(`Cart::went`: `computeSpeed`), for its rail may leave it five times that as velocity; to a spear so is anybody else's, a boat's and a
+dragon's too (`note_known_speed`, by whoever ticks it: `speed_asked`), and to all else it is the velocity (`architecture.md`, "What differs"). A held spear that comes on fast enough gets whoever it
 touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its holder. Who rides lands no critical hit and does not lunge.
 
 ## What a vehicle has to answer

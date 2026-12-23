@@ -277,8 +277,8 @@ void Game::forget_stabbed(ai::Mind& m) {
 // LivingEntity.stabAttack(weaponSlot, target, baseDamage, dealsDamage, dealsKnockback, dismounts), of what is no player: whom its
 // spear touched is hurt by what the spear does (its DAMAGE_TYPE), thrown the way the mob faces - a first time by 0.4 and again by
 // its ATTACK_KNOCKBACK -, and thrown off what it sits on. True: something of that was so. (ItemStack.hurtEnemy: nothing, of a
-// spear - and nothing wears in a mob's hand, for postHurtEnemy is a player's. LivingEntity.playAttackSound: nothing, of whoever
-// holds one.)
+// spear - and it does not wear in a mob's hand, for postHurtEnemy is a player's. LivingEntity.playAttackSound: nothing, of
+// whoever holds one.)
 bool Game::mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback,
                     bool dismounts) {
     const u32 self = ents_.slot[row];

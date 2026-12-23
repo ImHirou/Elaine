@@ -2912,7 +2912,7 @@ told that somebody glides, and when it is over.
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
 `DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size -, which is
 as the mob is made; who lit a TNT; the world
-border, a wither's or a warden's own; statistics and advancements.
+border, a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -3007,8 +3007,8 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 ### What differs, and what is not there
 
 - **How fast somebody is, to a spear held out**, is how far it came in the tick before its last (`Entity.lastKnownSpeed`:
-  `Game::note_known_speed`, noted only while a spear is held out somewhere) - of whatever lives; what does not live (primed TNT, a
-  boat) has its velocity instead, none of it downward on the ground.
+  `Game::note_known_speed`, noted only while a spear is held out somewhere): so it is in vanilla. In the first tick in which one is held
+  out nobody has been noted yet, and goes by its velocity, none of it downward on the ground; primed TNT does always.
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
   mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a mannequin)
   is found by a hit that names it, and by none of these. Several of them are taken in the order

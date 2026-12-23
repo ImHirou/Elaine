@@ -2101,8 +2101,9 @@ class Game {
     bool recently_stabbed(ai::Mind& mind, entity::Handle whom, u64 within);
     void forget_stabbed(ai::Mind& mind);
     bool mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
-    // Entity.lastKnownPosition and lastKnownSpeed, of whatever lives and moves by itself: how far each came in the tick before
-    // its last. By slot, and noted only while somebody holds a spear out - nothing else asks (known_speed).
+    // Entity.lastKnownPosition and lastKnownSpeed, of what a spear may touch or its holder may sit on - whatever lives, a boat,
+    // what flies: how far each came in the tick before its last. By slot, and noted only while somebody holds a spear out -
+    // nothing else asks (known_speed).
     struct KnownSpeed {
         double at[3];     // where it was as its last tick began
         double speed[3];  // ...less where it was as the one before that did
@@ -2113,6 +2114,14 @@ class Game {
     u64 speeds_from_ = 0, speeds_until_ = 0;  // the passes in which they are noted; both 0: none
     void ask_known_speeds();
     void note_known_speed(u32 slot, u32 row);
+    // At the head of its tick (Entity.baseTick): a spear is held out somewhere, or was of late.
+    ALWAYS_INLINE void speed_asked(u32 slot, u32 row) {
+        if (LIKELY(speeds_until_ == 0)) return;
+        if (speeds_until_ >= entity_tick_)
+            note_known_speed(slot, row);
+        else
+            speeds_until_ = 0;
+    }
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
@@ -4881,7 +4890,7 @@ class Game {
     bool hive_bees_component(proto::BlockPos pos, base::ByteBuf& out) const;
     void hive_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
     void hive_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
-    void hive_exploded(proto::BlockPos pos, world::BlockState state, u32 source);
+    void hive_broken_by(proto::BlockPos pos, world::BlockState state, u32 source);
     // BeehiveBlockEntity.loadAdditional / saveAdditional: its bees and the flower it knows, as vanilla's tag.
     static bool read_hive_tag(nbt::Tag tag, Hive& out);
     void write_hive(const Hive& hive, nbt::Writer& w) const;
@@ -5457,7 +5466,7 @@ class Game {
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
         // What blows up lives, and is its own cause (Explosion.getIndirectSourceEntity of a LivingEntity: itself): the
-        // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's.
+        // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's, a wither's.
         bool by_source = false;
         u32 cause = kNone;  // ...or somebody else is behind it, by slot (an end crystal's: who destroyed it)
         // Level.ExplosionInteraction.NONE: what it would have taken of the blocks is worked out and told, and left where it is.
