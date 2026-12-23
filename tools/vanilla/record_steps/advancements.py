@@ -3,7 +3,8 @@
 what comes of it; a selector that asks for them; what somebody is told who dies, goes to another dimension, leaves and comes back; the tab.
 
 Where one lies among its siblings is each run's own on a vanilla server (AdvancementNode keeps them in a set by their addresses): of its
-place there is only how far to the right it is. What a player makes by itself - the crafting table's recipe in its first tick, the biome it
+place there is only how far to the right it is, and what a command gives of those below one is read in the order of their names (made).
+What a player makes by itself - the crafting table's recipe in its first tick, the biome it
 stands in - comes in no loop that two servers have in common: a step looks at the tree it is about."""
 import mcproto as mc
 
@@ -30,9 +31,28 @@ def told(c, mark: int, tree: str) -> list:
     return out
 
 
-def made(c, mark: int) -> list:
-    """Who has made which, in the order in which everybody reads it."""
-    return [m[1] for m in c.chat[mark:] if m[0] == "system" and isinstance(m[1], dict) and str(m[1].get("translate")).startswith("chat.type.advancement.")]
+def made(p, c, mark: int) -> list:
+    """Who has made which, in the order in which everybody reads it - but that those right below one, each with its own behind it, go by their
+    names: a vanilla server comes to them in another order after each start (AdvancementCommands.addChildren, over AdvancementNode.children)."""
+    said = [m[1] for m in c.chat[mark:] if m[0] == "system" and isinstance(m[1], dict) and str(m[1].get("translate")).startswith("chat.type.advancement.")]
+    parents = {name: it["parent"] for client in (p.a, p.b) for name, it in client.advancements.items()}
+
+    def which(message: dict) -> tuple:      # whose, and "minecraft:story/mine_stone" out of "advancements.story.mine_stone.title"
+        title = message["with"][1]["with"][0]["translate"]
+        return str(message["with"][0]), "minecraft:" + title.removeprefix("advancements.").removesuffix(".title").replace(".", "/", 1)
+
+    def taken(i: int) -> tuple:             # the one at i with all that stands behind it for being below it, and where that ends
+        (whose, name), end, below = which(said[i]), i + 1, []
+        while end < len(said) and which(said[end])[0] == whose and parents.get(which(said[end])[1]) == name:
+            one, end = taken(end)
+            below.append(one)
+        return [said[i], *(m for one in sorted(below, key=lambda one: which(one[0])[1]) for m in one)], end
+
+    out, i = [], 0
+    while i < len(said):
+        one, i = taken(i)
+        out += one
+    return out
 
 
 def slid_in(c, mark: int) -> list:
@@ -111,7 +131,7 @@ def command(p) -> None:
         out = {"said": p.said(who or p.a, "advancement " + line.format(b=p.b.name))}
         p.sync()
         for c, packets, chat, toasts, had in marks:
-            out[p.names[c.name]] = {"is told": told(c, packets, tree), "has": has(c, tree), "reads": made(c, chat), "slides in": slid_in(c, toasts),
+            out[p.names[c.name]] = {"is told": told(c, packets, tree), "has": has(c, tree), "reads": made(p, c, chat), "slides in": slid_in(c, toasts),
                                     "points": points(c) - had}
         steps.append((f"{len(steps) + 1}. {line}", out))
 

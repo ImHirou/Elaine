@@ -4,7 +4,7 @@
 #
 # Whoever is there makes some without anybody's doing - the crafting table's recipe in its first tick, the biome it stands in -, so a
 # scenario looks at the tree it is about (_advancements_of, _advancements_told), and never at how many packets came. Who has made which
-# is no answer to a command: it is read from Client.chat (_advancements_made), and Client.said() may pass over it.
+# is no answer to a command: Client.said() passes over it, and it is read from Client.chat (_advancements_made).
 
 
 def _advancements_start(srv: Server) -> tuple:
@@ -19,13 +19,9 @@ def _advancements_start(srv: Server) -> tuple:
     return a, b
 
 
-def _advancements_announced(message) -> bool:
-    return isinstance(message, dict) and str(message.get("translate")).startswith("chat.type.advancement.")
-
-
 def _advancements_made(c: Client, mark: int) -> list:
     """Who has made which, as it was said to everybody since `mark` of its chat."""
-    return [m[1] for m in c.chat[mark:] if m[0] == "system" and _advancements_announced(m[1])]
+    return [m[1] for m in c.chat[mark:] if m[0] == "system" and isinstance(m[1], dict) and str(m[1].get("translate")).startswith("chat.type.advancement.")]
 
 
 def _advancements_rest(*clients: Client, ticks: int = 4) -> None:
@@ -38,15 +34,11 @@ def _advancements_say(c: Client, line: str, *others: Client) -> dict:
     """/advancement, and the one thing it answers - some loops later, if it is about somebody in another dimension. What comes of it
     has come by then, to `others` too."""
     mark = len(c.chat)
-
-    def answers() -> list:
-        return [m for m in c.said(mark) if not _advancements_announced(m)]
-
     c.send("chat_command", mc.mc_str("advancement " + line))
-    pass_ticks((c, *others), lambda _: answers())
+    pass_ticks((c, *others), lambda _: c.said(mark))
     _advancements_rest(c, *others)
-    assert len(answers()) == 1, (line, answers())
-    return answers()[0]
+    (answer,) = c.said(mark)
+    return answer
 
 
 def _advancement(key: str, color: str = "green") -> dict:
@@ -180,9 +172,8 @@ def advancements_all_at_once(srv: Server):
     a.send_together(("chat_command", mc.mc_str("advancement grant Bob only story/mine_stone")),
                     ("chat_command", mc.mc_str("advancement grant Bob everything")))
     settle(a, b)
-    assert [m for m in a.said(tell) if not _advancements_announced(m)] == [
-        tr("commands.advancement.grant.one.to.one.success", _advancement("story.mine_stone"), bob),
-        tr("commands.advancement.grant.many.to.one.success", 1866, bob)]
+    assert a.said(tell) == [tr("commands.advancement.grant.one.to.one.success", _advancement("story.mine_stone"), bob),
+                            tr("commands.advancement.grant.many.to.one.success", 1866, bob)]
     assert len(b.advancements) == 1866 and all(b.advancement_done(name) for name in b.advancements)
     assert _advancements_slid_in(b) == ["story/mine_stone"]
     (quiet,) = [p for p in b.advancement_packets[mark:] if not p["show"]]
@@ -242,6 +233,103 @@ def advancements_that_are_not_shown_are_not_told_of(srv: Server):
     assert _advancements_told(b, mark, "husbandry") == [(set(), set(), {"balanced_diet"}, True)] * 2, b.advancement_packets[mark:]
     eaten = b.advancements[diet]["criteria"]
     assert [name for name in eaten if eaten[name]] == ["beef"] and not _advancements_slid_in(b)
+
+
+@test()
+def advancements_slide_in_in_vanillas_order(srv: Server):
+    """ClientAdvancements.update takes what is done in the order of a map: by the buckets of its hashes, and of two that share one whoever was
+    awarded first - as smelt_iron and lava_bucket do, the one above the other. (PlayerAdvancements.progressChanged, and the packet's own.)"""
+    a, b = _advancements_start(srv)
+    _advancements_say(a, "grant Bob until story/lava_bucket", b)
+    assert _advancements_slid_in(b) == ["story/smelt_iron", "story/lava_bucket", "story/mine_stone", "story/upgrade_tools"], b.toasts
+
+
+@test()
+def advancements_are_told_while_nothing_else_goes_on(srv: Server):
+    """flushDirty is the end of ServerPlayer.tick, and a player ticks in a game that stands. Who is dead and out of the level does not, and
+    waits for what it is given - but for `everything`, which the command tells itself (Action.perform): what waited first, and that slides
+    in, then all the others at once, of which nothing does."""
+    a, b = _advancements_start(srv)
+    run_command(a, "tick freeze")
+    _advancements_say(a, "grant Bob only story/mine_stone", b)
+    assert _advancements_of(b, "story")["mine_stone"] and _advancements_slid_in(b) == ["story/mine_stone"]
+    run_command(a, "tick unfreeze")
+
+    run_command(a, "kill Bob")
+    _advancements_rest(a, b, ticks=24)
+    mark = len(b.advancement_packets)
+    _advancements_say(a, "grant Bob only story/upgrade_tools", b)
+    assert b.advancement_packets[mark:] == [], b.advancement_packets[mark:]
+    assert _advancements_say(a, "grant Bob everything", b) == tr("commands.advancement.grant.many.to.one.success", 1866, player_name("Bob"))
+    waited, everything = b.advancement_packets[mark:]
+    assert waited["show"] and "minecraft:story/upgrade_tools" in waited["progress"] and not everything["show"], (waited, everything["show"])
+    assert len(b.advancements) == 1866 and _advancements_slid_in(b) == ["story/mine_stone", "story/upgrade_tools"]
+    mark = len(b.advancement_packets)
+    come_back(b)
+    b.send("player_loaded")
+    _advancements_rest(a, b)
+    assert b.advancement_packets[mark:] == [], b.advancement_packets[mark:]
+
+
+@test()
+def advancements_are_told_in_the_tick_that_makes_them(srv: Server):
+    """ServerPlayer.tick: TICK, LEVITATION, a fall, a ride through lava - and flushDirty behind them. So the first packet of a newcomer, which
+    begins anew, has in it what its first tick gives it; and who has risen fifty blocks is told of it with what everybody reads. (By way
+    of the triggers: Game::Criteria.)"""
+    a, b = _advancements_start(srv)
+    table = "minecraft:recipes/decorations/crafting_table"
+    for c in (a, b):
+        first = c.advancement_packets[0]
+        assert first["reset"] and first["progress"].get(table, {}).get("unlock_right_away") and "minecraft:recipes/root" in first["added"], first
+    run_command(a, "effect give Bob minecraft:levitation 1000 0")
+    mark, hear = len(b.advancement_packets), len(b.chat)
+    a.send("chat_command", mc.mc_str(f"tp Bob {SPAWN[0]} {SPAWN[1] + 60} {SPAWN[2]}"))
+    made = told = []
+    for _ in range(200):
+        # A ping is answered as a loop begins: what has come by then is whole loops, and whatever one of them says is there or is not.
+        pass_ticks((b,), lambda _: True)
+        made, told = _advancements_made(b, hear), _advancements_told(b, mark, "end")
+        if made or told:
+            break
+    assert made == [_advancement_made("Bob", "end.levitate", "challenge")] and [("levitate" in progress) for _, _, progress, _ in told] == [True], (made, told)
+
+
+@test()
+def advancements_push_nothing_out_of_what_is_said(srv: Server):
+    """Who is between two dimensions while something is said hears it where it arrives, once (what_everyone_hears_is_heard_on_the_way) - and
+    does so when whoever said it has somebody granted everything behind it: a hundred and twenty-one lines of one loop (Game::said_log_).
+    Bob keeps going to the nether and back, and Alice speaks a loop or some after he has left for home."""
+    a, b = _advancements_start(srv)
+    c = srv.client()
+    join(c, "Carol")
+    for client in (a, b):
+        client.expect("player_info_update")
+    c.send("player_loaded")
+    settle(a, b, c)
+    make_op(srv, b, "Bob")
+    settle(a, b, c)
+    a.mark_chat_read(), b.mark_chat_read()
+    carol = player_name("Carol")
+    for i in range(16):
+        home, mark, went = i % 2 == 1, len(b.chat), len(b.respawns)
+        b.send("chat_command", mc.mc_str(f"execute in minecraft:{'overworld' if home else 'the_nether'} run tp @s 8.5 80 8.5"))
+        if home:
+            for _ in range(i // 2 % 4):
+                pass_ticks((a,), lambda _: True)
+            a.send_together(("chat", chat_body(f"line {i}")), ("chat_command", mc.mc_str("advancement grant Carol everything")),
+                            ("chat_command", mc.mc_str("advancement revoke Carol everything")))
+
+        def of_carol() -> list:
+            return [m for m in _advancements_made(b, mark) if m["with"][0] == carol]
+
+        got = pass_ticks((a, b, c), lambda _: len(b.respawns) > went and len(of_carol()) >= (121 if home else 0))
+        got += pass_ticks((a, b, c), lambda _: True)
+        for client, name, r in got:
+            if client is b and name == "player_position":
+                accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+                                    "relative": r.i32()})
+        assert spoken(b, mark) == ([by_player("Alice", f"line {i}")] if home else []), (i, spoken(b, mark))
+        assert len(of_carol()) == (121 if home else 0), (i, len(of_carol()))
 
 
 @test()
