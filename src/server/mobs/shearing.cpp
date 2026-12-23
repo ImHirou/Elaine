@@ -17,7 +17,6 @@
 #include <algorithm>
 
 #include "base/among.hpp"
-#include "entity/bucketed.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -139,7 +138,7 @@ bool Game::feed_sulfur_cube(BlockPos at, const ItemStack& stack) {
 }
 
 // Mob.mobInteract of a mob without a mind, of the classes that are here: the shears that take a copper golem's flower and a
-// sulfur cube's block, the block that a cube is given, the bucket that takes up who goes into one (server/items/mob_buckets.cpp),
+// sulfur cube's block, the block that a cube is given, the bucket that takes one up (server/items/mob_buckets.cpp),
 // what a young cube eats, and the flower that keeps it young. kPass: there is nothing of it here.
 Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
     const Player& p = players_[pi];
@@ -157,7 +156,7 @@ Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
         case entity_type::kSulfurCube:  // "if (isBaby())": it is asked for food alone, whatever block is in it
             if (young) return fed();
             break;
-        default: return entity::bucketed_of(type).is_one ? take_into_bucket(pi, row, hand, held) : Used::kPass;
+        default: return Used::kPass;
     }
     if (held.item() == it::kShears && shears_ready(row)) {
         if (type == entity_type::kCopperGolem)
