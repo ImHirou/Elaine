@@ -556,8 +556,16 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (rides) own.steps = false;
         own.floats_ridden = floats;
     }
-    const phys::Kind& kind =
-        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
+    // Whether it stalks or sprints, of a class that does (class_hooks.hpp): as its last thought left it, and again behind this
+    // one's.
+    const auto goes = hooks_of(ents_.type[row]).goes;
+    if (UNLIKELY(goes != nullptr)) {
+        if (!mvp->own_physics && !small && !shulker && !camel && !rides && !floats) own = phys::living_kind(ents_.type[row]);
+        goes(*this, row, own);
+    }
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats || goes != nullptr)
+                                 ? own
+                                 : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
@@ -647,8 +655,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
             mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims || goes != nullptr)) {
+            if (goes != nullptr && rides) mvp->body.swimming = false;  // updateSwimming: "&& !isPassenger()"
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
+        }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
             if (!thought) ambient_sound(row, *mind);
             steered();
@@ -681,6 +691,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 wants |= std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
                 if (camel) as_it_lies();
+                if (UNLIKELY(goes != nullptr)) goes(*this, row, own);
             }
             if (UNLIKELY(kind.water_travel != gp::kWaterDefault)) swims_on(row, *mind, kind, mvp->body);  // (mobs/swimming.cpp)
             if (UNLIKELY(put)) {

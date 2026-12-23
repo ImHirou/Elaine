@@ -2014,6 +2014,7 @@ class Game {
     bool bright_outside() const;
     bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
+    float moon_brightness() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
     u32 count_of_types(std::span<const unsigned short> types) const;
@@ -2245,6 +2246,8 @@ class Game {
     bool looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const;
     bool enderman_teleport(u32 slot);
     bool enderman_teleport_towards(u32 slot, u32 target);
+    // LivingEntity.randomTeleport: onto the first block below there that can be stood on, and is none of `avoid`.
+    bool random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid);
     bool enderman_teleport_to(u32 slot, double x, double y, double z);
     void enderman_dodge(u32 slot);
     void enderman_step(MobTick& t);
@@ -4700,6 +4703,7 @@ class Game {
     bool show_vibration(const Vibrations& v, const double to[3], const proto::cb::LevelParticles::Vibration& way);
     void ear_changed(proto::BlockPos pos);
     bool dampens_vibrations(u32 row) const;
+    bool steps_carefully(u32 row) const;
     // ...a mob that listens: what is told to it, its turn at what is on its way to it (VibrationSystem.Ticker.tick, which its
     // class calls in its tick: false - it is gone), and what its tag says of it (VibrationSystem.Data.CODEC, `listener`).
     void mob_hears(u32 slot, const MobListener& how, const Told& told, const EventSource& source, i8& wool);
@@ -5109,7 +5113,6 @@ class Game {
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
-    bool chest_blocked(proto::BlockPos at) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;
@@ -5314,7 +5317,8 @@ class Game {
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
-    void chest_opened(u32 chest, u32 by);  // (`by`: a row - a player's, or a copper golem's)
+    bool chest_blocked(proto::BlockPos pos) const;  // ChestBlock.isChestBlockedAt: by a block, or a cat that sits on it
+    void chest_opened(u32 chest, u32 by);           // (`by`: a row - a player's, or a copper golem's)
     void chest_closed(u32 chest, u32 by);
     u32 chest_users(proto::BlockPos pos, u32 chest);
     // ...of whom the copper golems: those that say they stand at one with its lid up (server/mobs/mob_copper_golem.cpp).

@@ -1212,7 +1212,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
     if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
-    if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully);
+    if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully || steps_carefully(row));
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
     if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
     if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;

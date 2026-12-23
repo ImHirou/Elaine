@@ -116,10 +116,14 @@ struct Kind {
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
     // Entity.isSteppingCarefully / isSuppressingBounce / isDiscrete / isDescending: it sneaks (a player's alone)
     bool carefully = false;
+    // isSteppingCarefully alone, of a mob that stalks (Cat's: "isCrouching() || super.isSteppingCarefully()"): what a block does
+    // to who stands on it, it does not do to it - and all else of one that sneaks is not so of it.
+    bool steps_lightly = false;
     // A ServerPlayer: a fire has to count its twenty ticks of immunity up before it lights it
     // (Player.getFireImmuneTicks), and adds to one that burns already (BaseFireBlock.fireIgnite).
     bool player = false;
-    // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does. (Game::player_kind)
+    // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does (Game::player_kind) - the first two
+    // of a mob, too, that is ever one of them (ClassHooks::goes).
     bool sprints = false;    // Entity.isSprinting()
     bool crouches = false;   // Entity.isCrouching(): its pose, which follows the key by a tick
     bool swims = false;      // Player.isSwimming(): it has strokes, and no steps
@@ -432,7 +436,7 @@ struct Body {
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
     bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
-    bool swimming = false;  // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
+    bool swimming = false;  // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
     bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
@@ -572,8 +576,9 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
 // LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
 // panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
-// Body::needs_sync, by which whoever sees it is told.
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
+// Body::needs_sync, by which whoever sees it is told. (Of one that
+// sprints, Kind::sprints, a push the way it looks as well: `yaw`.)
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw = 0.0f);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 

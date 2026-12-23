@@ -170,7 +170,8 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
     // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
     const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
-    const bool carried = k.pushed_by_fluid && LIKELY(!b.swimming);  // isPushedByFluid (a drowned's: "!isSwimming()")
+    // isPushedByFluid (a drowned's: "!isSwimming()")
+    const bool carried = k.pushed_by_fluid && !(UNLIKELY(b.swimming) && k.water_travel == gp::kWaterSwims);
     if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
         Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
@@ -266,7 +267,15 @@ ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     b.in_powder_snow = false;  // "wasInPowderSnow = isInPowderSnow; isInPowderSnow = false"
     b.was_eyes_in_water = b.eyes_in_water;
     update_fluids(w, k, m, b, kSplashedBefore);
-    if (UNLIKELY(k.water_travel == gp::kWaterSwims)) b.swimming = b.wants_to_swim && under_water(b);  // Drowned.updateSwimming
+    if (UNLIKELY(k.water_travel == gp::kWaterSwims)) {
+        b.swimming = b.wants_to_swim && under_water(b);  // Drowned.updateSwimming
+    } else if (UNLIKELY(k.sprints || b.swimming) && !k.player) {
+        // Entity.updateSwimming, of a mob that sprints: it begins with its eyes and its feet under water, and goes on while it is
+        // in any. ("&& !isPassenger()": the game's to say.)
+        b.swimming = k.sprints && (b.swimming ? b.in_water
+                                              : under_water(b) && world::holds_water(w.blocks.block(
+                                                                      floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))));
+    }
     if (UNLIKELY(b.fire_ticks > 0)) {
         if (b.fire_immune) {
             b.fire_ticks = 0;  // clearFire
@@ -937,7 +946,8 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     if (b.on_ground) {  // Block.stepOn
         const BlockState s = block_at(w, on_pos(w, m, b, 0.2f));
         const u16 flags = material(s).flags;
-        if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully) b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
+        if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully && !k.steps_lightly)
+            b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
         if (UNLIKELY(flags &
                      gp::kStepTold)) {  // RedStoneOreBlock, SculkSensorBlock.stepOn: whether it minds who sneaks is its own
             const BlockXyz under = on_pos(w, m, b, 0.2f);
@@ -945,7 +955,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
         }
         if (flags & gp::kStepSlime) {  // SlimeBlock.stepOn
             const double abs_y = std::fabs(m.vel[1]);
-            if (abs_y < 0.1 && !k.carefully) {
+            if (abs_y < 0.1 && !k.carefully && !k.steps_lightly) {
                 const double scale = 0.4 + abs_y * 0.2;
                 m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * scale;
             }
@@ -1037,10 +1047,9 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 // heard: a mob on a carpet is heard on what the carpet lies on, and one on a trapdoor with nothing under it takes its
 // step unheard. The other is what a game event tells of (Body::step_from). (What lies on that block is a player's to ask, as it
 // is played: Game::play_player_step.)
-// A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
-// for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat and an ocelot that stalk,
-// neither of which has a mind here, "isSwimming()" of one that sprints under water: a mind that brings one of them brings its
-// question here. (A fox's is Body::crouches, a drowned's Body::swimming.)
+// Its pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"): a player's, and
+// "isCrouching()" of a mob that stalks (ClassHooks::goes: a cat, an ocelot; a fox's is Body::crouches) and "isSwimming()" of one
+// that swims (Body::swimming: a drowned, a cat that sprints under water).
 NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, double up) {
     const BlockXyz under = on_pos(w, m, b, 1.0e-5f);
     const BlockState standing = block_at(w, under);
@@ -2038,7 +2047,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
     if (b.in_water) {
         // "if (waterWalker > 0) { slowDown += (0.54600006f - slowDown) * waterWalker; speed += (getSpeed() -
         // speed) * waterWalker; }"
-        float slow_down = k.water_slow_down;
+        float slow_down = UNLIKELY(k.sprints) ? 0.9f : k.water_slow_down;  // "isSprinting() ? 0.9f : getWaterSlowDown()"
         float speed = 0.02f;
         if (water_walker > 0.0f) {
             slow_down += (0.54600006f - slow_down) * water_walker;
@@ -2102,11 +2111,18 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
 }  // namespace
 
 // LivingEntity.jumpFromGround: "if (!((jumpPower = getJumpPower()) <= 1.0E-5f)) setDeltaMovement(movement.x, Math.max(jumpPower,
-// movement.y), movement.z); needsSync = true". (Nothing here sprints.)
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b) {
+// movement.y), movement.z); if (isSprinting()) addDeltaMovement(new Vec3(-Mth.sin(angle) * 0.2, 0.0, Mth.cos(angle) * 0.2));
+// needsSync = true".
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw) {
     const float power = jump_power(w, k, m, b);
     if (!(power > 1.0e-5f)) return;
     m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
+    if (UNLIKELY(k.sprints)) {
+        const double angle = static_cast<double>(yaw * 0.017453292f);
+        m.vel[0] = m.vel[0] + static_cast<double>(-mth_sin(angle)) * 0.2;
+        m.vel[1] = m.vel[1] + 0.0;
+        m.vel[2] = m.vel[2] + static_cast<double>(mth_cos(angle)) * 0.2;
+    }
     b.needs_sync = true;
 }
 
@@ -2129,7 +2145,7 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
-        jump_from_ground(w, k, m, b);
+        jump_from_ground(w, k, m, b, yaw);
         // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
         // (moveControl.getSpeedModifier() > 0.0 && getDeltaMovement().horizontalDistanceSqr() < 0.01) moveRelative(0.1f, new
         // Vec3(0.0, 0.0, 1.0))".

@@ -133,6 +133,14 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// The fields of TemptGoal (goals_idle.cpp): a goal that is one begins with them.
+struct TemptState {
+    double p[3];    // px, py, pz: where the player stood as it began - and, of one that can be scared, last was six blocks off
+    float rot[2];   // pRotX, pRotY: how they looked, of one that can be scared
+    u64 player;     // the player it follows (an entity handle)
+    i32 calm_down;  // calmDown: selector ticks until it may be tempted again
+    bool running;
+};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -460,6 +468,7 @@ struct BlockGoal {
     double accepted = 1.0;  // acceptedDistance
     i32 recalculate = 40;   // shouldRecalculatePath: every so many ticks on its way it asks for its way anew
     bool itself = false;    // getMoveToTarget: the block, and not the cell above it
+    i32 wait = 0;           // nextStartTick: the looks until it searches again, where they are not drawn
 };
 
 // DoorBlock.isWoodenDoor: a door a hand opens (goals_doors.cpp).
@@ -487,6 +496,7 @@ struct Goals {
     static void panic_start(T& t, const Row& row, void* state);
     static void panic_stop(T& t, const Row& row, void* state);
     static bool tempt_can_use(T& t, const Row& row, void* state);
+    static bool tempt_keeps_still(T& t, TemptState& s);
     static void tempt_start(T& t, const Row& row, void* state);
     static void tempt_stop(T& t, const Row& row, void* state);
     static void tempt_tick(T& t, const Row& row, void* state);

@@ -80,6 +80,12 @@ struct ClassHooks {
     // wantsToSwim (a drowned's), of one that has its AI: asked as its tick begins (updateSwimming) and as it moves.
     bool (*wants_to_swim)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
 
+    // ---- how it goes
+    // isCrouching, isSprinting, isSteppingCarefully, of a class that is ever one of them: `kind` is how this one moves, and each
+    // of the three is set in it, as it is now (Kind::crouches, sprints, steps_lightly). Asked as its tick begins and again behind
+    // its thought.
+    void (*goes)(const Game& g, u32 row, phys::Kind& kind) = nullptr;
+
     // ---- what is heard of it
     // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
     u32 (*ambient)(Game& g, u32 row, const ai::Mind& m, u32 sound) = nullptr;

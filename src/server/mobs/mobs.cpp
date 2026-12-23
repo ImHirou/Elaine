@@ -1435,6 +1435,15 @@ bool Game::monsters_burn() const {
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
 
+// DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first - and where
+// that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
+float Game::moon_brightness() const {
+    static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
+    if (!type_of(kDimensions[dimension_]).has_moon) return kMoon[0];
+    const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
+    return kMoon[((total % 192000) + 192000) % 192000 / 24000];
+}
+
 // ServerLevel.getCurrentDifficultyAt(pos).getEffectiveDifficulty() - DifficultyInstance.calculateDifficulty: the
 // difficulty's number times a scale that grows with the age of the world (from its third day to its sixtieth)
 // and with the moon, and with how long players have been about the place (Chunk::inhabited). Where the chunk is not there,
@@ -1449,12 +1458,7 @@ float Game::effective_difficulty(BlockPos pos) const {
     const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
     const float here = chunk ? static_cast<float>(chunk->inhabited) : 0.0f;
     local = local + hit::clamp(here / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
-    // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
-    static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    const bool phases = type_of(kDimensions[dimension_]).has_moon;
-    const float moon = chunk ? kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0] : 0.0f;
-    local = local + hit::clamp(moon * 0.25f, 0.0f, global);
+    local = local + hit::clamp((chunk ? moon_brightness() : 0.0f) * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;
     return static_cast<float>(static_cast<i32>(difficulty_)) * scale;
