@@ -2778,12 +2778,13 @@ class Game {
     // trader. merchant_class: null, of what is none. offers_of: getOffers - the first who asks has them made (updateTrades).
     // What it gives back is good until anything is made or anybody is asked for theirs. A map among them has to be looked for
     // first, some ticks: offers_due says that something is still to come, and offers_ready of a click whether to go on with it -
-    // if not, the same click is done again when all is there.
+    // if not, the same click is done again when all is there. `talks`: whether vanilla would have it talked to in this click
+    // (TALKED_TO_VILLAGER, which is its class's to say) - that is not one of who waits already, nor the one that is done again.
     entity::BySlot<Merchant> merchants_;
     static const MerchantClass* merchant_class(u32 type);
     item::Offers* offers_of(u32 row);
     bool offers_due(u32 row) const;
-    bool offers_ready(u32 pi, u32 row, u32 hand);
+    bool offers_ready(u32 pi, u32 row, u32 hand, bool& talks);
     u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
     // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has

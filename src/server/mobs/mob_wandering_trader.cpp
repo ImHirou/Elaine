@@ -139,9 +139,11 @@ struct ClassCode<WanderingTrader> {
         const entity::Cold* const c = g.ents_.cold(row);
         if (!g.alive(row) || g.is_trading(row) || (c && g.is_small(row, *c))) return false;
         used = Game::Used::kSuccessServer;
-        if (!g.offers_ready(pi, row, hand)) return true;
         // "if (hand == InteractionHand.MAIN_HAND) player.awardStat(Stats.TALKED_TO_VILLAGER)", whether it sells anything or not
-        if (hand == 0) g.award_stat(pi, stat::gen::kTalkedToVillager);
+        bool talks;
+        const bool ready = g.offers_ready(pi, row, hand, talks);
+        if (talks) g.award_stat(pi, stat::gen::kTalkedToVillager);
+        if (!ready) return true;
         if (g.offers_of(row)->empty()) {
             used = Game::Used::kConsume;
             return true;

@@ -282,12 +282,16 @@ bool Villagers::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) {
         return true;
     }
     // (Where one of its first maps leads has to be looked for: it is as if it had opened, and it does when that is known.)
-    if (!g.offers_ready(pi, row, hand)) return true;
-    const bool no_offers = g.offers_of(row)->empty();
-    if (hand == 0) {
-        if (no_offers) set_unhappy(g, row);
-        g.award_stat(pi, stat::gen::kTalkedToVillager);
+    // Whether it sells anything or not: "if (hand == InteractionHand.MAIN_HAND) { if (noOffers) setUnhappy();
+    // player.awardStat(Stats.TALKED_TO_VILLAGER); }"
+    bool talks;
+    if (!g.offers_ready(pi, row, hand, talks)) {
+        if (talks) g.award_stat(pi, stat::gen::kTalkedToVillager);
+        return true;
     }
+    const bool no_offers = g.offers_of(row)->empty();
+    if (hand == 0 && no_offers) set_unhappy(g, row);
+    if (talks) g.award_stat(pi, stat::gen::kTalkedToVillager);
     if (no_offers)
         used = Game::Used::kConsume;
     else

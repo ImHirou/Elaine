@@ -86,18 +86,23 @@ u32 Game::merchant_asker(u32 row) const {
 }
 
 // (What is there already is sold: only who has nothing yet lets one wait. And the first who clicked has it, as in vanilla, where
-// it trades with that one by the time another clicks: mobInteract, "!isTrading()".)
-bool Game::offers_ready(u32 pi, u32 row, u32 hand) {
+// it trades with that one by the time another clicks: mobInteract, "!isTrading()". So it is that one who talks to it, and in the
+// click that has to wait: there the screen would be open, and there would be no second one.)
+bool Game::offers_ready(u32 pi, u32 row, u32 hand, bool& talks) {
     const u32 slot = ents_.slot[row];
     Merchant& asked = merchants_.make(slot);
     asked.payer = ents_.handle(pi);
-    if (asked.asker.who == ents_.handle(pi)) asked.asker = {};  // (this click is in the place of that)
+    const bool own = asked.asker.who == ents_.handle(pi), counted = asked.again || (own && asked.asker.stands(tick_));
+    talks = false;
+    if (own) asked.asker = {};  // (this click is in the place of that)
     const item::Offers* const offers = offers_of(row);
     // (What this one asked for came at once - and somebody waited for it, and trades by now.)
     if (const u32 with = trading_player(row); with != kNone && with != pi) return false;
     Merchant* const m = merchants_.find(slot);
-    if (!offers->empty() || m->due.empty()) return true;
-    if (merchant_asker(row) != kNone) return false;
+    const bool ready = !offers->empty() || m->due.empty();
+    if (!ready && merchant_asker(row) != kNone) return false;
+    talks = hand == 0 && !counted;
+    if (ready) return true;
     m->asker = {ents_.handle(pi), static_cast<u8>(hand),
                 equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), tick_};
     return false;
@@ -203,7 +208,10 @@ void Game::draw_due_offers(u32 slot) {
     if (!with || !with->asker.who) return;
     const u32 pi = merchant_asker(now), hand = with->asker.hand;
     with->asker = {};
-    if (pi != kNone) interact_on(pi, now, hand, 0.0);
+    if (pi == kNone) return;
+    with->again = true;
+    interact_on(pi, now, hand, 0.0);
+    if (Merchant* const still = merchants_.find(slot)) still->again = false;
 }
 
 // AbstractVillager.addOffersFromTradeSet, of a row of gen::trades::kSets. kNone: its offers are there; else the map (of

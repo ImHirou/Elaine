@@ -462,8 +462,9 @@ A mob is entered **by family, in files of its own**; what is left to touch of th
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |
 
-- **A `pick_up` says `Game::item_picked_up(row, lies)`** where its class's `pickUpItem` says `onItemPickup(entity)`: before anything is
-  taken of what lies there (Mob's own, behind `equipItemIfPossible`). It is an advancement's of whoever threw the item, and nothing else.
+- **A `pick_up` says `Game::item_picked_up(row, lies)`** at the place in its class's `pickUpItem` where vanilla calls `onItemPickup(entity)`:
+  Mob's own behind `equipItemIfPossible`, a fox's behind what it splits off and spits out. It is an advancement's of whoever threw the item,
+  and nothing else.
 - **What a hook has to know of the game**: `mob_interact_shared` is "super.mobInteract(..)", for a class whose hand goes on behind it.
   `turn_body` of a class whose `aiStep` turns its body (a squid) only notes where the tick began and says that it did it, and `after`
   calls `ai::body_rotation`: vanilla's order is `aiStep`, then `tickHeadTurn`. A class whose `size` may be wider than its type says so

@@ -388,7 +388,7 @@ Game::Used Game::cart_interact(u32 pi, u32 row, u32 hand) {
             // Minecart.interact: "if (!player.isSecondaryUseActive() && !isVehicle() && ...) return player.startRiding(this) ?
             // SUCCESS_SERVER : CONSUME"
             if (players_[pi].shift || is_vehicle(row)) return Used::kPass;
-            return start_riding(pi, row) ? Used::kSuccess : Used::kConsume;
+            return start_riding(pi, row) ? Used::kSuccessServer : Used::kConsume;
         case entity_type::kChestMinecart: {
             const bool opened = open_hold(pi, row);
             game_event_of(events::kContainerOpen, row, pi);  // (whether it opened or not: interactWithContainerVehicle)

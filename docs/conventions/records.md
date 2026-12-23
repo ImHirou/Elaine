@@ -79,7 +79,7 @@ Shared places first; a class says it itself where vanilla's class does.
 | `thrown_item_picked_up_by_entity` | `Game::item_picked_up` (`LivingEntity.onItemPickup`), which every `pickUpItem` calls |
 | `player_sheared_equipment` | `Game::shear_equipment`; the sulfur cube's own shears |
 | `filled_bucket`, of somebody in it | `Game::take_into_bucket` |
-| `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, once the offers are there |
+| `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, in the click itself - though its screen may have to wait for a map (`Game::offers_ready`: `talks`) |
 | `villager_trade` | `Game::merchant_traded` (`AbstractVillager.notifyTrade`): once an offer that was sold, so several times a shift-click |
 | `raid_trigger`, `voluntary_exile`; `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
 | `cured_zombie_villager` | `ZombieVillagers::finish` |
@@ -90,6 +90,9 @@ Shared places first; a class says it itself where vanilla's class does.
   it has let go of; no advancement of the jar's asks for one of these.
 - **A stack that `Inventory.add` has taken is empty.** Vanilla goes on with the very stack it gave away: of a fish that a creative player
   takes up `filled_bucket` hears of nothing, so in creative mode there is no `tactical_fishing`. That is kept (`take_into_bucket`).
+- **What nobody can see**: no advancement of the jar's asks for the shears of a sulfur cube, for a cube in a bucket, or for what a fox, a
+  dolphin, a panda, an allay, a villager or a raider picks up. Those calls are read from the jar, and no client can tell whether they are
+  right: no scenario and no probe asks for them.
 - **What was used may be air**: the sulfur cube counts `ITEM_USED` of the stack behind its use, which of the last fire charge is
   `used/minecraft:air`. That is kept too.
 - Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest

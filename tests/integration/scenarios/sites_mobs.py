@@ -165,6 +165,42 @@ def sites_mobs_a_click_is_told_with_what_was_in_the_hand(srv: Server):
 
 
 @test()
+def sites_mobs_a_lead_that_had_no_part_in_it(srv: Server):
+    """Entity.interact answers "withoutItem()" where it ties to one whom the player leads, and where it lets go of one: a frog that this is
+    done to with another lead in the hand is not leashed for that (leash_all_frog_variants asks for the lead), and it is with the next
+    click, which puts it on that lead."""
+    a = monster_start(srv)
+    _keeper_quiet(a)
+    x, y, z = SPAWN
+    ALL = "husbandry/leash_all_frog_variants"
+
+    def frog(kind: str, dx: float, dz: float, more: str = ""):
+        return _mob(a, "kFrog", f'summon frog {x + dx} {y} {z + dz} {{{NO_SPEED},OnGround:1b,variant:"minecraft:{kind}"{more}}}')
+
+    cold, temperate, warm = frog("cold", 2, 1.5), frog("temperate", 2, -1.5), frog("warm", 3, 0)
+    for one in (cold, temperate):
+        _use_on(a, one, I["kLead"])
+        assert one.leash_holder == a.entity_id, one.data
+    assert not _keeper_has(a, ALL)
+
+    give(a, 36, I["kLead"])
+    hold(a, 0)
+    a.send("interact", mc.interact(warm.id, 0, True))       # (she sneaks: those she leads are tied to it)
+    settle(a)
+    assert (cold.leash_holder, temperate.leash_holder, warm.leash_holder) == (warm.id, warm.id, 0)
+    assert not _keeper_has(a, ALL), a.advancements.get(f"minecraft:{ALL}")
+
+    led = frog("warm", 1, 2.5, f",leash:{{UUID:{_uuid_shown(mc.offline_uuid('Alice'))}}}")
+    step_game(a, 2)
+    settle(a)
+    assert led.leash_holder == a.entity_id and not _keeper_has(a, ALL), led.data
+    _use_on(a, led, I["kLead"])
+    assert led.leash_holder == 0 and not _keeper_has(a, ALL), a.advancements.get(f"minecraft:{ALL}")
+    _use_on(a, led, I["kLead"])
+    assert led.leash_holder == a.entity_id and _keeper_has(a, ALL), led.data
+
+
+@test()
 def sites_mobs_what_one_takes_up_was_thrown_by_somebody(srv: Server):
     """LivingEntity.onItemPickup: whoever threw what a mob takes up is told of it (THROWN_ITEM_PICKED_UP_BY_ENTITY) - Bob of the gold a piglin
     takes, not Alice, who wears gold herself, and nobody of gold that nobody threw; Bob again of the TNT a sulfur cube swallows, and
@@ -311,6 +347,45 @@ def sites_mobs_who_talks_and_who_trades(srv: Server):
     assert _trader_click(a, trader) and talked() == (3, 0), a.stats
 
 
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def sites_mobs_who_waits_for_a_map_has_talked(srv: Server):
+    """Villager.mobInteract counts who talks to one in the click itself. Where a cartographer's maps lead has to be looked for first, and its
+    screen opens when that is known (docs/conventions/trading.md): it is counted by then, once, and so is a click after which the hand
+    is another, for which none opens."""
+    srv.console("tick freeze")
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}       # (the land's water runs, and says so)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    x, y, z = (math.floor(v) for v in ja["teleport"]["pos"])
+    y += 9
+    run_command(a, f"fill {x - 3} {y - 1} {z - 3} {x + 4} {y - 1} {z + 3} stone")
+    run_command(a, f"tp @s {x + 0.5} {y} {z + 0.5}")
+    give(a, 37, I["kStick"])
+    hold(a, 0)
+    settle(a)
+    sells = lambda: _villager(a, _villager_data("cartographer", 2), at=f"{x + 2.5} {y} {z + 0.5}", how="NoAI:1b")        # noqa: E731
+
+    one = sells()
+    a.window = None
+    a.send("interact", mc.interact(one.id, 0))
+    assert _keeper_counted(a, TALKED) == 1, a.stats
+    for _ in range(2000):
+        if a.window:
+            break
+        settle(a)
+    assert a.window and _keeper_counted(a, TALKED) == 1, a.stats
+    close_window(a)
+    _keepers_mobs_go(a)
+
+    two = sells()
+    a.send("interact", mc.interact(two.id, 0))
+    hold(a, 1)
+    assert _keeper_counted(a, TALKED) == 2, a.stats
+
+
 @test()
 def sites_mobs_who_cures_a_zombie_villager(srv: Server):
     """ZombieVillager.finishConversion: whoever gave it the apple - its tag names them - has cured it, if they are here (CURED_ZOMBIE_VILLAGER);
@@ -374,24 +449,35 @@ def sites_mobs_who_fishes(srv: Server):
 
     x, y, z = int(bx), int(by), int(bz)
     said_one(a, f"fill {x + 1} {y - 4} {z - 4} {x + 9} {y - 1} {z + 4} water")
-    run_command(a, "clear Bob")
-    said_one(a, "give Bob fishing_rod[enchantments={lure:5}]")
-    settle(a, b)
     FISH = {I[k] for k in ("kCod", "kSalmon", "kTropicalFish", "kPufferfish")}
-    fish = other = 0
-    for _ in range(12):             # (of three things that bite the third is no fish: twelve without one is one run in 10^9)
+
+    def rod(more: str) -> None:
+        run_command(a, "clear Bob")
+        said_one(a, f"give Bob fishing_rod[enchantments={{{more}}}]")
+        settle(a, b)
+
+    def caught() -> list:
+        """What the next thing that bites is."""
         press(pitch=40.0)
         assert _until_by(a, lambda: hook().data.get(mc.HOOK_DATA["kBiting"], (0, False))[1], 320, 5), "nothing bites"
         before = set(of_type(a, "kItem"))
         press()
-        for i, e in of_type(a, "kItem").items():
-            if i not in before:
-                fish, other = fish + (e.data[D_ITEM][1][0] in FISH), other + (e.data[D_ITEM][1][0] not in FISH)
-        assert _keeper_counted(b, CAUGHT) == fish, (fish, other, b.stats)
+        got = [e.data[D_ITEM][1][0] for i, e in of_type(a, "kItem").items() if i not in before]
         run_command(a, "kill @e[type=item]")
-        if fish >= 2:
+        assert got, "nothing came out of the water"
+        return got
+
+    rod("lure:5")
+    fish = 0
+    for _ in range(12):             # (15 of 100 that bite are no fish: twelve such in a row are one run in 10^10)
+        fish += sum(what in FISH for what in caught())
+        assert _keeper_counted(b, CAUGHT) == fish, (fish, b.stats)
+        if fish:
             break
-    assert fish >= 1, (fish, other)
+    assert fish >= 1, "no fish bites"
+    rod("lure:5,luck_of_the_sea:255")       # (junk and fish weigh nothing then: what_bites_is_drawn_out_of_the_water)
+    got = caught()
+    assert not FISH & set(got) and _keeper_counted(b, CAUGHT) == fish, (got, fish, b.stats)
 
 
 @test()

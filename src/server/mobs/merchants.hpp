@@ -39,6 +39,7 @@ struct Merchant {
         u64 tick = 0;          // when: Game::tick_
         bool stands(u64 now) const { return who != 0 && now - tick <= kAsksFor; }
     } asker;
+    bool again = false;        // that click is being done again now (Game::draw_due_offers)
     entity::Handle payer = 0;  // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
     // Where the maps lead that were looked for so far, by the row of gen::loot::kMaps, for as long as sets are due.
     struct Found {

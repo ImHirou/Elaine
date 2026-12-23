@@ -163,9 +163,9 @@ struct ClassCode<Fox> {
     static bool offspring(Game& g, u32 row, u32 partner, Game::Offspring& young) {
         young.of_class[0] = g.ents_.shown(g.random_int(2) != 0 ? row : partner, ed::fox::kType);
         if (row == partner) return true;
-        // Animal.getLoveCause: a ServerPlayer, in whichever dimension - nobody, of one who has left.
+        // Animal.getLoveCause: a ServerPlayer, in whichever dimension - nobody, of one who has left, or whose death is over.
         const auto cause = [&](u32 of, Uuid& who) {
-            return g.love_cause(of, who) && (g.ents_.find(who) < g.players_.size() || g.others_.who(who) != nullptr);
+            return g.love_cause(of, who) && (g.entity_with(who) < g.players_.size() || g.others_.who(who) != nullptr);
         };
         Uuid fed[2];
         const bool one = cause(row, fed[0]), other = cause(partner, fed[1]);

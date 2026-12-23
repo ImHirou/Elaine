@@ -41,9 +41,9 @@
 #include "world/fluid.hpp"
 #include "worldgen/random.hpp"
 
-#include PROTO_GEN_FOOD_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -442,7 +442,7 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
         roll_fishing(rod, at, h.open_water, luck, caught);
         Criteria::fishing_rod_hooked(*this, pi, rod, row, kNone, caught);
         for (ItemStack& stack : caught) {
-            const bool fish = base::among(gen::food::kFishes, stack.item());
+            const bool fish = base::among(gen::mobs::dolphin::kFishes, stack.item());
             // "new ItemEntity(...)": taken as soon as it is there; thrown so that it comes down about where its owner is.
             spawn_item(std::move(stack), at[0], at[1], at[2], xa * 0.1,
                        ya * 0.1 + std::sqrt(std::sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1, 0);

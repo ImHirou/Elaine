@@ -2,17 +2,20 @@
 """What mobs, their keepers and their traders say of who had to do with them: `compare.py records_probe -k keepers`.
 
 Each step is an act, and what the statistics and the advancements of both players say behind it - all of them that count what was done, so
-that what is counted too often is seen as well. How long they have been here and how far they went is left out: that is no act of theirs."""
+that what is counted too often is seen as well. How long they have been here and how far they went is left out: that is no act of theirs; nor is
+what they picked up, which hangs on where the things fly that a mob leaves: two blocks from them it dies."""
+import json
 import struct
 import time
 
 import mcproto as mc
 
 PARTS = {"keepers_bred", "keepers_tamed", "keepers_clicked", "keepers_thrown", "keepers_bucket", "keepers_traded", "keepers_cured",
-         "keepers_fished"}
+         "keepers_fished", "keepers_raid"}
 
 STILL = 'attributes:[{id:"minecraft:movement_speed",base:0d}],OnGround:1b'
 TAME = mc._constants("entities.hpp", "tamable_animal")["kFlags"]
+HORSE, HORSE_TAME = mc.HORSE_DATA["kIdFlags"], 2        # AbstractHorse.FLAG_TAME
 OFFERS = "Offers:{Recipes:[{buy:{id:stick,count:1},sell:{id:bone,count:1},maxUses:3}]}"
 QUICK_MOVE = 1
 
@@ -29,7 +32,7 @@ def record(p) -> dict:
     def of(client) -> dict:
         """What has been counted of it since it was asked last, and which advancements have come to have which criteria met."""
         counted = {k: v for k, v in client.ask_stats().items()
-                   if not k.endswith(("_time", "_one_cm")) and "/minecraft:time_since_" not in k}
+                   if not k.endswith(("_time", "_one_cm")) and not k.startswith("picked_up/") and "/minecraft:time_since_" not in k}
         met = {name: sorted(c for c, is_met in it["criteria"].items() if is_met) for name, it in client.advancements.items()}
         was, begun[id(client)] = begun[id(client)], met
         return {"counted": counted, "advancements": {name: got for name, got in met.items() if got and got != was.get(name)}}
@@ -110,6 +113,20 @@ def record(p) -> dict:
                 break
         step("keepers_tamed", "a wolf that took to A", is_tame=bool(wolf.data.get(TAME, (0, 0))[1] & 4))
         gone()
+        # A horse of the best temper takes to who sits on it, once it thinks of it: when, is drawn.
+        horse = summon("horse", (0, 0, 0), f"{STILL},Temper:100")
+        hold(b, None)
+        click(b, horse)
+        step("keepers_tamed", "B sits on a horse")
+        is_tame = lambda: bool(horse.data.get(HORSE, (0, 0))[1] & HORSE_TAME)       # noqa: E731
+        for _ in range(100):
+            if is_tame():
+                break
+            p.run(10)
+        step("keepers_tamed", "a horse that took to B", is_tame=is_tame())
+        gone()
+        x, y, z = p.at(-2, 0, 0)
+        p.console(f"tp {b.name} {x}.5 {y} {z}.5")
 
     if wants("keepers_clicked"):
         armadillo = summon("armadillo", (0, 0, 0), STILL)
@@ -165,6 +182,24 @@ def record(p) -> dict:
             p.run(5)
             step("keepers_thrown", f"gold that {name} threw, and a piglin", has=(piglin.equipment.get(1) or (0,))[0] == mc.ITEM["kGoldIngot"])
             gone()
+        # What an allay brings to a note block that it heard, for B whom it likes.
+        p.console(f"setblock {p.w(8, 0, 0)} note_block")
+        cake = '{id:"minecraft:cake",count:1}'
+        summon("allay", (10, 1, 0), 'attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:flying_speed",base:0d}],'
+                                    f"equipment:{{mainhand:{cake}}},Inventory:[{cake}],"
+                                    f'Brain:{{memories:{{"minecraft:liked_player":{{value:{_uuid(b.name)}}}}}}}')
+        p.run(2)
+        step("keepers_thrown", "an allay that has a cake for B")
+        p.console(f"setblock {p.w(8, -1, 0)} redstone_block")
+        lies = lambda: any(e.type == mc.ENTITY_TYPE["kItem"] for e in a.entities.values())      # noqa: E731
+        for _ in range(100):
+            if lies():
+                break
+            p.run(1)
+        step("keepers_thrown", "...and brings it to a note block", lies_there=lies())
+        gone()
+        p.console(f"setblock {p.w(8, 0, 0)} air")
+        p.console(f"setblock {p.w(8, -1, 0)} grass_block")
 
     if wants("keepers_bucket"):
         for mode in ("creative", "survival"):
@@ -228,5 +263,49 @@ def record(p) -> dict:
             gone()
         p.console(f"clear {b.name}")
         p.console(f"gamemode creative {b.name}")
+
+    if wants("keepers_raid"):
+        # A village is a bed that a villager has taken. (An omen is over in a game that stands, too: a player's effects are its own. And no
+        # wave comes: that would be three hundred ticks of the game from here.)
+        OMEN = mc.EFFECT["kRaidOmen"]
+
+        def omen() -> None:
+            """B's omen of a raid, a second long, is over."""
+            p.console(f"effect give {b.name} minecraft:raid_omen 1 0")
+            for _ in range(80):
+                p.sync()
+                if OMEN not in b.effects.get(b.entity_id, {}):
+                    break
+
+        def brings() -> None:
+            """A bad omen, where a village is, becomes one of a raid - half a minute long, which is a second here: whence it is stays."""
+            p.console(f"effect give {b.name} minecraft:bad_omen 1000 0")
+            for _ in range(6):
+                p.sync()
+            p.console(f"effect clear {b.name}")
+            omen()
+
+        p.console("difficulty easy")
+        p.console("time set 1000")
+        omen()
+        step("keepers_raid", "an omen that came of no village")
+        p.console(f"setblock {p.w(4, 0, 0)} red_bed[facing=north,part=head]")
+        p.console(f"setblock {p.w(4, 0, 1)} red_bed[facing=north,part=foot]")
+        summon("villager", (4, 0, 3), "Invulnerable:1b")
+        has_home = lambda: "commands.data.entity.query" in json.dumps(      # noqa: E731
+            p.said(a, 'data get entity @e[type=villager,limit=1,sort=nearest] Brain.memories."minecraft:home"'))
+        for _ in range(40):
+            if has_home():
+                break
+            p.run(10)
+        step("keepers_raid", "a villager with a bed", has=has_home())
+        for name in ("a raid that B brings", "...and adds to, before any of it has come"):
+            brings()
+            step("keepers_raid", name)
+        p.console("difficulty peaceful")        # (which ends it)
+        p.run(2)
+        for z in (0, 1):
+            p.console(f"setblock {p.w(4, 0, z)} air")
+        gone()
     p.console("time set 6000")
     return out

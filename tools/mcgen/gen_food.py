@@ -260,10 +260,6 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:furnace_minecart_fuel" not in item_tags:
         die("gen_food: the item tag #furnace_minecart_fuel is gone: read MinecartFurnace.addFuel again")
     cart_fuel = sorted(item_tags["minecraft:furnace_minecart_fuel"])
-    # ---- #fishes: what of a catch counts as a fish caught (FishingHook.retrieve).
-    if "minecraft:fishes" not in item_tags:
-        die("gen_food: the item tag #fishes is gone: read FishingHook.retrieve again")
-    fishes = sorted(item_tags["minecraft:fishes"])
     # ---- BrewingFuel: the items that have the component, and how many brews one of them is good for. Its two
     # numbers name providers (context_int_provider, context_float_provider) that are plain numbers in the jar: the
     # uses, and a speed of one - server/blocks/brewing.cpp brews at no other.
@@ -392,8 +388,6 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
              f"// The items of #furnace_minecart_fuel: what a cart with a furnace burns.\n"
              f"inline constexpr unsigned short kFurnaceMinecartFuel[{len(cart_fuel)}] = {{{', '.join(map(str, cart_fuel))}}};\n"
-             f"// The items of #fishes: what is counted as a fish that somebody caught (fish_caught).\n"
-             f"inline constexpr unsigned short kFishes[{len(fishes)}] = {{{', '.join(map(str, fishes))}}};\n"
              f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"
              f"// speed of one).\n"
              f"struct BrewingFuel {{\n    unsigned short item, uses;\n}};\n"
