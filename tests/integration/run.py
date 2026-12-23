@@ -39885,6 +39885,7 @@ def a_boat_breaks_a_lily_pad(srv: Server):
     """LilyPadBlock.entityInside: what is an AbstractBoat breaks the pad it is in, and the pad lies there; a cow stands on one. All
     that it is in go in one tick, and that may be nine."""
     (a,) = boat_pond(srv)
+    run_command(a, f"tp {SPAWN[0] - 5} {SPAWN[1]} {SPAWN[2]}")   # (what lies in a boat is thrown out of it, and she would take it up)
     pads = {(x, -60, 8): mc.BLOCK["kLilyPad"] for x in (11, 14)}
     for pos in pads:
         assert setblock(a, pos, "lily_pad") == {pos: pads[pos]}
