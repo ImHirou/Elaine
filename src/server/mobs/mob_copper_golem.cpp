@@ -603,7 +603,7 @@ struct ClassCode<CopperGolem> {
     }
 
     // turnToStatue: an oxidized statue stands where it stood, in a pose that is drawn, turned as it was, with its name. What it
-    // is sure to leave lies there, and it is gone; and so is its lead, which lies there too.
+    // is sure to leave lies there, and it is gone; and so is its lead, which lies there too, while the rule entity_drops holds.
     static void turn_to_statue(Game& g, u32 slot, u32 row, BlockPos at) {
         const u32 pose = g.random_int(4);
         if (!g.golem_stands_still(row, at, pose)) return;  // (server/blocks/statues.cpp)
@@ -611,7 +611,7 @@ struct ClassCode<CopperGolem> {
         g.drop_preserved_equipment(row);
         if ((row = g.ents_.by_slot(slot)) == kNone) return;
         g.mob_play_sound(row, gen::sound::kEntityCopperGolemBecomeStatue, 1.0f, 1.0f);
-        g.let_go(slot, true);
+        g.let_go(slot, g.entity_drops_);  // "if (getGameRules().get(ENTITY_DROPS)) dropLeash(); else removeLeash()"
         g.remove_entity(slot);
     }
 

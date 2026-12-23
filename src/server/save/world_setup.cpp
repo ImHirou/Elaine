@@ -182,6 +182,16 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                                          yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
         }
     }
+    if (ok) {  // the game rules: one that is none, or is what it may not be, is as if nobody had set it
+        usize at, count;
+        yyjson_val *id, *value;
+        yyjson_obj_foreach(yyjson_obj_get(root, "game_rules"), at, count, id, value) {
+            const u32 rule = game_rule_named({yyjson_get_str(id), yyjson_get_len(id)});
+            if (rule == kGameRuleCount) continue;
+            if (kGameRules[rule].flag ? yyjson_is_bool(value) : yyjson_is_int(value) && game_rule_takes(rule, yyjson_get_sint(value)))
+                out.kept.rules.set(rule, kGameRules[rule].flag ? yyjson_get_bool(value) : static_cast<i32>(yyjson_get_sint(value)));
+        }
+    }
     if (ok) {  // the maps: how many there are, and where they led
         if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
             out.kept.last_map = static_cast<i32>(std::max<i64>(-1, yyjson_get_sint(last)));
@@ -296,6 +306,16 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
     yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
     yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
+    if (std::ranges::find(kept.rules.has, true) != std::end(kept.rules.has)) {
+        yyjson_mut_val* rules = yyjson_mut_obj_add_obj(doc, root, "game_rules");
+        for (u32 i = 0; i < kGameRuleCount; ++i) {
+            if (!kept.rules.has[i]) continue;
+            const std::string name = "minecraft:" + std::string(kGameRules[i].name);
+            yyjson_mut_obj_add(rules, yyjson_mut_strncpy(doc, name.data(), name.size()),
+                               kGameRules[i].flag ? yyjson_mut_bool(doc, kept.rules.value[i] != 0)
+                                                  : yyjson_mut_sint(doc, kept.rules.value[i]));
+        }
+    }
     if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)
         yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
         for (const RandomSequence& s : kept.sequences) {

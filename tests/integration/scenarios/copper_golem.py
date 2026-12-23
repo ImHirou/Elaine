@@ -271,8 +271,10 @@ def test_copper_golem_and_whose_door_it_is(srv: Server):
         return now[0]
     knows = lambda e: _memories(a, e)["doors_to_close"] != "-"
     shut, stands_open = hang(False), hang(True)
-    # ---- it finds it open
-    golem = _mob(a, "kCopperGolem", f'summon copper_golem 8.5 -60 9.5 {{{READY}}}')
+    # (InteractWithDoor looks at the node it goes to every tick till that is another, and then not for twenty: at 0.086 blocks a tick
+    # that is every other node, counted from the one behind that it starts in - so it matters where each of these starts.)
+    # ---- it finds it open. It looks as it goes to 10, and again as it goes from the door, 11, to 12.
+    golem = _mob(a, "kCopperGolem", f'summon copper_golem 9.5 -60 9.5 {{{READY}}}')
     first = None
     for _ in range(120):
         state = step()
@@ -282,12 +284,12 @@ def test_copper_golem_and_whose_door_it_is(srv: Server):
             break
     assert first is not None and first > 10.9, (first, "it is told apart as it steps into the doorway, not before")
     assert now[0] == shut and golem.pos[0] > 11.9 and not knows(golem), (golem.pos, _brain(a, golem))
-    # ---- two of them, one behind the other: it is not shut in the face of the second
+    # ---- two of them, one behind the other: it is not shut in the face of the second, who is in the doorway as the first looks back
     run_command(a, "kill @e[type=copper_golem]")
     step_game(a, 22)
     hang(False)
     ahead = _mob(a, "kCopperGolem", f'summon copper_golem 9.5 -60 9.5 {{{READY}}}')
-    behind = _mob(a, "kCopperGolem", f'summon copper_golem 8.2 -60 9.5 {{{READY}}}')
+    behind = _mob(a, "kCopperGolem", f'summon copper_golem 7.1 -60 9.5 {{{READY}}}')
     assert any(step() == stands_open for _ in range(60)), (ahead.pos, _brain(a, ahead))
     assert any(step() == shut for _ in range(120)), (ahead.pos, behind.pos, _brain(a, ahead), _brain(a, behind))
     assert ahead.pos[0] > 11.9 and behind.pos[0] > 11.9, (ahead.pos, behind.pos)
@@ -298,7 +300,7 @@ def test_copper_golem_and_whose_door_it_is(srv: Server):
     golem = _mob(a, "kCopperGolem", f'summon copper_golem 8.5 -60 9.5 {{{READY},Tags:["g"]}}')
     assert any(step() == stands_open for _ in range(60)) and knows(golem), (golem.pos, _brain(a, golem))
     run_command(a, "tp @e[tag=g] 8.5 -60 15.5")
-    assert _until(a, lambda: not knows(golem), 25) is not None, _brain(a, golem)
+    assert _until(a, lambda: not knows(golem), 40) is not None, _brain(a, golem)       # (its way is another, and its next look is due)
     assert a.block_at(door) == stands_open and golem.pos[2] > 12, golem.pos
 
 
@@ -352,7 +354,8 @@ def test_copper_golem_goes_green(srv: Server):
 @test()
 def test_copper_golem_becomes_a_statue(srv: Server):
     """An oxidized golem stands still at last (turnToStatue: by a draw a tick): an oxidized statue in one of four poses, turned as
-    it was, with its name; its flower lies there, and its lead. One whose feet are in a block does not."""
+    it was, with its name; its flower lies there, and its lead - while the game rule has it so. One whose feet are in a block does
+    not."""
     a = brain_start(srv)
     S, first = mc.SOUND, mc.BLOCK["kOxidizedCopperGolemStatue"]         # standing, north, dry
     places = [(5 + i, -60, z) for z in (12, 14) for i in range(6)]
@@ -376,7 +379,14 @@ def test_copper_golem_becomes_a_statue(srv: Server):
     assert all("Bob" in tag_of(a, p, "components") for p in places)
     flowers = run_command(a, 'execute if entity @e[type=item,nbt={Item:{id:"minecraft:poppy"}}]')["said"][0]
     assert flowers["translate"] == "commands.execute.conditional.pass_count" or items_of(a, "kPoppy"), flowers
-    assert len(items_of(a, "kLead")) == 1, of_type(a, "kItem")
+    leads = lambda: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kLead"))
+    assert leads() == 1, of_type(a, "kItem")
+    # ---- and without the rule entity_drops the lead is gone with it (turnToStatue: removeLeash)
+    run_command(a, "gamerule entity_drops false")
+    last = (3, -60, 13)
+    _mob(a, "kCopperGolem", 'summon copper_golem 3.5 -60 13.5 {NoAI:1b,weather_state:"oxidized",next_weather_age:0L,leash:[I;4,-60,13]}')
+    assert _until_by(a, lambda: 0 <= a.block_at(last) - first < 32, 6000, 100), a.block_at(last)
+    assert leads() <= 1, of_type(a, "kItem")
 
 
 @test()
