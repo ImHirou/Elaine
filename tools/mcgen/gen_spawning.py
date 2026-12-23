@@ -7,7 +7,7 @@
                        less what its type is immune to), what burns, what hurts, what a start may not be in
   an entity type       spawning::kTypes: its category, where SpawnPlacements puts it and by which rule, what its
                        classes say of a place (getWalkTargetValue, checkSpawnObstruction), how many spawn together
-  a biome              what spawns there, by category (the biome's `gameplay/natural_mob_spawns`), and how
+  a biome              what spawns there, by category (the biome's `gameplay/natural_mob_spawns`), what it costs, and how
                        likely a chunk of it is made with animals (`gameplay/creature_world_gen_spawn_probability`)
   a structure          what spawns in it instead, by category, and in which of its boxes (`spawn_overrides`)
 
@@ -54,6 +54,13 @@ PORTED = {
     "net.minecraft.world.level.block.entity.SpawnerBlockEntity$1": "172772f40b1f",
     "net.minecraft.world.level.SpawnData": "8e3b98a480d8",
     "net.minecraft.world.level.SpawnData$CustomSpawnRules": "697c17a40f42",
+    # what a biome's spawn_costs are reckoned by, and how hard a place is (mobs.cpp: Game::effective_difficulty)
+    "net.minecraft.world.level.PotentialCalculator": "3b64e8190aeb",
+    "net.minecraft.world.level.PotentialCalculator$PointCharge": "dd32078b30eb",
+    "net.minecraft.world.DifficultyInstance": "97ae978a2ab7",
+    # the custom spawners that are villages' (spawner_cats.cpp, village_siege.cpp)
+    "net.minecraft.world.entity.npc.CatSpawner": "7f62bc568d46",
+    "net.minecraft.world.entity.ai.village.VillageSiege": "f6e52a010fce",
 }
 
 # Methods of classes that are not ported whole: (class, method) -> a digest of its lines as `pseudo` prints them.
@@ -502,6 +509,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     biomes = data.entries("worldgen/biome")
     entries: list[str] = []
     biome_rows, chances = [], []
+    costs: list[tuple] = []
     spawned: dict[str, int] = {}
 
     def listed(of: str, spawns: list) -> tuple[int, int, int]:
@@ -543,10 +551,11 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         if not isinstance(chance, (int, float)):
             die(f"gen_spawning: {biome} has a creature_world_gen_spawn_probability that is no number: {chance}")
         chances.append(cfloat32(chance))
-        # (spawn_costs - the nether's soul sand valley and warped forest - are not read: PotentialCalculator is
-        # not built. A biome of the overworld that had them would spawn more than vanilla lets it.)
-        if spawns.get("spawn_costs") and biome not in ("minecraft:soul_sand_valley", "minecraft:warped_forest"):
-            die(f"gen_spawning: {biome} has spawn_costs - NaturalSpawner.SpawnState.canSpawn is to be built (PotentialCalculator)")
+        # MobSpawnSettings.MobSpawnCost: "energy_budget" and "charge", by type (NaturalSpawner.SpawnState.canSpawn)
+        for of, cost in sorted(spawns.get("spawn_costs", {}).items()):
+            if set(cost) != {"energy_budget", "charge"}:
+                die(f"gen_spawning: {biome}: the spawn cost of {of} is not read: {cost}")
+            costs.append((biomes.index(biome), type_ids[of], float(cost["charge"]), float(cost["energy_budget"]), f"{biome}: {of}"))
 
     # ---- a structure, by its place in the registry (worldgen_structures.hpp's): what spawns in it instead
     structures = [s["name"] for s in worldgen.load(version, "structures")["structures"]]
@@ -718,11 +727,23 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("// ...and the one whose monsters come on its bricks too, wherever these lie in the box around it all\n"
              "// (NaturalSpawner.isInNetherFortressBounds).\n")
     o.append(f"inline constexpr unsigned kFortress = {structures.index('fortress')};\n")
+    # StructureTags.CATS_SPAWN_IN (CatSpawner.tick): the one structure of the tag, whose pieces' boxes a chunk has.
+    huts = json.loads(data.zip.read("data/minecraft/tags/worldgen/structure/cats_spawn_in.json"))["values"]
+    if huts != ["minecraft:swamp_hut"] or gen_structures.spawn_overrides(data, ["swamp_hut"])[0].get("monster", ("", 0))[0] != "piece":
+        die(f"gen_spawning: #cats_spawn_in is {huts}: spawner_cats.cpp asks a chunk's boxes for a swamp hut's pieces")
+    o.append("// ...and the one a cat comes to beside a village's (#cats_spawn_in).\n")
+    o.append(f"inline constexpr unsigned kSwampHut = {structures.index('swamp_hut')};\n")
+    o.append("// What it costs to be of a type in a biome (MobSpawnSettings.getMobSpawnCost): the charge each has, and how much energy one\n"
+             "// more may bring - NaturalSpawner.SpawnState.canSpawn, PotentialCalculator. Of any other type and biome: nothing.\n")
+    o.append("struct Cost {\n    unsigned short biome, type;\n    double charge, budget;\n};\n")
+    o.append(f"inline constexpr Cost kCosts[{len(costs)}] = {{\n" + "".join(
+        f"    {{{b}, {t}, {charge!r}, {budget!r}}},  // {of}\n" for b, t, charge, budget, of in costs) + "};\n")
     o.append("// EnvironmentAttributes.CREATURE_WORLD_GEN_SPAWN_PROBABILITY of the biome (a tenth where it says nothing).\n")
     o.append(f"inline constexpr float kCreatureChance[kBiomes] = {{{', '.join(chances)}}};\n")
     o.append("// Biome tags, a bit a biome.\n")
     words = (len(biomes) + 63) // 64
     o.append(f"inline constexpr unsigned long long kPolarBearAlternate[{words}] = {{{biome_bits('polar_bears_spawn_on_alternate_blocks')}}};\n")
+    o.append(f"inline constexpr unsigned long long kWithoutSieges[{words}] = {{{biome_bits('without_zombie_sieges')}}};\n")
     o.append(f"inline constexpr unsigned long long kReducedWaterAmbient[{words}] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n")
     o.append(f"inline constexpr unsigned long long kMoreDrowned[{words}] = {{{biome_bits('more_frequent_drowned_spawns')}}};\n")
     o.append(f"inline constexpr unsigned long long kSurfaceSlimes[{words}] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")

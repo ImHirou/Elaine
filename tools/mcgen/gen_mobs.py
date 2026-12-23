@@ -240,7 +240,10 @@ GOALS = {
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
     "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
-    "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
+    # (...and this one runs too, since there are points of interest: goals_village.cpp.)
+    "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                               "digest": {"MoveThroughVillageGoal": "74c25943001a"},
+                               "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -285,10 +288,9 @@ GOALS = {
                                                         "target.NearestAttackableTargetGoal": "038d5a069099",
                                                         "target.TargetGoal": "49958e882dbb"}},
     # ---- an iron golem's. MoveTowardsTargetGoal (goals_attack.cpp): it walks to a place towards whom it is after. The
-    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp), and each asks what
-    # there is no village to answer - how far a section is from one (sections_to_village), and a villager that wants a
-    # golem (it has no brain) -: "none", so MoveBackToVillageGoal draws and finds no place to go, and
-    # GolemRandomStrollInVillageGoal draws and goes anywhere. OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
+    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp): back towards a village
+    # that is near, and about in one, towards a villager that wants a golem or something of it that is held
+    # (docs/conventions/villages.md). OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
     # then, it holds a poppy out to a villager or a copper golem beside it.
     "MoveTowardsTargetGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                               "digest": {"MoveTowardsTargetGoal": "0759ee8b70bf"}},
@@ -829,9 +831,8 @@ PORTED_MOBS = {
     },
     # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
     # no creeper - and a player it is angry at -, it hits hard and throws what it hits up, cracks as it is hurt, mends with
-    # iron, does not drown, and one a player built lets players be. The village it would keep is not here (no points of
-    # interest, no villager that wants a golem): its rows that ask one are as they are where there is none. But whom a
-    # villager about it thinks badly of it is after.
+    # iron, does not drown, and one a player built lets players be. It goes back to its village and strolls
+    # about in it (docs/conventions/villages.md), and is after whom a villager about it thinks badly of.
     "IronGolem": {
         "class": ENTITY + "animal.golem.IronGolem",
         "goals": [
@@ -896,7 +897,7 @@ PORTED_MOBS = {
             # (addBehaviourGoals)
             ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
-            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
+            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {"speed": 1.0, "at_night": True, "distance": 4}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers(ZombifiedPiglin)", {"alert": True, "but": ["ZombifiedPiglin"]}),
             ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),

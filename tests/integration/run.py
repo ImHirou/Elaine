@@ -1141,10 +1141,11 @@ def a_ship_of_the_end_and_a_bastion_have_their_keepers():
         shutil.rmtree(world, ignore_errors=True)
 
 
-def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overworld") -> None:
+def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overworld", whole: bool = False) -> None:
     """A chunk of a world that no server has open, by its bytes (world/region.hpp: a table of 1024 x (first sector of 512, bytes,
     bytes inflated, crc32) behind sixteen bytes, and the chunks deflated in whole sectors): `change` is given what the file holds
-    of it and answers what it is to hold, which goes to the file's end."""
+    of it and answers what it is to hold, which goes to the file's end. How long players were near it stands behind all its parts,
+    where there is anything to say (a flag, 32, and an i64): that is taken off first, unless the bytes are asked for `whole`."""
     import zlib
     path = os.path.join(world, "chunks", "minecraft", dimension, f"r.{cx >> 5}.{cz >> 5}.rgn")
     with open(path, "rb") as f:
@@ -1155,6 +1156,8 @@ def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overwo
     assert sector and zlib.crc32(stored) == crc, (cx, cz, sector)
     raw = zlib.decompress(stored, -15)
     assert len(raw) == inflated
+    if raw[1] & 32 and not whole:
+        raw = raw[:1] + bytes([raw[1] & ~32]) + raw[2:-8]
     raw = change(raw)
     packer = zlib.compressobj(wbits=-15)
     stored = packer.compress(raw) + packer.flush()
@@ -10921,7 +10924,15 @@ def command_tree_and_operators(srv: Server):
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
     assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
-    assert run_command(a, "locate poi minecraft:home")["said"] == [failure("This server has no points of interest to search for yet")]
+    # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
+    assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
+    assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]
+    line = "locate poi village"
+    assert run_command(a, line)["said"] == [
+        failure(tr("argument.resource.not_found", "minecraft:village", "minecraft:point_of_interest_type")), here(line, 18)]
+    line = "locate poi #home"
+    assert run_command(a, line)["said"] == [
+        failure(tr("argument.resource_tag.not_found", "minecraft:home", "minecraft:point_of_interest_type")), here(line, 16)]
     a.send("command_suggestion", mc.varint(7) + mc.mc_str("/locate structure #minecraft:o"))
     r = a.expect("command_suggestions")
     assert (r.varint(), r.varint(), r.varint()) == (7, 18, 12)       # the id, and what is replaced: from 18, 12 long

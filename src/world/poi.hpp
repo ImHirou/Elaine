@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -35,6 +36,8 @@ using Types = u32;
 constexpr Types only(u32 type) { return 1u << type; }
 inline constexpr Types kAllTypes = (1u << kCount) - 1;
 inline constexpr u32 kNoType = 0xFF;
+// The type of that name - "minecraft:home" -, or what a tag of that name has; 0: there is none.
+Types types_named(std::string_view id, bool tag);
 // PoiTypes.forState: the type a block is, kNoType for nearly all.
 ALWAYS_INLINE u32 type_of(BlockState s) { return kOfState[s] ? kOfState[s] - 1u : kNoType; }
 
@@ -56,9 +59,14 @@ struct Record {
     u8 free;  // getFreeTickets
 };
 
-// PoiManager.DistanceTracker: how far a village is told, in sections; farther, or none at all, is one more.
-inline constexpr i32 kMaxVillageDistance = 6;
-inline constexpr i32 kNoVillage = kMaxVillageDistance + 1;
+// PoiManager.DistanceTracker, a SectionTracker of seven levels: a village is told to five sections - what stands at the last but
+// one tells its neighbours nothing ("if (onlyDecrease && level >= this.levelCount - 2) return") -, and beyond that is no village.
+// Six is what is left where one was: a section that is told no longer is set to the last level (runUpdates: "setLevel(node,
+// this.levelCount - 1)"), and stays that until the server stops, or a village is near it again.
+inline constexpr i32 kFarthestTold = 5;
+inline constexpr i32 kWasVillage = 6;
+inline constexpr i32 kNoVillage = 7;
+inline constexpr i32 kMaxVillageDistance = 6;  // MAX_VILLAGE_DISTANCE: as far as isCloseToVillage may be asked for
 
 class Index {
   public:
@@ -70,6 +78,8 @@ class Index {
     // PoiManager.checkConsistencyWithBlocks, of a chunk that enters the world: what it holds is what is known of it from here
     // on, and who held something that still stands holds it still.
     void adopt(const Chunk& c);
+    // One as somebody else has it - an imported world's -: where it is, of which type, and how many may still hold it.
+    void put(const Record& r);
 
     // ---- one place
     u32 type_at(BlockPos pos) const;                                                  // getType; kNoType: none is there
@@ -185,7 +195,8 @@ class Index {
     }
 
     // ---- villages: a section where something of #village is held is the middle of one
-    // sectionsToVillage: how many sections off, the farthest of the three axes, the nearest such section is; kNoVillage.
+    // sectionsToVillage: how many sections off, the farthest of the three axes, the nearest such section is, up to kFarthestTold;
+    // else kWasVillage where one was as near in this run, and kNoVillage where none was.
     i32 sections_to_village(SectionPos s) const;
     // BehaviorUtils.findSectionClosestToVillage: of the sections within `radius` on every axis the one nearest to a village,
     // `center` itself where none is nearer than it.
@@ -196,7 +207,13 @@ class Index {
     // ---- its file (`poi.bin`)
     bool unsaved() const { return unsaved_; }
     void saved() { unsaved_ = false; }
-    void write(base::ByteBuf& out) const;
+    void write(base::ByteBuf& out) const;  // all at once
+    // The same by and by: begin_file, then write_some until it says that file() is whole. Of a chunk that changes meanwhile the
+    // file has what it was or what it is, and unsaved() says that there is more to write.
+    void begin_file();
+    bool writing() const { return file_at_ != kNone; }
+    bool write_some(u32 chunks);
+    const base::ByteBuf& file() const { return file_; }
     // Into an index that is empty. False: not such a file, or it ends too early; what was read of it stays.
     bool read(std::span<const u8> bytes);
 
@@ -272,6 +289,7 @@ class Index {
     void remove(BlockPos pos);
     void set_free(const Place& at, u32 free);
     void drop_column(u32 at);
+    static void write_column(const Column& c, base::ByteBuf& out);
     static u32 places_for(u32 of_type);
     u32 order_in(const Column& c, const Cell& cell, u32 r, u32 of_type) const;
     void sort(const Column& c, Cell& cell) const;
@@ -280,24 +298,29 @@ class Index {
     i32 min_section_;
     u32 sections_;
     bool unsaved_ = false;
+    base::ByteBuf file_;    // begin_file
+    u32 file_at_ = kNone;   // the first column that is not in it yet
+    u32 file_columns_ = 0;  // how many are
     std::vector<Column> columns_;
     Table by_chunk_;
-    // The middles of villages, by squares of 16 x 16 chunks: what is asked of them reaches six sections - four squares.
+    // The middles of villages, by squares of 16 x 16 chunks: what is asked of them reaches seven sections - four squares. `were`:
+    // those that one ceased to be in this run, each once (it may be one again).
     struct Square {
         u64 key;
-        std::vector<SectionPos> at;
+        std::vector<SectionPos> at, were;
     };
     std::vector<Square> squares_;
     Table by_square_;
     std::vector<Record> shuffled_;  // (random)
 
+    // f(SectionPos), of the squares about: some are farther.
     template <class F>
-    void villages_near(SectionPos s, i32 reach, F&& f) const {  // f(SectionPos), of the squares about: some are farther
+    void villages_near(SectionPos s, i32 reach, const std::vector<SectionPos> Square::* which, F&& f) const {
         if (squares_.empty()) return;
         for (i32 z = (s.z - reach) >> 4; z <= (s.z + reach) >> 4; ++z)
             for (i32 x = (s.x - reach) >> 4; x <= (s.x + reach) >> 4; ++x)
                 if (const u32 at = by_square_.find(key_of(x, z)); at != kNone)
-                    for (const SectionPos& v : squares_[at].at) f(v);
+                    for (const SectionPos& v : squares_[at].*which) f(v);
     }
 };
 
