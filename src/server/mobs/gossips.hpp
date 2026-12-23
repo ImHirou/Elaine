@@ -3,10 +3,11 @@
 // game: whose it is, is server/mobs/villager.hpp's.
 //
 // Every value may be any int that is more than nought - a tag says them (`Gossips`: POSITIVE_INT), and nothing holds one to
-// GossipType.max before the next of its kind is added. What is summed up of them wraps as Java's ints do.
+// GossipType.max before the next of its kind is added. What is summed up of them wraps as Java's ints do. And there may be any
+// number of them: an egg out of a creative player's hand may name a hundred thousand.
 //
-// Vanilla keeps them in hash maps. Which of two comes first there is seen in one place, the order they are saved in; here they
-// are in the order they were first heard in.
+// Vanilla keeps them in hash maps. Which of two comes first there is seen where they are told and saved; here it goes by whose
+// they are, and one is found among a hundred thousand - an iron golem asks after a player in every tick - as among ten.
 #pragma once
 
 #include <algorithm>
@@ -32,9 +33,15 @@ class Gossips {
         }
     };
 
+    // One entry of a tag's: so much of a kind, of whom.
+    struct Said {
+        Uuid of;
+        u32 kind = 0;
+        i32 value = 0;
+    };
+
     bool empty() const { return heard_.empty(); }
     std::span<const Entry> entries() const { return heard_; }
-    void clear() { heard_.clear(); }
 
     // getReputation(entity, type -> true): all it has heard of them, by what each kind weighs. Nought of who it knows nothing of.
     i32 reputation(const Uuid& of) const {
@@ -47,11 +54,12 @@ class Gossips {
     // add: more of a kind, up to the most there is of it - what is over that already stays, and is cut to it behind
     // (mergeValuesForAddition, makeSureValueIsntTooLowOrTooHigh). `n` below nought takes away (remove).
     void add(const Uuid& of, u32 k, i32 n) {
-        i32& v = make(of).value[k];
+        const auto at = make(of);
+        i32& v = at->value[k];
         const i32 sum = v == 0 ? n : java_add(v, n);  // (mergeInt: the first of its kind is put as it is)
         v = std::min(v != 0 && sum > kind(k).max ? std::max(kind(k).max, v) : sum, kind(k).max);
         if (v < kDiscard) v = 0;
-        forget_empty(of);
+        if (at->empty()) heard_.erase(at);  // (and nobody is kept of whom nothing is known)
     }
 
     // decay: a day has gone by.
@@ -98,40 +106,38 @@ class Gossips {
             const Entry& e = source.heard_[t.entry];
             const i32 worth = java_sub(e.value[t.kind], kind(t.kind).decay_per_transfer);
             if (worth < kDiscard) continue;
-            i32& mine = make(e.of).value[t.kind];
+            i32& mine = make(e.of)->value[t.kind];
             mine = std::max(mine, worth);
         }
         return drawn;
     }
 
-    // One of `Gossips`: what is said twice is what was said last. (Value is a POSITIVE_INT: others are no gossip.)
-    void put(const Uuid& of, u32 k, i32 value) {
-        if (value > 0 && k < kKinds) make(of).value[k] = value;
-    }
-    // putAll: over what is there.
-    void put_all(const Gossips& other) {
-        for (const Entry& e : other.heard_)
-            for (u32 k = 0; k < kKinds; ++k)
-                if (e.value[k] != 0) make(e.of).value[k] = e.value[k];
+    // "gossips.clear(); input.read("Gossips", GossipContainer.CODEC).ifPresent(gossips::putAll)": what is said twice is what was
+    // said last. (Value is a POSITIVE_INT: others are no gossip.) In one go, however many they are.
+    void read(std::vector<Said> said) {
+        std::ranges::stable_sort(said, before, &Said::of);
+        heard_.clear();
+        for (const Said& s : said) {
+            if (s.value <= 0 || s.kind >= kKinds) continue;
+            if (heard_.empty() || !(heard_.back().of == s.of)) heard_.push_back({s.of, {}});
+            heard_.back().value[s.kind] = s.value;
+        }
     }
 
     static const proto::gen::mobs::villager::GossipKind& kind(u32 k) { return proto::gen::mobs::villager::kGossipKinds[k]; }
 
   private:
+    static bool before(const Uuid& a, const Uuid& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; }
     const Entry* find(const Uuid& of) const {
-        const auto it = std::ranges::find(heard_, of, &Entry::of);
-        return it == heard_.end() ? nullptr : &*it;
+        const auto at = std::ranges::lower_bound(heard_, of, before, &Entry::of);
+        return at != heard_.end() && at->of == of ? &*at : nullptr;
     }
-    Entry& make(const Uuid& of) {
-        if (const Entry* const e = find(of)) return const_cast<Entry&>(*e);
-        heard_.push_back({of});
-        return heard_.back();
-    }
-    void forget_empty(const Uuid& of) {
-        std::erase_if(heard_, [&](const Entry& e) { return e.of == of && e.empty(); });
+    std::vector<Entry>::iterator make(const Uuid& of) {
+        const auto at = std::ranges::lower_bound(heard_, of, before, &Entry::of);
+        return at != heard_.end() && at->of == of ? at : heard_.insert(at, {of, {}});
     }
 
-    std::vector<Entry> heard_;
+    std::vector<Entry> heard_;  // in the order of whose they are (before)
 };
 
 }  // namespace server
