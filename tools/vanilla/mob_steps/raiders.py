@@ -25,6 +25,7 @@ def record(p) -> dict:
     ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(p.name_b)))
     HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
     rows: dict[str, list] = {"witch": [], "ravager": [], "pillager": []}
+    asked = p.only & PARTS or PARTS        # (what -k names of these; nothing that it names: all of them)
 
     def begin(mode: str = "creative", bx: int = 3) -> None:
         p.away()
@@ -79,7 +80,7 @@ def record(p) -> dict:
         return {"tag": {key: p.query(one, key) for key in keys}, "goals": goals(eid), "holds": sorted(a.worn.get(eid, {}))}
 
     KEYS = ("CanJoinRaid", "PatrolLeader", "Patrolling", "Wave", "CanPickUpLoot", "Health", SPEED)
-    if not p.only & p.PARTS or "witch" in p.only:
+    if "witch" in asked:
         out = rows["witch"]
         out.append(("a witch is made", made("witch", KEYS)))
 
@@ -129,7 +130,7 @@ def record(p) -> dict:
             lock.sync()
             out.append((f"a witch takes ten of {kind}", {"left": p.of_tag(tag, "Health")}))
 
-    if not p.only & p.PARTS or "ravager" in p.only:
+    if "ravager" in asked:
         out = rows["ravager"]
         TIMES = ("AttackTick", "StunTick", "RoarTick", SPEED)
         out.append(("a ravager is made", made("ravager", KEYS + TIMES)))
@@ -214,7 +215,7 @@ def record(p) -> dict:
             step(14)
             out.append((f"a ravager with a {rider} on it", {"goes for B": "MeleeAttackGoal" in p.running(eid)}))
 
-    if not p.only & p.PARTS or "pillager" in p.only:
+    if "pillager" in asked:
         out = rows["pillager"]
         facts = made("pillager", ("CanJoinRaid", "Patrolling", "Wave", "CanPickUpLoot", "Health", "Inventory", SPEED))
         facts["holds"] = MAINHAND in facts["holds"]         # (...and one that leads has a banner on its head)
