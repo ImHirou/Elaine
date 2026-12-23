@@ -145,8 +145,7 @@ bool VillagerMind::walk_inside(T& t, const Row& row, void*) {
     for (u32 i = 27; i > 1; --i) std::swap(order[i - 1], order[t.next_int(i)]);  // Collections.shuffle
     for (const i8 i : order) {                                                   // (betweenClosed: x first, then y, then z)
         const BlockPos at{java_add(me.x, i % 3 - 1), java_add(me.y, i / 3 % 3 - 1), java_add(me.z, i / 9 - 1)};
-        // loadedAndEntityCanStandOn: the top of its collision shape is whole
-        if (g.sees_sky(at) || !world::collision_face_full(g.world_.block(at.x, at.y, at.z), world::kUp)) continue;
+        if (g.sees_sky(at) || !ai::can_stand_on(g.world_, at, t.self.y)) continue;  // loadedAndEntityCanStandOn
         walk_to(t, at, row.f[0], 0);
         break;
     }

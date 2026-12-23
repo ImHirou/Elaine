@@ -10,7 +10,7 @@
 // have it open) and a jukebox (whether its song plays).
 //
 //   SignalGetter: getSignal, getDirectSignal, getDirectSignalTo, hasNeighborSignal,
-//                 getBestNeighborSignal, getControlInputSignal
+//                 getBestNeighborSignal, getBestOwnOrNeighbourSignal, getControlInputSignal
 //   Level.updateNeighbourForOutputSignal (comparators hear of a container that changed)
 #include "server/game.hpp"
 
@@ -87,6 +87,20 @@ u32 Game::best_neighbour_signal(BlockPos pos) const {
         best = std::max(best, signal);
     }
     return static_cast<u32>(best);
+}
+
+// SignalGetter.getBestOwnOrNeighbourSignal: the strongest of the six, or what the block that is there gives itself, whichever way
+// it gives that (BlockState.getOwnSignal, of a source): dust all it has, wherever it points.
+i32 Game::own_or_neighbour_signal(BlockPos pos) const {
+    const BlockState s = world_.block(pos.x, pos.y, pos.z);
+    i32 own = 0;
+    if (UNLIKELY(st::kRedstone[s] & st::kSignalSource)) {
+        if (world::block_info_of(s).kind == block_kind::kWire)
+            own = static_cast<i32>((s - props::redstone_wire::kFirst) / props::redstone_wire::kPowerStride % 16);
+        else
+            for (u32 dir = 0; dir < 6; ++dir) own = std::max(own, signal_of(s, pos, dir));
+    }
+    return own >= 15 ? own : std::max(own, static_cast<i32>(best_neighbour_signal(pos)));
 }
 
 // SignalGetter.getControlInputSignal: what a diode takes at its side - of diodes alone (a repeater's

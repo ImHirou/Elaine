@@ -71,8 +71,8 @@ def record(p) -> dict:
                                        ("normal", STILL, "all of it")):
             begin(True)
             lock.console(f"difficulty {difficulty}")
-            # (A name of its own: this server ticks no squid yet, so those of the steps before are still there, out of the world -
-            # where vanilla's lose four points at a time - and one of them would be asked.)
+            # (A name of its own: those of the steps before may be there still, out of the world, where they lose four points at a
+            # time - and one of them would be asked.)
             name = f"squid{len(out)}"
             summon("squid", (9, 0, 8), name, ",NoAI:1b,Health:10f", 0.5)
             (squid,) = [eid for eid in a.added[-1:]]

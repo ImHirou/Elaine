@@ -108,7 +108,10 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
 // (ServerPlayer.tick: absSnapTo the camera, every tick).
 void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival) {
     for (u32 q = 0; q < players_.size(); ++q) {
-        if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
+        // (Who looks through a part of a dragon stays: the dragon that arrives has parts of its own.)
+        if (players_[q].camera != watched || players_[q].camera_part || (dirty_[q] & kLeaving) ||
+            (ents_.flags[q] & entity::flag::kGone))
+            continue;
         Arrival follows = arrival;
         follows.pearl = follows.mite = follows.has_camera = follows.rides = follows.carries = false;
         follows.beside = arrival.beside || arrival.rides;  // (`seat` says how far behind: that of the one it looked through)
@@ -135,7 +138,9 @@ void Game::send_note(const Note& note, std::span<const u8> tail) {
     box_.send(kHub, MailKind::kNote, bytes);
 }
 
-void Game::run_notes() {
+// `stopping`: these are the last, of a game that has left its loop. A place of this world that somebody gave up in another one is
+// free, or it would be held for ever: the file of the places is still to be written. Everything else is for a game that goes on.
+void Game::run_notes(bool stopping) {
     std::vector<std::vector<u8>> notes = std::move(notes_in_);
     notes_in_.clear();
     for (const std::vector<u8>& bytes : notes) {
@@ -143,6 +148,7 @@ void Game::run_notes() {
         if (bytes.size() < sizeof note) continue;
         std::memcpy(&note, bytes.data(), sizeof note);
         const std::span<const u8> tail = std::span<const u8>(bytes).subspan(sizeof note);
+        if (stopping && note.kind != Note::kPlaceFree) continue;
         switch (note.kind) {
             case Note::kPull: on_pull(note); break;
             case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;
@@ -813,8 +819,8 @@ void Game::arrive(Traveller& t) {
 }
 
 // In between, "newLevel.addDuringTeleport(newEntity); for (Entity newPassenger : newPassengers)
-// newPassenger.startRiding(newEntity, true, false)": what is ridden is there behind those who ride it, and they get on. First
-// whoever has it with it, then all of them.
+// newPassenger.startRiding(newEntity, true, false)": what is ridden is there behind those who ride it, and they get on in the
+// order they sat - whoever came first of them, for who sits in front steers. First whoever has it with it, then all of them.
 void Game::arrive_mounted() {
     const auto here = [&](const Traveller& t) {  // (it is a player here, and stays: arrive)
         if (t.waits || !t.session || !t.arrival.rides || t.goes_on) return kNone;
@@ -831,9 +837,13 @@ void Game::arrive_mounted() {
         const u32 slot = make_vehicle(pi, t->vehicle, t->vehicle_at.as_saved ? nullptr : &t->vehicle_at, ahead, on);
         if (slot != kNone) after_arrival(ents_.by_slot(slot), t->vehicle_at);
     }
-    for (const auto& t : arrivals_)
-        if (const u32 pi = here(*t); pi != kNone && !(ents_.flags[pi] & entity::flag::kGone))
-            if (const u32 on = ents_.find(t->arrival.mount); on != kNone) start_riding(pi, on, true, false);
+    std::vector<std::pair<u32, u32>> order;  // the place each had, and which of the arrivals it is
+    for (u32 i = 0; i < arrivals_.size(); ++i)
+        if (here(*arrivals_[i]) != kNone) order.emplace_back(arrivals_[i]->arrival.place, i);
+    std::sort(order.begin(), order.end());
+    for (const auto& [place, i] : order)
+        if (const u32 pi = here(*arrivals_[i]); pi != kNone && !(ents_.flags[pi] & entity::flag::kGone))
+            if (const u32 on = ents_.find(arrivals_[i]->arrival.mount); on != kNone) start_riding(pi, on, true, false);
 }
 
 // What it is to ride: here, or here with this very loop? It left in the loop this one left in, but each waits for its own

@@ -2151,11 +2151,10 @@ namespace block_flag {
                         for i, what, power, unc, name in shots) +
                 "};\n}  // namespace dispenser\n\n")
     # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
-    # copper golem (CopperGolem.readyForShearing), what a young cube eats out of a hand.
+    # copper golem (CopperGolem.readyForShearing).
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
-                             ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing"),
-                             ("kSulfurCubeFood", "sulfur_cube_food", "SulfurCube.isFood")):
+                             ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing")):
         if not item_tags.get(f"minecraft:{tag}"):
             die(f"the item tag #{tag} is gone, or empty: {what} asked it - read it again")
         ids = sorted(item_tags[f"minecraft:{tag}"])
@@ -3462,8 +3461,8 @@ ENTITY_DATA_CLASSES = [
     # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
     ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
-    # What a structure comes with, for what it looks like: a villager's kind and trade, the coat of a cat and a horse, the variant
-    # of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
+    # What a structure comes with, for what it looks like: a villager's kind and trade, the coat of a cat and a horse, the
+    # variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
     ("abstract_villager", "net.minecraft.world.entity.npc.villager.AbstractVillager", "ageable_mob"),
     ("villager", "net.minecraft.world.entity.npc.villager.Villager", "abstract_villager"),
     ("zombie_villager", "net.minecraft.world.entity.monster.zombie.ZombieVillager", "zombie"),

@@ -452,6 +452,7 @@ add_library(core STATIC
   src/item/combat.cpp
   src/item/ammo.cpp
   src/item/trading.cpp
+  src/item/slot_range.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
   src/server/entities/attributes.cpp
@@ -478,6 +479,9 @@ add_library(core STATIC
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
+  src/server/items/item_modifier.cpp
+  src/server/items/slot_source.cpp
+  src/server/items/slots.cpp
   src/entity/store.cpp
   src/entity/purses.cpp
   src/entity/riding.cpp
@@ -643,6 +647,7 @@ if(MC_TESTS)
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp
+      tests/unit/item_command_test.cpp
       tests/unit/chat_test.cpp
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp

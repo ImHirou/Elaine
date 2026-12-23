@@ -257,7 +257,7 @@ LIVING_DECLARES = {
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
 #                  (EYE_HIGH_JUMP_THRESHOLD: phys::Kind::shallow_to_eyes)
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
-# LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
+# LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid: phys::Kind::liquid_jump, lava_leap.
 # Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
 # LAVA_WALKERS.
 # Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -
@@ -305,8 +305,8 @@ SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 
                 "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
-# jumpInLiquid: Mob's is phys::jump's own (whether its navigation may float), a bee's is FLIES' `liquid_jump`. A magma cube's is
-# not here (in lava its velocity up is 0.22 and a twentieth of its size, whatever it was): nothing has one jump until it thinks.
+# jumpInLiquid: Mob's is phys::jump's own (whether its navigation may float), a bee's is FLIES' `liquid_jump`, a magma cube's its
+# class's to say (in lava its velocity up is 0.22 and a twentieth of its size, whatever it was: phys::Kind::lava_leap).
 LIQUID_JUMPERS = {"Mob", "Bee", "MagmaCube"}
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop).
@@ -393,11 +393,15 @@ NEVER_MOVES = {"Shulker"}
 # keeps it up in lava that is deeper is the tail of its tick (Strider.floatStrider: server/mobs/mob_strider.cpp). Its walks on
 # lava and off it are compared tick by tick (mob_probe.py -k walk -k strider, mount_probe.py -k lava).
 LAVA_WALKERS = {"Strider"}
+# ...and the one whose class says of its body itself what no row does, behind phys::resize (ClassHooks::body: SulfurCubeCode::body): what
+# is shallow to it (a fifth of its height), and that a fluid bears it while the block in it floats (travelInFluid: phys::Kind::buoyant, bobs).
+SAID_OF_ITS_BODY = {"SulfurCube"}
 # Which classes have a word above for which of the fluid's methods: a class answers for the methods it is entered with, and for no
 # other that it declares (a dolphin was entered for its travelInWater, and its splash was nobody's).
 FLUID_WORDS = {
     "isPushedByFluid": NOT_PUSHED_BY_FLUID | {"Drowned"},       # (while it swims, by kWaterSwims)
-    "travelInWater": set(WATER_TRAVEL), "getWaterSlowDown": set(WATER_SLOW_DOWN), "getFluidJumpThreshold": EYE_HIGH_JUMP_THRESHOLD,
+    "travelInFluid": SAID_OF_ITS_BODY,
+    "travelInWater": set(WATER_TRAVEL), "getWaterSlowDown": set(WATER_SLOW_DOWN), "getFluidJumpThreshold": EYE_HIGH_JUMP_THRESHOLD | SAID_OF_ITS_BODY,
     "canStandOnFluid": LAVA_WALKERS, "getLiquidCollisionShape": LAVA_WALKERS, "jumpInLiquid": LIQUID_JUMPERS,
     "getSwimSplashSound": set(SPLASH), "getSoundSource": set(SOUND_SOURCE) | SOUND_AS_ENTITY,
 }

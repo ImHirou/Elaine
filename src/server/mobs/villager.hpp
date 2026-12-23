@@ -9,7 +9,9 @@
 // `row` is a villager's. One that has no mind answers as one of which nothing was said (nothing eaten, nothing heard).
 //
 // Those that are given a MobTick may make an entity (an iron golem, a child): `t.row` is asked for again behind them, and every
-// other row their caller holds has to be asked for again by its slot. The others make and remove none.
+// other row their caller holds has to be asked for again by its slot. So it has behind `reward_trade_xp`, which makes an orb,
+// `pick_up`, which may take away what lay there, and `struck`, which makes a witch of the villager. The others make and remove
+// none.
 //
 // Where vanilla has it elsewhere already: isSleeping is `g.sleeping(row)`, getAge `g.age_of(row)` (setAge `g.set_age`), isBaby
 // `Behaviors::is_baby`, level.getGameTime() `t.env.game_time` (`g.time_`), broadcastEntityEvent `g.entity_event(row, id)`.
@@ -50,8 +52,7 @@ struct ClassCode<Villager> {
     static void set_data(Game& g, u32 row, const VillagerData& to);
     // "setVillagerData(getVillagerData().withProfession(..))"
     static void set_profession(Game& g, u32 row, u32 profession);
-    static i32 xp(const Game& g, u32 row);  // getVillagerXp, setVillagerXp
-    static void set_xp(Game& g, u32 row, i32 xp);
+    static i32 xp(const Game& g, u32 row);  // getVillagerXp
     // VillagerProfession.requestedItems: the items its trade asks others for; secondaryPoi: the blocks about its workplace it
     // minds; by the profession. heldJobSite and acquirableJobSite: poi::kHeldJobSite[p], poi::kAcquirableJobSite[p].
     static std::span<const unsigned short> asks_for(u32 profession);
@@ -71,11 +72,14 @@ struct ClassCode<Villager> {
     static i32 food_points(const Game& g, u32 row);    // countFoodPointsInInventory
     static bool wants_more_food(const Game& g, u32 row);
     static bool has_excess_food(const Game& g, u32 row);
-    static bool has_farm_seeds(const Game& g, u32 row);
     static void eat_and_digest_food(Game& g, u32 row);
 
     // ---- its young
     static bool can_breed(const Game& g, u32 row);  // canBreed: fed, awake, of an age of nought
+    // Which kind a child is of (getBreedOffspring), by its draw: one time in two its biome's, else one of its parents'.
+    static constexpr u32 kind_of_child(double roll, u32 of_biome, u32 mine, u32 partners) {
+        return roll < 0.5 ? of_biome : roll < 0.75 ? mine : partners;
+    }
     // getBreedOffspring(level, partner), and what VillagerMakeLove.breed does with it: both parents wait five minutes, and the
     // child is in the level where this one stands, a day from grown, of no trade, of its biome's kind or of one of theirs, with
     // event 12 on it. Its slot; kNone: there is no room for one. (Its bed is its brain's to give: giveBedToChild.)
@@ -107,8 +111,8 @@ struct ClassCode<Villager> {
     static bool should_restock(Game& g, u32 row);
     static void restock(Game& g, u32 row);
     static void catch_up_demand(item::Offers& offers, i32 missed);  // what it did not restock yesterday, as it is asked today
-    // updateSpecialPrices(player): what it lets them off for what it thinks of them, and a hero of its village; whoever trades is
-    // shown it.
+    // updateSpecialPrices(player): what it lets them off for what it thinks of them, and for being a hero of a village - of any
+    // -; whoever trades is shown it.
     static void update_special_prices(Game& g, u32 row, u32 pi);
 
     // ---- its places: releasePoi(memory type) - mobs::kMemoryHome, kMemoryJobSite, kMemoryPotentialJobSite, kMemoryMeetingPoint:
@@ -124,8 +128,8 @@ struct ClassCode<Villager> {
     static void spawn_golem_if_needed(T& t, u32 needed);
     static void golem_detected(Game& g, u32 row);  // GolemSensor.golemDetected
 
-    // stopSleeping, what it does behind LivingEntity's: it remembers when it woke. Whoever wakes one calls it (its Brain's, and
-    // AbstractBedBlock.kickVillagerOutOfBed).
+    // stopSleeping, what it does behind LivingEntity's: it remembers when it woke. (Game::get_up calls it, for whoever has one
+    // up.)
     static void woke(Game& g, u32 row);
 
     // ---- its hooks (kHooksVillager, mob_villager.cpp), in the order of ClassHooks

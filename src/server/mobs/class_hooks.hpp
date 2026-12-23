@@ -166,6 +166,8 @@ struct ClassHooks {
     void (*hurt_by)(Game& g, u32 row, u32 by) = nullptr;
     // knockback(power, xd, zd, source, damage, comesFromEffect), before LivingEntity's: false, that is all.
     bool (*knockback)(Game& g, u32 row, double& power, double& xd, double& zd, const Game::Thrown& by) = nullptr;
+    // isInvulnerableToPiercingWeapon, asked of one that nothing hurts (isInvulnerable): false, a spear finds it all the same.
+    bool (*spear_proof)(const Game& g, u32 row) = nullptr;
     // causeFallDamage, ahead of LivingEntity's. False: nothing of that.
     bool (*fell)(Game& g, u32 row, double distance) = nullptr;
     // die, ahead of LivingEntity's
@@ -199,6 +201,10 @@ struct ClassHooks {
     bool (*solid)(const Game& g, u32 row, u32 other) = nullptr;
     // getLightLevelDependentMagicValue
     float (*brightness)(const Game& g, u32 row) = nullptr;
+    // canBreatheUnderwater, canFreeze, of a type whose tag does not say so already: true, water is air to it; false, no snow is
+    // cold to it.
+    bool (*breathes_water)(const Game& g, u32 row) = nullptr;
+    bool (*freezes)(const Game& g, u32 row) = nullptr;
     // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence. (Where one comes by itself the
     // table's `stays` is asked, of a type: that is what a new one of it answers.)
     bool (*stays)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
@@ -213,7 +219,7 @@ struct ClassHooks {
     // isPushable, in the place of LivingEntity's ("isAlive() && !onClimbable()", which kSuper asks); doPush(entity), whatever it
     // is
     // - a boat, too -, ahead of "super.": false, it is not pushed; behind it, of whom it pushed; and push(entity), behind
-    // Entity's: `by` pushes it.
+    // Entity's: `by` pushes it. (The two behind: whether or not that moved anybody. Either may hurt, and remove, whom it likes.)
     Answer (*pushable)(const Game& g, u32 row) = nullptr;
     bool (*push)(Game& g, u32 row, u32 other) = nullptr;
     void (*pushes)(Game& g, u32 row, u32 other) = nullptr;
@@ -239,6 +245,9 @@ struct ClassHooks {
     // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
     // (EntityDimensions.scale: "attachments.scale(..)").
     float (*scale)(const Game& g, u32 row) = nullptr;
+    // What the physics go by of one that has a size of its own (`size`), behind phys::resize: how it jumps, what is shallow to
+    // it.
+    void (*body)(const Game& g, u32 row, phys::Kind& kind) = nullptr;
     // ageBoundaryReached: it is grown now, or young again.
     void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
     // canFallInLove; canMate(partner), of two of a type that are both in love
@@ -254,10 +263,13 @@ struct ClassHooks {
     void (*born)(Game& g, u32 row, const Game::Offspring& young) = nullptr;
     // onOffspringSpawnedFromEgg(spawner, offspring): the egg of its kind, in the hand of the player `pi`, made `young` of it.
     void (*egg_used)(Game& g, u32 row, u32 pi, u32 young) = nullptr;
+    // What readAdditionalSaveData reads **ahead of** "super.readAdditionalSaveData(..)", of the same keys: before the attributes
+    // and the health of the tag, which are laid over what this sets.
+    void (*loading)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
     // readAdditionalSaveData, of the keys its class entered (`"saves"`): once the entity is all else its tag says. The tag is
     // there whatever it says - of a plain /summon and of a chunk that has nothing to say of it, too -: a key that is missing is
-    // what getIntOr's default is. (With a tag the mob is a new one that is given all of it: what `made` showed is shown again
-    // here, or it is not.)
+    // what getIntOr's default is. (With a tag the mob is a new one that is given all of it. What `made` or `loading` showed is
+    // shown still: a class whose tag says otherwise, or says nothing, shows here what that comes to.)
     void (*loaded)(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) = nullptr;
     // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what a key that is
     // missing would not be read as.
@@ -309,6 +321,9 @@ struct ClassHooks {
     // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
     // `drops`')
     std::span<const item::ItemStack> (*inventory)(const Game& g, u32 row) = nullptr;
+    // getSlot(300 + i), of a class that has it: the stacks that are its slots from 300 on, where a command reads and sets them
+    // (Game::Slots)
+    std::span<item::ItemStack> (*slots)(Game& g, u32 row) = nullptr;
     // equipmentHasChanged(previous, current), of a slot: false, whoever sees it is told nothing of another stack there, and what
     // that gives its attributes it has not
     bool (*other_equipment)(const item::ItemStack& was, const item::ItemStack& now) = nullptr;
@@ -320,11 +335,15 @@ struct ClassHooks {
     Answer (*can_use_slot)(const Game& g, u32 row, u32 slot) = nullptr;
     // getEquipSound, of what is put into the slot it is made for: `sound` is "equippable.equipSound()".
     u32 (*equip_sound)(const Game& g, u32 row, u32 slot, u32 sound) = nullptr;
+    // collectEquipmentChanges, ahead of LivingEntity's: what it holds and wears was `before` (null: nothing yet, it has just
+    // come) and is `now`, by EquipmentSlot. It sets no equipment, makes and removes nobody.
+    void (*equipped)(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now) = nullptr;
 
     // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
     // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
     void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
-    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk.)
+    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk; a
+    // player who quits gets off as any other.)
     void (*boarded)(Game& g, u32 row, u32 rider) = nullptr;
     void (*got_off)(Game& g, u32 row, u32 rider) = nullptr;
     // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.

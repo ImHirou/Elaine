@@ -270,11 +270,10 @@ command's tag is read by.
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
-a young one of a type whose young have no size here (an ocelot: `Game::can_be_baby`), a small armor
-stand, a marker - each another body to the physics, which has no recording of them - and a name
-with a part of a text that is not read. What the classes below those save is read of a type that
-has a mind (a pig's variant, a vindicator's `PatrolLeader`, a villager's gossip), and not of others
-(a slime's `Size`); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
+a small armor stand, a marker - each another body to the physics, which has no recording of them -
+and a name with a part of a text that is not read. (So would be a young one of a type whose young have
+no size, `Game::can_be_baby`: every type has.) What the classes below those save is read as well (a pig's
+variant, a slime's `Size`, a villager's gossip); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
 (`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
@@ -381,9 +380,7 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
-own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`; and whatever a class keeps whose
-type has no mind here - of a sulfur cube it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
-`server/save/entity_tags.cpp`, `entity::Cold::unread`).
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); and a camel's `Owner`.
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
@@ -394,7 +391,7 @@ the mob, and the tracker is told to take it as it is then (`Tracker::created_as_
 `ServerEntity` when the entity is added to its level).
 
 What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
-makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a young ocelot, a
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a
 small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
 it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
@@ -479,7 +476,8 @@ What the handlers do with the answers:
   counting it among its openers - and does nothing else; a click in a menu sends the menu back.
 - **The camera** (`Game::set_camera`, `tick_camera`: `ServerPlayer.setCamera` and the part of its
   `tick`): a spectator that clicks an entity (`spectator_action`: near enough, and one that can be
-  picked - not an item, not another spectator) is taken there and told (`set_camera`), is where
+  picked - not an item, not another spectator; of a dragon each part, never the whole: `docs/conventions/end.md`)
+  is taken there and told (`set_camera`), is where
   that entity is every tick after, and has its own eyes back when it sneaks, when the entity is
   gone, when it is teleported, and when it is a spectator no more. `teleport_to_entity` takes it
   to whom it names.
@@ -765,10 +763,7 @@ measurement can show, and none that it can rule out.
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
 - What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
-  are read: "Combat"), what the
-  size of a slime, a magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not
-  kept, every one is of size one, and the table says what that is made with - one health, a sulfur
-  cube four: `gen_attributes.SMALLEST_CUBE`). (The frost of powder snow on the speed is written:
+  are read: "Combat"). (The frost of powder snow on the speed is written:
   `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and it
   cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as there:
   "Health and damage".)
@@ -945,9 +940,10 @@ what it cannot vouch for. Read today:
   components exactly - a test of a component, `predicates`, is not read), `recipes`,
   `container_loot`, `map_decorations`, `debug_stick_state`, `intangible_projectile`. They are
   read by a port of their Codec and kept as that Codec and vanilla's tag writer put them out
-  again (`item::tag_component`: every compound in the order of its HashMap).
+  again (`item::tag_component`: every compound in the order of its HashMap);
+- and one of what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number.
 
-That is 95 of the 122. Not read: the behaviour components - what an item *does* (food,
+That is 96 of the 122. Not read: the behaviour components - what an item *does* (food,
 consumable, tool, weapon, equippable, attribute modifiers - an item's own of these, and of what a
 spear and a shield are made of, are tables the server reads, a stack's own is refused; death
 protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
@@ -2017,9 +2013,8 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the phantoms
-come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather
-that sleep would clear and the storm one may sleep through by day.
+(section sleep) show. Not there: sleep's statistics (but the one the phantoms
+come by, `Player::since_rest`), the advancement, pistons. (A villager in one: `docs/conventions/beds-and-sleep.md`.)
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
@@ -2666,9 +2661,8 @@ latter, and one cache miss an item was two thirds of the pass.
 
 ### Compared with vanilla, and what is not there
 
-- In a fluid: a mob without a mind sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
-  jump as chance has it, so a mind - and here they walk on the bottom.
-  What is heard: the splash of what goes into water,
+- In a fluid: a mob that thinks floats by its mind (a `FloatGoal`, which is a jump as chance has it; a Brain's `Swim`); one
+  without a mind, or with `NoAI`, sinks. What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
   ("A player's body"). Particles: none anywhere.
@@ -2908,9 +2902,7 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size -, which is
-as the mob is made; who lit a TNT; the world
-border, a warden's own; statistics and advancements.
+`DeathLootTable`; who lit a TNT; the world border; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -3015,8 +3007,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   add to one value (sharpness and smite on one sword, by a command) the sum may differ in its last bit.
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
-- Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
-  hit it; `Player.deflectProjectile` (no fireball and no wind charge flies); teams; the dust a
+- Not there: teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
   landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
   what an entity does when it is clicked (`interact` is
@@ -3197,11 +3188,8 @@ it is gone before, and no bottle is left to the dead either way.
 
 An effect whose consequence needs what this server has not is kept, ticked, shown, told and
 saved all the same - the precedent is an attribute nothing reads: luck
-(no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
-slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
-makes something of. Splash and lingering potions and tipped arrows want things that fly; the
-beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
-a brain.
+(no loot table here has bonus rolls: the generator stops at one), and night vision, nausea, darkness,
+which only a client makes something of.
 
 Where a player goes its client says (see "A player's body"): its levitation, its jump and its slow
 fall are its client's, which has been told the effects and the attributes it computes them from.
@@ -3356,7 +3344,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
-entity that is gone, and flies on to where it was; the rule `keep_inventory`; a slime's by its size (it is the smallest); trading; statistics and advancements.
+entity that is gone, and flies on to where it was; the rule `keep_inventory`; trading; statistics and advancements.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -3428,8 +3416,7 @@ back. While its thrower is on the server it holds the chunk it is in and two abo
 An egg hatches a baby chicken, and a baby needed three things an entity did not have: an age that
 runs, a smaller box, and a moment at which it is grown. The age is not counted down per entity per
 tick - it is the tick at which the baby is grown (`Cold::grows_at`), in one heap for all of them
-(`ageable.cpp`), read back as `Age` when a tag or a file asks. A chicken still has no brain: the
-chick stands where it hatched.
+(`ageable.cpp`), read back as `Age` when a tag or a file asks. The chick thinks as any chicken does.
 
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 
@@ -4914,8 +4901,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a sulfur cube - is a body that
-stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
+Whatever lives is made. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
 entity here stays a tag in the chunk, and is asked about again whenever
@@ -5294,14 +5280,11 @@ None of it is touched unless a command runs.
 
 ### Not there
 
-- NBT in a block's `{...}`, an item's `[components]` and `/summon`'s tag: each needs what it
-  describes to be read from a tag (a selector's `nbt=` is there).
 - `/data` reads only: `get`, of an entity, a block entity or a storage - and no command writes
   a storage, so every one is the empty compound vanilla gives one nobody wrote to. What an
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
-  stand's; of what the server does not keep, the value a fresh one has. Not written: what the
-  classes below those add where a type has no mind here (a slime's `Size`); of a player
+  stand's; of what the server does not keep, the value a fresh one has. Not written: of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
@@ -5315,10 +5298,7 @@ None of it is touched unless a command runs.
   one writes no server.properties (nor does `/defaultgamemode` or `/difficulty` here).
 - `/version` prints the jar's build time as `Date.toString` does, at the time of day where the server is and with
   its zone's short name - on Windows that name is the system's (unverified there).
-- What is summoned has no brain: a mob falls to the ground, is pushed, and stands (see
-  "Physics" for which kinds; what flies, swims or climbs is not moved at all). What no tick
-  here moves and a client would let fall by itself - a falling block, an arrow - is flagged
-  `NO_GRAVITY`. `/summon item` makes an item without a stack, which its first tick discards,
+- What no tick here moves (a mannequin) and a client would let fall by itself is flagged `NO_GRAVITY`. `/summon item` makes an item without a stack, which its first tick discards,
   as in vanilla.
 - `/kill`: what lives dies of it as of any hit ("Health and damage") - with nothing dropped by a
   mob, yet.
@@ -5541,7 +5521,7 @@ becomes of a hole in the grass. What differs is listed here:
 
 ### Not there
 
-Weather (and what rain takes from the sky's light), everything else the timelines carry for a server - when monsters burn, when villagers work.
+What the timelines carry for a server and nothing here asks.
 (The one thing in vanilla that moves a clock without a command, a night that is slept through,
 is in "Beds, sleep and the night".)
 

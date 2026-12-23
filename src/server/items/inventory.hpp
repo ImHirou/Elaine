@@ -142,6 +142,11 @@ using Effects = std::vector<Effect>;
 struct Inventory {
     ItemStack items[inv::kSize];
     u8 selected = 0;  // hotbar slot in the main hand
+    // How often the stack in the main hand was put elsewhere whole - into the other hand, another slot, a stand, out of a
+    // creative player's inventory - and not used up, dropped or split where it was. A stack is an object in vanilla, and who kept
+    // the one it saw there can tell the two apart when the hand is empty (ShowTradesToPlayer: what it shows for the one, it shows
+    // on).
+    u32 hand_moved = 0;
 
     ItemStack& selected_item() { return items[selected]; }
     const ItemStack& selected_item() const { return items[selected]; }
@@ -445,6 +450,7 @@ class Menu {
     void on_take(i32 slot, const Ctx& cx, ItemStack* taken = nullptr);                       // Slot.onTake(player, taken)
     bool quick_replace(i32 slot, const ItemStack& s) const;  // canItemQuickReplace(slot, stack, true)
     void equip_hook(u32 equip_slot, const ItemStack& old, const ItemStack& now, const Ctx& cx);  // LivingEntity.onEquipItem
+    void moved_whole(const ItemStack& place) { inv.hand_moved += &place == &inv.selected_item(); }
     void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
     void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/blocks/anvil.cpp)
     void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake

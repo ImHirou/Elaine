@@ -166,7 +166,7 @@ void VillagerMind::celebrate_tick(T& t, const Row&, void*) {
     item::PatchBuilder patch;
     patch.set(item::component::kFireworks, {bytes, static_cast<usize>(p - bytes)});
     item::PatchId id = 0;
-    if (patch.build(id) != item::Verdict::kOk) return;
+    if (patch.build(id) != item::Verdict::kOk || g.ents_.full()) return;
     const double from[3] = {t.self.x, t.self.y + static_cast<double>(t.self.eye_height), t.self.z};
     g.make_rocket(from, item::ItemStack(gen::item::kFireworkRocket, 1, id), t.row, false);
     t.row = g.ents_.by_slot(t.slot);

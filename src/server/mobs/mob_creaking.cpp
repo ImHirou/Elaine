@@ -183,7 +183,7 @@ bool Game::creaking_hurt(u32 row, const DamageSource& source, float damage) {
         h && heart_protector(h->gadget) == row) {
         if (player != kNone) heart_hurt(h->gadget);
         // Mob.playHurtSound: "resetAmbientSoundTime(); super.playHurtSound(source)"
-        m->ambient_sound_time = -static_cast<i32>(mobs::kMobs[mobs::kMobOf[m->type]].ambient_interval);
+        reset_ambient_sound(row, *m);
         make_sound(row, hurt_sound(row, source, false));
     }
     return true;

@@ -54,7 +54,7 @@ def record(p) -> dict:
         for told_of in (a.sounds, a.heard, a.voices, a.events, a.thrown, b.thrown, b.effects, rings):
             del told_of[:]
 
-    def begin(at: tuple | None = None, mode: str = "creative", difficulty: str = "easy", shield: bool = False) -> None:
+    def begin(at: tuple | None = None, mode: str = "creative", difficulty: str = "easy", shield: bool = False, chest: str | None = None) -> None:
         """A plot with nothing on it, by night, and B whole, in the middle of a cell of it, looking along it (None: beside it)."""
         p.away()
         p.clear_plot()
@@ -70,6 +70,7 @@ def record(p) -> dict:
         lock.sync()
         b.give(36, "kStone", 64)
         b.give(45, "kShield" if shield else None)
+        b.give(6, chest)        # (InventoryMenu: what is on the chest)
         b.select(0)
         lock.sync()
         if mode == "survival":
@@ -135,8 +136,11 @@ def record(p) -> dict:
         facts = {key: re.findall(key + r": ([^,{}\[\]]+)", text) for key in ("game_event", "distance", "tick", "event_delay")}
         return {**facts, "pos": re.findall(r"pos: \[([^\]]*)\]", text), "of B": of_b().replace(",", ", ").replace("[I;", "[I; ") in text}
 
+    def id_of(eid: int) -> str:
+        return "[I;%d,%d,%d,%d]" % struct.unpack(">4i", a.uuids[eid])
+
     def of_b() -> str:
-        return "[I;%d,%d,%d,%d]" % struct.unpack(">4i", a.uuids[b.entity_id])
+        return id_of(b.entity_id)
 
     def angry_at_b(much: int) -> str:
         return f"anger:{{suspects:[{{uuid:{of_b()},anger:{much}}}]}}"
@@ -161,12 +165,18 @@ def record(p) -> dict:
             was = now
         return facts
 
-    def until(what, count: int) -> bool:
-        for _ in range(count):
+    def where(tag: str) -> tuple | None:
+        """Where on the plot it is, and how fast it goes."""
+        st = p.asked(tag)
+        return st and (tuple(round(v - o, 6) for v, o in zip(st["pos"], corner)), tuple(round(v, 6) for v in st["vel"]))
+
+    def until(what, count: int) -> int:
+        """The tick, of at most so many, in which it is so; 0: in none."""
+        for tick in range(1, count + 1):
             step()
             if what():
-                return True
-        return False
+                return tick
+        return 0
 
     def sets(cell: tuple) -> None:
         """B sets a stone on the ground of a cell."""
@@ -245,6 +255,34 @@ def record(p) -> dict:
             step()
             thinks.append((memory(eid, "dig_cooldown"), sorted(dump(eid).get("activities", []))))
         out.append((name, {"tick by tick": thinks}))
+    # (One that rides and is about to dig gets off first: ForceUnmount. When it digs then is drawn.)
+    begin()
+    known = len(a.added)
+    x, y, z = p.w((8, 0, 8))
+    lock.console(f'summon minecraft:pig {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Silent:1b,Passengers:[{{id:"minecraft:warden",Tags:["mp","rider"],{STANDS},{holds(NO_SNIFF)}}}]}}')
+    lock.sync()
+    absorb()
+    (eid,) = p.new_of("kWarden", known)
+    ways = []
+    for _ in range(8):
+        step()
+        ways.append((sorted(dump(eid).get("activities", [])), where("rider")))
+    out.append(("a warden on a pig that nothing keeps", {"tick by tick": ways, "digs": until(lambda: pose(eid) == "Digging", 400) > 0}))
+    # (...and who sits on one as it digs is as low as it is.)
+    begin()
+    lock.console(f'summon minecraft:warden {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],{STANDS},{holds()},Passengers:[{{id:"minecraft:chicken",Tags:["mp","rider"],NoAI:1b,Silent:1b}}]}}')
+    lock.sync()
+    absorb()
+    highs = []
+    for _ in range(7):
+        step()
+        at = where("rider")
+        highs.append(at and at[0][1])
+    out.append(("who sits on a warden that digs", {"how high": highs}))
+    # (...and one that was saved as it came up stands for two ticks, and comes up once more)
+    begin()
+    eid, tag = warden((8, 0, 8), '"minecraft:is_emerging":{value:{},ttl:50L}', NOT_YET, NO_SNIFF)
+    out.append(("a warden whose tag says that it comes up", ticks(eid, tag, 140, "is_emerging")))
     begin()
     lock.console(f"fill {p.at((5, 0, 5))} {p.at((11, 5, 11))} minecraft:stone")
     lock.console(f"fill {p.at((6, 0, 6))} {p.at((10, 4, 10))} minecraft:water")
@@ -253,7 +291,7 @@ def record(p) -> dict:
     forget()
     eid, tag = made("warden", (8, 2, 8), holds())
     poses = set()
-    gone = until(lambda: poses.add(pose(eid)) or eid not in a.mobs, 300)
+    gone = until(lambda: poses.add(pose(eid)) or eid not in a.mobs, 300) > 0
     out.append(("a warden digs in as it swims", {"gone": gone, "poses": sorted(poses), "heard": heard()}))
     # ---- what bursts beside one that digs throws it nowhere, and one that stands it does
     for name, waits in (("digs", ()), ("stands", (NOT_YET, NO_SNIFF))):
@@ -266,9 +304,18 @@ def record(p) -> dict:
         ways = []
         for _ in range(4):
             step()
-            st = p.asked(tag)
-            ways.append(st and (tuple(round(v - o, 6) for v, o in zip(st["pos"], corner)), tuple(round(v, 6) for v in st["vel"])))
+            ways.append(where(tag))
         out.append((f"a wind charge bursts beside a warden that {name}", {"pose": pose(eid), "its way": ways, "has": p.of_tag(tag, "Health")}))
+        # (...nor does a boat shove it)
+        begin()
+        eid, tag = warden((8, 0, 8), *waits)
+        lock.run(5)
+        _, boat = made("oak_boat", (8, 0, 8), "OnGround:1b", along=0.9)
+        ways = []
+        for _ in range(5):
+            step()
+            ways.append((where(tag), where(boat)))
+        out.append((f"a boat beside a warden that {name}", {"pose": pose(eid), "their ways": ways}))
     # ---- it hears: a stone, another too soon, and as many as it takes; and then it roars, and is after B
     KEYS = ("disturbance_location", "roar_target", "attack_target")
     begin((2, 0, 8), "survival")
@@ -290,6 +337,18 @@ def record(p) -> dict:
         x, y, z = p.w((12, 0, 11))
         lock.console(f'summon minecraft:arrow {x + 0.5!r} {y + 1} {z + 0.5!r} {{Tags:["mp"],Motion:[0.0d,-0.5d,0.0d],HasBeenShot:1b,Owner:{of_b()},LeftOwner:1b}}')
     out.append(("arrows of B's land beside a warden", ticks(eid, tag, 80, *KEYS, "recent_projectile", does={2: falls, 60: falls})))
+    # ---- its tag says of a place far off that something was there: it clicks, and goes to look if that is inside the border
+    for name, far in (("in the last block of the world", 29999983.5), ("in the first block beyond the border", 29999984.0),
+                      ("in the first block of the world", -29999984.0), ("before the first block of the world", -29999984.5),
+                      ("far off", 2.0e9), ("further than there are blocks", -2.2e9)):
+        begin()
+        told = f'listener:{{event:{{game_event:"minecraft:step",distance:1.0f,pos:[{far}d,64.0d,{far}d]}},selector:{{tick:-1L}},event_delay:1}}'
+        eid, tag = warden((8, 0, 8), NOT_YET, NO_SNIFF, more=told)
+        thinks = []
+        for _ in range(4):      # (whether it strolls somewhere meanwhile is drawn)
+            step()
+            thinks.append((memory(eid, "disturbance_location") not in (None, "-"), "investigate" in dump(eid).get("activities", []), heard()))
+        out.append((f"a warden hears of a place {name}", {"tick by tick": thinks}))
     # ---- what is on its way to it is in its tag
     begin((2, 0, 8), "survival")
     eid, tag = warden((12, 0, 8), NOT_YET, NO_SNIFF)
@@ -306,15 +365,16 @@ def record(p) -> dict:
         made(kind, (8, 0, 8), "NoAI:1b,Silent:1b" if kind != "armor_stand" else "Silent:1b")
         eid, tag = warden((8, 0, 8), NOT_YET, NO_SNIFF)
         out.append((f"a warden runs into {name}", ticks(eid, tag, 24, "touch_cooldown", "disturbance_location")))
-    # ---- it sniffs for who is about (the second of its tick count that takes a point off falls where it may: the most is told)
+    # ---- it sniffs for who is about (when is drawn; every twentieth tick takes a point off what it is angry, that tick's too)
     for name, at in (("three blocks off", (9, 0, 8)), ("nine blocks off", (3, 0, 8)), ("three blocks off, who has everything", (9, 0, 8))):
         begin(at, "creative" if "everything" in name else "survival")
         eid, tag = warden((12, 0, 8), NOT_YET)
-        facts = {"sniffs": until(lambda: pose(eid) == "Sniffing", 45)}
+        waits = until(lambda: pose(eid) == "Sniffing", 45)
+        facts = {"sniffs": waits > 0}
         most, places, said = 0, [], []
-        for tick in range(1, 90 if facts["sniffs"] else 1):
+        for tick in range(1, 90 if waits else 1):
             step()
-            most = max([most, *anger(tag)])
+            most = max([most, *(much + ((waits + tick) % 20 == 0) for much in anger(tag))])
             said += [(tick, *what) for what in heard()]
             if memory(eid, "disturbance_location") not in places:
                 places.append(memory(eid, "disturbance_location"))
@@ -338,10 +398,30 @@ def record(p) -> dict:
         lock.sync()
         facts["B has everything"] = ticks(eid, tag, 3, *KEYS)
         out.append((name, facts))
+    # ---- whom it is after is gone, and not dead: it roars at them once more, where they were, and has not forgotten them. (Whom an
+    # operator is told that it roars at is not asked: here nobody has a name who is gone.)
+    begin()
+    cow, its = made("cow", (9, 0, 8), "NoAI:1b,Silent:1b")
+    eid, tag = warden((5, 0, 8), NOT_YET, NO_SNIFF, more=f"anger:{{suspects:[{{uuid:{id_of(cow)},anger:150}}]}}")
+    if not until(lambda: pose(eid) == "Roaring", 45) or not until(lambda: "fight" in dump(eid).get("activities", []), 95):
+        raise AssertionError(f"a warden that is to be after a cow never is: {dump(eid)}")
+    lock.run(3)
+    absorb()
+    forget()
+    lock.console(f"execute in minecraft:the_nether run tp @e[tag={its},limit=1] 8 90 8")
+    lock.sync()
+    facts, was = {}, None
+    for tick in range(1, 100):
+        step()
+        now = (pose(eid), anger(tag), sorted(dump(eid).get("activities", [])), a.data.get(eid, {}).get(mc.WARDEN_DATA["kClientAngerLevel"]))
+        said = heard()
+        if now != was or said:
+            facts[f"tick {tick}"] = (*now, said)
+        was = now
+    out.append(("whom a warden is after goes to the nether", {**facts, "the cow is gone": cow not in a.mobs}))
     # ---- it roars, and is after B; who is behind a wall is no safer for it
-    begin((2, 0, 8), "survival", shield=True)
+    begin((2, 0, 8), "survival", shield=True, chest="kDiamondChestplate")
     lock.console(f"fill {p.at((7, 0, 3))} {p.at((7, 4, 13))} minecraft:stone")
-    lock.console(f"item replace entity {p.name_b} armor.chest with minecraft:diamond_chestplate")
     shields()
     eid, tag = roars((12, 0, 8))
     absorb()
@@ -362,7 +442,6 @@ def record(p) -> dict:
         **facts, "B had": had, "rings": list(rings), "B's shield is heard": mc.SOUND["kItemShieldBlock"] in a.sounds,
         "B is told": next((tuple(round(v, 3) + 0.0 for v in how) for who, how in b.thrown if who == b.entity_id), None),
         "A is told": next((tuple(round(v, 3) + 0.0 for v in how) for who, how in a.thrown if who == b.entity_id), None)}))
-    lock.console(f"item replace entity {p.name_b} armor.chest with minecraft:air")
     # ---- it strikes, and a shield is down for it
     begin((8, 0, 8), "survival", shield=True)
     shields()
@@ -386,7 +465,7 @@ def record(p) -> dict:
     eid, tag = roars((4, 0, 8))
     until(lambda: memory(eid, "attack_target") == "B", 95)
     way = lambda: a.values.get((eid, PATHS))
-    found = until(lambda: way() and tuple(way()["target"]) == p.w((12, 0, 8)), 5)
+    found = until(lambda: way() and tuple(way()["target"]) == p.w((12, 0, 8)), 5) > 0
     out.append(("a warden's way over a hill", {"found": found, "reached": found and way()["reached"],
                                                "its way": found and [tuple(v - o for v, o in zip(node["pos"], corner)) for node in way()["nodes"]]}))
     # ---- the dark about it: once in a hundred and twenty ticks, and which of them is its id's
@@ -416,8 +495,8 @@ def record(p) -> dict:
     absorb()
     facts["leaves"] = p.items_of(known)
     out.append(("a warden out of its egg", facts))
-    b.give(36, None)
-    b.give(45, None)
+    for slot in (36, 45, 6):
+        b.give(slot, None)
     lock.console(f"effect clear {p.name_b}")
     lock.console("gamerule minecraft:natural_health_regeneration true")
     lock.console(f"gamemode creative {p.name_b}")

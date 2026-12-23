@@ -121,8 +121,10 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
   that from its phase, its place and its health.
 - **Whom it saw once it sees** (`Dragon::sensed`): nothing clears a dragon's `Sensing` (`Mob.serverAiStep` does, which it never comes to), so
   who stood behind a wall when it first looked is not seen by it until they leave and come back.
-- **Left out**: a spectator that clicks one of its parts does not look through it (`setCamera` takes any entity; here the camera is a
-  row's). A selector with a box - `distance=..n`, `dx` - names a dragon once: vanilla's (`Level.getEntities(type, box, ...)`) names each of
+- **A spectator that clicks a part looks through that part** (`Player::camera_part` beside `camera`, which is the dragon): it is where the
+  part is, turned no way, and stays where that was last when the dragon is gone or has left for another dimension - nobody removes a part -
+  until it sneaks.
+- **Left out**: a selector with a box - `distance=..n`, `dx` - names a dragon once: vanilla's (`Level.getEntities(type, box, ...)`) names each of
   its parts that passes beside it, up to nine targets of the command, and here what a command is about has a row. And a dragon that is
   after somebody who goes to another dimension alive flies on to where they were, as after one who died or left; vanilla's holds the
   player, and flies to where they are *there*, by the numbers.

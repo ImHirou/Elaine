@@ -141,9 +141,13 @@ struct Draws {
 // (0: it has none - nothing, and no draw) gets for `cost` levels, out of gen::loot::kLists[`list`] in its order.
 // How many of `out` (kMostChosen at the most), the first chosen first.
 u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list, Chosen* out);
+// ...out of these, in their order (what a command names).
+u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span<const u16> options, Chosen* out);
 // ItemStack.enchant: the higher of the level the stack has of it and this one (a book that is enchanted keeps them as
 // its STORED_ENCHANTMENTS).
 void enchant_stack(item::ItemStack& s, u32 enchantment, i32 level);
+// SetEnchantmentsFunction, of one: that level, or that many more (`add`); nought takes it away.
+void set_enchantment(item::ItemStack& s, u32 enchantment, i32 level, bool add);
 
 // ---- what an anvil asks of an enchantment (Enchantment.definition), and of an item
 bool enchantment_supports(u32 enchantment, u32 item);  // Enchantment.canEnchant: supportedItems has the item

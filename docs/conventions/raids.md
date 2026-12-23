@@ -33,7 +33,7 @@ A pointer to a raid is good for the length of the call that asked for it: `tick_
 an empty list where there is no raid. Of the raid: `active`, `stopped()`, `over()`, `victory()`, `loss()`, `first_wave_spawned()`,
 `between_waves()`, `alive()`, `center`, `omen_level`.
 
-What a villager's brain asks, by its behaviours (theirs to write):
+What a villager's brain asks, by its behaviours (`server/mobs/villager_raid.cpp`):
 
 | Behaviour | Asks |
 |---|---|

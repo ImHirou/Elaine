@@ -1138,7 +1138,9 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             register(SENSORS[s]["requires"])
         # Every behaviour, with the place its activity is added in and the order within it: the top ones sorted as
         # Brain.availableBehaviorsByPriority is walked - by priority, then by where a HashMap of sixteen buckets
-        # keeps their activity, then by which activity was added first, then as they were added.
+        # keeps their activity, then - of two in one bucket - by which activity was added last, for computeIfAbsent puts
+        # a new key ahead of those that are there ("tab[i] = newNode(hash, key, v, first)": a villager's rest is asked before
+        # its core), then as they were added.
         added = [act["activity"] for act in brain["activities"]]
         if len(set(added)) != len(added) or len(added) > 12:
             die(f"{where}: an activity twice, or more than twelve (a HashMap of sixteen buckets grows then)")
@@ -1148,7 +1150,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 die(f"{where}: {act['activity']} is no minecraft:activity")
             pairs = act["rows"] if act.get("pairs") else [(act["first"] + i, row) for i, row in enumerate(act["rows"])]
             for i, (prio, row) in enumerate(pairs):
-                top.append(((prio, bucket_of(act["activity"]), at, i), act["activity"], prio, row))
+                top.append(((prio, bucket_of(act["activity"]), -at, i), act["activity"], prio, row))
         top.sort(key=lambda entry: entry[0])
         flat: list[dict] = []           # every row of the brain: the top ones first, a gate's children behind them
         for (prio, bucket, at, _), activity, _, row in top:

@@ -38,6 +38,7 @@
 // (Game::on_chat_command) - and allocates as it pleases. Tick thread only.
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,8 @@
 namespace server {
 
 class Game;
+struct SlotSource;    // server/items/slot_source.hpp
+struct ItemModifier;  // server/items/item_modifier.hpp
 
 namespace cmd {
 
@@ -114,6 +117,12 @@ enum class Type : u8 {
     // dimension is asked when the line runs). A client completes it from the dimensions its login named.
     kDimension,
     kBossBar,  // boss_bar: an identifier; the server suggests the bars /bossbar has made
+    // slot_source: which slots of somebody - a name ("container.*": `text`), or a slot source as SNBT (SlotSourceArgument).
+    // `slots`.
+    kSlotSource,
+    // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
+    // `modifier`.
+    kLootModifier,
 };
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the
@@ -219,6 +228,8 @@ struct Value {
     // text::transcode wrote it.
     std::vector<u8> tag;
     nbt::Path path;
+    std::shared_ptr<const SlotSource> slots;
+    std::shared_ptr<const ItemModifier> modifier;
 };
 
 // A parser's complaint: CommandSyntaxException. `cursor` is where in the line (createWithContext),
@@ -277,6 +288,8 @@ struct Named {
     float eyes = 0;         // Entity.getEyeHeight
     u32 type = 0;           // its entity type
     std::vector<u8> shown;  // Entity.getDisplayName, as it is sent
+    // Of whom a line takes stacks (`/item ... from entity`): those that lie where it says, as Game::Slots::pack writes them.
+    std::vector<u8> stacks;
 };
 // Whom one selector of a line names.
 struct NamedList {
@@ -353,6 +366,8 @@ struct Invocation {
     u8 errand_from = 0;
     u32 errand_id = 0;
     bool reported = false;  // what was counted has been said, or is kept until it can be
+    // The stacks the line brings, where it is run by a game that cannot look for them itself (Errand::stacks).
+    const std::vector<u8>* stacks = nullptr;
     // The entity the command is about is its source's, which is in another dimension: nothing was done here,
     // and the line goes there (Game::run_line).
     bool away = false;
@@ -481,6 +496,9 @@ bool parse_block(std::string_view line, u32& cursor, bool predicate, BlockArg& o
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err);
 // NbtPathArgument.parse: up to the next space.
 bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& err);
+// SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.
+bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out, Error& err);
+bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 

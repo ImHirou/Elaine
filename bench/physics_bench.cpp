@@ -25,6 +25,8 @@
 #include "world/block.hpp"
 #include "world/generator.hpp"
 
+#include PROTO_GEN_ENTITIES_HPP
+
 namespace benchmark {
 
 namespace {
@@ -233,9 +235,29 @@ void scenarios(const char* where, std::initializer_list<const char*> blocks) {
     }
 }
 
+// Ghasts that drift low over a sea with lava in it. One is in a hundred and twenty-five blocks wherever it is, and asks about
+// every one of them, on each leg of its way, for as long as a section that it touches has lava in it, or a fire.
+void ghasts_adrift() {
+    constexpr const char* kName = "physics: ghasts adrift over lava";
+    if (!selected(kName)) return;
+    Field f;
+    f.clutter({"minecraft:lava"}, 25);
+    const phys::Kind& ghast = phys::living_kind(proto::gen::entity_type::kGhast);
+    std::vector<Thing> start = f.scatter(2.0, 6.0, 0.1, 0.0);
+    start.resize(500);
+    run(kName, start, 10, 40, [&](Thing& t, u32 i, u32 tick) {
+        if ((tick + i) % 4 == 0)  // GhastMoveControl: a push every few ticks, a tenth of a block, some way of its own
+            for (u32 a = 0; a < 3; ++a) t.m.vel[a] += ((i >> a) & 1 ? 0.0577 : -0.0577) * (a == 1 && (tick & 8) ? -1.0 : 1.0);
+        phys::living_tick(f.world, ghast, t.m, t.b);
+        t.m.pos[0] = std::fmod(t.m.pos[0] + kSide, kSide);  // around the patch, and on
+        t.m.pos[2] = std::fmod(t.m.pos[2] + kSide, kSide);
+    });
+}
+
 }  // namespace
 
 void physics_benchmarks() {
+    ghasts_adrift();
     scenarios("", {});
     scenarios(", clutter", {"minecraft:stone_slab", "minecraft:oak_stairs", "minecraft:white_carpet", "minecraft:chest",
                             "minecraft:stone", "minecraft:ice"});

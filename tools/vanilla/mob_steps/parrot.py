@@ -124,7 +124,13 @@ def record(p) -> dict:
         lock.sync()
         out.append((f"a hit {wait} ticks later", {"off": len(p.new_of("kParrot", known)), "shown": shown()}))
 
-    does = {"water": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:water"),
+    def falls() -> None:
+        for up in (1.2, 0.8, 0.4):
+            b.c.send("move_player_pos", struct.pack(">dddB", stood[0], y + up, stood[2], 0))
+            b.tick_end()        # (two places in one tick of a client are a kick)
+
+    does = {"a fall": falls,
+            "water": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:water"),
             "powder snow": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:powder_snow"),
             "a cobweb": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:cobweb"),
             "being creative": lambda: lock.console(f"gamemode creative {p.name_b}"),
@@ -146,7 +152,10 @@ def record(p) -> dict:
         facts["a tick later"] = len(off)
         facts["shown"] = shown()
         if off:
-            facts["how high"] = round(a.mobs[off[0]][1][1] - y, 3)
+            high = a.mobs[off[0]][1][1] - y
+            # (Of who falls: over where the server's own travel took them, which lies under where the client is, by how much goes by
+            # the loops of the server the three moves came in.)
+            facts["how high"] = round(high, 3) if reason != "a fall" else 0.4 + 0.3 - 1e-6 <= high < 0.4 + 0.7 - 0.078
             facts["is it"] = p.query("@e[type=minecraft:parrot,limit=1]", "UUID") == one
             facts["whose"] = p.query("@e[type=minecraft:parrot,limit=1]", "Owner") == p.query(p.name_b, "UUID")
             facts["Variant"] = p.query("@e[type=minecraft:parrot,limit=1]", "Variant")

@@ -276,7 +276,7 @@ void Game::stop_sleep_in_bed(u32 pi, bool forceful, bool update_list) {
         // with the head, neither leaving anything; BedBlock's is nothing.
         if ((bed_rule(info) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
         double stand[3];
-        if (!find_stand_up_position(bed, facing, ents_.yaw[pi], pose_size(pose::kStanding), stand)) {
+        if (!find_stand_up_position(bed, facing, ents_.yaw[pi], entity_type::kPlayer, stand)) {
             stand[0] = static_cast<double>(bed.x) + 0.5;
             stand[1] = static_cast<double>(bed.y + 1) + 0.1;
             stand[2] = static_cast<double>(bed.z) + 0.5;
@@ -333,10 +333,16 @@ double Game::sleep_height(BlockPos at) const {
     return static_cast<double>(info.alt[1]) / 16.0;
 }
 
+void Game::was_here(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (laid_.slot != slot) laid_ = {slot, ents_.x[row], ents_.z[row]};
+}
+
 // LivingEntity.setPosToBed: "bedPosition.getY() + sleepHeight + 0.125"
 bool Game::put_to_bed(u32 row, BlockPos bed) {
     const double height = sleep_height(bed);
     if (height < 0.0) return false;
+    was_here(row);
     put_at(row, static_cast<double>(bed.x) + 0.5, (static_cast<double>(bed.y) + height) + 0.125,
            static_cast<double>(bed.z) + 0.5);
     return true;
@@ -372,14 +378,13 @@ void Game::get_up(u32 row) {
         if (bed_occupied(state, info)) set_block(bed, static_cast<BlockState>(state + props::bed::kOccupiedStride));
         if ((bed_rule(info) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
         if ((row = ents_.by_slot(slot)) == kNone) return;
-        // "findStandUpPosition(getType(), ..)": a place for one of its type - a young one's is a grown one's.
-        const entity_type::Info& type = entity_type::kInfo[ents_.type[row]];
         double stand[3];
-        if (!find_stand_up_position(bed, facing, ents_.yaw[row], {type.width, type.height, type.eye_height}, stand)) {
+        if (!find_stand_up_position(bed, facing, ents_.yaw[row], ents_.type[row], stand)) {
             stand[0] = static_cast<double>(bed.x) + 0.5;
             stand[1] = static_cast<double>(bed.y + 1) + 0.1;
             stand[2] = static_cast<double>(bed.z) + 0.5;
         }
+        was_here(row);
         put_at(row, stand[0], stand[1], stand[2]);
         ents_.yaw[row] = look_at_yaw(stand, bed);
         ents_.pitch[row] = 0;
@@ -418,8 +423,8 @@ u32 Game::villager_in_bed(BlockPos bed) const {
 // AbstractBedBlock.findStandUpPosition: a place beside the bed - the side its sleeper looks to
 // first, round the foot, round the head - or on it; one that does not hurt, if there is one.
 // Over another bed (isBunkBed) the places beside the lower one come before the ones on this.
-// `size`: that of its sleeper's type as it stands (EntityType.getDimensions).
-bool Game::find_stand_up_position(BlockPos head, u32 forward, float yaw, const PoseSize& size, double out[3]) const {
+// `type`: its sleeper's - a young one's is a grown one's (EntityType.getDimensions).
+bool Game::find_stand_up_position(BlockPos head, u32 forward, float yaw, u32 type, double out[3]) const {
     static constexpr u8 kClockwise[6] = {0, 0, world::kEast, world::kWest, world::kNorth, world::kSouth};
     const u32 right = kClockwise[forward];
     // Direction.isFacingAngle
@@ -437,7 +442,7 @@ bool Game::find_stand_up_position(BlockPos head, u32 forward, float yaw, const P
     const i32 on[2][2] = {{0, 0}, {-fx, -fz}};
     const auto among = [&](BlockPos from, const i32(*offsets)[2], u32 n, bool check_dangerous) {
         for (u32 i = 0; i < n; ++i)
-            if (safe_dismount_location({from.x + offsets[i][0], from.y, from.z + offsets[i][1]}, check_dangerous, size, out))
+            if (safe_dismount_location({from.x + offsets[i][0], from.y, from.z + offsets[i][1]}, check_dangerous, type, out))
                 return true;
         return false;
     };
@@ -450,8 +455,9 @@ bool Game::find_stand_up_position(BlockPos head, u32 forward, float yaw, const P
 }
 
 // DismountHelper.findSafeDismountLocation: on the floor of the block at `at` - what stands in it, or what the block below
-// reaches up to - if one of this size has room there. (What is dangerous is so to a player, and to a villager.)
-bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, const PoseSize& size, double out[3]) const {
+// reaches up to - if one of this type has room there; a player not in a portal of the end or a gateway. (What is dangerous is so
+// to a player, and to a villager.)
+bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, u32 type, double out[3]) const {
     namespace st = world::state;
     const BlockState in = state_for_client(at), below = state_for_client({at.x, at.y - 1, at.z});
     if (check_dangerous && (st::kStand[in] & st::kStandDangerous)) return false;
@@ -459,8 +465,11 @@ bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, const PoseS
     if (std::isinf(floor) || floor >= 1.0) return false;  // isBlockFloorValid
     if (check_dangerous && floor <= 0.0 && (st::kStand[below] & st::kStandDangerous)) return false;
     const double x = static_cast<double>(at.x) + 0.5, y = static_cast<double>(at.y) + floor, z = static_cast<double>(at.z) + 0.5;
-    if (!world::no_collision(world_, world::entity_box(x, y, z, size.width, size.height))) return false;
-    if ((st::kStand[in] | st::kStand[state_for_client({at.x, at.y + 1, at.z})]) & st::kStandNoSpawn) return false;
+    const entity_type::Info& its = entity_type::kInfo[type];
+    if (!world::no_collision(world_, world::entity_box(x, y, z, its.width, its.height))) return false;
+    if (type == entity_type::kPlayer &&
+        ((st::kStand[in] | st::kStand[state_for_client({at.x, at.y + 1, at.z})]) & st::kStandNoSpawn))
+        return false;
     out[0] = x, out[1] = y, out[2] = z;
     return true;
 }
@@ -501,7 +510,7 @@ bool Game::find_respawn_place(const Player::Respawn& r, double out[3], float& ya
     const BlockInfo& info = world::block_info_of(state);
     if (info.kind == block_kind::kBed &&
         bed_rule_allows((bed_rule(info) >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask)) {
-        if (!find_stand_up_position(r.pos, bed_facing(state, info), r.yaw, pose_size(pose::kStanding), out)) return false;
+        if (!find_stand_up_position(r.pos, bed_facing(state, info), r.yaw, entity_type::kPlayer, out)) return false;
         yaw = look_at_yaw(out, r.pos);
         pitch = 0.0f;
         return true;

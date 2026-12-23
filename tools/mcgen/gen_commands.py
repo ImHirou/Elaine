@@ -30,7 +30,7 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:entity_anchor", "minecraft:resource", "minecraft:time", "minecraft:nbt_compound_tag",
                   "minecraft:nbt_tag", "minecraft:nbt_path", "minecraft:component", "minecraft:gamemode",
                   "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:swing_animation",
-                  "minecraft:dimension"]
+                  "minecraft:dimension", "minecraft:slot_source", "minecraft:loot_modifier"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.

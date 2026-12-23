@@ -4,8 +4,12 @@
 // classes. The cases are worked by hand from the jar's code.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -231,6 +235,11 @@ TEST(Ghasts, TooFarIsNowhere) {
     g.to(1.0e9, kHigh, 0.5);
     g.tick();
     EXPECT_EQ(g.mind.move_op, ai::kMoveWait);
+    // ...and so is no place at all.
+    g.duration = 0;
+    g.to(0.5, kHigh, std::numeric_limits<double>::quiet_NaN());
+    g.tick();
+    EXPECT_EQ(g.mind.move_op, ai::kMoveWait);
 }
 
 // ---------------------------------------------------------------------------- whether the way is free
@@ -243,6 +252,45 @@ struct Way {
         return phys::way_is_free(sky.world, phys::living_kind(entity_type::kGhast), from, travel, how);
     }
 };
+
+// What a tick asks the blocks about is every one that its box is in on the way, a leg along each axis - once. (Of a body this
+// wide they are looked up by a bit each and not in a list: phys::blocks_between.)
+TEST(Ghasts, EveryBlockOfTheirWayIsAskedOnce) {
+    Sky sky;
+    for (i32 x = -9; x <= 9; ++x)
+        for (i32 y = kHigh - 6; y <= kHigh + 10; ++y)
+            for (i32 z = -9; z <= 9; ++z)
+                if (((x * 7 + y * 3 + z * 5) % 3 + 3) % 3 == 0) sky.put(x, y, z, "minecraft:cobweb");
+    struct Flight {
+        std::array<double, 3> from, to;
+        bool z_first;
+    };
+    for (const Flight& way : {Flight{{0.3, 0.2, 0.4}, {2.7, -1.3, 3.6}, true}, Flight{{0.5, 1.0, 0.5}, {-2.0, 3.0, -0.75}, false},
+                              Flight{{-1.0, 0.0, 2.0}, {-1.0, 0.0, 2.125}, true}}) {
+        phys::Body b;
+        b.finals = 1;
+        b.last[0].ordered = true, b.last[0].z_first = way.z_first;
+        std::copy_n(way.from.data(), 3, b.last[0].from), std::copy_n(way.to.data(), 3, b.last[0].to);
+        std::set<std::array<i32, 3>> wanted;
+        std::array<double, 3> at = way.from;
+        for (const u32 axis : {1u, way.z_first ? 2u : 0u, way.z_first ? 0u : 2u}) {
+            i32 lo[3], hi[3];
+            for (u32 a = 0; a < 3; ++a) {
+                const double end = a == axis ? way.to[a] : at[a], under = a == 1 ? 0.0 : 2.0, over = a == 1 ? 4.0 : 2.0;
+                lo[a] = static_cast<i32>(std::floor(std::min(at[a], end) - under + 1.0e-5));
+                hi[a] = static_cast<i32>(std::floor(std::max(at[a], end) + over - 1.0e-5));
+            }
+            for (i32 x = lo[0]; x <= hi[0]; ++x)
+                for (i32 y = lo[1]; y <= hi[1]; ++y)
+                    for (i32 z = lo[2]; z <= hi[2]; ++z)
+                        if (!world::is_air(sky.dim.block(x, y, z))) wanted.insert({x, y, z});
+            at[axis] = way.to[axis];
+        }
+        const auto found = phys::cells_passed(sky.world, phys::living_kind(entity_type::kGhast), b);
+        EXPECT_EQ(found.size(), wanted.size()) << way.to[0];
+        EXPECT_EQ((std::set<std::array<i32, 3>>(found.begin(), found.end())), wanted) << way.to[0];
+    }
+}
 
 // Its box is from -1.5 to 2.5 across: a block in x 3 is beside a way along z, one in x 2 in it - and what is up to its middle
 // alone in a cell, and lower than its feet, lets it by.

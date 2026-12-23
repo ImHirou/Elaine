@@ -11,6 +11,7 @@
 #include "item/codec.hpp"
 #include "item/container.hpp"
 #include "proto/wire.hpp"
+#include "server/items/trades.hpp"
 #include "server/mobs/gossips.hpp"
 #include "server/mobs/villager.hpp"
 
@@ -19,6 +20,7 @@
 
 namespace {
 
+using item::ItemStack;
 using server::Gossips;
 namespace v = proto::gen::mobs::villager;
 namespace it = proto::gen::item;
@@ -127,19 +129,57 @@ TEST(Gossips, OnlyWhatIsDrawnIsTold) {
 // A tag may say any number above nought (GossipEntry.CODEC: POSITIVE_INT).
 TEST(Gossips, ATagsNumbersAreAnyNumber) {
     Gossips g;
-    g.put(kAlex, v::kGossipMinorNegative, 1000);
+    g.read({{kAlex, v::kGossipMinorNegative, 1000}});
     EXPECT_EQ(g.reputation(kAlex), -1000) << "nothing holds it to the most there is";
     g.add(kAlex, v::kGossipMinorNegative, 25);
     EXPECT_EQ(g.reputation(kAlex), -200) << "...before the next is added";
-    g.put(kSteve, v::kGossipMinorNegative, 0), g.put(kSteve, v::kGossipMinorNegative, -7);
-    EXPECT_EQ(g.entries().size(), 1u);
-    g.clear();
-    g.put(kAlex, v::kGossipMajorNegative, INT_MAX), g.put(kSteve, v::kGossipMajorPositive, INT_MAX);
+    g.read({{kSteve, v::kGossipMinorNegative, 0}, {kSteve, v::kGossipMinorNegative, -7}, {kSteve, Gossips::kKinds, 9}});
+    EXPECT_TRUE(g.empty()) << "none of the three is a gossip, and what it had heard before is over";
+    g.read({{kAlex, v::kGossipMajorNegative, INT_MAX}, {kSteve, v::kGossipMajorPositive, INT_MAX}});
     EXPECT_EQ(g.reputation(kSteve), INT_MAX - 4) << "2147483647 * 5, as an int of Java's goes round";
     Gossips to;
     EXPECT_EQ(to.transfer_from(g, Gossips::kMostTold, [](u32) { return 0u; }), 0u) << "a vanilla server stops at that draw";
     g.add(kSteve, v::kGossipMajorPositive, 20);
     EXPECT_EQ(of(g, kSteve, v::kGossipMajorPositive), 0) << "the sum went round, below two";
+    // A sum that goes round and comes back is a bound again: 2147483647, -2, 41. Of ranges in no order a search by halves comes
+    // upon the last of the three, whatever is drawn.
+    g.read({{kAlex, v::kGossipTrading, INT_MAX}, {kSteve, v::kGossipTrading, INT_MAX}, {kEfe, v::kGossipTrading, 43}});
+    u32 draw = 0;
+    const u32 drawn = to.transfer_from(g, Gossips::kMostTold, [&](u32 bound) {
+        EXPECT_EQ(bound, 41u);
+        return 4 * draw++;
+    });
+    EXPECT_EQ(drawn, 1u);
+    EXPECT_EQ(draw, Gossips::kMostTold);
+    ASSERT_EQ(to.entries().size(), 1u);
+    EXPECT_EQ(of(to, kEfe, v::kGossipTrading), 23);
+}
+
+TEST(Gossips, ATagMayNameAHundredThousand) {
+    // Backwards, and all of them once more: what is said last holds. (Each is looked for below: searched one by one, all
+    // this would take many seconds.)
+    constexpr u32 kMany = 100'000;
+    const auto who = [](u32 i) { return Uuid{i / 7, i % 7}; };
+    std::vector<Gossips::Said> said;
+    for (i32 round = 1; round <= 2; ++round)
+        for (u32 i = kMany; i-- > 0;) said.push_back({who(i), v::kGossipTrading, round * 10 + static_cast<i32>(i % 5)});
+    said.push_back({who(38), v::kGossipMajorPositive, 4});
+    Gossips g;
+    g.read(said);
+    ASSERT_EQ(g.entries().size(), kMany);
+    u32 wrong = 0;
+    for (u32 i = 0; i < kMany; ++i) wrong += g.reputation(who(i)) != 20 + static_cast<i32>(i % 5) + (i == 38 ? 5 * 4 : 0);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_EQ(g.reputation(who(kMany)), 0);
+    // One more that it hears of has its place among them, and leaves it.
+    const Uuid new_one{3, 9};
+    g.add(new_one, v::kGossipTrading, 2);
+    EXPECT_EQ(g.entries().size(), kMany + 1);
+    EXPECT_EQ(g.reputation(new_one), 2);
+    EXPECT_EQ(g.reputation(who(3 * 7 + 6)), 22) << "...and its neighbours theirs";
+    EXPECT_EQ(g.reputation(who(4 * 7)), 23);
+    g.add(new_one, v::kGossipTrading, -1);
+    EXPECT_EQ(g.entries().size(), kMany);
 }
 
 // VillagerProfession.bootstrap
@@ -157,6 +197,37 @@ TEST(Villager, WhatATradeAsksAndMinds) {
     EXPECT_EQ(v::kProfessions[job::kLibrarian].work_sound, proto::gen::sound::kEntityVillagerWorkLibrarian);
 }
 
+// data/minecraft/villager_trade/fisherman/5/*: an emerald for four pufferfish, or for a boat - of the wood of where it is from
+// (merchant_predicate: its VILLAGER_VARIANT).
+TEST(Villager, SomeOfItsTradesAreOfItsKindAlone) {
+    namespace from = proto::gen::villager_type;
+    const ItemStack no_tool;
+    server::loot::Context ctx{world::kAir,
+                              &no_tool,
+                              false,
+                              nullptr,
+                              [](void*, i32) { return world::kAir; },
+                              [](void*) { return 0.0f; },
+                              [](void*, u32) { return 0u; }};  // (always the first that is left)
+    ctx.next_bool = [](void*) { return false; };
+    const auto asks = [&](u32 kind) {
+        item::Offers offers;
+        server::trades::add_offers(ctx, server::trades::set_of(job::kFisherman, 5), static_cast<u8>(kind), offers);
+        std::vector<u32> items;
+        for (const item::Offer& o : offers) items.push_back(o.a.shown.item());
+        return items;
+    };
+    using Items = std::vector<u32>;
+    EXPECT_EQ(asks(from::kPlains), (Items{it::kPufferfish, it::kOakBoat}));
+    EXPECT_EQ(asks(from::kTaiga), (Items{it::kPufferfish, it::kSpruceBoat}));
+    EXPECT_EQ(asks(from::kSnow), (Items{it::kPufferfish, it::kSpruceBoat}));
+    EXPECT_EQ(asks(from::kDesert), (Items{it::kPufferfish, it::kJungleBoat}));
+    EXPECT_EQ(asks(from::kJungle), (Items{it::kPufferfish, it::kJungleBoat}));
+    EXPECT_EQ(asks(from::kSavanna), (Items{it::kPufferfish, it::kAcaciaBoat}));
+    EXPECT_EQ(asks(from::kSwamp), (Items{it::kPufferfish, it::kDarkOakBoat}));
+    EXPECT_EQ(asks(server::trades::kNoKind), Items{it::kPufferfish}) << "a boat is asked for by no trader who is no villager";
+}
+
 TEST(Villager, WhatALevelTakes) {
     // NEXT_LEVEL_XP_THRESHOLDS: getMaxXpPerLevel(level) is the one behind it.
     static constexpr int kSteps[] = {0, 10, 70, 150, 250};
@@ -166,16 +237,39 @@ TEST(Villager, WhatALevelTakes) {
 // VILLAGER_FOOD, as an item has it (reports/item_components), and as a stack says otherwise.
 TEST(Villager, WhatFeedsOne) {
     item::load_defaults();
-    const auto nutrition = [](const item::ItemStack& s) {
-        const item::Patches::Found f = item::effective(s, proto::gen::component::kVillagerFood);
-        if (f.state != item::Patches::State::kSet) return 0u;
-        proto::Reader r(f.value.data(), f.value.size());
-        return r.varint();
+    const auto food = [](u32 what) { return server::Villagers::food_of(ItemStack(what, 1)); };
+    EXPECT_EQ(food(it::kBread), 4);
+    for (const u32 crop : {it::kPotato, it::kCarrot, it::kBeetroot}) EXPECT_EQ(food(crop), 1) << crop;
+    for (const u32 other : {it::kWheat, it::kWheatSeeds, it::kBoneMeal, it::kApple, it::kStick})
+        EXPECT_EQ(food(other), 0) << other;
+    EXPECT_EQ(server::Villagers::food_of({}), 0);
+    // A stack may say otherwise of itself: `villager_food={nutrition:6}`, and `!villager_food`.
+    const auto with = [](u32 what, auto&& change) {
+        item::PatchBuilder patch;
+        change(patch);
+        item::PatchId id = 0;
+        EXPECT_EQ(patch.build(id), item::Verdict::kOk);
+        return ItemStack(what, 1, id);
     };
-    EXPECT_EQ(nutrition(item::ItemStack(it::kBread, 1)), 4u);
-    for (const u32 crop : {it::kPotato, it::kCarrot, it::kBeetroot}) EXPECT_EQ(nutrition(item::ItemStack(crop, 1)), 1u) << crop;
-    for (const u32 other : {it::kWheat, it::kWheatSeeds, it::kBoneMeal, it::kApple})
-        EXPECT_EQ(nutrition(item::ItemStack(other, 1)), 0u) << other;
+    const u8 six = 6;
+    EXPECT_EQ(
+        server::Villagers::food_of(with(it::kStick, [&](auto& p) { p.set(proto::gen::component::kVillagerFood, {&six, 1}); })),
+        6);
+    EXPECT_EQ(server::Villagers::food_of(with(it::kBread, [](auto& p) { p.remove(proto::gen::component::kVillagerFood); })), 0);
+}
+
+// Villager.getBreedOffspring: "biomeRoll < 0.5 ? byBiome(..) : biomeRoll < 0.75 ? getVillagerData().type() : partner..type()"
+TEST(Villager, WhoseKindAChildIsOf) {
+    namespace from = proto::gen::villager_type;
+    const auto of_draw = [](double roll) {
+        return server::Villagers::kind_of_child(roll, from::kSnow, from::kDesert, from::kSwamp);
+    };
+    EXPECT_EQ(of_draw(0.0), from::kSnow);
+    EXPECT_EQ(of_draw(0.4999999), from::kSnow);
+    EXPECT_EQ(of_draw(0.5), from::kDesert);
+    EXPECT_EQ(of_draw(0.7499999), from::kDesert);
+    EXPECT_EQ(of_draw(0.75), from::kSwamp);
+    EXPECT_EQ(of_draw(0.9999999), from::kSwamp);
 }
 
 TEST(Villager, EightStacks) {
@@ -183,9 +277,6 @@ TEST(Villager, EightStacks) {
     has[1] = item::ItemStack(it::kWheat, 5), has[3] = item::ItemStack(it::kBread, 2), has[6] = item::ItemStack(it::kWheat, 4);
     EXPECT_EQ(item::count_of(has, it::kWheat), 9);
     EXPECT_EQ(item::count_of(has, it::kBoneMeal), 0);
-    static constexpr unsigned short kWants[] = {it::kBoneMeal, it::kBread}, kOther[] = {it::kBoneMeal};
-    EXPECT_TRUE(item::has_any_of(has, kWants));
-    EXPECT_FALSE(item::has_any_of(has, kOther));
     // removeItemType goes from the last slot to the first.
     EXPECT_EQ(item::remove_type(has, it::kWheat, 6), 6u);
     EXPECT_TRUE(has[6].empty());

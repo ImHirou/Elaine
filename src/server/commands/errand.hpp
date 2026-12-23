@@ -45,6 +45,9 @@ struct Errand final : Parcel {
     // kAct: the game that says what was done, and how many games' counts it waits for (the others: none).
     u8 voice = 0;
     u8 counts = 0;
+    // ...and what the line brings along (`/item ... from`): stacks that the coordinator found and changed, once for all that are
+    // given them (Game::Slots::pack).
+    std::vector<u8> stacks;
     // kActed
     u32 count = 0;
     i32 amount = 0;          // what is summed beside the count (text::Text::kSumHole), where there is that

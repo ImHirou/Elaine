@@ -196,8 +196,11 @@ void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
     finalize_raider(row, reason);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/raids.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
-    if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed
-        ents_.make_cold(row).bits |= entity::cold::kLeftHanded;
+    // "setLeftHanded(random.nextFloat() < 0.05f)": either way, for one that somebody has become, or that a tag described, may be
+    // so already.
+    const bool left = random_float() < 0.05f;
+    if (const entity::Cold* const c = ents_.cold(row); left != (c && (c->bits & entity::cold::kLeftHanded))) {
+        ents_.make_cold(row).bits ^= entity::cold::kLeftHanded;
         ents_.dirty[row] |= 1u << gen::entity_data::mob::kMobFlags;
     }
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
@@ -262,6 +265,7 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
     // AbstractSkeleton.onEquipItem, of whichever slot: "reassessWeaponGoal()" - its bow goal, or its melee goal, by what
     // it holds now; one that runs is stopped.
     if (set && row >= players_.size()) reassess_weapon(row);
+    if (const auto fn = hooks_of(ents_.type[row]).equipped; UNLIKELY(fn != nullptr)) fn(*this, row, before, now);
     std::vector<item::Given> given;
     // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {

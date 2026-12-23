@@ -16,6 +16,7 @@
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/pickup.hpp"
 #include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
@@ -301,8 +302,10 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             for (u32 a = 0; a < 3; ++a) seat[a] = seat[a] + more[a];
             break;
         }
-        case gr::kSeatCube:  // AbstractCubeMob: "dimensions.height() - 0.015625 * getSize() * scale" (all of size one here)
-            seat[1] = static_cast<double>(size_of(vehicle).height) - 0.015625;
+        case gr::kSeatCube:  // AbstractCubeMob: "(double) dimensions.height() - 0.015625 * (double) getSize() * (double) scale"
+            // ("getScale() * getAgeScale()": of a sulfur cube that is young a half.)
+            seat[1] = static_cast<double>(size_of(vehicle).height) -
+                      0.015625 * static_cast<double>(CubeCode::size(*this, vehicle)) * (young ? 0.5 : 1.0);
             break;
         case gr::kSeatBoat: {  // AbstractBoat
             const bool chest = v.room == 1;
@@ -323,14 +326,16 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             [[fallthrough]];
         default: {
             // Its points go with its size (EntityDimensions.scale: "attachments.scale(...)"): a salmon's and a pufferfish's, a
-            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs has a box of its own
-            // (DIGGING_DIMENSIONS), which says of no point: its top.
+            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs, and a warden that digs or comes up,
+            // has a box of its own (DIGGING_DIMENSIONS; "EntityDimensions.fixed(..)"), which says of no point: its top.
             const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
                                 : UNLIKELY(jumps_small(vehicle)) ? 0.7f
                                                                  : scale_by_class(vehicle);
             phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
             const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
-            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
+            const u8 pose = ents_.pose[vehicle];
+            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging) ||
+                         (type == entity_type::kWarden && (pose == gen::pose::kDigging || pose == gen::pose::kEmerging))))
                 seat[1] = static_cast<double>(size_of(vehicle).height);
         }
     }
@@ -740,10 +745,14 @@ void Game::fall_to_passengers(u32 row, double distance, float modifier, u32 type
 // ---------------------------------------------------------------------------- pushed
 
 // Entity.isPushable: a boat and a cart always; a horse while nobody sits on it; else what lives, and stands where something ticks
-// - but who holds on to a wall, a spectator and an armor stand (LivingEntity.isPushable).
+// - but who holds on to a wall, a spectator and an armor stand (LivingEntity.isPushable), a creaking that may not move, and
+// whoever's class says otherwise (ClassHooks::pushable: a warden in the ground).
 bool Game::pushable(u32 row) const {
     if (entity::is_hull(ents_.type[row])) return true;
     if (!living(row)) return false;
+    if (const auto fn = hooks_of(ents_.type[row]).pushable; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row); says != Answer::kSuper) return says == Answer::kYes;
+    if (UNLIKELY(creaking_frozen(row))) return false;
     if (gp::kEntity[ents_.type[row]].pushed_anyhow) return !is_vehicle(row);
     if (gp::kFlight[ents_.type[row]].never_pushed) return false;  // Bat.isPushable
     const u32 slot = ents_.slot[row];
@@ -759,7 +768,8 @@ void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) 
                         push_cell_of(box.max[2] + reach), [&](u32 slot) {
                             const u32 row = ents_.by_slot(slot);
                             if (slot == but || (row < players_.size() && players_[row].spectator())) return;
-                            if (pushable(row) && world::intersects(box, box_of(row))) out.push_back(slot);
+                            if (pushable(row) && world::intersects(box, box_of(row)) && !out_of_sections(row, box))
+                                out.push_back(slot);
                         });
 }
 
@@ -982,7 +992,8 @@ std::array<double, 3> Game::known_speed(u32 row) const {
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
 }
 
-// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more).
+// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more) - and who pushes a sulfur
+// cube, sitting on what they do not steer.
 void Game::ask_known_speeds() {
     if (speeds_until_ == 0 || speeds_until_ < entity_tick_) speeds_from_ = std::max<u64>(entity_tick_, 1);
     speeds_until_ = entity_tick_ + 2;

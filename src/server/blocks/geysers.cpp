@@ -129,7 +129,7 @@ void Game::entities_touching(const world::Aabb& box, bool living_only) {
         if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone) || dead_or_dying(pi)) continue;
         if (world::intersects(box_of(pi), box)) geyser_rows_.push_back(pi);
     }
-    const auto meets = [&](u32 row) { return world::intersects(box_of(row), box); };
+    const auto meets = [&](u32 row) { return world::intersects(box_of(row), box) && !out_of_sections(row, box); };
     if (push_grid_.size() > np) {
         const double wide = static_cast<double>(push_half_width_);
         push_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),

@@ -5,11 +5,11 @@
 // mob_zombie_villager.cpp's: what it is goes over as its tag has it (`write`, `loaded`).
 //
 // What is another here than in vanilla:
-//   * what it has heard is told and saved in the order it was heard in, not in a hash map's (gossips.hpp);
+//   * what it has heard is told and saved in the order of whose it is, not in a hash map's (gossips.hpp);
 //   * a place it holds in another dimension is free a loop later (Game::release_place).
 //
-// What is NOT here: the statistic TALKED_TO_VILLAGER, and the two lines of vanilla's log, of one that dies and of one that is
-// struck by lightning.
+// What is NOT here: the statistic TALKED_TO_VILLAGER, the two lines of vanilla's log, of one that dies and of one that is struck
+// by lightning, and what postDataManipulated does behind a change by /data, which only reads here.
 #include "server/mobs/villager.hpp"
 
 #include <algorithm>
@@ -91,9 +91,6 @@ i32 Villagers::xp(const Game& g, u32 row) {
     const VillagerOwn* const own = own_of(g, row);
     return own ? own->xp : 0;
 }
-void Villagers::set_xp(Game& g, u32 row, i32 xp) {
-    if (VillagerOwn* const own = own_of(g, row)) own->xp = xp;
-}
 
 std::span<const unsigned short> Villagers::asks_for(u32 profession) {
     const of_villager::Profession& p = of_villager::kProfessions[profession];
@@ -141,10 +138,6 @@ i32 Villagers::food_points(const Game& g, u32 row) {
 }
 bool Villagers::wants_more_food(const Game& g, u32 row) { return food_points(g, row) < kBreedingFood; }
 bool Villagers::has_excess_food(const Game& g, u32 row) { return food_points(g, row) >= 2 * kBreedingFood; }
-bool Villagers::has_farm_seeds(const Game& g, u32 row) {
-    return std::ranges::any_of(
-        carried(g, row), [](const ItemStack& s) { return !s.empty() && base::among(of_villager::kPlantableSeeds, s.item()); });
-}
 
 // InventoryCarrier.pickUpItem, of what it wants and has room for one of (`wants`): as much of it as goes in, and the rest lies
 // on.
@@ -185,9 +178,8 @@ bool Villagers::can_breed(const Game& g, u32 row) {
 bool Villagers::offspring(Game& g, u32 row, u32 partner, Game::Offspring& young) {
     const double roll = g.random_double();
     const BlockPos at = block_position(g.ents_, row);
-    young.of_class[0] = roll < 0.5    ? static_cast<i64>(kind_of_biome(g.biome_at(at.x, at.y, at.z)))
-                        : roll < 0.75 ? i64{data(g, row).type}
-                                      : i64{data(g, partner).type};
+    young.of_class[0] =
+        kind_of_child(roll, kind_of_biome(g.biome_at(at.x, at.y, at.z)), data(g, row).type, data(g, partner).type);
     return true;
 }
 void Villagers::born(Game& g, u32 row, const Game::Offspring& young) {
@@ -390,6 +382,7 @@ void Villagers::update_special_prices(Game& g, u32 row, u32 pi) {
 
 void Villagers::update_demand(Game& g, u32 row) {
     for (item::Offer& o : *g.offers_of(row)) o.update_demand();
+    g.miss_due_offers(row, 1);
 }
 
 // catchUpDemand: "missedUpdates = 2 - numberOfRestocksToday; if (missedUpdates > 0) for (offer) offer.resetUses(); for (i <
@@ -424,7 +417,9 @@ bool Villagers::should_restock(Game& g, u32 row) {
     if (new_day) {
         own->last_restock = now;
         // resetNumberOfRestocks: "catchUpDemand(); numberOfRestocksToday = 0"
-        catch_up_demand(*g.offers_of(row), java_sub(2, own->restocks_today));
+        const i32 missed = java_sub(2, own->restocks_today);
+        catch_up_demand(*g.offers_of(row), missed);
+        g.miss_due_offers(row, std::max(missed, 0));
         if (const u32 pi = g.trading_player(row); pi != kNone) update_special_prices(g, row, pi);
         own->restocks_today = 0;
     }
@@ -534,17 +529,18 @@ void Villagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
     if (const auto fn = above<&ClassHooks::loaded>(m.type, mobs::kClassVillager)) fn(g, row, m, tag);
     VillagerOwn& own = server::own<VillagerOwn>(m, mobs::kClassVillager);
     own.food_level = byte_or(tag, "FoodLevel", 0);
-    own.gossips.clear();
     // GossipContainer.CODEC: a list of {Target: a UUID, Type: a GossipType, Value: more than nought}; what is none of those is
     // left out, and the others are read (TagValueInput.read).
+    std::vector<Gossips::Said> said;
     if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
         for (const nbt::Tag e : gossips.elements()) {
             Uuid of;
             const nbt::Tag kind = e.type == nbt::kCompound ? e.get("Type") : nbt::Tag{}, value = e.get("Value");
             if (kind.type != nbt::kString || !value.numeric() || !uuid_of(e.get("Target"), of)) continue;
             for (u32 k = 0; k < Gossips::kKinds; ++k)
-                if (kind.str() == Gossips::kind(k).name) own.gossips.put(of, k, value.as_int());
+                if (kind.str() == Gossips::kind(k).name) said.push_back({of, k, value.as_int()});
         }
+    own.gossips.read(std::move(said));
     own.xp = int_or(tag, "Xp", 0);
     own.last_restock = long_or(tag, "LastRestock", 0);
     own.last_gossip_decay = long_or(tag, "LastGossipDecay", 0);

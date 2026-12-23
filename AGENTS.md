@@ -251,17 +251,21 @@ changing that area:
 
 | File | Covers |
 |---|---|
-| `commands.md`, `chat.md`, `time.md` | a command and its arguments; whatever reaches a client's chat; clocks and the weather |
+| `commands.md`, `chat.md`, `time.md` | a command and its arguments, a game rule; whatever reaches a client's chat; clocks and the weather |
 | `physics.md` | `src/phys`, what is at rest, recordings |
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |
-| `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, a class's own code, the build order; the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
+| `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, a class's own code and its hooks, a family of mobs in files of its own; the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
 | `mob-brains.md` | a mob whose class makes a `Brain`: the engine and its tables (`gen_brains.BRAINS`), what it remembers and sees, a long jump, entering one, what a test of one has to know |
-| `spawning.md` | mobs that come by themselves: what makes a type spawn (a mind, and its rules entered in `gen_spawning.RULES`), the order of a tick, the caps, a new chunk's herds, the probe |
+| `spawning.md` | mobs that come by themselves: what makes a type spawn (a mind, and its rules entered in `gen_spawning.RULES`), the order of a tick, the caps, a new chunk's herds, the spawners with a clock of their own, the probe |
+| `taming.md` | whose a mob is, what is tame: the one way to tame, feed, tell to sit; how it follows, whom it defends; who sits on a player's shoulder; what a class that may be tame enters |
+| `trading.md` | who sells: offers and prices, a class that sells and what it calls, the screen, a map among the offers, the wandering trader |
+| `villages.md` | points of interest and what a village is: how one is asked for, held and given back; who lives by it; `poi.bin` |
+| `raids.md` | a raid and a patrol: whose it is, what a raider's class has to do, an illager that casts spells, `raids.bin` |
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |
 | `redstone.md` | signals as tables, the update order that is not improved, pistons, hoppers, rails, the probe sections and the benchmark |
-| `game-events.md` | game events and vibrations: how one is posted, who listens, the sensors, the shrieker |
+| `game-events.md` | game events and vibrations: how one is posted, who listens, a mob that listens, the sensors, the shrieker and the warden |
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
