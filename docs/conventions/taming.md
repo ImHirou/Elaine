@@ -74,8 +74,7 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
    mobInteract(player, hand); if (!interactionResult.consumesAction() && isOwnedBy(player)) setOrderedToSit(...)`" - asks
    `Game::mob_interact_shared(pi, row, hand)`, which is "`super.`", and answers for good. (Food for one that is whole has it fall in
    love; one that sat down before `Animal`'s hand would never.) Ask for the row by its slot behind it.
-4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
-   among the keys kept unread (`kUnread`, entity_tags.cpp).
+4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type.
 5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.
 
 ## On a shoulder

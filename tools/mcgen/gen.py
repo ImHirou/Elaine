@@ -2151,11 +2151,10 @@ namespace block_flag {
                         for i, what, power, unc, name in shots) +
                 "};\n}  // namespace dispenser\n\n")
     # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
-    # copper golem (CopperGolem.readyForShearing), what a young cube eats out of a hand.
+    # copper golem (CopperGolem.readyForShearing).
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
-                             ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing"),
-                             ("kSulfurCubeFood", "sulfur_cube_food", "SulfurCube.isFood")):
+                             ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing")):
         if not item_tags.get(f"minecraft:{tag}"):
             die(f"the item tag #{tag} is gone, or empty: {what} asked it - read it again")
         ids = sorted(item_tags[f"minecraft:{tag}"])

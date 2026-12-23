@@ -384,7 +384,8 @@ void Game::pickable_in(const world::Aabb& area, std::vector<u32>& rows) {
         grid.for_each(push_cell_of(area.min[0] - reach), push_cell_of(area.min[2] - reach), push_cell_of(area.max[0] + reach),
                       push_cell_of(area.max[2] + reach), [&](u32 slot) {
                           const u32 row = ents_.by_slot(slot);
-                          if (row != kNone && world::intersects(area, box_of(row))) rows.push_back(row);
+                          if (row != kNone && world::intersects(area, box_of(row)) && !out_of_sections(row, area))
+                              rows.push_back(row);
                       });
     };
     in_grid(push_grid_, push_half_width_);

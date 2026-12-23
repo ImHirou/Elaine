@@ -9,12 +9,10 @@
 //     an animal of its kind looks like: an axolotl's and a tropical fish's variant, a salmon's size, how far a pufferfish is
 //     blown up, a tadpole's age (entity::Cold::figure, entity/bucketed.hpp) - and that it was in a bucket (Cold::from_bucket)
 //
-// A fish, a tadpole and an axolotl think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp): what their minds make of
+// They all think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp, mob_sulfur_cube.cpp): what their minds make of
 // it - that one that was in a bucket is never removed for being far from everybody, that an axolotl's bucket keeps for how long
-// it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. A cube has no mind here, so what comes
-// out of its bucket is what /summon makes: it stays where it is put. That it has no gravity is not known of it (it has the flag
-// here as it is): no bucket says so. A sulfur cube is of size one (gen_attributes.py), so a grown one comes out as small as a
-// young one. Nor are here: statistics and advancements.
+// it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. That one has no gravity is not known of
+// it as it comes out: no bucket says so. Nor are here: statistics and advancements.
 #include <cmath>
 
 #include "base/log.hpp"

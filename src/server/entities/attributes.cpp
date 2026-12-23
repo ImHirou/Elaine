@@ -262,6 +262,7 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
     // AbstractSkeleton.onEquipItem, of whichever slot: "reassessWeaponGoal()" - its bow goal, or its melee goal, by what
     // it holds now; one that runs is stopped.
     if (set && row >= players_.size()) reassess_weapon(row);
+    if (const auto fn = hooks_of(ents_.type[row]).equipped; UNLIKELY(fn != nullptr)) fn(*this, row, before, now);
     std::vector<item::Given> given;
     // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {

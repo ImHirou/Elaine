@@ -192,15 +192,10 @@ void Game::make_mind(u32 slot) {
     if (UNLIKELY(type.nav_length != 0.0f))
         ai::nav_set_required_length(m->nav, type.nav_length, static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange)));
     if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
-    // The goals its classes add and take away are not there until one of them says so (mob_made).
-    m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
+    register_goals(*m);
     m->absent_targets = ((1u << type.late_targets) - 1u) << (type.target_count - type.late_targets);
-    const auto made = [&](u32 first, u32 count) {
-        for (u32 i = first; i < first + count; ++i)
-            if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
-    };
-    made(type.goals, type.goal_count);
-    made(type.targets, type.target_count);
+    for (u32 i = type.targets; i < type.targets + u32{type.target_count}; ++i)
+        if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
     m->index = static_cast<u32>(minds_.size());
     minds_.push_back(m);
     mind_of_slot_[slot] = m;
@@ -227,7 +222,8 @@ void Game::remove_goals(MobTick& t) {
     }());
 }
 
-// Mob.registerGoals, of one whose goals were removed: they are new ones, with nothing in their fields.
+// Mob.registerGoals, but for whom it is after: of a new mind, and of one whose goals were removed - they are new ones, with
+// nothing in their fields. (Those its classes add and take away are not there until one of them says so: mob_made.)
 void Game::register_goals(ai::Mind& m) {
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     const Layout& lay = layout();
@@ -357,7 +353,7 @@ ai::NavEnv Game::nav_env() {
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, as its class has it: Entity's own or - a Breeze's - as high as its eyes. No
-// type that thinks has a row that says another (a SulfurCube's class does).
+// type that thinks has a row that says another (a SulfurCube's class says its own behind it: ClassHooks::body).
 static_assert([] {
     for (u32 type = 0; type < entity_type::kCount; ++type)
         if (mobs::kMobOf[type] != mobs::kNoMob &&
@@ -372,11 +368,16 @@ static_assert([] {
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
-        const PoseSize size = size_of(row);
-        phys::resize(kind, size.width, size.height, size.eyes);
-    }
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) resize_body(row, kind);
     return kind;
+}
+
+// ...of one that is of another size than its type's, that size (Entity.refreshDimensions) - and what else its class makes of its
+// body by what it is now.
+void Game::resize_body(u32 row, phys::Kind& kind) const {
+    const PoseSize size = size_of(row);
+    phys::resize(kind, size.width, size.height, size.eyes);
+    if (const auto fn = hooks_of(ents_.type[row]).body; UNLIKELY(fn != nullptr)) fn(*this, row, kind);
 }
 
 // One mob's tick, to its mind: who it is and what it reads of its body now.
@@ -583,8 +584,7 @@ bool Game::think_at_rest(u32 slot) {
         picks |= (cold->bits & entity::cold::kPickUpLoot) != 0;
         if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
-            const PoseSize size = size_of(row);
-            phys::resize(own, size.width, size.height, size.eyes);
+            resize_body(row, own);
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
@@ -601,8 +601,7 @@ bool Game::think_at_rest(u32 slot) {
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     if (UNLIKELY(own_code.before != nullptr && own_code.size != nullptr)) {  // (as large as that left it)
         if (kind != &own) own = *kind, kind = &own;
-        const PoseSize size = size_of(at);
-        phys::resize(own, size.width, size.height, size.eyes);
+        resize_body(at, own);
     }
     // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
     if (UNLIKELY(kind->water_travel == gp::kWaterSwims))

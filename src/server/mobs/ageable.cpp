@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), and a sulfur cube, which a bucket may hold young.
-// Ports of (26.3):
+// (gen::mobs: a `baby` size). Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -10,8 +9,8 @@
 // nought it is now is counted from there - a thousand chicks cost a tick nothing until one of them grows, and
 // neither do the two that were bred and are not to be again for five minutes (an age above nought).
 // Vanilla counts a tick of every one, and only where it ticks. So in a chunk that is loaded and does not tick that
-// pass goes along by one with each that goes by (Game::passed_by; of what the passes do not come by, ages_apart_wait), and
-// who is due while it waits there is looked at again with the next (grow_up_due).
+// pass goes along by one with each that goes by (Game::passed_by: whoever ages is moved by something), and who is due while it
+// waits there is looked at again with the next (grow_up_due).
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
 // a tag that asks for one is refused). What is fed to one to grow sooner, what keeps one from growing, and breeding are an
@@ -22,6 +21,7 @@
 #include "entity/bucketed.hpp"
 #include "item/codec.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -41,13 +41,20 @@ namespace {
 constexpr float kChickWidth = 0.3f, kChickHeight = 0.4f;
 constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
+// (What nothing moves no pass comes by: its age would go on where its chunk does not tick.)
+static_assert([] {
+    for (u32 type = 0; type < entity_type::kCount; ++type)
+        if (entity_type::kInfo[type].ageable && gp::kEntity[type].mover == gp::kMoverNone) return false;
+    return true;
+}());
+
 }  // namespace
 
-// The kinds whose young there are: whatever thinks and has any - its class says how large one is -, and what a bucket may hold.
+// The kinds whose young there are: whatever thinks and has any - its class says how large one is.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
-    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kSulfurCube;
+    const u8 mob = mobs::kMobOf[type];
+    return mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -108,8 +115,6 @@ PoseSize Game::young_size(u32 type) {
     // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
-    if (type == entity_type::kSulfurCube) return {info.width, info.height, info.eye_height};
     return {info.width * 0.5f, info.height * 0.5f, info.eye_height * 0.5f};  // LivingEntity.getDimensions: getAgeScale, a half
 }
 
@@ -159,7 +164,6 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
-    if (c.grows_at != entity::kNotGrowing) count_apart(row);
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
     if (was && !loaded) grown(row, before);
@@ -169,7 +173,9 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
 
 // What follows a baby's being one no more (AgeableMob.onSyncedDataUpdated: refreshDimensions): it is as large as
 // its kind is - and moved to where that fits, if it does not where it is (fudgePositionAfterSizeChange).
+// (But a cube: AbstractCubeMob.refreshDimensions, "setPos(oldX, oldY, oldZ)" - and what it grows by is not its age.)
 void Game::grown(u32 row, PoseSize small) {
+    if (UNLIKELY(CubeCode::is_cube(ents_.type[row]))) return;
     const PoseSize large = size_of_ageable(row);
     double pos[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     if (!fudge_position(pos, small.width, small.height, large.width, large.height)) return;
@@ -201,34 +207,6 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
         }
     }
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
-}
-
-// The ages that count and that no pass comes by: of what nothing moves (a sulfur cube). Few, nearly always none: whatever
-// moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it (passed_by) -, nor
-// is anybody whose age is nought.
-void Game::count_apart(u32 row) {
-    const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone || std::exchange(movers_[slot].ages_apart, true)) return;
-    ages_apart_.push_back(ents_.handle(row));
-}
-
-// ...and they wait like the others' where their chunk does not tick.
-void Game::ages_apart_wait() {
-    usize kept = 0;
-    for (usize i = 0; i < ages_apart_.size(); ++i) {
-        const entity::Handle who = ages_apart_[i];
-        const u32 row = ents_.resolve(who);
-        if (row == kNone) continue;
-        const u32 slot = ents_.slot[row];
-        const entity::Cold* c = ents_.cold(row);
-        if (!c || c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) {
-            movers_[slot].ages_apart = false;  // (it is over)
-            continue;
-        }
-        if (UNLIKELY(!ticks_where_it_is(row))) cold_waits(row);
-        ages_apart_[kept++] = who;
-    }
-    ages_apart_.resize(kept);
 }
 
 // The babies whose time has come, as a pass over the entities begins: grown (AgeableMob.aiStep: "setAge(age + 1)"
