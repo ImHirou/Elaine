@@ -2770,6 +2770,7 @@ class Game {
     // new ones made.
     void update_trades(u32 row);
     void add_offers(u32 row, u32 set);
+    void miss_due_offers(u32 row, i32 times);  // updateDemand, of what of them is still to come
     void set_offers(u32 row, item::Offers offers);
     void drop_offers(u32 row);
     // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade: the screen of who traded is shut by the next

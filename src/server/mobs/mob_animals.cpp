@@ -624,7 +624,9 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     const u32 slot = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
     row = ents_.by_slot(old_slot);
     u32 made = ents_.by_slot(slot);
-    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = ents_.head_yaw[row];
+    // "to.copyPosition(from)": where it is, its yaw and its pitch. Where its head looks nobody sets: it is as LivingEntity's
+    // constructor has it, "random.nextFloat() * 6.2831855f" - of degrees, so to the south -, and is shown so.
+    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = random_float() * 6.2831855f;
     ents_.vx[made] = ents_.vx[row], ents_.vy[made] = ents_.vy[row], ents_.vz[made] = ents_.vz[row];
     if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
         movers_[slot].body.fall_distance = fall;

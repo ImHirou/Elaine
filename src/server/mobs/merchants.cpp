@@ -120,7 +120,7 @@ void Game::add_offers(u32 row, u32 set) {
     const u32 slot = ents_.slot[row];
     Merchant& m = merchants_.make(slot);
     m.has_offers = true;
-    m.due.push_back(static_cast<u8>(set));
+    m.due.push_back({static_cast<u8>(set), 0});
     if (!m.collecting) draw_due_offers(slot);
 }
 
@@ -148,6 +148,12 @@ void Game::drop_offers(u32 row) {
     m->payer = 0;
 }
 
+// "for (offer : getOffers()) offer.updateDemand()", so many times, of those that are still to be drawn.
+void Game::miss_due_offers(u32 row, i32 times) {
+    if (Merchant* const m = merchants_.find(ents_.slot[row]))
+        for (Merchant::Due& d : m->due) d.missed = java_add(d.missed, times);
+}
+
 // The sets that are due, one after the other, for as long as nothing has to be looked for.
 void Game::draw_due_offers(u32 slot) {
     bool drew = false;
@@ -163,7 +169,8 @@ void Game::draw_due_offers(u32 slot) {
         MapThrottle& made = player ? players_[by].maps_made : chest_maps_;
         if (m->waits && made.spent(tick_)) return;  // (the next who asks for its offers tries again)
         m->waits = false;
-        const u32 missing = draw_offers(row, m->due.front());
+        const usize had = m->offers.size();
+        const u32 missing = draw_offers(row, m->due.front().set);
         m = merchants_.find(slot);
         if (missing != kNone) {
             if (!made.take(tick_, player ? MapThrottle::kPlayer : MapThrottle::kWorld)) {
@@ -175,6 +182,9 @@ void Game::draw_due_offers(u32 slot) {
                                missing);
             return;
         }
+        // (MerchantOffer.updateDemand, of one that nobody has bought of: its maxUses less, each time.)
+        for (usize i = had; i < m->offers.size(); ++i)
+            m->offers[i].demand = java_sub(m->offers[i].demand, java_mul(m->due.front().missed, m->offers[i].max_uses));
         m->due.erase(m->due.begin());
         drew = true;
     }
@@ -420,7 +430,7 @@ void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
         for (const nbt::Tag e : due.elements())
             if (const u32 set = e.type == nbt::kString ? trades::find_set(e.str()) : trades::kNoSet;
                 set != trades::kNoSet && out.due.size() < trades::set_count())
-                out.has_offers = true, out.due.push_back(static_cast<u8>(set));
+                out.has_offers = true, out.due.push_back({static_cast<u8>(set), 0});
     if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList)
         for (const nbt::Tag e : list.elements()) {
             ItemStack stack;
@@ -447,7 +457,7 @@ void Game::write_merchant_tag(u32 row, nbt::Writer& w, bool all) const {
     if (m->has_offers) item::offers_to_nbt(m->offers, w, "Offers");
     if (!m->due.empty()) {
         w.begin_list("DueTrades", nbt::kString, static_cast<u32>(m->due.size()));
-        for (const u8 set : m->due) w.put_string(trades::set_name(set));
+        for (const Merchant::Due& d : m->due) w.put_string(trades::set_name(d.set));
     }
     const u32 n = static_cast<u32>(std::ranges::count_if(m->inventory, [](const ItemStack& s) { return !s.empty(); }));
     if (n == 0 && !all) return;
