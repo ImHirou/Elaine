@@ -31177,10 +31177,14 @@ def what_lies_there_without_a_stack_is_told_of(srv: Server):
     told()
     put((8, -60, 11), 'spawner{Delay:1s,MinSpawnDelay:200s,MaxSpawnDelay:200s,SpawnCount:1s,RequiredPlayerRange:16s,'
                       'MaxNearbyEntities:6s,SpawnRange:1s,SpawnData:{entity:{id:"minecraft:item"}}}')
-    got = {}
-    for _ in range(8):
+    # (More than half of its tries are in the ground or in itself, and it has one a tick; what comes is heard within three.)
+    got, events = {}, []
+    for _ in range(60):
         got |= step_game(a, 1)
-    events = [name for name, _ in told()]
+        events += [name for name, _ in told()]
+        if "SculkSensorTendrilsClicking" in events:
+            break
+    got |= step_game(a, 3)
     assert events[:1] == ["EntityPlace"] and "SculkSensorTendrilsClicking" in events, events
     assert (8, -60, 15) not in got, "nobody is behind it: the shrieker is still"
 
