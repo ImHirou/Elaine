@@ -29,12 +29,6 @@ constexpr double kQuarterTurn = 1.5707963705062866;  // (double) (float) (Math.P
 
 ALWAYS_INLINE RaiderOwn& raider(Game::MobTick& t) { return own<RaiderOwn>(t.mind, mobs::kClassRaider); }
 
-// Vec3i.closerToCenterThan(position, distance)
-bool closer_to_center(BlockPos p, const ai::Self& self, double distance) {
-    const double dx = static_cast<double>(p.x) + 0.5 - self.x, dy = static_cast<double>(p.y) + 0.5 - self.y,
-                 dz = static_cast<double>(p.z) + 0.5 - self.z;
-    return dx * dx + dy * dy + dz * dz < distance * distance;
-}
 world::Aabb about(const ai::Self& self, double dx, double dy, double dz) {  // getBoundingBox().inflate(dx, dy, dz)
     return world::inflated(world::entity_box(self.x, self.y, self.z, self.width, self.height), dx, dy, dz);
 }

@@ -29,13 +29,6 @@ struct MoveThroughState {
     }
 };
 
-// Vec3i.closerToCenterThan(position, distance)
-bool closer_to_center(BlockPos p, const ai::Self& self, double distance) {
-    const double dx = static_cast<double>(p.x) + 0.5 - self.x, dy = static_cast<double>(p.y) + 0.5 - self.y,
-                 dz = static_cast<double>(p.z) + 0.5 - self.z;
-    return dx * dx + dy * dy + dz * dz < distance * distance;
-}
-
 // "getPoiManager().find(e -> e.is(PoiTypeTags.VILLAGE), this::hasNotVisited, center, 10, IS_OCCUPIED)"
 std::optional<BlockPos> next_place(const poi::Index& index, const MoveThroughState& s, BlockPos center) {
     return index.find(poi::tag::kVillage, center, 10, poi::Occupancy::kOccupied, [&](BlockPos p) { return !s.been_to(p); });

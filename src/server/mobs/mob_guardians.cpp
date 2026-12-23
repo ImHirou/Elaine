@@ -136,7 +136,7 @@ struct ClassCode<Guardians> {
 
     // getAmbientSound: "isInWater() ? GUARDIAN_AMBIENT : GUARDIAN_AMBIENT_LAND" - the second is the type's row.
     static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound) {
-        if (!g.movers_[g.ents_.slot[row]].body.in_water) return sound;
+        if (!g.in_water(row)) return sound;
         return elder(m) ? gen::sound::kEntityElderGuardianAmbient : gen::sound::kEntityGuardianAmbient;
     }
 

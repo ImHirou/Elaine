@@ -20641,6 +20641,7 @@ def entity_tags():
 
         # ---- "if (this.canBeABaby()) this.setAge(input.getIntOr("Age", 0))" (AgeableMob): the age of one that is never young says
         # nothing, nor does it, or an IsBaby, of one whose class reads neither. Each is made, and grown.
+        # (So it was when a young one of some types was refused: that these are right, and no proof that nobody is.)
         for kind, z in (("parrot", 14.5), ("iron_golem", 18.5)):
             got = run_command(a, f"summon {kind} 2.5 -60 {z} {{Age:-100,IsBaby:1b,NoAI:1b}}")
             assert len(got["said"]) == 1 and got["said"][0]["translate"] == "commands.summon.success", got
@@ -21233,7 +21234,7 @@ def spawn_eggs(srv: Server):
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...a young one of a kind that is never young (Parrot.canBeABaby: its age is not read): a grown one.
+    # ...a young one of a kind that is never young (Parrot.canBeABaby: its age is not read): a grown one, as ever.
     egg('pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]')
     parrot = one(use(a, (8, -61, 11), 1))
     assert parrot.type == mc.ENTITY_TYPE["kParrot"] and mc.AGEABLE_DATA["kBaby"] not in parrot.data, (parrot.type, parrot.data)

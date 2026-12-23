@@ -104,7 +104,7 @@ struct ClassCode<Dolphin> {
     }
 
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
-        return g.movers_[g.ents_.slot[row]].body.in_water ? gen::sound::kEntityDolphinAmbientWater : sound;
+        return g.in_water(row) ? gen::sound::kEntityDolphinAmbientWater : sound;
     }
 
     // "!isBaby() && super.canAttack(target)"

@@ -390,13 +390,14 @@ def rules_feedback_is_asked_before_a_player_is_told_of_its_mode(srv: Server):
     a, b = _rules_start(srv), srv.client()
     join(b, "Bob")
     b.send("player_loaded")
-    settle(a, b)
+    collect(a)
+    collect(b)
 
     def put(mode: str) -> tuple:
         """What she is answered, and what he is told."""
         mark = len(b.chat)
         said = run_command(a, f"gamemode {mode} Bob")["said"]
-        settle(a, b)
+        camera_packets(b, 4)
         return said, b.said(mark)
 
     bob = player_name("Bob")
@@ -424,3 +425,21 @@ def rules_a_named_mobs_death_is_in_the_log(srv: Server):
     assert [re.sub(r"'/\d+,", "'/N,", line) for line in lines] == [
         f"Named entity minecraft:pig['{name}'/N, l='minecraft:overworld', x={x}, y=-60.00, z=12.50] died: {what}"
         for name, x, what in (("Bob", "8.50", "Bob was slain by Alice"), ("Tom", "10.50", "Tom was killed"))], lines
+
+
+@test()
+def rules_a_villagers_death_is_in_the_log(srv: Server):
+    """Villager.die: of every villager the log says what killed it (DamageSource.getLocalizedDeathMessage), and of one that has a name
+    LivingEntity.die says it behind that once more."""
+    a = _rules_start(srv)
+    for tag, x, name in (("plain", 6.5, ""), ("bob", 8.5, ',CustomName:"Bob"')):
+        run_command(a, f'summon villager {x} -60 12.5 {{NoAI:1b,Tags:["{tag}"]{name}}}')
+    run_command(a, "kill @e[tag=plain]")
+    run_command(a, "damage @e[tag=bob,limit=1] 100 minecraft:player_attack by Alice")
+    log = srv.wait_log("died: Bob was slain by Alice")
+    lines = [re.sub(r"'/\d+,", "'/N,", line[line.index("minecraft:villager['"):].rstrip()) for line in log.splitlines() if "minecraft:villager['" in line]
+    at = "l='minecraft:overworld', x={}, y=-60.00, z=12.50]"
+    assert [line.split("minecraft:", 1)[1] for line in lines] == [
+        f"villager['Villager'/N, {at.format('6.50')} died, message: 'Villager was killed'",
+        f"villager['Bob'/N, {at.format('8.50')} died, message: 'Bob was slain by Alice'",
+        f"villager['Bob'/N, {at.format('8.50')} died: Bob was slain by Alice"], lines

@@ -431,6 +431,12 @@ ALWAYS_INLINE proto::BlockPos block_position(const entity::Store& ents, u32 row)
     return {proto::floor_int(ents.x[row]), proto::floor_int(ents.y[row]), proto::floor_int(ents.z[row])};
 }
 ALWAYS_INLINE proto::BlockPos block_of(const ai::Place& place) { return {place.pos[0], place.pos[1], place.pos[2]}; }
+// Vec3i.closerToCenterThan(position, distance)
+ALWAYS_INLINE bool closer_to_center(proto::BlockPos p, const ai::Self& self, double distance) {
+    const double dx = static_cast<double>(p.x) + 0.5 - self.x, dy = static_cast<double>(p.y) + 0.5 - self.y,
+                 dz = static_cast<double>(p.z) + 0.5 - self.z;
+    return dx * dx + dy * dy + dz * dz < distance * distance;
+}
 
 // Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
 constexpr bool is_food(const mobs::Mob& mob, u32 item) {
