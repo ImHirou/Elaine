@@ -3,10 +3,13 @@
 // docs/conventions/spawning.md).
 #pragma once
 
+#include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
 #include "base/types.hpp"
+#include "proto/wire.hpp"
 
 namespace proto::gen::spawning {
 struct List;
@@ -44,6 +47,9 @@ enum class SpawnStrategy : u8 {
 bool valid_spawn(u16 state, u32 type);
 // NaturalSpawner.isValidEmptySpawnBlock: a mob of the type may have its feet in it.
 bool valid_empty_spawn_block(u16 state, u32 type);
+// EntityType.isBlockDangerous(state): what hurts one of the type that stands on it or in it - fire, lava, magma, a campfire to
+// what burns; a wither rose, a berry bush, a cactus, powder snow - and it is not immune to.
+bool block_dangerous(u16 state, u32 type);
 
 // NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
 // no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.
@@ -56,6 +62,25 @@ i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 const proto::gen::spawning::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
                                                    bool on_nether_bricks);
 
+// What a mob of a type that costs something in the biome it is in weighs on the others (PotentialCalculator.PointCharge).
+struct SpawnCharge {
+    proto::BlockPos at;
+    double charge;
+};
+// PotentialCalculator.getPotentialEnergyChange(pos, charge): of every charge that is there its own over how far off it is -
+// without end where it is in the very block -, all of it times the new one's.
+inline double potential_energy_change(std::span<const SpawnCharge> there, proto::BlockPos pos, double charge) {
+    if (charge == 0.0) return 0.0;
+    double sum = 0.0;
+    for (const SpawnCharge& c : there) {
+        const double dx = static_cast<double>(c.at.x) - pos.x, dy = static_cast<double>(c.at.y) - pos.y,
+                     dz = static_cast<double>(c.at.z) - pos.z;
+        const double sqr = dx * dx + dy * dy + dz * dz;  // Vec3i.distSqr
+        sum += sqr == 0.0 ? std::numeric_limits<double>::infinity() : c.charge / std::sqrt(sqr);
+    }
+    return sum * charge;
+}
+
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
 struct SpawnGroup {
@@ -66,6 +91,10 @@ struct SpawnGroup {
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
+    // Whoever makes it finishes it before it is put where it goes (CatSpawner, VillageSiege: "finalizeSpawn(...)", then
+    // "snapTo(...)"): what its class asks of the place it is at, it asks of (0, 0, 0). Asked by asks_at.
+    bool unplaced = false;
+    proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
     i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
 };

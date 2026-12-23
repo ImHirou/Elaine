@@ -240,7 +240,10 @@ GOALS = {
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
     "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
-    "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
+    # (...and this one runs too, since there are points of interest: goals_village.cpp.)
+    "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                               "digest": {"MoveThroughVillageGoal": "74c25943001a"},
+                               "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -285,10 +288,9 @@ GOALS = {
                                                         "target.NearestAttackableTargetGoal": "038d5a069099",
                                                         "target.TargetGoal": "49958e882dbb"}},
     # ---- an iron golem's. MoveTowardsTargetGoal (goals_attack.cpp): it walks to a place towards whom it is after. The
-    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp), and each asks what
-    # there is no village to answer - how far a section is from one (sections_to_village), and a villager that wants a
-    # golem (it has no brain) -: "none", so MoveBackToVillageGoal draws and finds no place to go, and
-    # GolemRandomStrollInVillageGoal draws and goes anywhere. OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
+    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp): back towards a village
+    # that is near, and about in one, towards a villager that wants a golem or something of it that is held
+    # (docs/conventions/villages.md). OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
     # then, it holds a poppy out to a villager or a copper golem beside it.
     "MoveTowardsTargetGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                               "digest": {"MoveTowardsTargetGoal": "0759ee8b70bf"}},
@@ -510,9 +512,10 @@ PORTED_MIND = {
 #                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
 #                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
-TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
-NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
-                  "that has another answer than Mob's has one")
+# DataComponentGetter.get: asked by whoever makes a stack of a mob (copyFrom: Bucketable, server/items/mob_buckets.cpp), by a
+# predicate that a loot table has of one (server/items/loot.cpp: `components`), and by ConversionType, of its name and its data
+# alone (Game::convert_mob).
+TO_STACK = "elsewhere"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -570,7 +573,7 @@ PORTED_MOBS = {
             "defineSynchedData": "elsewhere", "canBreed": "engine", "getAge": "ported", "ageUp": "ported",
             "setAge": "ported", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
             "onSyncedDataUpdated": "elsewhere", "aiStep": "ported", "canAgeUp": "ported", "makeAgeLockedParticle": "ported",
-            "ageBoundaryReached": "left out: riding (a boat that a grown one no longer fits)", "getBabyStartAge": "engine",
+            "ageBoundaryReached": "ported", "getBabyStartAge": "engine",
             "isBaby": "ported", "setBaby": "ported", "getSpeedUpSecondsWhenFeeding": "ported", "getForcedAge": "ported",
             "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
         },
@@ -609,7 +612,7 @@ PORTED_MOBS = {
             "getInLoveTime": "ported", "getLoveCause": "ported", "isInLove": "ported",
             "resetLove": "ported", "canMate": "ported",
             "spawnChildFromBreeding": "ported", "finalizeSpawnChildFromBreeding": "ported",
-            "handleEntityEvent": "client", "getDismountLocationForPassenger": "left out: riding",
+            "handleEntityEvent": "client", "getDismountLocationForPassenger": "elsewhere",
         },
     },
     "AbstractCow": {
@@ -739,7 +742,8 @@ PORTED_MOBS = {
             "registerGoals": "ported", "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
             "getDefaultDimensions": "engine", "createAttributes": "engine",
             # aiStep: what it does to its fall is the physics' (gen_physics: kFlutters); its eggs are the game's.
-            "aiStep": "ported", "isFlapping": "left out: the FLAP event, and nothing else comes of it", "onFlap": "left out: the FLAP event",
+            # (isFlapping, onFlap: phys::fly, by the row's kFlapsByWay.)
+            "aiStep": "ported", "isFlapping": "elsewhere", "onFlap": "elsewhere",
             "getAmbientSound": "engine", "getHurtSound": "engine",
             "getDeathSound": "engine", "playStepSound": "engine", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
@@ -827,9 +831,8 @@ PORTED_MOBS = {
     },
     # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
     # no creeper - and a player it is angry at -, it hits hard and throws what it hits up, cracks as it is hurt, mends with
-    # iron, does not drown, and one a player built lets players be. The village it would keep is not here (no points of
-    # interest, no villager that wants a golem): its rows that ask one are as they are where there is none. But whom a
-    # villager about it thinks badly of it is after.
+    # iron, does not drown, and one a player built lets players be. It goes back to its village and strolls
+    # about in it (docs/conventions/villages.md), and is after whom a villager about it thinks badly of.
     "IronGolem": {
         "class": ENTITY + "animal.golem.IronGolem",
         "goals": [
@@ -855,10 +858,9 @@ PORTED_MOBS = {
             "registerGoals": "ported", "defineSynchedData": "ported", "createAttributes": "engine",
             "decreaseAirSupply": "ported",  # (gen_damage: kKeepsAir - Game::breathe)
             "doPush": "ported", "aiStep": "ported",
-            "canSpawnSprintParticle": "left out: Entity.baseTick asks it with no client test, and an iron golem's draws "
-                                      "random.nextInt(5) each tick it moves, for a particle a server's level does not make - "
-                                      "of its own random, whose sequence here is this server's own and never vanilla's: "
-                                      "nothing observable",
+            # (Entity.baseTick asks it with no client test, and an iron golem's draws random.nextInt(5) each tick it moves, for a
+            # particle that a server's level does not make: of its own random, whose sequence is no vanilla's here.)
+            "canSpawnSprintParticle": "client",
             "canAttack": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
             "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAttackDamage": "ported",
@@ -894,7 +896,7 @@ PORTED_MOBS = {
             # (addBehaviourGoals)
             ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
-            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
+            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {"speed": 1.0, "at_night": True, "distance": 4}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers(ZombifiedPiglin)", {"alert": True, "but": ["ZombifiedPiglin"]}),
             ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
@@ -1047,7 +1049,9 @@ PORTED_MOBS = {
             "getStepSound": "engine", "rideTick": "ported", "populateDefaultEquipmentSlots": "ported",
             "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
-            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": NO_FIGHT_BRAIN, "getPreferredWeaponType": "ported",
+            # (canUseNonMeleeWeapon: a Brain that fights alone asks it - MeleeAttack, BehaviorUtils.isWithinAttackRange -, and no
+            # skeleton has one: Game::can_use_non_melee, of those that have.)
+            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": "elsewhere", "getPreferredWeaponType": "ported",
             "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": "ported",
         },
     },
@@ -1176,8 +1180,7 @@ PORTED_MOBS = {
             "getLightLevelDependentMagicValue": "ported",  # (Game::brightness_of)
             "aiStep": "ported",  # (its fall: gen_physics.FALL_KEPT_FIRST; its sound and its smoke are its client's)
             "isSensitiveToWater": "engine", "customServerAiStep": "ported",
-            "isOnFire": "left out: it is its charge - powder snow and a cauldron of water ask a blaze in them for its "
-                        "fire here, which it never has (a charged one would melt the snow and lower the water)",
+            "isOnFire": "ported",      # (phys::Body::charged; Game::on_fire)
             "isCharged": "ported", "setCharged": "ported",
         },
     },
@@ -2628,6 +2631,21 @@ inline constexpr unsigned char kFloor[] = {
                 "Zombie again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
 
+    # SuspiciousEffectHolder.tryGet(item): the block an item is of, if that is one - a FlowerBlock (no item is one by itself) - and
+    # what a stew of it does. Each has one effect (FlowerBlock.makeEffectList).
+    stew_flowers = []
+    for name, block in game["blocks"].items():
+        if "SuspiciousEffectHolder" not in block.get("interfaces", ()) or not block.get("item"):
+            continue
+        effects = block["fields"].get("suspiciousStewEffects")
+        if "FlowerBlock" not in block["class"] or not effects or len(effects) != 1:
+            die(f"{name} is a SuspiciousEffectHolder of {effects}: Game::mob_interact_shared knows a flower with one effect")
+        stew_flowers.append((item_ids[block["item"]], effects[0]["id"], effects[0]["duration"], name.split(":", 1)[1]))
+    if not stew_flowers:
+        die("no block is a SuspiciousEffectHolder: read MushroomCow.getEffectsFromItemStack again")
+    stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
+    stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
+
     # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
     # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
     frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
@@ -2759,6 +2777,10 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
+            # setUnseenMemoryTicks: how long it goes on after one it does not see - sixty ticks, where nobody says otherwise.
+            if params.get("memory", 60) not in (60, 300):
+                die(f"{t['name']}: setUnseenMemoryTicks({params['memory']}) - goals_target.cpp knows 60 and 300")
+            opts += ["kOptLongMemory"] * (params.get("memory", 60) == 300)
         if "target.HurtByTargetGoal" in kind.get("digest", {}):     # (and the classes of it)
             opts.append("kOptMustSee")      # "super(mob, true)"
             # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
@@ -2996,7 +3018,8 @@ inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a f
 inline constexpr unsigned short kOptMobs = 512;            // LookAtPlayerGoal of Mob.class, in the place of Player.class
 inline constexpr unsigned short kOptLiving = 1024;         // NearestAttackableTargetGoal of LivingEntity.class: no `types`
 inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(this, Raider.class): a hit of kRaiders it lets be
-// (Twelve of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
+inline constexpr unsigned short kOptLongMemory = 4096;     // NearestAttackableTargetGoal.setUnseenMemoryTicks(300)
+// (Thirteen of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
@@ -3127,6 +3150,15 @@ inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skel
 inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
 inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
 inline constexpr unsigned short kEggs[] = {""" + picks["eggs"] + """};
+// SuspiciousEffectHolder.tryGet: the flowers a brown mooshroom is fed, by item id, and what the stew it gives then does
+// (SuspiciousStewEffects.Entry: a mob_effect, and for how many ticks).
+struct StewFlower {
+    unsigned short item;
+    unsigned char effect;
+    unsigned short duration;
+};
+inline constexpr StewFlower kStewFlowers[] = {
+""" + "".join(f"    {{{item}, {effect}, {ticks}}},  // {name}\n" for item, effect, ticks, name in stew_flowers) + """};
 // Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
 // everybody): the entity types kTypes[first .. first + count), by item id.
 struct Wearers {

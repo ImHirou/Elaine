@@ -1068,6 +1068,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (type == entity_type::kEndCrystal) {
         crystal_made(slot);  // server/end/crystals.cpp
+    } else if (type == entity_type::kEvokerFangs) {
+        fangs_made(slot);  // server/mobs/evoker_fangs.cpp
     } else if (entity::is_hull(type)) {
         vehicle_made(slot);  // server/entities/vehicles.cpp
     } else if (!entity_type::kInfo[type].living) {
@@ -1105,6 +1107,7 @@ void Game::remove_entity(u32 slot, bool leaves) {
     if (is_cloud(slot)) return remove_cloud(slot);
     if (is_item_spawner(slot)) return remove_item_spawner(slot);
     if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
+    if (UNLIKELY(!fangs_.none())) fangs_.drop(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -2173,10 +2176,12 @@ struct Game::Commands {
         const cmd::Value& asked = *in.value("structure");
         return in.game.locate_structure(in, asked.text, asked.flag);
     }
-    // ---- /locate biome <biome>, /locate poi <poi>
-    static i32 locate_other(Invocation& in) {
-        return in.fail(Text::literal(in.has("biome") ? "This server cannot search for a biome yet"
-                                                     : "This server has no points of interest to search for yet"));
+    // ---- /locate biome <biome>
+    static i32 locate_biome(Invocation& in) { return in.fail(Text::literal("This server cannot search for a biome yet")); }
+    // ---- /locate poi <poi>
+    static i32 locate_poi(Invocation& in) {
+        const cmd::Value& asked = *in.value("poi");
+        return in.game.locate_poi(in, asked.text, asked.flag, static_cast<u32>(asked.integer));
     }
 
     // ---- /list [uuids]
@@ -3170,10 +3175,10 @@ void Game::init_commands() {
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
     r.add("kill [<targets:entities>]", cmd::kGamemasters, &C::kill);
     r.add("list [uuids]", cmd::kAll, &C::list);
-    // LocateCommand. A biome and a point of interest are named as vanilla names them, and refused.
+    // LocateCommand. A biome is named as vanilla names it, and refused.
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
-    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
-    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
+    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_biome);
+    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_poi);
     r.add("msg <targets:players> <message:message>", cmd::kAll, &C::msg);
     r.alias("tell", "msg", cmd::kAll);
     r.alias("w", "msg", cmd::kAll);

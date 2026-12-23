@@ -176,6 +176,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_,
                            !kind.breaks        ? world::BlastRule::kWind
                            : kind.spares_rails ? world::BlastRule::kSparesRails
+                           : kind.blue_skull   ? world::BlastRule::kBlueSkull
                                                : world::BlastRule::kPlain);
     if (kind.spares_blocks) blown_.clear();  // (every ray ends where it begins)
     for (usize i = blown_.size(); i > 1; --i) std::swap(blown_[i - 1], blown_[random_int(static_cast<u32>(i))]);

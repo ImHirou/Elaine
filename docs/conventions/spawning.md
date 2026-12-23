@@ -39,7 +39,7 @@ lives in the water the rules, the places and the obstruction are entered already
 for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
 `TropicalFish.isMaxGroupSizeReached`.)
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
 before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
@@ -51,8 +51,9 @@ it weighs there). Six structures say themselves what spawns in them (`Structure.
 category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
 nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
 axolotls, and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
-one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
-by night, where it was full of the plain's zombies.
+one also; only where no structure has one for the category does the biome's hold. So about an outpost come
+pillagers, one at a time (`Pillager.getMaxSpawnClusterSize`), by day too: their rule asks for no dark (`checkPatrollingMonsterSpawnRules`: no
+block's light over eight).
 
 A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
 structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates
@@ -117,7 +118,7 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: a villager, a witch or an evoker is a body that stands where it was
+mind to be made: a villager is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
@@ -209,7 +210,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
-  one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
+  one imported from vanilla as well. Of what the chambers make, a slime has no mind here: it stands there, and can be
   beaten.
 
 ## The custom spawners (`server/mobs/custom_spawners.*`)
@@ -223,6 +224,19 @@ these two. What a spawner saves goes where the world's other files are written (
 `Game::try_spawn_mob` is `SpawnUtil.trySpawnMob`, for a village's golem: a column drawn about a place, the first ground in it by one of
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,
 `sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
+
+**Cats** (`CatSpawner`): once in 1200 ticks, by one of the players, in a village with over four beds held or in a witch's hut (whose pieces' boxes a
+chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`VillageSiege`): rolled for at the clock's marker
+`roll_village_siege` (`at_marker`), twenty zombies about a player who is in a village (`villages.md`).
+
+## What a mob costs, and how long somebody lived there
+
+- **`spawn_costs`** (`kCosts`: five rows, two biomes of the nether): behind the other questions of a place, a type that costs something there comes only
+  where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
+  weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
+- **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let
+  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: never wrong by more than that. `effective_difficulty` asks it. As
+  in vanilla it does not mark its chunk: it is written when something else does.
 
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
@@ -264,12 +278,9 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
-  biome of another kind does.
 - **Of the custom spawners** those whose file is empty ("The custom spawners").
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
-- **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.

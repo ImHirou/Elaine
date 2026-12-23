@@ -403,7 +403,6 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
         ai::set_look_at(t.mind, tx, eyes, tz, 30.0f, 30.0f);
     }
     s.strafing_time1 = strafing + 1;
-    SkeletonOwn& own_state = own<SkeletonOwn>(t.mind, mobs::kClassAbstractSkeleton);
     if (g.mob_uses(t.row)) {
         if (!sees && s.see_time < -60) {
             g.mob_stop_using(t.row, t.mind);
@@ -417,7 +416,11 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
                 if (power > 1.0f) power = 1.0f;
                 g.perform_ranged_attack(t, target, power);
                 if (t.row == kNone) return;
-                s.attack_time1 = static_cast<i32>(own_state.attack_interval) + 1;  // attackTime = attackIntervalMin
+                // "attackTime = attackIntervalMin": as a skeleton's reassessWeaponGoal last set it, or as the goal was made
+                s.attack_time1 =
+                    1 + (is_a(t.mind, mobs::kClassAbstractSkeleton)
+                             ? static_cast<i32>(own<SkeletonOwn>(t.mind, mobs::kClassAbstractSkeleton).attack_interval)
+                             : i32{row.n});
             }
         }
     } else {

@@ -67,6 +67,18 @@ ALWAYS_INLINE const sp::Entry& weighted(const sp::List& list, i32 drawn) {
     }
 }
 
+// MobSpawnSettings.getMobSpawnCost(type) of a biome: two of the nether's say that some types cost something. Null: nothing.
+ALWAYS_INLINE const sp::Cost* cost_of(u32 biome, u32 type) {
+    for (const sp::Cost& c : sp::kCosts)
+        if (UNLIKELY(c.type == type) && c.biome == biome) return &c;
+    return nullptr;
+}
+constexpr bool costs_somewhere(u32 type) {
+    bool any = false;
+    for (const sp::Cost& c : sp::kCosts) any |= c.type == type;
+    return any;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- what spawns where
@@ -193,7 +205,12 @@ double Game::nearest_spawn_player(double x, double y, double z) const {
 // ServerChunkCache.tickChunks, of what is NaturalSpawner's: its state, the categories that may spawn, and
 // every chunk that spawns - before the chunks' own ticks (the snow, the random ticks).
 void Game::tick_spawning() {
-    if (!spawn_mobs_ || spawn_area_.size() == 0) return;
+    if (spawn_area_.size() == 0) return;
+    ++spawn_pass_;
+    spawn_near_.clear();
+    build_spawn_grid();
+    count_inhabited();
+    if (!spawn_mobs_) return;
     // NaturalSpawner.createState: what there is of each category - of everything but a mob that is to stay
     // (isPersistenceRequired; requiresCustomPersistence: one that rides, one on a lead, an enderman that carries a block).
     // Counted, not kept: a tag makes a mob persistent, and takes it back, wherever it likes.
@@ -222,12 +239,11 @@ void Game::tick_spawning() {
         open |= 1u << c;
     }
     if (LIKELY(!open)) return;
-    ++spawn_pass_;
+    spawn_first_new_ = n;  // (spawn_energy: who is here as the tick begins)
+    spawn_charges_known_ = false;
 
     // LocalMobCapCalculator: of the categories that are open, how many each player has near - a mob counts
     // for every player within 128 blocks of its chunk.
-    build_spawn_grid();
-    spawn_near_.clear();
     spawn_local_.assign(static_cast<usize>(np) * sp::kCategories, 0);
     const auto add_mob = [&](i32 cx, i32 cz, u32 category) {
         SpawnArea::Cell* cell = spawn_area_.find(cx, cz);
@@ -256,7 +272,7 @@ void Game::tick_spawning() {
         if (!chunk || !chunk->ticking) continue;  // "holder.getTickingChunk() == null"
         spawn_near(cell);
         if (!cell.near_count) continue;  // anyPlayerCloseEnoughForSpawningInternal
-        // ServerChunkCache.tickSpawningChunk. (A chunk's inhabited time is not counted: Game::effective_difficulty.)
+        // ServerChunkCache.tickSpawningChunk. (Its "chunk.incrementInhabitedTime()": count_inhabited.)
         if (!chunk->sim_refs) continue;  // ServerLevel.canSpawnEntitiesInChunk: it ticks its entities
         for (u32 left = open; left; left &= left - 1) {
             const u32 c = static_cast<u32>(std::countr_zero(left));
@@ -275,6 +291,42 @@ void Game::tick_spawning() {
             spawn_category_at(c, *chunk, {x, y, z});
         }
     }
+}
+
+// "chunk.incrementInhabitedTime()" (ServerChunkCache.tickSpawningChunk): every chunk that ticks and has a player near enough for
+// mobs to spawn grows a tick older with each - whether the rules let any come or not. Counted here by turns, a sixty-fourth of
+// the area's table in a tick and sixty-four ticks at once: what it is asked for grows over fifty hours, and vanilla's own
+// walk over every such chunk in every tick is a cache miss each.
+void Game::count_inhabited() {
+    constexpr usize kTurns = 64;
+    std::vector<SpawnArea::Cell>& cells = spawn_area_.cells();
+    const usize turn = static_cast<usize>(time_ % kTurns);
+    for (usize i = cells.size() * turn / kTurns; i < cells.size() * (turn + 1) / kTurns; ++i) {
+        SpawnArea::Cell& cell = cells[i];
+        if (!cell.players) continue;
+        world::Chunk* c = world_.find(cell.x, cell.z);
+        if (!c || !c->ticking) continue;
+        spawn_near(cell);  // ChunkMap.anyPlayerCloseEnoughForSpawning
+        if (cell.near_count) c->inhabited += kTurns;
+    }
+}
+
+// What one more with this charge brings at a place (potential_energy_change). Who has one already (NaturalSpawner.createState: of
+// everything that counts for its category, what its type costs in the biome it is in) is looked for as a tick first asks,
+// which no tick does outside two biomes of the nether; whoever this tick has made since is entered as it is made.
+double Game::spawn_energy(BlockPos pos, double charge) {
+    if (!spawn_charges_known_) {
+        spawn_charges_known_ = true;
+        spawn_charges_.clear();
+        for (u32 row = static_cast<u32>(players_.size()); row < spawn_first_new_; ++row) {
+            const u32 type = ents_.type[row];
+            if (LIKELY(!costs_somewhere(type)) || sp::kTypes[type].category == sp::kMisc || persistent(row)) continue;
+            const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
+            if (!world_.find(at.x >> 4, at.z >> 4)) continue;
+            if (const sp::Cost* cost = cost_of(biome_at(at.x, at.y, at.z), type)) spawn_charges_.push_back({at, cost->charge});
+        }
+    }
+    return potential_energy_change(spawn_charges_, pos, charge);
 }
 
 // NaturalSpawner.spawnCategoryForPosition: three groups from a place, each some steps of a walk that begins
@@ -342,6 +394,9 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             if (!listed) continue;
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
             if (!spawn_box_free(type, SpawnReason::kNatural, xx, yy, zz)) continue;
+            // SpawnState.canSpawn: what one more of it brings to those that are here, in a biome where it costs something.
+            const sp::Cost* cost = cost_of(biome, type);
+            if (UNLIKELY(cost != nullptr) && spawn_energy(pos, cost->charge) > cost->budget) continue;
             // getMobForSpawn, "mob.snapTo(xx, y, zz, random.nextFloat() * 360, 0)", and isValidPositionForMob -
             // what the mob says of its place is asked of its type, and the mob made only where it stays. (Its
             // "type.create(level, NATURAL)" makes one in peace too: a monster was refused by the rules above -
@@ -353,7 +408,8 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             const u32 slot = summon(type, xx, yy, zz, yaw);
             finalize_spawn(slot, &data, SpawnReason::kNatural);
             ++cluster;
-            // SpawnState.afterSpawn: it counts for whoever is near the chunk it is in - from the next chunk on.
+            // SpawnState.afterSpawn: its charge, and it counts for whoever is near the chunk it is in - from the next chunk on.
+            if (UNLIKELY(cost != nullptr)) spawn_charges_.push_back({pos, cost->charge});
             if (SpawnArea::Cell* cell = spawn_area_.find(cx, cz)) {
                 spawn_near(*cell);
                 for (u32 k = 0; k < cell->near_count; ++k)

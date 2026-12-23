@@ -15,7 +15,8 @@ namespace {
 
 constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
              kVersionWithoutTicks = 1;
-constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16;
+constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16, kInhabited = 32;
+constexpr i64 kMostInhabited = i64{1} << 60;  // (a file may say any number, and it is counted on from there)
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 // The first byte of Chunk::keep: as an import wrote it, and as part_kept_entities left it.
 constexpr u8 kKeptAsImported = 1, kKeptAndParted = 2;
@@ -225,7 +226,7 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     u8* p = out.reserve(16);
     *p++ = kVersion;
     *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain |
-                           (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes : 0));
+                           (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes : 0) | (c.inhabited > 0 ? kInhabited : 0));
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -284,6 +285,11 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         if (!part.empty()) std::memcpy(p + 4, part.data(), part.size());
         out.commit(p + 4 + part.size());
     }
+    if (c.inhabited > 0) {
+        p = out.reserve(8);
+        store_le<i64>(p, c.inhabited);
+        out.commit(p + 8);
+    }
 }
 
 void encode_kept(const Chunk& c, base::ByteBuf& out) {
@@ -316,7 +322,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         err = what;
         return false;
     };
-    bool terrain = false, boxes = false;
+    bool terrain = false, boxes = false, inhabited = false;
     u8 version = kVersion;
     In in{blob.data(), blob.data() + blob.size()};
     if (!blob.empty()) {
@@ -333,6 +339,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         c.loaded_lit = terrain && (flags & kLit) != 0;
         c.spawn_pending = terrain && (flags & kSpawn) != 0;
         boxes = version > kVersionWithoutMadeEntities && (flags & kBoxes) != 0;
+        inhabited = version > kVersionWithoutMadeEntities && (flags & kInhabited) != 0;
     }
     if (!terrain) {
         if (gen.staged())
@@ -405,6 +412,10 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             const std::span<const u8> held = copy_into(out.arena, in.bytes());
             if (!structure_boxes_valid(held)) return fail("boxes of structures that are none");
             if (terrain) c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())}, c.boxes_known = true;
+        }
+        if (inhabited) {
+            const i64 ticks = in.num<i64>();
+            if (terrain) c.inhabited = std::clamp<i64>(ticks, 0, kMostInhabited);
         }
         if (!in.ok) return fail("a chunk that ends too early");
         if (!post_process_valid({c.post_process.bytes, c.post_process.len}, l.sections))

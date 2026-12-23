@@ -151,6 +151,12 @@ Move move_to_marker(Clock& c, u32 clock, std::string_view marker) {
     return Move::kNoMarker;
 }
 
+bool at_marker(const Clock& c, u32 clock, std::string_view marker) {
+    for (const tl::Marker& m : tl::kMarkers)
+        if (m.clock == clock && m.name == marker) return occurs_at(m, c.total_ticks);
+    return false;
+}
+
 u32 default_clock(u32 dimension_type) {
     const int clock = tl::kDefaultClock[dimension_type];
     return clock == tl::kNoClock ? ~0u : static_cast<u32>(clock);

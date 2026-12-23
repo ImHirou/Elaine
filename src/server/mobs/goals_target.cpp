@@ -60,9 +60,10 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
-        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
-                                   row.kind == mobs::kGoalLlamaHurtByTarget
+        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on, and of a goal that was told so
+        // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
+        const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
+                                   row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))
@@ -135,7 +136,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
             // LivingEntity.class, and "target.attackable()": all of them but an armor stand (ArmorStand.attackable).
             found = g.nearest_where(
                 t, [](u32 type) { return entity_type::kInfo[type].living && type != entity_type::kArmorStand; }, area, how,
-                t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+                t.self.x, t.self.eye_y(), t.self.z, [&](u32 who) { return target_selected(t, row, who); });
         } else {
             found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
                                  [&](u32 other) { return target_selected(t, row, other); });

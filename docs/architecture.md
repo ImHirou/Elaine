@@ -381,9 +381,9 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
-own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`; and whatever a class keeps whose type has no mind here - of the types a structure comes
-with (a villager, a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`; and whatever a class keeps whose
+type has no mind here - of the types a structure comes with (a villager, a cat ...) it is not read and kept as it was said, for the
+day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
 the coat of a cat, a zombie nautilus's variant.
 
@@ -3733,7 +3733,7 @@ block state is saved as its block's name alone when it is the default one and as
 - **The scheduled ticks of its fluids** (`fluid_ticks`: `SavedTick`, the fluid by name): read, and
   due so many ticks after the chunk ticks again - unless the list holds anything that is not a
   fluid's tick in this world, in which case it is kept as the tag it is.
-- **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
+- **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks...; `InhabitedTime` is read: `Chunk::inhabited`):
   kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
   generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made. Of the structures one thing is
   read besides: the boxes of those that say themselves what spawns in them (`server/save/import_structures.cpp`).

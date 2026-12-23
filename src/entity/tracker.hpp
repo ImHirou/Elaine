@@ -34,6 +34,7 @@
 // Tick thread only.
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include <span>
@@ -179,6 +180,16 @@ class Tracker {
 
     // Who was shown a frame that holds something since this was cleared last, and which: by their slots (Game::tend_framed).
     std::vector<std::pair<u32, u32>>& frames_shown() { return frames_shown_; }
+    // Of the types that ask for it (tell_seen_of): who came to see one of them and who sees one no more, by their slots, in the
+    // order it was so since this was cleared last (Game::tell_seen: ServerEntity.addPairing's "entity.startSeenByPlayer(player)",
+    // removePairing's "entity.stopSeenByPlayer(player)"). Not told: of a player that leaves the server, and of one of them that
+    // is gone, which whoever has it gone knows.
+    struct Sighting {
+        u32 viewer, slot;
+        bool sees;
+    };
+    std::vector<Sighting>& sightings() { return sightings_; }
+    void tell_seen_of(u32 type) { tells_seen_[type] = true; }
     bool sees(u32 player, u32 ei) const { return (row(player)[ei >> 6] >> (ei & 63)) & 1; }
     u32 viewers(u32 ei) const { return sent_[ei].viewers; }
     const Stats& stats() const { return stats_; }
@@ -297,6 +308,8 @@ class Tracker {
     std::vector<double> view2_;  // per player: (view distance in blocks)^2
     std::vector<i32> view_;      // per player: view distance in blocks
     std::vector<std::pair<u32, u32>> frames_shown_;
+    std::vector<Sighting> sightings_;
+    std::array<bool, proto::gen::entity_type::kCount> tells_seen_{};
     std::vector<u64> seen_;  // [player_cap_][words_]
 
     std::vector<i32> riders_;  // scratch: the ids of one set_passengers
