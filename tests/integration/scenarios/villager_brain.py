@@ -601,7 +601,7 @@ def villager_brain_hides_from_a_bell(srv: Server):
         return "hide" in _brain(a, e)["activities"]
 
     ring(1)
-    assert hides(near) and _memories(a, near)["heard_bell_time"].isdigit(), _brain(a, near)
+    assert hides(near) and _memories(a, near)["heard_bell_time"] == "0 ticks ago", _brain(a, near)
     assert not hides(far) and _memories(a, far)["heard_bell_time"] == "-", _brain(a, far)
     step_game(a, 320)
     assert hides(near) and _memories(a, near)["hiding_place"] == "-", _brain(a, near)
@@ -609,14 +609,14 @@ def villager_brain_hides_from_a_bell(srv: Server):
     _, head = _vbrain_bed(a, 16, 0)
     place = _vbrain_told_place(head)
     ring(2)
-    rung = _memories(a, near)["heard_bell_time"]
+    rung = _vbrain_now(a)
     # (A stroll it is on ends first: eleven blocks at the most.)
     assert _until(a, lambda: _memories(a, near)["hiding_place"] == place, 150) is not None, _brain(a, near)
-    left = 299 - (_vbrain_now(a) - int(rung))
+    left = 299 - (_vbrain_now(a) - rung)
     there = _until(a, lambda: _flat_distance(near, head[0] + 0.5, head[2] + 0.5) < 2.7, left)
     assert there is not None and hides(near), (near.pos, _brain(a, near))
     step_game(a, left - there)
-    assert hides(near) and _memories(a, near)["heard_bell_time"] == rung, _brain(a, near)
+    assert hides(near) and _memories(a, near)["heard_bell_time"] == "299 ticks ago", _brain(a, near)
     step_game(a, 1)
     memory = _memories(a, near)
     assert not hides(near) and "idle" in _brain(a, near)["activities"], _brain(a, near)
@@ -654,7 +654,7 @@ def villager_brain_lives_through_a_raid():
         hides = lambda: [e for e in at_it("raid") if _memories(a, e)["hiding_place"] == _vbrain_told_place(RAID_BED)]     # noqa: E731
         # (Before the wave they stroll, and none of them can: such a walk is given up after 150 to 250 ticks, and with one in mind nobody hides.)
         assert _until(a, hides, 300) is not None, [_brain(a, e) for e in crowd]
-        assert all(_memories(a, e)["heard_bell_time"].isdigit() for e in crowd) and not at_it("hide"), [_brain(a, e) for e in crowd]
+        assert all(_memories(a, e)["heard_bell_time"].endswith(" ticks ago") for e in crowd) and not at_it("hide"), [_brain(a, e) for e in crowd]
 
         # It is gone, and the second wave as it comes: the raid is won forty ticks later.
         run_command(a, f"kill {_by_uuid(lead)}")

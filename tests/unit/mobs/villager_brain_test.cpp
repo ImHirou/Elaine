@@ -235,9 +235,10 @@ struct Meadow {
     Meadow() {
         for (i32 cx = -3; cx <= 3; ++cx)
             for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
-        ai::nav_init(mind.nav, 48.0);  // a villager's follow range is 48 (Villager.createAttributes)
+        ai::nav_init(mind.nav, 16.0);  // Mob.createMobAttributes: FOLLOW_RANGE - and its way may be three times as long:
+        ai::nav_set_required_length(mind.nav, 48.0f, 16.0f);  // Villager: "getNavigation().setRequiredPathLength(48.0f)"
         self.x = 0.5, self.y = -60.0, self.z = 0.5;
-        self.width = 0.6f, self.height = 1.95f, self.max_up_step = 0.6f, self.follow_range = 48.0f;
+        self.width = 0.6f, self.height = 1.95f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
         self.on_ground = true, self.max_fall = 3;
         self.malus = mobs::kMalus[0];
         self.who.somebody = true, self.who.bottom = self.y;
