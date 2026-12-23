@@ -65,7 +65,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Mob.shearItem": ("SHEAR", "server/mobs/put_on_others.cpp"),
     "Mob.interact": ("ENTITY_INTERACT ENTITY_INTERACT", "server/mobs/interact.cpp"),
     "OminousItemSpawner.spawnItem": ("ENTITY_PLACE", "server/entities/item_spawners.cpp"),
-    "HarvestFarmland.tick": ("BLOCK_PLACE", "left out: it has no mind here"),
+    "HarvestFarmland.tick": ("BLOCK_PLACE", "server/mobs/villager_work.cpp"),
     "TryLaySpawnOnFluidNearLand.lambda$create$2": ("BLOCK_PLACE", "server/mobs/behaviors_water.cpp"),
     "Armadillo.customServerAiStep": ("ENTITY_PLACE", "server/mobs/mob_armadillo.cpp"),
     "Armadillo.rollUp": ("ENTITY_ACTION", "server/mobs/mob_armadillo.cpp"),

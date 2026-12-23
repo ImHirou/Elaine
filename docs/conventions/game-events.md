@@ -142,13 +142,13 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp; mobs/mob_rabbit.cpp | it has no mind here (BeehiveBlockEntity.addOccupant) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp; mobs/mob_rabbit.cpp | - |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
 | `block_detach` | redstone/detectors.cpp | - |
 | `block_open` | blocks/openables.cpp | - |
-| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; mobs/mob_turtle.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | it has no mind here (HarvestFarmland.tick) |
+| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; mobs/mob_turtle.cpp; mobs/villager_work.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | - |
 | `bounce` | entities/steps.cpp | - |
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
@@ -180,7 +180,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; mobs/put_on_others.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | - |
+| `shear` | mobs/mob_animals.cpp; mobs/mob_copper_golem.cpp; mobs/mob_sulfur_cube.cpp; mobs/shearing.cpp; mobs/put_on_others.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | - |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
 | `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |

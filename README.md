@@ -18,37 +18,40 @@ is compared with a real vanilla server before it is called done.
 
 <!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
 
-| ✅ Done                                | 🚧 In progress                     | 🔜 Next              | ⬜ Later                    |
-| ------------------------------------- | --------------------------------- | ------------------- | -------------------------- |
-| Protocol 26.3                         | Items (440/529, 88 in part)       | Villagers & trading | Advancements & statistics  |
-| Encryption                            | Commands (44/89)                  | World border        | Scoreboards & teams        |
-| Chunks & light                        | Block entities (48/49, 1 in part) |                     | Movement checks            |
-| World saving                          | Vehicles (13/14, 1 in part)       |                     | Whitelist & bans           |
-| Anvil worldtype import                | Mobs (64/90, 20 in part)          |                     | RCON                       |
-| Physics                               |                                   |                     | Proxy support              |
-| Entity tracking                       |                                   |                     | Secure chat                |
-| Inventory                             |                                   |                     | 500 players in online mode |
-| Fluids                                |                                   |                     | Lua plugins                |
-| Game modes                            |                                   |                     |                            |
-| Combat                                |                                   |                     |                            |
-| Mob effects                           |                                   |                     |                            |
-| Attributes                            |                                   |                     |                            |
-| Day & night                           |                                   |                     |                            |
-| Chat                                  |                                   |                     |                            |
-| Terrain generation                    |                                   |                     |                            |
-| Experience                            |                                   |                     |                            |
-| Redstone                              |                                   |                     |                            |
-| Health & hunger                       |                                   |                     |                            |
-| Enchanting                            |                                   |                     |                            |
-| Recipes                               |                                   |                     |                            |
-| Nether                                |                                   |                     |                            |
-| The End                               |                                   |                     |                            |
-| Blocks                                |                                   |                     |                            |
-| Item frames, paintings & armor stands |                                   |                     |                            |
-| Enchantments                          |                                   |                     |                            |
-| Weather                               |                                   |                     |                            |
-| Fishing                               |                                   |                     |                            |
-| Projectiles                           |                                   |                     |                            |
+| ✅ Done                                | 🚧 In progress            | 🔜 Next       | ⬜ Later                    |
+| ------------------------------------- | ------------------------ | ------------ | -------------------------- |
+| Protocol 26.3                         | Items (528/529)          | World border | Advancements & statistics  |
+| Encryption                            | Commands (44/89)         |              | Scoreboards & teams        |
+| Chunks & light                        | Mobs (76/90, 14 in part) |              | Movement checks            |
+| World saving                          |                          |              | Whitelist & bans           |
+| Anvil worldtype import                |                          |              | RCON                       |
+| Physics                               |                          |              | Proxy support              |
+| Entity tracking                       |                          |              | Secure chat                |
+| Inventory                             |                          |              | 500 players in online mode |
+| Fluids                                |                          |              | Lua plugins                |
+| Game modes                            |                          |              |                            |
+| Combat                                |                          |              |                            |
+| Mob effects                           |                          |              |                            |
+| Attributes                            |                          |              |                            |
+| Day & night                           |                          |              |                            |
+| Chat                                  |                          |              |                            |
+| Terrain generation                    |                          |              |                            |
+| Experience                            |                          |              |                            |
+| Redstone                              |                          |              |                            |
+| Health & hunger                       |                          |              |                            |
+| Enchanting                            |                          |              |                            |
+| Recipes                               |                          |              |                            |
+| Nether                                |                          |              |                            |
+| The End                               |                          |              |                            |
+| Blocks                                |                          |              |                            |
+| Item frames, paintings & armor stands |                          |              |                            |
+| Enchantments                          |                          |              |                            |
+| Weather                               |                          |              |                            |
+| Fishing                               |                          |              |                            |
+| Projectiles                           |                          |              |                            |
+| Vehicles                              |                          |              |                            |
+| Block entities                        |                          |              |                            |
+| Villagers & trading                   |                          |              |                            |
 
 <!-- End of what roadmap.py writes. -->
 

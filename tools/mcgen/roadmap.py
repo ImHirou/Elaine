@@ -400,7 +400,7 @@ What the block classes lean on. A milestone below is workable once the systems i
                        f"  {', '.join(name for name, _, _ in blocks)}\n")
     vanilla = gen.VanillaData(version)
     site = site_data(v, d, vanilla, game, placeable)
-    areas = site_areas.areas(v["id"], vanilla, game, data["blocks"], placeable)
+    areas = site_areas.areas(v["id"], vanilla, game)
     road = site_areas.roadmap(counts(site, areas))
     for title, _, done, part, of in road["progress"]:
         if done == of:
