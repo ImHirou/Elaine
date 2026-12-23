@@ -452,8 +452,10 @@ def villager_brain_finds_somebody_in_its_bed(srv: Server):
     step_game(a, 60)
     assert home() == "-", "it has seen that somebody lies there, and looks for another"
     lain_in(False)
-    # (It looks every twenty to forty ticks; and a bed that is taken is not one it found no way to.)
-    assert _vbrain_waits(a, lambda: home() == place, 45, step=1) is not None, _brain(a, v)
+    # (It looks every twenty to forty ticks, and a bed that is taken is not one it found no way to. But two times in five it was on a walk as it
+    # found the bed, and as long as it is on that one a look for the same bed is handed the walk's own path, and is in vain, as vanilla's is -
+    # PathNavigation.createPath: "targets.contains(this.targetPos)". A walk of one that cannot walk lasts 150 to 250 ticks.)
+    assert _vbrain_waits(a, lambda: home() == place, 300, step=1) is not None, _brain(a, v)
 
     lies = _vbrain(a, 9.5, 3.5, f",sleeping_pos:[I;{head[0]},{head[1]},{head[2]}]", tag="lies")
     step_game(a, 3)                                 # (it is laid there in its first tick)
@@ -462,7 +464,7 @@ def villager_brain_finds_somebody_in_its_bed(srv: Server):
     assert _until(a, lambda: home() == "-", 2) is not None and _vbrain_lies(lies) == head, (_brain(a, v), lies.data)
     run_command(a, "kill @e[tag=lies]")
     lain_in(False)
-    step_game(a, 130)
+    step_game(a, 300)                               # (...so that it has looked behind the walk it is on now)
     assert home() == "-", _brain(a, v)
 
 
