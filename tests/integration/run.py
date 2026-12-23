@@ -38836,7 +38836,7 @@ VINDICATOR_GOALS = [
 @test()
 def a_vindicator_hits_with_its_axe(srv: Server):
     """A vindicator is made with an iron axe (Vindicator.populateDefaultEquipmentSlots) and may join a raid, of which
-    there are none; an operator is told its goals as its four classes add them. Of a player who has everything it wants
+    none is about; an operator is told its goals as its four classes add them. Of a player who has everything it wants
     nothing; a survivor it finds by itself, raises its arms - the flag a client shows them by - and hits for thirteen:
     five of its own and the axe's eight. Then she has everything again: it lets her be, and its arms are crossed."""
     a = monster_start(srv)
@@ -52674,6 +52674,7 @@ for _name in sorted(os.listdir(SCENARIOS)):
             _code = compile(_f.read(), os.path.join(SCENARIOS, _name), "exec")
         # (One that takes a name again would have it changed for whoever used it before - a helper of the same name in two files.)
         _again = set(_code.co_names) & globals().keys() & {_i.argval for _i in dis.get_instructions(_code) if _i.opname == "STORE_NAME"}
+        _again = {_n for _n in _again if not isinstance(globals()[_n], type(os))}      # (a module is the same one however often it is imported)
         assert not _again, f"scenarios/{_name} gives {sorted(_again)} another meaning: a name of its own, please"
         exec(_code)
 

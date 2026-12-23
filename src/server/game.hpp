@@ -403,6 +403,10 @@ class Game {
         // new, another of its random source's after every enchantment (server/blocks/enchanting.cpp).
         i32 enchant_seed = 0;
         Warnings warnings;  // ServerPlayer.wardenSpawnTracker
+        // ServerPlayer.raidOmenPosition: where its bad omen became a raid omen, which is the place of the raid that comes of that
+        // (server/entities/effects.cpp).
+        bool has_raid_omen_at = false;
+        proto::BlockPos raid_omen_at{};
         // Stats.TIME_SINCE_REST, the one statistic that is kept, for the phantoms come by it (tick_phantom_spawner): the ticks
         // since it last lay down to sleep or died (tick_player_health). It is the player's, not a life's.
         i32 since_rest = 0;
@@ -2151,12 +2155,13 @@ class Game {
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
     // ---- a vindicator: an illager, a raider, one that patrols (server/mobs/mob_vindicator.cpp)
-    // PatrollingMonster's `patrol_target`, `PatrolLeader`, `Patrolling`; Raider's `Wave`, `CanJoinRaid`; Vindicator's `Johnny`.
+    // PatrollingMonster's `patrol_target`, `PatrolLeader`, `Patrolling`; Raider's `Wave`, `CanJoinRaid`, `RaidId`; Vindicator's
+    // `Johnny`.
     struct RaiderTag {
         proto::BlockPos patrol_target{};
         bool has_patrol_target = false, leader = false, patrolling = false;
-        i32 wave = 0;
-        bool can_join_raid = false, johnny = false;
+        i32 wave = 0, raid = 0;
+        bool can_join_raid = false, has_raid = false, johnny = false;
     };
     static RaiderTag read_raider_tag(nbt::Tag tag);
     void raider_loaded(u32 row, const RaiderTag& tag);
@@ -2192,8 +2197,8 @@ class Game {
     void set_celebrating(u32 row, bool on);
     void set_patrol_leader(u32 row, bool leads);
     void set_patrol_target(u32 row, proto::BlockPos to);
-    void find_patrol_target(u32 row);
-    void witch_goals_step(u32 row);  // Witch.aiStep's first lines: its two target goals (goals_raid.cpp)
+    void find_patrol_target(u32 row, proto::BlockPos from);  // (from: where it is)
+    void witch_goals_step(u32 row);                          // Witch.aiStep's first lines: its two target goals (goals_raid.cpp)
     // Raids.createOrExtendRaid: what comes of a player's raid omen, at the place it was had. Null: no raid.
     Raid* create_or_extend_raid(u32 pi, proto::BlockPos at);
     // ...and what a raid does by itself.
@@ -2212,7 +2217,7 @@ class Game {
     void set_leader(Raid& r, i32 wave, u32 row);
     void drop_leader(Raid& r, i32 wave);
     bool find_wave_pos(const Raid& r, i32 tries, proto::BlockPos& out);  // findRandomSpawnPos
-    u32 make_raider(u32 type, proto::BlockPos at);
+    u32 make_raider(u32 type, double x, double y, double z);
     void send_raider(Raid& r, i32 wave, u32 slot);
     void apply_raid_buffs(u32 slot, const Raid& r, i32 wave);
     void spawn_wave(Raid& r, proto::BlockPos at);  // spawnGroup
@@ -2220,16 +2225,10 @@ class Game {
     bool ticks_entities_at(proto::BlockPos pos) const;  // ServerLevel.isPositionEntityTicking
     bool chunks_about(i32 x, i32 z, i32 reach) const;   // LevelReader.hasChunksAt, of a square about a column
     template <class F>
-    void raiders_in(const world::Aabb& area, F&& f);         // (goals_raid.cpp)
-    proto::BlockPos on_the_ground(proto::BlockPos p) const;  // LevelReader.getHeightmapPos(MOTION_BLOCKING_NO_LEAVES, pos)
-    // What raids and patrols ask of villages, in one place (raids.cpp).
-    bool raid_in_village(proto::BlockPos pos) const;
-    template <class F>
-    bool random_bed(proto::BlockPos, i32, F&&, proto::BlockPos&) {
-        return false;  // (PoiManager.getRandom of PoiTypes.HOME: with the points of interest)
-    }
-    proto::BlockPos village_middle(proto::BlockPos at) const;
-    void move_raid_centre(Raid& r);  // moveRaidCenterToNearbyVillageSection
+    void raiders_in(const world::Aabb& area, F&& f);           // (goals_raid.cpp)
+    proto::BlockPos on_the_ground(proto::BlockPos p) const;    // LevelReader.getHeightmapPos(MOTION_BLOCKING_NO_LEAVES, pos)
+    proto::BlockPos village_middle(proto::BlockPos at) const;  // of createOrExtendRaid: the middle of what is held about a place
+    void move_raid_centre(Raid& r);                            // moveRaidCenterToNearbyVillageSection
     void load_raids();
     void save_raids();
     std::vector<std::unique_ptr<Raid>> raids_;  // in the order they began; each stays where it is (its bar's address)
@@ -3140,6 +3139,8 @@ class Game {
     void tick_custom_spawners(bool enemies);
     void tick_phantom_spawner(bool enemies);
     void tick_patrol_spawner(bool enemies);
+    bool patrols_come_to(proto::BlockPos pos) const;
+    bool spawn_patrol_member(proto::BlockPos at, bool leads);
     void tick_cat_spawner(bool enemies);
     void tick_village_siege(bool enemies);
     bool set_up_siege();            // tryToSetupSiege (server/mobs/village_siege.cpp)
@@ -4837,6 +4838,19 @@ class Game {
     Used use_bell(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     void bell_shot(world::BlockState state, proto::BlockPos pos, u32 face, double y, u32 by);
     void bell_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // One that was rung (BellBlockEntity's fields): while it swings or hums, and as long as it does not look about it again.
+    struct RingingBell {
+        proto::BlockPos pos{};
+        i64 searched = 0;                     // lastRingTimestamp: when it last looked who is about it (`looked`: it has)
+        i32 ticks = 0, resonation_ticks = 0;  // ticks, resonationTicks
+        bool looked = false, shaking = false, resonating = false;
+        std::vector<entity::Handle> near;  // nearbyEntities, of whom anything is asked
+    };
+    std::vector<RingingBell> bells_;
+    RingingBell& ringing_bell(proto::BlockPos pos);
+    u32 hears_bell(const RingingBell& bell, entity::Handle who, double distance) const;
+    void bell_rings(proto::BlockPos pos);
+    void tick_bells();
     // ---- the beacon (server/blocks/beacons.cpp): a Gadget, and an entry of beacons_
     Beacon* beacon_of(u32 gadget);
     static bool beacon_gives(u32 effect);

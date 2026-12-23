@@ -455,6 +455,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kArmadillo)) damage = armadillo_damage(row, damage);
     const u32 np = static_cast<u32>(players_.size());
     const bool player = row < np;
+    if (UNLIKELY(!raids_.empty()) && !player) raider_hurt(row);  // Raider.hurtServer, likewise: its raid's bar
     if (invulnerable_to(row, source)) return false;
     if (player) {
         const Player& p = players_[row];
@@ -859,6 +860,7 @@ void Game::die(u32 row, const DamageSource& source) {
         if ((row = ents_.resolve(dies)) == kNone) return;
     }
     if (UNLIKELY(entity::is_tamable(ents_.type[row]))) tell_owner_of_death(row);  // TamableAnimal.die (server/mobs/tame.cpp)
+    raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"

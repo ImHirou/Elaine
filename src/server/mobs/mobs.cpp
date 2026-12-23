@@ -773,7 +773,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
+    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
+    // that is of a raid never goes, and is persistent.)
     if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {

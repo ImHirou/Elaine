@@ -93,6 +93,10 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + d.vehicle.size()), static_cast<u32>(d.vehicle.size()));
     if (!d.vehicle.empty()) p = proto::put_bytes(p, d.vehicle.data(), d.vehicle.size());
     out.commit(p);
+    p = proto::put_u8(out.reserve(1 + 3 * 4), d.has_raid_omen_at ? 1 : 0);
+    if (d.has_raid_omen_at)
+        for (const i32 v : {d.raid_omen_at.x, d.raid_omen_at.y, d.raid_omen_at.z}) p = proto::put_be32(p, static_cast<u32>(v));
+    out.commit(p);
     for (const std::vector<u8>& who : d.shoulders) {
         p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + who.size()), static_cast<u32>(who.size()));
         if (!who.empty()) p = proto::put_bytes(p, who.data(), who.size());
@@ -300,6 +304,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         const std::span<const u8> vehicle = r.bytes(r.varint());
         if (!r.ok) return false;
         out.vehicle.assign(vehicle.begin(), vehicle.end());
+    }
+    out.has_raid_omen_at = false, out.raid_omen_at = {};
+    if (version >= 17) {
+        const u8 has = r.u8v();
+        if (has > 1) return false;
+        out.has_raid_omen_at = has != 0;
+        if (has)
+            for (i32* v : {&out.raid_omen_at.x, &out.raid_omen_at.y, &out.raid_omen_at.z}) *v = static_cast<i32>(r.be32());
+        // Where a player stood: nowhere farther out than one can be.
+        constexpr i32 kFar = static_cast<i32>(kMaxHorizontal), kDeep = static_cast<i32>(kMaxVertical);
+        const proto::BlockPos at = out.raid_omen_at;
+        if (at.x < -kFar - 1 || at.x > kFar || at.z < -kFar - 1 || at.z > kFar || at.y < -kDeep - 1 || at.y > kDeep) return false;
     }
     for (std::vector<u8>& who : out.shoulders) who.clear();
     if (version >= 17) {

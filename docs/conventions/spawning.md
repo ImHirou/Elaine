@@ -226,7 +226,7 @@ marks it updated (`world_.block_changed`) or changes its block.
 wandering trader -, each tick as `tickChunks` ends (behind the random ticks), where the rule `spawn_mobs` is on; what they are handed
 is `spawn_enemies_`. Each is a struct of `CustomSpawners` (its numbers, `Game::custom_spawners_`) and one function in a file of its own
 (`spawner_phantoms.cpp`, `spawner_patrols.cpp`, `spawner_cats.cpp`, `village_siege.cpp`, `spawner_trader.cpp`): whoever writes one fills
-these two. What a spawner saves goes where the world's other files are written (`Game::save_time`).
+these two. What a spawner saves goes where the world's other files are written (`Game::save_time`). (A patrol: `raids.md`, "A patrol".)
 `Game::spawn_type(type, pos, reason)` is `EntityType.spawn(level, pos, reason)`: one at the foot of a block, turned any way, finished
 and heard - and nothing asked of the place.
 
