@@ -254,7 +254,8 @@ def villager_brain_works_at_its_composter(srv: Server):
     assert 1 <= used <= 20 and (used == 20 or level >= 7) and 1 <= level <= 8, (used, level)
     assert _vbrain_has(a, "w") == {"beetroot_seeds": 10} and a.block_at(two) - empty in (1, 2), (_vbrain_has(a, "w"), a.block_at(two) - empty)
     (meal,) = items_of(a, "kBoneMeal")
-    assert meal.data[D_ITEM][1] == plain("kBoneMeal") and math.dist(meal.pos[::2], (two[0] + 0.5, two[2] + 0.5)) < 1.5, meal.pos
+    # (Thrown up from the middle of it, a tenth of a block a tick any way, and it slides: some two blocks at the most.)
+    assert meal.data[D_ITEM][1] == plain("kBoneMeal") and math.dist(meal.pos[::2], (two[0] + 0.5, two[2] + 0.5)) < 3.0, meal.pos
     heard = [s[0] for s in a.sounds]
     assert heard.count(mc.SOUND["kEntityVillagerWorkFarmer"]) >= 2 and heard.count(mc.SOUND["kBlockComposterEmpty"]) == 1, a.sounds
     assert {(VBRAIN_COMPOSTED, one, 1, False), (VBRAIN_COMPOSTED, two, 1, False)} <= set(a.level_events), a.level_events

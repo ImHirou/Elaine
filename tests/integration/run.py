@@ -13675,6 +13675,8 @@ def mode_packets(c: Client, ticks: int = 3) -> list:
                 out.append(("tab", r.uuid(), r.varint()))
             elif name == "game_event":
                 out.append(("event", r.u8(), r.f32()))
+            elif name == "keep_alive":      # (a scenario may outlast the fifteen seconds)
+                c.send("keep_alive", r.take(8))
             else:
                 raise AssertionError(f"unexpected {name}")
             r.done()
