@@ -700,9 +700,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     else
         ents_.leads.drop(slot);
     if (UNLIKELY(t.home.has_value()))
-        ents_.homes.make(slot) = *t.home;
+        set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
     else
-        ents_.homes.drop(slot);
+        clear_home(slot);
     if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
         const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
         set_beam_target(row, t.has_beam ? &beam : nullptr);

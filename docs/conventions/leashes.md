@@ -37,8 +37,9 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 - **What a class says of itself is a row**, not a test of a type in `leashes.cpp` - and where that row is `kCanUnlessAngry`, its hook
   `can_be_leashed` (the nautiluses: not while one is after somebody). A class without the hook is led always: a wolf that can be angry comes
   with whoever ports it.
-- **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one; a class may give itself one, too (a nautilus that is
-  somebody's, in its `step`: `Game::set_home`). A mind reads it off `ai::Self` (`within_home`,
+- **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
+  holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's, in its
+  `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in

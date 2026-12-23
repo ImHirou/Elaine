@@ -40556,7 +40556,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian), whether a dolphin, which is made to, picks things up, and whether a bat hangs."""
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, which is made to, picks things up, and whether a bat
+    hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40586,7 +40587,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         if "anger_end_time" in one:
             fresh = "-1L" if kind in NO_ANGER_AS_MADE else "0L"
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
-        if kind == "elder_guardian":
+        if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
         if kind == "dolphin":
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)

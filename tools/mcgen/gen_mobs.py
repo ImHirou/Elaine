@@ -470,6 +470,9 @@ PORTED_MIND = {
 #             behind `this` as the bytecode has them, what the port makes of them). The generator reads the
 #             class's registerGoals and stops where the two differ. A lambda is entered by its body; a goal
 #             the class keeps in a field ("this.eatBlockGoal = new EatBlockGoal(this)") is read where it is added.
+#             Of any of them `flags`: what the class sets on it behind its constructor ("goal.setFlags(..)"), in the place of its
+#             kind's. Of a target of LivingEntity `kinds`: the classes its selector asks for first ("target instanceof Player ||
+#             target instanceof Squid"), which are the row's types then; what else it asks is its `selector`'s word.
 #   declares  every method the class declares, with a word for what was done about it:
 #               "ported"        written here, where the comment says
 #               "engine"        answered by a table of the type, or by what every mob's tick does
