@@ -27,6 +27,14 @@ def _ghast_clicked(c: Client, e) -> list:
     return [tp["pos"] for tp in where]
 
 
+def _ghastling_room(a: Client) -> None:
+    """A room of glass, fourteen blocks by five and three high, with SPAWN at one end: wherever in it a ghastling is, it sees who else is there. In the open its
+    first walk takes it up to ten blocks any way (RandomStroll.fly) before it follows anybody: a sensor has its first turn in one of twenty ticks that is
+    drawn (Sensor.randomlyDelayStart). That may be out of sight, and then it comes back when it happens to."""
+    said = run_command(a, "fill 7 -61 6 22 -57 12 glass hollow")["said"]
+    assert [m["translate"] for m in said] == ["commands.fill.success"], said
+
+
 def _ghast_goal_runs(a: Client, e, goal: str) -> bool:
     return any(runs for _, runs, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])] if name == goal)
 
@@ -86,7 +94,9 @@ def ghasts_shoot_at_who_is_as_high_as_they_are(srv: Server):
     changed = _flown_out(a, ball.id, 40)
     settle(a)
     (blast,) = a.explosions[booms:]
-    assert blast["radius"] == 3.0 and any(state == AIR for state in changed.values()), (blast, changed)
+    # (Of what it breaks one place in three burns at once, and it may have broken a single stone: ServerExplosion.createFire.)
+    broken = [changed[at] for at in ((wx, wy + up, wz + side) for up in range(8) for side in range(-3, 4)) if at in changed]
+    assert blast["radius"] == 3.0 and broken and all(state == AIR or is_fire(state) for state in broken), (blast, changed)
 
 
 @test()
@@ -399,15 +409,17 @@ def ghasts_young_one_follows_and_grows_up(srv: Server):
     (HappyGhast.adultGhastSetup)."""
     a = brain_start(srv)
     x, y, z = SPAWN
+    _ghastling_room(a)
     young = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 9} {y + 1} {z} {{Age:-24000,Tags:["y"]}}')
     GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
     step_game(a, 25)
     told = _brain(a, young)
     assert told["activities"] == ["core", "idle"] and not a.debug_values.get((young.id, GOALS)), (told, a.debug_values)
     assert young.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True)
-    # (To within two blocks of where its walk leads, her eyes: "followRange.minInclusive() - 1".)
+    # (To within two blocks of where its walk leads, her eyes: "followRange.minInclusive() - 1". It may have strolled off first, for 250 ticks at the most
+    # - MoveToTargetSink -, and then has ten blocks to go, at a twentieth of a block a tick.)
     near = lambda: math.dist(young.pos, (x, y + 1.62, z)) < 4.0          # noqa: E731
-    assert _until_by(a, near, 400, 5), (young.pos, _brain(a, young))
+    assert _until_by(a, near, 600, 5), (young.pos, _brain(a, young))
     give(a, 36, I["kSnowball"])
     hold(a, 0)
     # (TemptingSensor looks every twenty ticks.)
@@ -420,6 +432,7 @@ def ghasts_young_one_follows_and_grows_up(srv: Server):
     assert age() == before + 20 * int(f32(f32(-before // 20) * f32(0.1))), (before, age())
     run_command(a, "kill @e[tag=y]")
 
+    run_command(a, "fill 7 -60 6 22 -57 12 air")        # (a grown one is four blocks high and wide)
     grows = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 8} {y + 1} {z} {{Age:-30,Tags:["g"]}}')
     step_game(a, 25)
     assert any(value != "-" for value in _memories(a, grows).values()) and grows.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True)
@@ -670,6 +683,7 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     a = brain_start(srv)
     change_mode(a, "gamemode spectator")            # (who looks on is nobody to follow: PlayerSensor)
     x, y, z = SPAWN
+    _ghastling_room(a)
     young = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 9} {y + 1} {z} {{Age:-24000,Tags:["y"]}}')
     for kind, more in (("cow", ",Age:-24000"), ("turtle", "")):
         run_command(a, f"summon {kind} {x + 12} {y} {z + 2} {{{NO_SPEED}{more}}}")
@@ -679,8 +693,8 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     run_command(a, f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
     # (Two sensors, each with a turn every twenty ticks: this one goes through whom the other saw.)
     assert _until(a, lambda: adult() != "-", 41) is not None, _memories(a, young)
-    # (To within two blocks of where its walk leads, the cow's eyes: "followRange.minInclusive() - 1".)
-    assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 400, 5), (young.pos, _brain(a, young))
+    # (To within two blocks of where its walk leads, the cow's eyes - once the stroll that it is on is over: as above.)
+    assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 600, 5), (young.pos, _brain(a, young))
     assert "panic" not in _brain(a, young)["activities"]
     run_command(a, "damage @e[tag=y,limit=1] 1 minecraft:cactus")
     # (HurtBySensor looks every twenty ticks; a panic is a hundred to a hundred and twenty long.)
