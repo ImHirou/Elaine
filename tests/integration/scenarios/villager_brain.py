@@ -261,16 +261,17 @@ def villager_brain_sleeps_in_its_bed(srv: Server):
         assert v.pos[1] == VBRAIN[1] and 0.7 < math.dist(v.pos[::2], (head[0] + 0.5, head[2] + 0.5)) < 2.5, (where, v.pos)
 
     # (The bed is found as a workplace is: villager_brain_takes_up_a_trade.)
-    assert _vbrain_waits(a, asleep, 250) is not None, _brain(a, v)
+    assert _vbrain_waits(a, asleep, 250, step=1) is not None, _brain(a, v)
     assert shown_bed() == taken
-    lies_at = (head[0] + 0.5, head[1] + 0.5625 + 0.125, head[2] + 0.5)
-    assert math.dist(v.pos, lies_at) < 0.001, v.pos
+    # (It is laid an eighth of a block over the bed, which is nine sixteenths high - LivingEntity.setPosToBed -, and falls onto it.)
+    lies_at = lambda up: math.dist(v.pos, (head[0] + 0.5, head[1] + 0.5625 + up, head[2] + 0.5)) < 0.001                 # noqa: E731
+    assert lies_at(0.125), v.pos
     told = _brain(a, v)
     assert set(told["activities"]) == {"core", "rest"} and "SleepInBed" in told["behaviors"], told
     assert _memories(a, v)["home"] == _vbrain_told_place(head) and _memories(a, v)["last_slept"].isdigit(), _memories(a, v)
     assert _entity_tag(a, _vbrain_one(), "sleeping_pos") == f"[I; {head[0]}, {head[1]}, {head[2]}]"
     step_game(a, 60)
-    assert asleep() and math.dist(v.pos, lies_at) < 0.001
+    assert asleep() and lies_at(0.0), v.pos
 
     # A hand on the bed: it is thrown out, and nobody is told that the bed is taken.
     mark = len(a.chat)
@@ -321,6 +322,7 @@ def villager_brain_lies_there_still_when_the_server_comes_back():
         v = _vbrain(a, 4.0, 1.5, f",{NO_SPEED}" + _vbrain_trade("librarian") + _vbrain_knows(job_site=job))
         knows = lambda: {key: _memories(a, v)[key] for key in ("home", "job_site", "meeting_point", "last_slept")}      # noqa: E731
         assert _vbrain_waits(a, lambda: _vbrain_lies(v) == head and knows()["meeting_point"] != "-", 300) is not None, _brain(a, v)
+        step_game(a, 30)                            # (it falls onto its bed, and lies still)
         before = knows()
         assert before == {"home": _vbrain_told_place(head), "job_site": _vbrain_told_place(job), "meeting_point": _vbrain_told_place(bell),
                           "last_slept": before["last_slept"]} and before["last_slept"].isdigit(), before
@@ -331,7 +333,9 @@ def villager_brain_lies_there_still_when_the_server_comes_back():
         a = brain_start(srv)
         (v,) = of_type(a, "kVillager").values()
         assert _vbrain_lies(v) == head and math.dist(v.pos, at) < 0.001 and a.block_at(head) == bed("kRedBed", "south", "head", True), (v.data, v.pos)
-        step_game(a, 5)
+        step_game(a, 1)                             # (LivingEntity.baseTick: in its first tick it is laid over its bed again, and falls)
+        assert 0.01 < v.pos[1] - at[1] < 0.126, (v.pos, at)
+        step_game(a, 30)
         assert knows() == before, (knows(), before)
         assert _vbrain_lies(v) == head and math.dist(v.pos, at) < 0.001, (v.data, v.pos)
         other = _vbrain(a, 7.5, 3.5, tag="other")
