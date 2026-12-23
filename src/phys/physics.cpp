@@ -2271,13 +2271,6 @@ void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float s
     b.stroked = true;
 }
 
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b) {
-    const float power = jump_power(w, k, m, b);
-    if (!(power > 1.0e-5f)) return;
-    m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);  // (nothing here sprints)
-    b.needs_sync = true;
-}
-
 void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;

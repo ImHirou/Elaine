@@ -567,8 +567,9 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 // ravager): that class's code asks, behind the tick, when Body::last is final.
 // (In the scratch: good until physics is next asked for something.)
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
-// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall):
-// m.vel[1] and Body::needs_sync.
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
+// panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
+// Body::needs_sync, by which whoever sees it is told.
 void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
@@ -744,10 +745,6 @@ void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float ya
 // mob.yya, mob.zza)); mob.move(MoverType.SELF, mob.getDeltaMovement())". The tick's own move goes on from where this ends, and
 // the blocks are asked about both ways.
 void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float speed, float yaw);
-// LivingEntity.jumpFromGround(), of a mob that is told to jump where it stands, and not by its own wish (a panda that hears
-// another sneeze): up it goes as with any jump - unless it rises faster already -, and whoever sees it is told
-// (Body::needs_sync).
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 // Entity.isUnderWater(): "wasEyeInWater && isInWater()".
 constexpr bool under_water(const Body& b) { return b.was_eyes_in_water && b.in_water; }
 // ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not
