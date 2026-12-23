@@ -6,6 +6,9 @@
 # scenario looks at the tree it is about (_advancements_of, _advancements_told), and never at how many packets came. Who has made which
 # is no answer to a command: Client.said() passes over it, and it is read from Client.chat (_advancements_made).
 
+# What its first tick gives whoever joins (`tick`: unlock_right_away), and the root of the recipes' with it, which nobody makes.
+ADVANCEMENTS_AT_ONCE = {"minecraft:recipes/decorations/crafting_table", "minecraft:recipes/root"}
+
 
 def _advancements_start(srv: Server) -> tuple:
     """Alice, an operator, and Bob, whom the advancements are given to."""
@@ -60,10 +63,11 @@ def _advancements_of(c: Client, tree: str) -> dict:
 
 def _advancements_told(c: Client, mark: int, tree: str) -> list:
     """The packets since `mark` that were about a tree: which of it each added, which it took away, of which it said how far they are -
-    and whether what is done may slide in at the corner of the screen. (None of them begins anew: that is for who comes to the server.)"""
+    and whether what is done may slide in at the corner of the screen. (None of them begins anew but the first of all: that is for who comes
+    to the server.)"""
     told = []
     for packet in c.advancement_packets[mark:]:
-        assert not packet["reset"], packet
+        assert not packet["reset"] or packet is c.advancement_packets[0], packet
         added, removed, progress = ({name.split("/", 1)[1] for name in packet[what] if name.startswith(f"minecraft:{tree}/")}
                                     for what in ("added", "removed", "progress"))
         if added or removed or progress:
@@ -95,7 +99,7 @@ def advancements_are_told_and_announced(srv: Server):
     assert b.advancements["minecraft:story/mine_stone"]["parent"] == "minecraft:story/root"
     (packet,) = [p for p in b.advancement_packets[mark:] if "minecraft:story/root" in p["added"]]
     when = packet["progress"]["minecraft:story/root"]["crafting_table"]
-    assert began - 1 <= when <= time.time() * 1000 + 1, (began, when)
+    assert began - 50 <= when <= time.time() * 1000 + 1, (began, when)       # (one reading of the clock serves a whole loop)
     assert packet["progress"]["minecraft:story/mine_stone"] == {"get_stone": None}
     # TreeNodePosition: a step to the right for each below another, and an only child as high as who is above it.
     lies = [packet["at"]["minecraft:story/" + name] for name in ("root", "mine_stone", "upgrade_tools")]
@@ -165,8 +169,8 @@ def advancements_by_every_way_of_naming_them(srv: Server):
 def advancements_all_at_once(srv: Server):
     """/advancement grant ... everything: 1866, those of the recipes among them, in one packet of which nothing slides in (`show` is false) -
     but what there was to be told before it is told as ever. Everybody reads of each that is announced, which are all that have a display
-    but the five roots, by what kind it is; and what they give comes with them: 3590 points of experience. All revoked, nothing is left
-    to be seen."""
+    but the five roots, by what kind it is; and what they give comes with them: 3590 points of experience. All revoked, nothing is left -
+    but what the next tick gives him, as it did when he came."""
     a, b = _advancements_start(srv)
     mark, tell, hear, bob = len(b.advancement_packets), len(a.chat), len(b.chat), player_name("Bob")
     a.send_together(("chat_command", mc.mc_str("advancement grant Bob only story/mine_stone")),
@@ -177,14 +181,15 @@ def advancements_all_at_once(srv: Server):
     assert len(b.advancements) == 1866 and all(b.advancement_done(name) for name in b.advancements)
     assert _advancements_slid_in(b) == ["story/mine_stone"]
     (quiet,) = [p for p in b.advancement_packets[mark:] if not p["show"]]
-    assert len(quiet["progress"]) >= 1860 and "minecraft:story/mine_stone" not in quiet["progress"], len(quiet["progress"])
+    # (All but those that were done before: that one, and what his first tick gave him.)
+    assert set(b.advancements) - set(quiet["progress"]) == {"minecraft:story/mine_stone", "minecraft:recipes/decorations/crafting_table"}, len(quiet["progress"])
     made = [m["translate"].rsplit(".", 1)[1] for m in _advancements_made(b, hear)]
     assert {kind: made.count(kind) for kind in set(made)} == {"task": 86, "goal": 10, "challenge": 25}
     assert _advancements_made(a, tell) == _advancements_made(b, hear)
     assert b.xp[1] == 3590, b.xp
 
     assert _advancements_say(a, "revoke Bob everything", b) == tr("commands.advancement.revoke.many.to.one.success", 1866, bob)
-    assert not [name for name, it in b.advancements.items() if it["display"]]
+    assert set(b.advancements) == ADVANCEMENTS_AT_ONCE, set(b.advancements)
 
 
 @test()
@@ -277,10 +282,10 @@ def advancements_are_told_in_the_tick_that_makes_them(srv: Server):
     begins anew, has in it what its first tick gives it; and who has risen fifty blocks is told of it with what everybody reads. (By way
     of the triggers: Game::Criteria.)"""
     a, b = _advancements_start(srv)
-    table = "minecraft:recipes/decorations/crafting_table"
     for c in (a, b):
         first = c.advancement_packets[0]
-        assert first["reset"] and first["progress"].get(table, {}).get("unlock_right_away") and "minecraft:recipes/root" in first["added"], first
+        assert first["reset"] and set(first["added"]) == set(first["progress"]) == ADVANCEMENTS_AT_ONCE, first
+        assert first["progress"]["minecraft:recipes/decorations/crafting_table"]["unlock_right_away"], first
     run_command(a, "effect give Bob minecraft:levitation 1000 0")
     mark, hear = len(b.advancement_packets), len(b.chat)
     a.send("chat_command", mc.mc_str(f"tp Bob {SPAWN[0]} {SPAWN[1] + 60} {SPAWN[2]}"))
@@ -311,39 +316,40 @@ def advancements_push_nothing_out_of_what_is_said(srv: Server):
     a.mark_chat_read(), b.mark_chat_read()
     carol = player_name("Carol")
     for i in range(16):
-        home, mark, went = i % 2 == 1, len(b.chat), len(b.respawns)
+        home, mark, tell, went = i % 2 == 1, len(b.chat), len(a.chat), len(b.respawns)
         b.send("chat_command", mc.mc_str(f"execute in minecraft:{'overworld' if home else 'the_nether'} run tp @s 8.5 80 8.5"))
         if home:
             for _ in range(i // 2 % 4):
                 pass_ticks((a,), lambda _: True)
             a.send_together(("chat", chat_body(f"line {i}")), ("chat_command", mc.mc_str("advancement grant Carol everything")),
                             ("chat_command", mc.mc_str("advancement revoke Carol everything")))
-
-        def of_carol() -> list:
-            return [m for m in _advancements_made(b, mark) if m["with"][0] == carol]
-
-        got = pass_ticks((a, b, c), lambda _: len(b.respawns) > went and len(of_carol()) >= (121 if home else 0))
-        got += pass_ticks((a, b, c), lambda _: True)
+        # He is there, she has been answered - and what crosses is there a loop or two later.
+        # (An operator reads what Bob's own command answered him, too.)
+        got = pass_ticks((a, b, c), lambda _: len(b.respawns) > went and
+                         sum(str(m.get("translate")).startswith("commands.advancement.") for m in a.said(tell)) == (2 if home else 0))
+        for _ in range(6):
+            got += pass_ticks((a, b, c), lambda _: True)
         for client, name, r in got:
             if client is b and name == "player_position":
                 accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
                                     "relative": r.i32()})
-        assert spoken(b, mark) == ([by_player("Alice", f"line {i}")] if home else []), (i, spoken(b, mark))
-        assert len(of_carol()) == (121 if home else 0), (i, len(of_carol()))
+        of_carol = [m for m in _advancements_made(b, mark) if m["with"][0] == carol]
+        assert (len(spoken(b, mark)), len(of_carol)) == ((1, 121) if home else (0, 0)), (i, len(spoken(b, mark)), len(of_carol))
+        assert not home or spoken(b, mark) == [by_player("Alice", f"line {i}")], (i, spoken(b, mark))
 
 
 @test()
 def advancements_teach_their_recipe(srv: Server):
     """AdvancementRewards: a recipe's advancement puts it into the book. It is told of as others are - it has no display, and nothing is
-    drawn of it -, with the root of them, which nobody makes; and it is announced to nobody."""
+    drawn of it -, by itself: the root of them, which nobody makes, is there since the first of them was. And it is announced to nobody."""
     a, b = _advancements_start(srv)
-    hear, name = len(b.chat), "minecraft:recipes/building_blocks/oak_planks"
+    mark, hear, name = len(b.advancement_packets), len(b.chat), "minecraft:recipes/building_blocks/oak_planks"
 
     def knows() -> bool:
         return any(entry["recipe"]["type"] == "minecraft:crafting_shapeless" and entry["recipe"]["result"].get("item") == plain("kOakPlanks", 4)
                    for entry in b.book.values())
 
-    assert not knows() and name not in b.advancements
+    assert not knows() and set(b.advancements) == ADVANCEMENTS_AT_ONCE, set(b.advancements)
     assert _advancements_say(a, "grant Bob only recipes/building_blocks/oak_planks", b) == tr(
         "commands.advancement.grant.one.to.one.success", name, player_name("Bob"))
     assert knows(), b.book
@@ -351,6 +357,7 @@ def advancements_teach_their_recipe(srv: Server):
     assert it == {"parent": "minecraft:recipes/root", "display": None, "requirements": [["has_the_recipe", "has_logs"]], "telemetry": False,
                   "criteria": {"has_the_recipe": True, "has_logs": True}}, it
     assert root["display"] is None and root["criteria"] == {"impossible": False}, root
+    assert _advancements_told(b, mark, "recipes") == [({"building_blocks/oak_planks"}, set(), {"building_blocks/oak_planks"}, True)], b.advancement_packets[mark:]
     assert not _advancements_made(b, hear) and not _advancements_slid_in(b)
 
 
@@ -374,7 +381,7 @@ def advancements_are_kept():
         b.send("player_loaded")
         settle(a, b)
         first = b.advancement_packets[0]
-        assert first["reset"] and not any(p["reset"] for p in b.advancement_packets[1:]), b.advancement_packets
+        assert first["reset"] and not any(p["reset"] or p["added"] for p in b.advancement_packets[1:]), b.advancement_packets
         assert times(first["progress"]) == made and _advancements_of(b, "story") == had and not _advancements_slid_in(b), first
         assert "minecraft:husbandry/balanced_diet" not in b.advancements
         assert _advancements_say(a, "grant Bob only story/mine_stone", b) == failure(tr("commands.advancement.grant.one.to.one.failure", stone, bob))
