@@ -520,8 +520,9 @@ bool Game::eat_cake(u32 pi, BlockPos pos, BlockState cake) {
 Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand, u32 face) {
     Player& p = players_[pi];
     // A spectator's click opens what has a menu (BlockState.getMenuProvider) and does nothing
-    // else. It needs no key (LockCode.canUnlock), and is none of a chest's openers (startOpen).
+    // else, whichever hand it is of. It needs no key (LockCode.canUnlock), and is none of a chest's openers (startOpen).
     const bool watching = p.spectator();
+    if (watching) hand = cb::SwingAnimation::kMainHand;
     const u32 block_kind_now = world::block_info_of(state).kind;
     // "player.openMenu(...); player.awardStat(...)": counted whether it opened or was locked - but not of a spectator, whose
     // click is the game mode's and opens the menu without asking the block. (A click that waits for what is in the block is made
@@ -529,9 +530,12 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     const auto looked_into = [&](stat::gen::Custom which) {
         if (!watching) award_stat(pi, which);
     };
+    // (Every class that overrides getMenuProvider, and every one whose block entity is a MenuProvider: a
+    // BaseContainerBlockEntity, a beacon's, a lectern's - an ender chest's is none.)
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
         block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
         block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
+        block_kind_now != block_kind::kCrafter && block_kind_now != block_kind::kAnvil &&
         block_kind_now != block_kind::kShulkerBox && !station_kind(block_kind_now) &&
         block_kind_now != block_kind::kBrewingStand && block_kind_now != block_kind::kLectern &&
         block_kind_now != block_kind::kBeacon && block_kind_now != block_kind::kEnchantingTable)

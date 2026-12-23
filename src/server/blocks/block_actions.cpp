@@ -284,10 +284,10 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         const bool hands_full = !inv.selected_item().empty() || !inv.items[inv::kOffhand].empty();
         // The clicked block gets the click first unless the player sneaks with something in hand
-        // (ServerPlayerGameMode.useItemOn: useItemOn, then - main hand - useWithoutItem).
+        // (ServerPlayerGameMode.useItemOn: useItemOn, then - main hand - useWithoutItem) - which a spectator is not asked.
         const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
         const world::BlockInfo& block = world::block_info_of(clicked);
-        const bool takes_click = !(p.shift && hands_full) && (block.flags & block_flag::kInteractive);
+        const bool takes_click = (!(p.shift && hands_full) || p.spectator()) && (block.flags & block_flag::kInteractive);
         // A block with a use hook that nobody has ported cannot be placed; where a world that was
         // imported holds one, doing nothing is the only answer that does not invent behaviour.
         // The same for a block entity that is kept as the tag it came with: a chest whose
