@@ -31,7 +31,10 @@ is, what lies in it, and all that setting it sets off, a refusal among it. A cla
 (`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
 names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
 or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
-new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part.
+new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part. What such a
+value nests is looked at once for each level (a line is read again for every letter of it: `command_suggestion`), no deeper than
+`resource_or_id` lets it; and what it may cost to carry out is known, and refused, before anything is done (`ItemModifier::rounds`,
+`item::kMaxPatchBytes` while a stack is put together, `Slots::kMostPacked`).
 Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
 last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). One thing a selector does not name:
