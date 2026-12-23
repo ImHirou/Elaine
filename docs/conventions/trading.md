@@ -53,18 +53,20 @@ timer, then `reward_trade_xp`. `kTradeUpdated` is `notifyTradeUpdated`: yes or n
 `server/mobs/villager.hpp` says who calls what of it, `mob_villager.cpp` has it (tables: `tools/mcgen/mobs/villager.py`); its row's hooks
 are the `Game::villager_*`, which hand on to `Villagers`. Its Brain is another file's (`mob-brains.md`), and calls the same functions.
 
-- **It sells what its trade has for its level** (`update_trades`), two offers a level, made as it is first asked for them: one that a tag
-  makes a master of begins with the fifth level's alone. When it changes its trade they are gone (`Villagers::set_profession`). One with
-  no trade, a nitwit and a child show nobody anything: they shake their head (`set_unhappy`).
+- **It sells what its trade has for its level** (`update_trades`), two offers a level - or the one there is -, made as it is first asked for
+  them: one that a tag makes a master of begins with the fifth level's alone. When it changes its trade they are gone
+  (`Villagers::set_profession`). One with no trade, a nitwit and a child show nobody anything: they shake their head (`set_unhappy`).
 - **It rises with the trade itself** (`reward_trade_xp`): what the offer says is its experience, and with 10, 70, 150 and 250 of it it is
   of the next level - one level a trade, whatever it has -, with that level's offers behind those it has and regeneration for ten seconds.
 - **What it asks is of who looks** (`update_special_prices`): all it has heard of them times the offer's multiplier, floored, off the
-  price; and a hero of its village is let off three tenths of it and a sixteenth more a level, one at the least. Set as its screen opens,
-  as it comes to have more offers, as it restocks, and as it thinks otherwise of who trades - and left so when the screen shuts.
+  price; and a hero of a village, of whichever, is let off three tenths of it and a sixteenth more a level, one at the least. Set as
+  its screen opens, as it comes to have more offers, as it restocks, as it is told something of anybody, and as it thinks otherwise of
+  who trades - and left so when the screen shuts.
 - **It restocks where it works**: `should_restock` is `WorkAtPoi`'s to ask and nobody else's, for it counts the day it is asked on; then
   `restock`. Twice a day, the second time two minutes after the first at the earliest, and only if something was bought. What was bought
   is asked for more (`Offer::update_demand`), what nobody bought less; and what it did not restock of a day is made up for on the next
-  (`catch_up_demand`: at once, for a tag may say that a great many were missed).
+  (`catch_up_demand`: at once, for a tag may say that a great many were missed). A set that waits for its map is told too
+  (`Game::miss_due_offers`).
 - **What it thinks of whom** (`server/mobs/gossips.hpp`): five kinds, each with a weight, a most, what a day takes of it and what is lost of
   it as it is told on. The one way to say something of somebody is `Villagers::on_reputation_event`; how somebody stands with it,
   `Villagers::reputation` - its prices, and an iron golem beside it (`DefendVillageTargetGoal`). They come of blows (`hurt_by`), of a

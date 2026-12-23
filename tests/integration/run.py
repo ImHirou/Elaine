@@ -41186,7 +41186,8 @@ def a_villager_is_of_its_biomes_kind():
             known = set(a.entities)
             click(a, (math.floor(x) + 3, math.floor(y) - 1, math.floor(z) + 3), 1, seq=seq)
             collect(a)
-            (made,) = (e for eid, e in a.entities.items() if eid not in known)
+            # (Of its own kind: a young zombie comes on a chicken now and then.)
+            (made,) = (e for kind in ("kVillager", "kZombieVillager") for eid, e in of_type(a, kind).items() if eid not in known)
             return made
 
         # ---- made of nothing but their type
@@ -47452,7 +47453,8 @@ OWN_KEYS = {
                            'rewardExp: 0b}]}',
                  "Inventory": '[{count: 3, id: "minecraft:bread"}]', "FoodLevel": "3b",
                  "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
-                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
+                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}',
+                 "DueTrades": '["minecraft:trade_set/cartographer/level_3"]'},       # (this server's own: docs/conventions/trading.md)
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',
@@ -48873,10 +48875,11 @@ def a_camel_crosses_to_another_clock():
         for last in (100 - above, above - 60, 20000 - above, above - 20000):
             _mob(a, "kCamel", f"summon camel {x + 4} {y} {z} {{NoAI:1b,LastPoseTick:{last}L}}")
         _mob(a, "kEnderman", f"summon enderman {x + 4} {y} {z} {{NoAI:1b,anger_end_time:{above + 300}L}}")
-        # ...and a villager, with the tick it last restocked in and the one its brain says it last slept in. (Nought is never, on
-        # any clock.)
-        _mob(a, "kVillager", f"summon villager {x + 4} {y} {z} {{NoAI:1b,LastRestock:{above - 400}L,LastGossipDecay:0L,Xp:7,"
-                             f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
+        # ...and two villagers, with the tick one last restocked in, the one the other last forgot something in and the one its brain says
+        # it last slept in. (Nought is never, on any clock.)
+        for tag, restocked, forgot in (("one", above - 400, 0), ("other", 0, above - 500)):
+            _mob(a, "kVillager", f'summon villager {x + 4} {y} {z} {{NoAI:1b,Tags:["{tag}"],LastRestock:{restocked}L,LastGossipDecay:{forgot}L,Xp:7,'
+                                 f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
         kept = ("LastRestock", "LastGossipDecay", 'Brain.memories."minecraft:last_slept".value', "Xp")
 
         def go(to: str) -> tuple:
@@ -48884,16 +48887,18 @@ def a_camel_crosses_to_another_clock():
             the villager keeps."""
             reaches(a, f"execute in minecraft:{to} run tp @e[type=!player] 12.5 70 8.5")
             cross_over(a, f"execute in minecraft:{to} run tp @s 8.5 70 8.5")
-            pass_ticks((a,), lambda _: len(of_type(a, "kCamel")) == 4 and all(len(of_type(a, k)) == 1 for k in ("kEnderman", "kVillager")))
-            tag = lambda kind, path: shown(reaches(a, f"data get entity @e[type={kind},limit=1] {path}")[0]["with"][-1])     # noqa: E731
-            return (sorted(_posed(e) for e in of_type(a, "kCamel").values()), tag("enderman", "anger_end_time"),
-                    [tag("villager", path) for path in kept])
+            pass_ticks((a,), lambda _: [len(of_type(a, k)) for k in ("kCamel", "kEnderman", "kVillager")] == [4, 1, 2])
+            tag = lambda which, path: shown(reaches(a, f"data get entity @e[{which},limit=1] {path}")[0]["with"][-1])     # noqa: E731
+            return (sorted(_posed(e) for e in of_type(a, "kCamel").values()), tag("type=enderman", "anger_end_time"),
+                    [tag("tag=one", path) for path in kept], [tag("tag=other", path) for path in kept])
 
         assert go("the_nether") == (sorted([(SITTING, 100 - below), (STANDING, below - 60), (SITTING, -1), (STANDING, 0)]),
-                                    f"{below + 300}L", [f"{below - 400}L", "0L", f"{below - 600}L", "7"])
+                                    f"{below + 300}L", [f"{below - 400}L", "0L", f"{below - 600}L", "7"],
+                                    ["0L", f"{below - 500}L", f"{below - 600}L", "7"])
         # ...and home again: as it was - but for the two whose pose began with the nether.
         assert go("overworld") == (sorted([(SITTING, 100 - above), (STANDING, above - 60), (SITTING, below - above - 1), (STANDING, 0)]),
-                                   f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"])
+                                   f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"],
+                                   ["0L", f"{above - 500}L", f"{above - 600}L", "7"])
     finally:
         if srv is not None:
             srv.stop()
