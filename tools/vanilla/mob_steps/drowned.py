@@ -84,7 +84,7 @@ def record(p) -> dict:
         got, had = {}, b.health
         for tick in range(1, ticks + 1):
             step(1)
-            st = p.asked(tag)
+            st = p.asked(tag) or p.asked(tag)       # (a server that is kept waiting for a core may answer behind the sync: once more)
             got[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"], shown(eid, FLAGS))
             if until_hit and b.health is not None and had is not None and b.health < had:
                 got["B is hit"] = (tick, had - b.health)
