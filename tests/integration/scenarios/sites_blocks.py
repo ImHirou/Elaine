@@ -442,6 +442,7 @@ def sites_blocks_who_sneaks_by_a_sensor(srv: Server):
     # (Nobody is told of an event where nobody could hear it: a shrieker at her other side does not mind who sneaks.)
     put((8, -60, 4), "sculk_shrieker")
     assert not jumps(True)
+    put((8, -60, 4), "air")
     put((8, -60, 13), "sculk_sensor")
     assert not jumps(False)
     step_game(a, 1)             # (that is on its way to it now)
@@ -511,10 +512,15 @@ def sites_blocks_who_slides_down_honey(srv: Server):
     STICKY = "adventure/honey_block_slide"
     run_command(a, "fill 8 -60 11 8 -50 11 honey_block")
     beside = 11.5 - (0.4375 + 0.3)
-    run_command(a, f"tp @s 8.5 -54 {beside - 0.25}")
+
+    def hangs(z: float) -> None:
+        run_command(a, f"tp @s 8.5 -54 {z}")
+        a.send("move_player_pos", struct.pack(">dddB", 8.5, -54.0, z, 0))      # (not on the ground)
+
+    hangs(beside - 0.25)
     collect(a, ticks=45)
     assert not _sb_done(a, STICKY)
-    run_command(a, f"tp @s 8.5 -54 {beside}")
+    hangs(beside)
     until(a, lambda _: _sb_done(a, STICKY), ticks=60)
 
 

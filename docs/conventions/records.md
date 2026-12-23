@@ -67,6 +67,34 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
   the rest. The log keeps what the slowest game or a traveller has not read yet.
 
+## What blocks say
+
+A block says it in the function that is its class's method here (`server/blocks/`, `server/redstone/`, `server/end/`), at the place that
+method has it. What is shared:
+
+| What | Where |
+|---|---|
+| a menu that is opened (`open_chest`, `interact_with_furnace` ...) | `Game::use_block`'s `looked_into`, and each block that opens its own: whether the menu came or a lock kept it shut, but never for a spectator, whose click asks a block for its menu and does not use it |
+| `mined/<block>` | `Game::destroy_block` alone, right before `player_destroy`: `Block.playerDestroy`, which a creative player's break and a hand that is no tool for it never reach. A plant of two blocks is counted by its own name, though its drop is given for air by then |
+| who is near (`construct_beacon`, `summoned_entity`, `crafter_recipe_crafted`) | `Game::players_in(box, f)`: `getEntitiesOfClass(ServerPlayer.class, box)`, which are the players whose box meets it and who do not watch. The dragon's are who sees the bar of its fight |
+| `enter_block`, `slide_down_block` | `Game::tick_player_body`, behind the player's own tick of physics; a gateway a pearl flies into is its thrower's (`portal_entity_inside`) |
+| `avoid_vibration` | `Game::sneaks_by`, from `game_event`, of an event that who sneaks makes nobody hear |
+| `player_generates_container_loot`, of a brush | `Game::unpack_brushable`; a container's is the menu's |
+
+- **A click that waits for its loot is counted once**: it is played again when the table is there, and it is that time that counts.
+- **What a player is in** physics names only while somebody listens (`phys::World::names_entered`): each state once, in the order the
+  body met them, and only where there is a block that does something to who is in it, or a fluid. All that the jar's advancements ask for
+  - water, a gateway of the end - is one of the two. Vanilla names every block that is no air; a criterion on a flower (a data pack's)
+  would want the short way of `apply_block_effects` switched off for its listeners.
+- **Nearly everybody listens for a block for good**: the gateway's advancement is few people's. So what `enter_block` does with a state no
+  criterion names has to be a lookup, for who swims says "water" twenty times a second.
+- **What was used may be air.** Of the last bottle of water poured onto water `CauldronInteractions` asks the stack what it was after it has
+  been used up: `used/minecraft:air`. Poured into an empty cauldron it was asked in time. Both are kept.
+- **Who sneaks by**: a sensor or a warden within its reach that would have heard the same of who does not sneak, and has nothing on its way to
+  it yet. A shrieker does not listen to what one can sneak past. One call an event, however many there are.
+- A trial spawner's `resetStatistics` is its own count of mobs, and no statistic. A respawn anchor, an end portal's frame, a conduit, an
+  enchanting table and the click on a crafter say nothing in vanilla either.
+
 ## The test client and the probe
 
 `mcproto.Client` keeps what it is told of the four systems as a vanilla client does (its section "what is kept of what players did": every
