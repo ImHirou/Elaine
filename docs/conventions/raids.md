@@ -57,14 +57,15 @@ of whoever is none. A class that is a raider
   finalizeSpawn (who leads, the banner, one that patrols), `raider_before` (aiStep: it looks for a raid about it), `raider_hurt`, `raider_dies`,
   `raider_gone`, `raider_takes_banner` (from `pick_up_loot`), and its keys (`read_raider_tag`, `write_raider_tag`: `mob_vindicator.cpp`) - none of
   them is behind a hook of its own class, which would hide them (a type has the hook of the nearest class alone);
-- that overrides `pickUpItem` ends in `raider_picks_up(slot, item_slot)` where vanilla calls `super.pickUpItem` (a pillager, of a banner);
-- comes with a wave as soon as it has a mind: the waves are a table, and a type without one is passed over as vanilla passes over a
-  `create` that answers null.
+- that overrides `pickUpItem` asks `raider_takes_banner(slot, item_slot)` before `mob_picks_up` where vanilla calls `super.pickUpItem` (a
+  pillager, of a banner);
+- comes with a wave by the table of the waves alone. (All six think. One that did not would be passed over, as vanilla passes over a
+  `create` that answers null.)
 
 The kinds of goal that are here for others: `Raider$HoldGroundAttackGoal` (`{"radius": 10.0}`), `AbstractIllager$RaiderOpenDoorGoal`,
-`Vindicator$VindicatorBreakDoorGoal`; a witch's `NearestHealableRaiderTargetGoal` (`{"target": "Raider", "interval": 500, "must_see": True}`)
+`Vindicator$VindicatorBreakDoorGoal`; the witch's `NearestHealableRaiderTargetGoal` (`{"target": "Raider", "interval": 500, "must_see": True}`)
 and `NearestAttackableWitchTargetGoal` (`{"target": "Player", "interval": 10, "must_see": True}`), whose fields are in `RaiderOwn` because
-`Witch.aiStep` counts them: it calls `witch_goals_step(row)` first, while it lives. What it does to a target that is a raider is the witch's.
+`Witch.aiStep` counts them: it calls `witch_goals_step(row)` first, while it lives. What she throws at a target that is a raider is hers (`mob_witch.cpp`).
 
 To be made for a raid or a patrol is a reason: `SpawnReason::kEvent`, `kPatrol`. What a loot table asks (`RaiderPredicate`: a pillager's, of a
 captain) is `loot::Who::raider`.
@@ -140,7 +141,6 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
 ## Where this differs from vanilla
 
 - `ObtainRaidLeaderBannerGoal` remembers eight banners it found no way to, not any number.
-- A type without a mind is sent by nobody: neither with a wave nor as a patrol.
 - The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
 - Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`), the
   debug subscription `minecraft:raids`.
