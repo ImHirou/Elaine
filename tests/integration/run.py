@@ -40447,13 +40447,16 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
-         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
+         "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
+                 "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"},      # (a sword or a crossbow; one piece in ten of its armour)
                  "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
                  "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
 
@@ -47277,6 +47280,11 @@ OWN_KEYS = {
     "llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "2", "Strength": "4"},
     "trader_llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "3", "Strength": "5", "DespawnDelay": "1234"},
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    # AbstractPiglin's - who picks things up unless its tag says that it does not -, Piglin's
+    "piglin": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b",
+               "Inventory": '[{count: 3, id: "minecraft:gold_nugget"}]', "Brain": '{memories: {"minecraft:hunted_recently": {value: 1b, ttl: 900L}}}'},
+    "piglin_brute": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123",
+                     "Brain": '{memories: {"minecraft:home": {value: {pos: [I; 1, 70, 3], dimension: "minecraft:the_nether"}}}}'},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
@@ -47298,8 +47306,8 @@ OWN_KEYS = {
                    "Johnny": "1b"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
+    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; PatrollingMonster's, Raider's and
+    # SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47316,10 +47324,6 @@ OWN_KEYS = {
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
-    "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
-               "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
-    "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
-                     "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
     "evoker": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4",
                "SpellTicks": "5"},
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
