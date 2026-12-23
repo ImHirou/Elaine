@@ -28,7 +28,8 @@ a mob comes by itself, what a group makes of it, and the zombie a hurt zombie ca
   `FollowParentGoal` about 20, `PanicGoal` 15, `MeleeAttackGoal` 10.
 
 A mob thinks as vanilla's does or not at all: a type has a mind when every class of its chain is entered in
-`gen_mobs.PORTED_MOBS`, and is what it is today - it falls and is pushed - until then. Custom mobs are not planned.
+`gen_mobs.PORTED_MOBS`. All have, but the ender dragon, which has a tick of its own (`end.md`); a type that is new with a version falls and
+is pushed until then. Custom mobs are not planned.
 
 ## Where things are
 
@@ -88,8 +89,7 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
   stroll is not begun by a mob that has not been near one for 100 ticks. In peaceful what is not allowed there
-  goes - what has no mind too, which nobody asks tick by tick: it is looked for once, as the first pass behind the change
-  begins (`take_monsters`; `turned_peaceful_` is set where the difficulty is: `set_difficulty`, `hear_number`); a mob that
+  goes (what has no mind is looked for once, as the first pass behind the change begins: `take_monsters`, `turned_peaceful_`); a mob that
   is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
   800 a tick after 600 ticks beyond `no_despawn_distance` (`gamedata` `categories`). What is summoned for a test is
   `PersistenceRequired`.
@@ -103,7 +103,7 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
   `Game::passed_by` has every stamp of it go along with the pass that goes by - `Mover::born`, so whatever goes by
   `tickCount` (who hurt it last, the seed a sniffer digs for, an effect that lasts for ever); an age,
   love, a hen's egg. A stamp that is new goes along there too, or it runs on: what is counted down in a tick waits by
-  itself. (`ages_apart_wait`: the age of what no pass comes by.) Nothing rests in such a chunk, or it would be passed
+  itself. (Whoever ages is moved by something: a `static_assert` in `ageable.cpp`.) Nothing rests in such a chunk, or it would be passed
   over and not come by: whoever does is up again as the chunk stops (`tend_chunks`). A time of the world's goes on, as in
   vanilla.
 - **The id** is the network id (`slot + 1`): which of two mobs thinks on even ticks is another draw here than
@@ -428,9 +428,7 @@ ticks between two shots (`bow`: `getHardAttackInterval`, `getAttackInterval`) an
 
 ### A class's hooks
 
-A mob is entered **by family, in files of its own**; what is left to touch of the shared ones is little: its row of `kUnread`
-goes (`save/entity_tags.cpp`: an assert says so), an egg's or a bucket's component that its `applyImplicitComponent` takes is a
-case of `Game::take_stack_components`. A family
+A mob is entered **by family, in files of its own**; what is left to touch of the shared ones is little. A family
 `wolf` (its name is in `tools/mcgen/mobs/__init__.py`, `FAMILIES`) has:
 
 | File | What |
@@ -447,20 +445,20 @@ case of `Game::take_stack_components`. A family
 
 | Group | Hooks |
 |---|---|
-| its tick, in its order | `before`, `acts`, `immobile`, `self`, `step`, `brain_ticks`, `move_control`, `look_control`, `jump_control`, `controls`, `turn_body`, `after`, `passed_by` |
+| its tick, in its order | `before`, `acts`, `immobile`, `self`, `step`, `brain_ticks`, `move_control`, `look_control`, `jump_control`, `controls`, `turn_body`, `body` (what the rest of its tick goes by, set ahead of "super."), `jumped` (`jumpFromGround`, behind `LivingEntity`'s), `after`, `passed_by` |
 | how it swims, how it goes (`physics.md`) | `swims`, `wants_to_swim`; `goes` |
-| what is heard of it | `ambient`, `hurt_sound`, `pitch`, `volume`, `ambient_interval` |
+| what is heard of it | `ambient`, `hurt_sound`, `pitch`, `volume`, `ambient_interval`, `sound_source` (`getSoundSource`, where it goes by more than the type: whatever plays an entity's sound asks `Game::sound_source(row)`) |
 | what it hears (`game-events.md`, "A mob that listens") | `ear`, `can_hear`, `heard`, `told` |
 | whom it is after | `can_attack`, `seen_as_enemy`, `ally`, `sees`, `set_target`, `target_set`, `neutral`, `anger_ends` |
-| its blow | `attack`, `attack_box`, `blocked_by_item`, `ranged`, `non_melee`, `charging`, `disables_blocking`, `killed` |
-| a hit on it, and its end | `invulnerable`, `vulnerable`, `ignores_explosion`, `hurt`, `actually_hurt`, `after_magic`, `hurt_by`, `knockback`, `fell`, `struck`, `die`, `drops_first`, `drops`, `experience`, `removed` |
-| where it is, and who is about it | `teleports`, `walk_value`, `solid`, `brightness`, `stays`, `persists`, `despawn`, `sleeps`, `seen`, `touched`, `pushable`, `push`, `pushes`, `pushed` |
+| its blow | `attack`, `attack_sound`, `attack_box`, `blocked_by_item`, `ranged`, `non_melee`, `charging`, `disables_blocking`, `killed` |
+| a hit on it, and its end | `invulnerable`, `vulnerable`, `ignores_explosion`, `hurt`, `actually_hurt`, `after_magic`, `hurt_by`, `knockback`, `spear_proof`, `fell`, `struck`, `die`, `drops_first`, `drops`, `experience`, `removed` |
+| where it is, and who is about it | `teleports`, `walk_value`, `solid`, `brightness`, `breathes_water`, `freezes` (of a class that says it by its state: a type that always does has its bit in `gen::damage::kEntity`), `stays`, `persists`, `despawn`, `sleeps`, `seen`, `touched`, `pushable`, `push`, `pushes`, `pushed` |
 | how it is made, how large it is | `made`, `finalize`, `equip`, `size`, `size_to_be`, `scale` |
 | its young | `set_baby`, `aged`, `may_love`, `may_mate`, `bred`, `can_breed`, `offspring`, `born`, `egg_used` |
-| its tag, its bucket | `loaded`, `write`, `to_bucket`, `from_bucket` |
+| its tag, its egg, its bucket | `loading` (what it reads **ahead of** "super."), `loaded`, `write`, `components` (`applyImplicitComponents`: what the stack it is made of says of its class), `to_bucket`, `from_bucket` |
 | tame (`taming.md`) | `tamed`, `wants_to_attack`, `flies_to_owner` |
 | a hand on it, what it eats | `interact`, `eats`, `use_item`, `ate`, `consumes`, `named` |
-| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound` |
+| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |
 
@@ -469,8 +467,9 @@ case of `Game::take_stack_components`. A family
   calls `ai::body_rotation`: vanilla's order is `aiStep`, then `tickHeadTurn`. A class whose `size` may be wider than its type says so
   whenever it grows (`Game::grew_wider`), and `scale` has the seats of who rides it go with its size. What a constructor says and a tag without the key does not (`setPersistenceRequired`) is taken back in
   `Game::loaded_without_tag`; a tag that says anything replaces the whole `Cold`.
-- **A mob whose goals change with its life** (a happy ghast) gives them up and has them anew by `Game::remove_goals` and
-  `Game::register_goals`; for the part that is a Brain's: `mob-brains.md`.
+- **A mob whose goals change with its life** (a happy ghast, a sulfur cube) gives them up and has them anew by `Game::remove_goals` and
+  `Game::register_goals`, one row by `Game::remove_goal`; a goal that is kept in no field is entered with the method that adds it
+  (`"setVariant()"`: a rabbit's). For the part that is a Brain's: `mob-brains.md`.
 - **The classes that were there before** (`PORTED_MOBS` in `gen_mobs.py`) are asked for by a bit where a hook is asked for
   first. They stay as they are; what is said of them below holds for a class with hooks too - only where it is written differs.
 - **`"reads": {method: [its lines]}`**, in an entry: a method no table here answers (`getWalkTargetValue` with an `if`), because
@@ -495,6 +494,7 @@ case of `Game::take_stack_components`. A family
 - **A size of its own** (`size`) is asked of a mob that has an `entity::Cold`; what it shows makes one, and a class that is of
   another size as it is made makes one in `made`. It is asked anew behind `before` and behind its thought, and its body is of that
   size for the rest of the tick.
+- **An effect a class gives itself in its thought** (an illusioner's, an axolotl's) goes through `Game::add_own_effect(row, effect)`.
 - **A hook is handed a row, and a row moves**: with whatever makes or removes an entity (an arrow, a drop, a kill) every row and
   every reference into the `Store`, the `Mover`s and `entity::Cold` may be another's. Ask again by slot or by handle.
 - Every sound and every particle has its name (`gen::sound::kEntityWolf...`), whether anything uses it or not.
@@ -511,9 +511,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`getBreedOffspring`; nothing of one that is never young) and of any other by its class's `setBaby` (Zombie and what extends
   it, Zoglin; of a class entered by family the hook `set_baby`: a piglin's), and nothing of `finalizeSpawn` is run for it. What the egg's components give
   it (`applyComponentsFromItemStack`) comes after: a class whose `applyImplicitComponent` takes one (a wolf's variant, a
-  cat's and its collar) is a case of `Game::take_stack_components` (a villager's and a zombie villager's `villager/variant`
-  is one, without a mind), which an egg on the ground asks too - and so does a mob's bucket
-  (`MobBucketItem.spawn`: `server/items/mob_buckets.cpp`). That function gives the stack's name and custom data as well, and knows nothing of the
+  cat's and its collar) has the hook `components`, or is a case of `Game::take_stack_components` if it was there before; an egg on the
+  ground asks that function too - and so does a mob's bucket (`MobBucketItem.spawn`: `server/items/mob_buckets.cpp`). It gives the stack's name and custom data as well, and knows nothing of the
   egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
@@ -823,7 +822,7 @@ What the next mob does has often been done by one of those that are in:
 | walks on lava, lives in the nether and is an Animal | a strider: `mob_strider.cpp`, `gen_physics.LAVA_WALKERS`, the navigation `strider` |
 | is after whatever is an `Enemy`, or whatever lives | a snow golem and an iron golem (a row's `of`, and its `not`: no creeper), a vindicator (`kOptLiving`) |
 | does something behind `Mob.aiStep` and is no monster | a snow golem, an iron golem, a camel: `mob_after` is run of them too |
-| asks a village | an iron golem, a zombie by night, a fox: `villages.md`. What a villager about it thinks of a player is asked of what that one keeps (`Game::villager_reputation`) |
+| asks a village | an iron golem, a zombie by night, a fox: `villages.md`. What a villager about it thinks of a player is asked of what that one keeps (`Villagers::reputation`) |
 | asks an environment attribute | a snow golem (`SNOW_GOLEM_MELTS`: a dimension's flag and a list of biomes), a hoglin (`PIGLINS_ZOMBIFY`: a dimension's flag) |
 
 ## Entering a mob
@@ -851,13 +850,7 @@ so; `gen_mobs.py` stops at whatever is missing):
    it is made as, what it saves (three places: `read_entity_tag`, `write_cold_tag`, `saved_tags.cpp`; and `OWN_KEYS` and
    `DRAWN` of run.py: "What is shown, and kept"), its synchronized values (`gen.ENTITY_DATA_CLASSES`, the tracker,
    `mcproto.py`'s reader).
-   **What it saved before it had a mind**: of a type that a structure comes with, what its class saves was kept as the tag said it
-   (`kUnread` in `server/save/entity_tags.cpp`, `entity::Cold::unread`). Its row goes when the mind reads those keys itself - a
-   `static_assert` stops the build until it does -, and a mob that was saved with them is then read by the mind. Its looks
-   (`villager_data_of`, `variants_of`) stay, and `what_is_a_mobs_own_is_kept` has its keys in `OWN_KEYS` already. (A key of this
-   server's own - a merchant's `DueTrades` - is entered in `"saves"` as vanilla's are.) `Game::watch_room`, which puts a body without a mind beside the block
-   that smothers it and is not vanilla's (`spawning.md`, "A new chunk"), asks `mind_of` itself: nothing to do there; it goes
-   when nobody is left without a mind.
+   A key of this server's own - a merchant's `DueTrades` - is entered in `"saves"` as vanilla's are.
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep -rn "summon <type>" tests/integration`: give them `NO_SPEED`, or another type). What flies or swims by a
    velocity of its own creeps with no speed too: a turtle a block in 360 ticks.
