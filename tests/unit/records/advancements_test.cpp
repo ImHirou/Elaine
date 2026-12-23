@@ -184,6 +184,53 @@ struct Client {
     }
 };
 
+// java.util.HashMap, as far as the order of what is in it goes (a HashSet is one): buckets by the hash, each a list in the order
+// it was put there, and twice as many buckets as soon as more than three quarters of them are in it - resize splits each list,
+// and leaves the order of both. clear() leaves the buckets.
+class JavaSet {
+  public:
+    // HashMap.hash over Identifier.hashCode: 31 * namespace + path, of String.hashCode.
+    static u32 hash(u16 a) {
+        const auto of = [](std::string_view s) {
+            u32 h = 0;
+            for (const char c : s) h = 31 * h + static_cast<u8>(c);
+            return h;
+        };
+        const u32 h = 31 * of("minecraft") + of(advancement::id(a).substr(10));
+        return h ^ h >> 16;
+    }
+    void add(u16 a) {
+        std::vector<u16>& mine = buckets_[hash(a) & (buckets_.size() - 1)];
+        if (std::find(mine.begin(), mine.end(), a) != mine.end()) return;
+        mine.push_back(a);
+        if (4 * ++size_ <= 3 * buckets_.size()) return;
+        std::vector<std::vector<u16>> twice(2 * buckets_.size());
+        for (const u16 x : all()) twice[hash(x) & (twice.size() - 1)].push_back(x);
+        buckets_ = std::move(twice);
+    }
+    void clear() {
+        for (std::vector<u16>& bucket : buckets_) bucket.clear();
+        size_ = 0;
+    }
+    std::vector<u16> all() const {
+        std::vector<u16> out;
+        for (const std::vector<u16>& bucket : buckets_) out.insert(out.end(), bucket.begin(), bucket.end());
+        return out;
+    }
+
+  private:
+    std::vector<std::vector<u16>> buckets_ = std::vector<std::vector<u16>>(16);
+    usize size_ = 0;
+};
+
+// Of the progress in a packet, that of what is done, in its order: of nothing else does anything slide in.
+std::vector<std::string_view> done_in(const std::vector<u16>& progress, const Advancements& of) {
+    std::vector<std::string_view> out;
+    for (const u16 a : progress)
+        if (of.done(a)) out.push_back(advancement::id(a).substr(10));
+    return out;
+}
+
 // Its triggers' bits, from who listens.
 u64 triggers_of(const Advancements& a) {
     u64 out = 0;
@@ -399,6 +446,21 @@ TEST(Advancements, AllOfThemReadToTheirEnd) {
     }
 }
 
+// TreeNodePosition over the tree of the end, worked out by hand. Of kill_dragon's four the first two and the last have nobody
+// below them, and each is a step under the one before: 0, 1, 2, 3. What is below the gateway - the city, and its two at 0 and 1,
+// so the city at a half - is moved down with it, by one and a half. Who has several is in the middle of the first and the last of
+// them.
+TEST(Advancements, TheTreeOfTheEndLiesAsItIsWorkedOutByHand) {
+    const std::map<std::string, std::pair<float, float>> expected = {
+        {"root", {0, 1.5f}},       {"kill_dragon", {1, 1.5f}},    {"dragon_breath", {2, 0}},
+        {"dragon_egg", {2, 1}},    {"enter_end_gateway", {2, 2}}, {"respawn_dragon", {2, 3}},
+        {"find_end_city", {3, 2}}, {"elytra", {4, 1.5f}},         {"levitate", {4, 2.5f}}};
+    std::map<std::string, std::pair<float, float>> lies;
+    for (const Sent& sent : all_sent())
+        if (sent.id.starts_with("minecraft:end/")) lies[sent.id.substr(14)] = {sent.x, sent.y};
+    EXPECT_EQ(lies, expected);
+}
+
 TEST(Advancements, WhatIsToldIsOnePacketOfAllOfIt) {
     Advancements a;
     Advancements::News news;
@@ -583,6 +645,9 @@ TEST(Advancements, ProgressIsTheModels) {
                 ASSERT_EQ(a.met(k), m.met.contains(k));
                 ASSERT_EQ(a.listening(k), !m.met.contains(k) && !m.done(of)) << advancement::id(of);  // registerListeners
             }
+            const auto first = m.met.lower_bound(r.first);  // AdvancementProgress.hasProgress
+            ASSERT_EQ(a.begun(of), first != m.met.end() && *first < r.first + r.count) << advancement::id(of);
+            ASSERT_EQ(a.begun(), !m.met.empty());
             if (step % 200 == 0) {
                 ASSERT_EQ(a.listens(), triggers_of(a));
             }
@@ -608,6 +673,18 @@ TEST(Advancements, ProgressIsTheModels) {
             changed.clear();
         }
         ASSERT_EQ(a.listens(), triggers_of(a));
+        // What is written of it now, with much taken away again, is read back; and of all of it taken away there is nothing.
+        base::ByteBuf file;
+        a.save(file);
+        Advancements back;
+        ASSERT_TRUE(back.load({file.data, file.len}));
+        for (u32 c = 0; c < advancement::kCriteria; ++c) ASSERT_EQ(back.met(c), m.met.contains(c));
+        for (const u32 c : m.met) a.revoke(c);
+        EXPECT_FALSE(a.begun());
+        file.clear();
+        a.save(file);
+        EXPECT_EQ(file.len, 0u);
+        EXPECT_EQ(a.listens(), Advancements().listens());
     }
 }
 
@@ -638,7 +715,7 @@ TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     Advancements::News news;
     ASSERT_TRUE(a.news(news));
     EXPECT_EQ(news.added.size(), 87u);
-    // (Of each it is told how far it is: a client makes a HashMap of that, whatever order it comes in.)
+    // (Of each it is told how far it is. Where one stands there that is not done nobody sees: WhatIsDoneIsToldInVanillasOrder.)
     EXPECT_EQ(std::set<u32>(news.progress.begin(), news.progress.end()), std::set<u32>(news.added.begin(), news.added.end()));
     std::vector<std::string_view> roots;
     for (const u16 x : news.added)
@@ -646,20 +723,11 @@ TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     EXPECT_EQ(roots, (std::vector<std::string_view>{"minecraft:end/root", "minecraft:nether/root", "minecraft:husbandry/root",
                                                     "minecraft:adventure/root", "minecraft:story/root"}));
     // ...and of any number of them each stands behind whoever is in a lower bucket of a table no more than three quarters full.
-    const auto hash = [](std::string_view s) {
-        u32 h = 0;
-        for (const char c : s) h = 31 * h + static_cast<u8>(c);
-        return h;
-    };
     const auto in_order = [&](const std::vector<u16>& all) {
         usize buckets = 16;
         while (static_cast<double>(all.size()) > 0.75 * static_cast<double>(buckets)) buckets *= 2;
         return std::is_sorted(all.begin(), all.end(), [&](u16 x, u16 y) {
-            const auto bucket = [&](u16 of) {
-                const u32 h = 31 * hash("minecraft") + hash(advancement::id(of).substr(10));
-                return (h ^ h >> 16) & (buckets - 1);
-            };
-            return bucket(x) < bucket(y);
+            return (JavaSet::hash(x) & (buckets - 1)) < (JavaSet::hash(y) & (buckets - 1));
         });
     };
     EXPECT_TRUE(in_order(news.added));
@@ -670,6 +738,131 @@ TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     ASSERT_TRUE(a.news(news));
     EXPECT_EQ(news.removed.size(), advancement::kCount);
     EXPECT_TRUE(in_order(news.removed));
+}
+
+// What is done slides in at the corner of a screen in the order in which its client reads it, and that is the order of two of
+// vanilla's sets, one after the other: PlayerAdvancements.progressChanged, and the map of the packet.
+TEST(Advancements, WhatIsDoneIsToldInVanillasOrder) {
+    using Ids = std::vector<std::string_view>;
+    Advancements::News news;
+    const auto award_all = [](Advancements& a, const Ids& ids) {
+        u32 nth = 0;
+        for (const std::string_view id : ids) {
+            const advancement::Range r = advancement::criteria(named(id));
+            for (u32 c = r.first; c < r.first + r.count; ++c) a.award(c, 1766491234567, ++nth);
+        }
+    };
+    // `/advancement grant ... until story/lava_bucket`: who is above it, from its parent up, then itself. smelt_iron and it are
+    // in one bucket of sixteen (3; mine_stone 6, upgrade_tools 12, root 15), and go as they were awarded - whichever was first.
+    Advancements until, before;
+    award_all(until, {"story/smelt_iron", "story/upgrade_tools", "story/mine_stone", "story/root", "story/lava_bucket"});
+    ASSERT_TRUE(until.news(news));
+    EXPECT_EQ(done_in(news.progress, until),
+              (Ids{"story/smelt_iron", "story/lava_bucket", "story/mine_stone", "story/upgrade_tools", "story/root"}));
+    award_all(before, {"story/lava_bucket", "story/smelt_iron", "story/mine_stone"});
+    ASSERT_TRUE(before.news(news));
+    EXPECT_EQ(done_in(news.progress, before), (Ids{"story/lava_bucket", "story/smelt_iron", "story/mine_stone"}));
+
+    // Of anything, in any order, for somebody who has been here for long: what changed is a set that keeps the buckets it once
+    // had use for, and then those say more than who was first.
+    std::mt19937 random(20261224);
+    const auto draw = [&](u32 n) { return static_cast<u32>(random() % n); };
+    Advancements a;
+    Model m;
+    JavaSet changed;
+    u32 shared = 0;  // (how often two that are done stood in one bucket of the packet's: else this says nothing)
+    for (u32 round = 0; round < 120; ++round) {
+        std::set<u32> had = visible_to(m);
+        const auto told = [&] {
+            const bool any = a.news(news);
+            const std::set<u32> has = visible_to(m);
+            for (const u32 x : has)
+                if (!had.contains(x)) changed.add(static_cast<u16>(x));
+            JavaSet packet;
+            for (const u16 x : changed.all())
+                if (has.contains(x)) packet.add(x);
+            changed.clear();
+            had = has;
+            return std::pair(any, packet.all());
+        };
+        u32 nth = 0;
+        for (u32 i = round % 40 == 39 ? 200 : 1 + draw(14); i-- > 0;) {
+            // (One after the other as a command gives them, or a criterion here and there.)
+            const u32 x = draw(5) ? draw(advancement::gen::kShown) : draw(advancement::kCount), some = draw(3);
+            const advancement::Range r = advancement::criteria(x);
+            for (u32 c = r.first; c < r.first + r.count; ++c) {
+                if (some && draw(3) == 0) continue;
+                if (m.met.insert(c).second) changed.add(static_cast<u16>(x));
+                a.award(c, round, ++nth);
+            }
+        }
+        const auto [any, expected] = told();
+        ASSERT_EQ(any, !expected.empty()) << round;
+        ASSERT_EQ(done_in(news.progress, a), done_in(expected, a)) << round;
+        for (usize i = 1; i < expected.size(); ++i)
+            shared += a.done(expected[i]) && (JavaSet::hash(expected[i]) ^ JavaSet::hash(expected[i - 1])) % 16 == 0;
+        // Some of it goes again. (What is done still, though one of its criteria is gone, slides in once more: where, is by when
+        // it was made, not by when that was taken - so this is not compared.)
+        for (u32 i = round % 40 == 39 ? 6000 : 150; i-- > 0;) {
+            const u32 c = draw(advancement::kCriteria);
+            if (m.met.erase(c)) changed.add(static_cast<u16>(advancement::of(c)));
+            a.revoke(c);
+        }
+        told();
+    }
+    EXPECT_GT(shared, 50u);
+}
+
+// Who is awarded the same in one loop is told the same bytes: they are deflated for the first of them.
+TEST(Advancements, WhatSeveralAreToldIsFramedOnce) {
+    AdvancementFrame frames;
+    const auto body_of = [](const base::ByteBuf& out, i32 threshold) {
+        std::span<const u8> frame, body;
+        u32 consumed = 0;
+        EXPECT_EQ(proto::frame_split(out.data, out.data + out.len, proto::kMaxFrame, frame, consumed), proto::FrameStatus::Ok);
+        EXPECT_EQ(consumed, out.len);
+        if (threshold < 0) return Bytes(frame.begin(), frame.end());
+        EXPECT_TRUE(proto::frame_inflate(frame, threshold, body));
+        return Bytes(body.begin(), body.end());
+    };
+    const auto told = [&](Advancements& a, i32 threshold = 256, bool show = true) {
+        Advancements::News news;
+        EXPECT_TRUE(a.news(news));
+        const UpdateAdvancements packet{news, a, show};
+        base::ByteBuf alone, shared;
+        EXPECT_TRUE(proto::try_write_packet(alone, threshold, packet));
+        frames.write(shared, threshold, packet);
+        EXPECT_EQ(body_of(shared, threshold), body_of(alone, threshold));
+    };
+    const auto somebody = [](i64 when, u32 criteria = advancement::kCriteria) {
+        Advancements a;
+        for (u32 c = 0; c < criteria; ++c) a.award(c, when, c + 1);
+        return a;
+    };
+    Advancements one = somebody(5), two = somebody(5), three = somebody(5), later = somebody(6), few = somebody(6, 300),
+                 quiet = somebody(6, 300);
+    told(one), told(two), told(three);
+    EXPECT_EQ(frames.framed, 1u);
+    told(later);  // (another time...)
+    EXPECT_EQ(frames.framed, 2u);
+    told(few);                // ...or less of it...
+    told(quiet, 256, false);  // ...or that nothing may slide in, or a connection that is not deflated: another packet
+    EXPECT_EQ(frames.framed, 4u);
+    Advancements plain = somebody(6, 300), last = somebody(6, 300), next = somebody(6, 300);
+    told(plain, proto::kNoCompression, false);
+    EXPECT_EQ(frames.framed, 5u);
+    // What a long one took is given back, and the next is made anew; a short one stays.
+    frames.forget_a_long_one();
+    told(last, proto::kNoCompression, false);
+    EXPECT_EQ(frames.framed, 6u);
+    Advancements stone, again;
+    stone.award(criterion("story/mine_stone", "get_stone"), 7), again.award(criterion("story/mine_stone", "get_stone"), 7);
+    frames.forget_a_long_one();
+    told(stone);
+    frames.forget_a_long_one();
+    told(again);
+    EXPECT_EQ(frames.framed, 7u);
+    EXPECT_TRUE(next.done(named("adventure/root")));
 }
 
 // ---------------------------------------------------------------------------- the file
@@ -730,7 +923,16 @@ TEST(Advancements, AFileKeepsWhatIsMetAndWhen) {
     u32 met = 0;
     for (u32 k = 0; k < advancement::kCriteria; ++k) met += c.met(k);
     EXPECT_EQ(met, 2u);
+    EXPECT_TRUE(c.met(well) && c.met(stone));
+    EXPECT_EQ(c.met_at(stone), -8'000'000'000'000);  // (as far back as a time goes)
     ASSERT_TRUE(c.news(news));
+    // ...and so is what the clock says, and how many were awarded by it.
+    Advancements d;
+    d.award(stone, 0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFu), d.award(well, -0x7FFFFFFFFFFFFFFF - 1, 0xFFFFFFFFu),
+        d.award(wood, 1766491234567, 0xFFFFFFFFu);
+    EXPECT_EQ(d.met_at(stone), 8'000'000'000'000);
+    EXPECT_EQ(d.met_at(well), -8'000'000'000'000);
+    EXPECT_EQ(d.met_at(wood), 1766491234567);
 
     // All of it, there and back.
     Advancements all;

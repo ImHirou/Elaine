@@ -3127,7 +3127,10 @@ struct Game::Commands {
                 // false of that alone): what was there to be told before is told first, as ever.
                 const bool quiet = grant && !named;
                 if (quiet) g.flush_advancements(pi, true);
-                for (const u32 a : which) changed += grant ? grant_advancement(g, pi, a) : revoke_advancement(g, pi, a);
+                if (grant)
+                    for (const u32 a : which) changed += grant_advancement(g, pi, a);
+                else if (g.players_[pi].records.advancements.begun())  // (of who has met nothing none of 1866 is asked)
+                    for (const u32 a : which) changed += revoke_advancement(g, pi, a);
                 if (quiet) g.flush_advancements(pi, false);
             }
             total += changed;
@@ -3163,10 +3166,10 @@ struct Game::Commands {
         return true;
     }
     static bool revoke_advancement(Game& g, u32 pi, u32 a) {
+        if (!g.players_[pi].records.advancements.begun(a)) return false;
         const advancement::Range r = advancement::criteria(a);
-        bool any = false;
-        for (u32 c = r.first; c < r.first + r.count; ++c) any |= g.revoke_criterion(pi, c);
-        return any;
+        for (u32 c = r.first; c < r.first + r.count; ++c) g.revoke_criterion(pi, c);
+        return true;
     }
 
     static i32 gamemode(Invocation& in) {

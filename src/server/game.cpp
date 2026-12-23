@@ -325,6 +325,7 @@ void Game::run() {
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
+        awards_ = 0;
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world

@@ -3353,6 +3353,11 @@ class Game {
     void reward_advancement(u32 pi, u32 advancement);
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
+    AdvancementFrame advancement_frame_;                // what several are told of theirs, made once
+    // How many were awarded in this loop, and when: one reading of the clock for all of them, so that whoever is awarded the same
+    // is told the same bytes.
+    u32 awards_ = 0;
+    i64 awards_ms_ = 0;
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
