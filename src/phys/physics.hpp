@@ -389,6 +389,7 @@ struct Body {
     // has health is its keeper's business (an item's health is the game's): told below.
     i32 fire_ticks = 0;         // Entity.remainingFireTicks
     bool fire_immune = false;   // Entity.fireImmune(): its type's - an item's also its stack's
+    bool charged = false;       // (the game's to set) Blaze.isOnFire: "isCharged()", whatever its fire is
     bool shows_fire = false;    // Entity.setSharedFlagOnFire, as its last base tick set it: what its viewers see
     bool burned = false;        // set here, as the next two: a tick of burning that hurts by one (Entity.baseTick)
     bool extinguished = false;  // its fire went out in a block (the hiss: playEntityOnFireExtinguishedSound)

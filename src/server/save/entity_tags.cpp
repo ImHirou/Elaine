@@ -366,6 +366,13 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const bool mooshroom = type == entity_type::kMooshroom;
         c.variant = named_entry(tag, mooshroom ? "Type" : "variant", kinds.names, !mooshroom);
         if (kinds.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", kinds.sound_names, true);
+        // "stewEffects = input.read("stew_effects", SuspiciousStewEffects.CODEC).orElse(null)"
+        if (mooshroom)
+            if (const nbt::Tag stew = tag.get("stew_effects")) {
+                base::ByteBuf value;
+                if (item::value_from_nbt(item::component::kSuspiciousStewEffects, stew, value) == item::Verdict::kOk)
+                    c.stew.assign(value.data, value.data + value.len);
+            }
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
         // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
@@ -665,7 +672,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until || c.figure ||
-        c.from_bucket || !c.unread.empty() || c.tame || c.told_to_sit || c.owner.some)
+        c.from_bucket || !c.unread.empty() || !c.stew.empty() || c.tame || c.told_to_sit || c.owner.some)
         out.has_cold = true;
     return true;
 }
@@ -1265,6 +1272,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
             w.put_string(ents_.type[row] == entity_type::kMooshroom ? "Type" : "variant", v.names[c->variant - 1u]);
         if (c->sound && c->sound <= v.sound_names.size()) w.put_string("sound_variant", v.sound_names[c->sound - 1u]);
     }
+    if (!c->stew.empty()) item::value_to_nbt(item::component::kSuspiciousStewEffects, c->stew, w, "stew_effects");
     if (c->wool) {
         w.put_byte("Color", static_cast<i8>(c->wool & 15));
         if (c->wool & 16) w.put_byte("Sheared", 1);

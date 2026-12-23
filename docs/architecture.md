@@ -381,9 +381,8 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
-own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
-a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`, a raider's `RaidId`; and whatever a class
+keeps whose type has no mind here - of a camel husk what it is as a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
 a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
 the coat of a cat, a zombie nautilus's variant.

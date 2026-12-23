@@ -23,10 +23,8 @@
 // whoever sees it.
 //
 // What is NOT here:
-//   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
-//     pig: server/lightning.cpp);
-//   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
-//   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not).
+//   * what lightning makes of a mooshroom and of a pig: server/lightning.cpp;
+//   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding).
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -56,6 +54,15 @@ namespace {
 constexpr i32 kParentAge = 6000;                  // Animal.PARENT_AGE_AFTER_BREEDING
 constexpr i32 kLoveTime = 600;                    // Animal.setInLove
 constexpr u8 kWoolColor = 15, kWoolSheared = 16;  // Sheep.DATA_WOOL_ID
+
+// MushroomCow.getEffectsFromItemStack: what a stew of this does; null where it is no flower.
+const mobs::StewFlower* stew_flower(const ItemStack& stack) {
+    if (stack.empty()) return nullptr;
+    for (const mobs::StewFlower& f : mobs::kStewFlowers)
+        if (f.item == stack.item()) return &f;
+    return nullptr;
+}
+bool is_brown(const entity::Cold* c) { return c && c->variant == entity::kMooshroomBrown + 1u; }
 
 const mobs::Mob* mob_of(u32 type) {
     const u8 mi = mobs::kMobOf[type];
@@ -820,11 +827,15 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
     if (mob.classes & mobs::kClassMushroomCow) {
         // ---- MushroomCow.mobInteract: a bowl is filled with its stew, shears make a cow of it
         if (item == it::kBowl && !baby) {
-            filled_result(pi, hand, ItemStack(it::kMushroomStew, 1), false);
-            const entity::Cold* c = ents_.cold(row);
-            if (!(c && (c->bits & entity::cold::kSilent)))  // "playSound(SoundEvents.MOOSHROOM_MILK, 1.0f, 1.0f)"
-                play_sound(gen::sound::kEntityMooshroomMilk, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row],
-                           ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+            // ("if (stewEffects != null) ...": one stew with what the flower it was fed does)
+            const bool suspicious = ents_.cold(row) && !ents_.cold(row)->stew.empty();
+            ItemStack stew = suspicious ? item::suspicious_stew(ents_.cold(row)->stew) : ItemStack(it::kMushroomStew, 1);
+            if (suspicious) ents_.make_cold(row).stew.clear();
+            filled_result(pi, hand, std::move(stew), false);
+            if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;  // (what fell out of a full hand is an entity)
+            // "playSound(milkSound, 1.0f, 1.0f)"
+            mob_play_sound(row, suspicious ? gen::sound::kEntityMooshroomSuspiciousMilk : gen::sound::kEntityMooshroomMilk, 1.0f,
+                           1.0f);
             return Used::kSuccess;
         }
         if (item == it::kShears && !baby) {
@@ -832,6 +843,36 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
             shear_mooshroom(row, held);
             game_event(events::kShear, x, y, z, pi);  // (by the mooshroom that is no more: MushroomCow.shear converts it first)
             hurt_and_break(pi, hand, 1);
+            return Used::kSuccess;
+        }
+        // ...and a flower is eaten by a brown one that has not had one since its last stew: else it smokes, and the flower stays
+        if (const mobs::StewFlower* flower = stew_flower(held); flower && !baby && is_brown(ents_.cold(row))) {
+            const bool full = !ents_.cold(row)->stew.empty();
+            // "level.sendParticles(particle, getX(), getY(0.5), getZ(), full ? 2 : 4, 0.5, 0.0, 0.5, 0.0, 0.2, 0.0,
+            // ALTERNATIVE_WITH_SPEED)": SMOKE - or EFFECT, "SpellParticleOption.create(EFFECT, -1, 1.0f)"
+            static constexpr cb::LevelParticles::Spell kWhite{-1, 1.0f};
+            cb::LevelParticles puff{full ? gen::particle::kSmoke : gen::particle::kEffect,
+                                    false,
+                                    false,
+                                    ents_.x[row],
+                                    ents_.y[row] + static_cast<double>(size_of(row).height) * 0.5,
+                                    ents_.z[row],
+                                    0.5f,
+                                    0.0f,
+                                    0.5f,
+                                    0.0f,
+                                    0.2f,
+                                    0.0f,
+                                    full ? 2 : 4,
+                                    cb::LevelParticles::kAlternativeWithSpeed};
+            if (!full) puff.spell = &kWhite;
+            if (!full) consume(pi, hand);
+            send_particles(puff);
+            if (full) return Used::kSuccess;
+            u8 value[24];  // (put_varint stores eight bytes, whatever the number's length)
+            u8* const end = put_varint(put_varint(put_varint(value, 1), flower->effect), flower->duration);
+            ents_.make_cold(row).stew.assign(value, end);
+            mob_play_sound(row, gen::sound::kEntityMooshroomEat, 2.0f, 1.0f);
             return Used::kSuccess;
         }
     }

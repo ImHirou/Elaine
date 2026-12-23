@@ -30,8 +30,9 @@
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
-//     they are in a new vanilla world - teams, statistics, advancements, vibrations.
+//   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
+//     they are in a new vanilla world - teams, statistics, advancements;
+//   * of a mob that has a name what LivingEntity.die writes into the log ("Named entity {} died: {}").
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -1196,8 +1197,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
     }
-    // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
-    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
+    // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
+    // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
+    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished || (ignited && ents_.frozen(row) > 0)))
+        hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;

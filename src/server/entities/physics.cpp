@@ -711,6 +711,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         return;
     }
     const bool same = still && phys::same_state(motion_before, body_before, m, mvp->body);
+    wants |= mvp->body.charged;  // (a blaze in a cauldron: a level a tick)
     store_motion(row, m, mvp->body);
     // BodyRotationControl (Mob.tickHeadTurn, at the tail of LivingEntity.tick): the body follows where it walks.
     if (mind) {
