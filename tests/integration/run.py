@@ -4245,12 +4245,12 @@ def the_debug_stick(srv: Server):
     def lays(block: str, pos: tuple) -> int:
         """The console sets it, and says which state it is."""
         srv.console("setblock {} {} {} {}".format(*pos, block))
-        got = {}
-        for _ in range(100):        # (a line of the console's comes by the hub, in its own time)
-            got |= collect(a, 1)
-            if pos in got:
-                break
-        settle(a, b)
+        for c in (b, a):
+            got = {}
+            for _ in range(100):    # (a line of the console's comes by the hub, in its own time)
+                got |= collect(c, 1)
+                if pos in got:
+                    break
         return got[pos]
 
     at = {"stair": lays("oak_stairs", stair), "post": lays("oak_fence", post)}
