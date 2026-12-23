@@ -38,11 +38,14 @@ def _extremes_live(a: Client, ja: dict, tags: list) -> None:
     assert not odd, odd[:3]
     walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)
     nobody = [failure(tr("argument.entity.notfound.entity"))]
-    for _ in range(1000):
+    for asked in range(1000):
         if reaches(a, "data get entity @e[type=!player,limit=1] UUID") == nobody:
             break
+        if asked % 100 == 99:       # (whoever its own speed has thrown past all that is loaded is kept by a chunk which its next tick asks for)
+            a.send("chat_command", mc.mc_str("tick step 1"))
+            _hears(a, 4)
     else:
-        raise AssertionError("their chunk is there still")
+        raise AssertionError(f"somebody is there still: {reaches(a, 'data get entity @e[type=!player,limit=1]')}")
     walk_to_chunk(a, ja, 8.5, 8.5, 2)
     a.send("chat_command", mc.mc_str("tick step 20"))
     _hears(a, 24)
