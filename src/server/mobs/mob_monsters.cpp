@@ -23,7 +23,8 @@
 //
 // What a monster shows - its raised arms, a zombie that is a baby, a creeper's swelling, a spider at a wall -
 // is the entity's (entity::Cold::monster), set through entity::Store::set_monster; what its class counts - a
-// creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
+// creeper's fuse, how often a skeleton shoots - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn). How long it has drawn
+// is any mob's that uses something in a hand (server/mobs/item_use.cpp).
 //
 // What is NOT here:
 //   * a zombie under water that becomes a drowned (the drowned does not think);
@@ -664,27 +665,6 @@ void Game::reassess_weapon(u32 row) {
         own<SkeletonOwn>(*m, mobs::kClassAbstractSkeleton).attack_interval =
             difficulty_ == Difficulty::kHard ? type.bow_hard : type.bow_normal;  // getHardAttackInterval, getAttackInterval
     m->absent &= ~(1u << (holds_bow ? bow : melee));
-}
-
-// LivingEntity.startUsingItem(hand), of a mob: what it holds there is in use from this tick of its on, and
-// whoever sees it sees it draw (DATA_LIVING_ENTITY_FLAGS: 1 using, 2 with the off hand).
-void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
-    if (equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand).empty() || (ents_.living_flags[row] & 1))
-        return;
-    SkeletonOwn& o = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton);
-    o.using_hand = static_cast<u8>(hand);
-    o.use_since = tick_count(row);
-    ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
-    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractStart);
-}
-
-// LivingEntity.stopUsingItem
-void Game::mob_stop_using(u32 row, ai::Mind& m) {
-    const bool was = ents_.living_flags[row] & 1;
-    ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1));
-    if (!was) return;
-    const u32 hand = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton).using_hand;
-    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
 }
 
 // AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
