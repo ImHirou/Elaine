@@ -25271,14 +25271,15 @@ def a_mob_gets_on_a_mob(srv: Server):
 def who_sits_on_what_changes_its_size_sits_as_high_as_that_is(srv: Server):
     """An entity's points go with its size (EntityDimensions.scale: "attachments.scale(...)"): who sits on a salmon or on a pufferfish sits as high
     as that one is - on a new one half as high as its type (Pufferfish.getScale: 0.5, 0.7, 1) -, and a shulker's lid lifts who sits on it
-    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)")."""
+    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)"). (A pufferfish that is blown up stings who sits on it, too: these
+    hens are not hurt.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     wants = {"pufferfish": 0.35, "pufferfish,PuffState:0": 0.35, "pufferfish,PuffState:1": 0.49, "pufferfish,PuffState:2": 0.7,
              "salmon": 0.4, 'salmon,type:"small"': 0.2, 'salmon,type:"large"': 0.6, "shulker": 1.0, "shulker,Peek:100b": 2.0}
     for n, what in enumerate(wants):
         kind, _, tag = what.partition(",")
-        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Tags:[on{n}]')}]"
+        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Invulnerable:1b,Tags:[on{n}]')}]"
         run_command(a, f"summon {kind} {x + 2 * n - 8} {y} {z + 4} {{{STILL},{more}}}")
     step_game(a, 24)
     sits = {what: round(_lies(a, f"@e[tag=on{n},limit=1]")[1] - y, 5) for n, what in enumerate(wants)}
@@ -35151,7 +35152,7 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     step_game(a, 1)
     assert not of_type(a, "kItem"), of_type(a, "kItem")
 
-    # ...and so is what a cod leaves, though nothing here ticks a cod: it is alight while the bolt has it.
+    # ...and so is what a cod leaves.
     cod, _, hurt = struck("kCod", -20, 0, ticks=1)
     assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0, (hurt, cod.data)
     assert items_of(a, "kCookedCod") and not items_of(a, "kCod"), of_type(a, "kItem")
@@ -46827,7 +46828,7 @@ def what_a_dispenser_uses_is_heard_of(srv: Server):
 @test()
 def who_is_dead_in_a_bucket_does_not_stay(srv: Server):
     """Bucketable.loadDefaultDataFromBucketTag, "Health": a bucket may hold a fish that has none, as /summon may make one - it dies like
-    any other, twenty ticks long, though nothing here moves it. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
+    any other, twenty ticks long. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
     of any other's."""
     a = wet_start(srv)
     hold(a, 0)

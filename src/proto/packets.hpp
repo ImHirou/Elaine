@@ -265,6 +265,7 @@ struct GameEvent {
     static constexpr u8 kWinGame = 4;          // param 0: the client shows the credits, and asks to come back behind them
     static constexpr u8 kRainLevelChange = 7;  // param: Level.rainLevel, 0 to 1
     static constexpr u8 kThunderLevelChange = 8;
+    static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
     float param;

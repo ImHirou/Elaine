@@ -555,6 +555,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
     if (UNLIKELY(flight.flies)) before_flight(slot, row);  // (server/mobs/flying.cpp)
+    const auto acts = hooks_of(ents_.type[row]).acts;
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
@@ -580,7 +581,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.) And of a class whose aiStep moves
     // it before super's has its turn (a wither's), that, in the same place.
     const auto begin = [&] {
-        if (LIKELY(!led && !flight.acts_first)) return phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(!led && !flight.acts_first && !acts)) return phys::living_begin(w, kind, m, mvp->body);
         if (UNLIKELY(phys::living_base(w, kind, m, mvp->body) == phys::Fate::kGone)) return phys::Fate::kGone;
         if (led) {
             tick_leash(slot, w, kind, m);
@@ -593,6 +594,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             if (camel) as_it_lies();
         }
         if (UNLIKELY(flight.acts_first)) acts_first(row, m);
+        if (UNLIKELY(acts != nullptr)) acts(*this, row, m, mvp->body);  // (a fish that lies on land flops)
         phys::living_settle(w, kind, m, mvp->body);
         return phys::Fate::kStays;
     };
@@ -619,6 +621,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                                  hooks_of(ents_.type[row]).before)) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
+            // (A class that is of another size for what it did - a pufferfish - is so from here on, and is where that fits.)
+            if (UNLIKELY(small) && hooks_of(ents_.type[row]).before) {
+                const PoseSize size = size_of(row);
+                phys::resize(own, size.width, size.height, size.eyes);
+                m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
+            }
         }
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();

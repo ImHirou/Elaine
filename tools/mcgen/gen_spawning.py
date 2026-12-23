@@ -238,6 +238,12 @@ OBSTRUCTION = {
     "Warden": ("warden", "0ac9d2d88835"),
 }
 OBSTRUCTION_KINDS = ["default", "unobstructed", "iron_golem", "ocelot", "no_liquid", "warden"]
+# isMaxGroupSizeReached, of a class that has one: what its group says as it is made (SpawnGroup::full), and the digest of its lines.
+GROUPS = {
+    "TropicalFish": "ee28d15e0db6",     # "!isSchool": one that is of no common kind is made alone (server/mobs/mob_fish.cpp)
+}
+# AbstractSchoolingFish.getMaxSpawnClusterSize is getMaxSchoolSize: the number of the nearest class that says one, by class.
+SCHOOLS = {"AbstractSchoolingFish": "return super.getMaxSpawnClusterSize();", "Salmon": "return 5;"}
 # The methods a class may have of its own that decide whether, and how many of, its type spawn: one that is
 # declared below these classes and is not entered above takes the type out (kNatural).
 OWN = ("getWalkTargetValue", "checkSpawnObstruction", "checkSpawnRules", "getMaxSpawnClusterSize", "isMaxGroupSizeReached")
@@ -408,6 +414,15 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             if lines is None or _lines_digest(lines) != want:
                 problems.append(f'{label}["{cls}"]: {method} reads {_lines_digest(lines or [])}\n         ' + "\n         ".join(lines or []))
 
+    for cls, want in GROUPS.items():
+        lines = declared.get(cls, {}).get("isMaxGroupSizeReached")
+        if lines is None or _lines_digest(lines) != want:
+            problems.append(f'GROUPS["{cls}"]: isMaxGroupSizeReached reads {_lines_digest(lines or [])}\n         ' + "\n         ".join(lines or []))
+    fish = "net.minecraft.world.entity.animal.fish."
+    for cls in ("AbstractFish", "AbstractSchoolingFish", "Cod", "Salmon", "TropicalFish"):
+        if (lines := _methods(version, fish + cls).get("getMaxSchoolSize")) != ([SCHOOLS[cls]] if cls in SCHOOLS else None):
+            problems.append(f'SCHOOLS["{cls}"]: getMaxSchoolSize reads {lines}')
+
     lists: list[int] = []      # block ids, one list behind another
     spans: dict[tuple, tuple[int, int]] = {}
 
@@ -453,11 +468,17 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             else:
                 why.append(f"{own['checkSpawnObstruction']}.checkSpawnObstruction")
         for m in ("checkSpawnRules", "isMaxGroupSizeReached"):
-            if own[m] and own[m] != BASE[m] and own[m] != "Mob":
+            if own[m] and own[m] != BASE[m] and own[m] != "Mob" and not (m == "isMaxGroupSizeReached" and own[m] in GROUPS):
                 why.append(f"{own[m]}.{m}")
         cluster = 4
         if own["getMaxSpawnClusterSize"]:
             body = declared[own["getMaxSpawnClusterSize"]]["getMaxSpawnClusterSize"]
+            if body == ["return this.getMaxSchoolSize();"]:
+                its = next(c for c in chain if c in SCHOOLS)
+                body = [SCHOOLS[its]]
+                if body == ["return super.getMaxSpawnClusterSize();"]:
+                    body = next(declared[c]["getMaxSpawnClusterSize"] for c in chain[chain.index(its) + 1:]
+                                if "getMaxSpawnClusterSize" in declared.get(c, {}))
             m = re.fullmatch(r"return (\d+);", body[0]) if len(body) == 1 else None
             if m:
                 cluster = int(m.group(1))

@@ -42,6 +42,9 @@ struct ClassHooks {
     // What its tick() and aiStep() do ahead of "super.". `row` is where the mob is afterwards; false: it is gone. (Of one that
     // rests, too.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
+    // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
+    // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
+    void (*acts)(Game& g, u32 row, phys::Motion& m, phys::Body& b) = nullptr;
     // isImmobile: in the place of LivingEntity's, "isDeadOrDying()".
     bool (*immobile)(const Game& g, u32 row) = nullptr;
     // What its goals and controls read of it, where its class has it otherwise this tick (a head that turns further, another
