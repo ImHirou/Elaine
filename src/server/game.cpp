@@ -242,6 +242,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_maps();
     load_portals();
     load_poi();
+    load_raids();  // (before any chunk is: a raider's tag names the raid it is of)
     // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
     // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
     if (dimension == kEndDimension && world.nether_and_end) begin_fight();
@@ -368,6 +369,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_raids();                                     // ("if (runs) raids.tick(this)", ahead of the chunks')
             if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
             tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
@@ -418,6 +420,7 @@ void Game::run() {
             if (UNLIKELY(!spawners_.empty())) tick_spawners();
             if (UNLIKELY(!trial_spawners_.empty())) tick_trial_spawners();
             if (UNLIKELY(!gateways_.empty())) tick_gateways();
+            if (UNLIKELY(!bells_.empty())) tick_bells();
             if (UNLIKELY(!hearts_.empty())) tick_hearts();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
@@ -444,7 +447,7 @@ void Game::run() {
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         if (UNLIKELY(poi_.writing())) tend_poi_file();
-        if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());                   // looked at once a second
+        if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());  // looked at once a second
         // The date once a minute: it changes once a day, and localtime_r takes glibc's lock of the time zone - in each
         // game's loop, a lock for nothing every second. (A mob made in the minute after midnight is made as the day
         // before would have made it.)
@@ -1131,7 +1134,10 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
-        p.since_rest = saved->since_rest;      // (vanilla's is in the player's stats/<uuid>.json)
+        p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
+        for (u32 side = 0; side < 2; ++side)  // ...ShoulderEntityLeft, ShoulderEntityRight
+            if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
+        p.since_rest = saved->since_rest;  // (vanilla's is in the player's stats/<uuid>.json)
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1422,7 +1428,8 @@ void Game::respawn(u32 pi) {
         ents_.set_score(pi, 0);
     }
     p.take_xp_delay = 0;
-    p.sent_food = -1;  // lastSentFood
+    p.shouldered_at = 0;  // (who sits on it, it keeps: setShoulderEntityLeft(oldPlayer.getShoulderEntityLeft()), and the right)
+    p.sent_food = -1;     // lastSentFood
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
@@ -1439,6 +1446,7 @@ void Game::respawn(u32 pi) {
     if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     forget_exit(pi);
     p.sleep_counter = 0;
+    p.has_raid_omen_at = false;  // (raidOmenPosition: restoreFrom hands it on to nobody, not to one that comes back whole)
     if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.spin = {};
@@ -1447,7 +1455,7 @@ void Game::respawn(u32 pi) {
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
-    ents_.make_cold(pi).arrows = 0;         // (...which is what whoever sees it is shown of its vitals)
+    ents_.make_cold(pi).arrows = 0;  // (...which is what whoever sees it is shown of its vitals)
     ents_.make_cold(pi).stingers = 0;
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
@@ -1456,6 +1464,11 @@ void Game::respawn(u32 pi) {
     // making, over the 1.0 the data begins with. Compared with a vanilla server: command_probe, section dimension.)
     if (whole) ents_.dirty[pi] |= 1u << proto::gen::entity_data::living_entity::kHealth;
     if (whole) effects_come_along(pi);
+    // (...and who sits on it, who are told of as the new player is given them: restoreFrom.)
+    if (UNLIKELY(p.shouldered))
+        for (u32 side = 0; side < 2; ++side)
+            if (ents_.make_cold(pi).shoulder_parrot[side])
+                ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!whole && !p.spectator()) p.menu.inv.selected = 0;
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
@@ -1531,12 +1544,14 @@ void Game::remove_player(u32 pi) {
     vehicle_let_go(pi);  // (what it got off goes into its chunk's bytes with the next loop: this file waits for nothing)
     box_.send_as(kHub, MailKind::kLeft, Left{ents_.slot[pi], {p.reactor, p.slot, p.gen}}, {}, save_player(pi));
     // "if (player.getRootVehicle().hasExactlyOnePlayerPassenger()) { player.stopRiding(); vehicle.getPassengersAndSelf()
-    // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it.
-    if (UNLIKELY(is_passenger(pi)) && keeps_players())
-        if (const u32 root = ents_.riding.root(ents_.slot[pi]); only_player_on(root) == pi) {
-            unride(pi, true);
-            take_group(root);
-        }
+    // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it - and of anybody,
+    // "player.unRide()": what was ridden stays, and has been got off (a happy ghast holds still, a cushion is heard).
+    if (UNLIKELY(is_passenger(pi))) {
+        const u32 root = ents_.riding.root(ents_.slot[pi]);
+        const bool alone = keeps_players() && only_player_on(root) == pi;
+        remove_vehicle(pi);
+        if (alone) take_group(root);
+    }
     // "for (ThrownEnderpearl pearl : player.getEnderPearls()) pearl.setRemoved(UNLOADED_WITH_PLAYER)": its pearls
     // leave with it - they are in its file - and are in the air again when it comes back.
     if (UNLIKELY(!shot_slots_.empty())) {
@@ -1552,7 +1567,7 @@ void Game::remove_player(u32 pi) {
     p.menu.leave(effects_);
     apply_effects(pi);
     if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
-    if (chest_open && p.open_counted) {
+    if (chest_open && p.counted_down()) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
@@ -1671,6 +1686,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
+    for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = p.since_rest;
     d.portal_cooldown = portal_cooldown(pi);
     {

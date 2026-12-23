@@ -3462,8 +3462,8 @@ ENTITY_DATA_CLASSES = [
     # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
     ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
-    # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
-    # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
+    # What a structure comes with, for what it looks like: a villager's kind and trade, the coat of a cat and a horse, the
+    # variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
     ("abstract_villager", "net.minecraft.world.entity.npc.villager.AbstractVillager", "ageable_mob"),
     ("villager", "net.minecraft.world.entity.npc.villager.Villager", "abstract_villager"),
     ("zombie_villager", "net.minecraft.world.entity.monster.zombie.ZombieVillager", "zombie"),

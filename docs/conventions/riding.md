@@ -35,7 +35,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
   and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
   horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - **A class that does something as somebody gets on or off** (`addPassenger`, `removePassenger`) has `ClassHooks::boarded` and `got_off`,
-  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk.
+  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk. A player who
+  quits gets off first (`remove_player`: `PlayerList.remove`'s `stopRiding`), and only then what was theirs alone leaves with them.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -127,9 +128,9 @@ slot: whoever calls one of these asks for the row again.
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a nautilus, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
-  `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
+  `Drowned`, `ZombieHorse`, `ConversionType` (above); `Raid`, of who comes on a ravager (`raids.cpp`: `spawn_wave`). `SkeletonTrapGoal` is a skeleton horse's
   (`mob_horse.cpp`), `Mount` a young piglin's on a young hoglin (`behaviors_piglins.cpp`; it gets off by `DismountOrSkipMounting`, and
-  where its brain is about no ride any more), `HappyGhast` a happy ghast's (`mob_happy_ghast.cpp`). In nobody: `Raid` (none), a leash.
+  where its brain is about no ride any more), `HappyGhast` a happy ghast's (`mob_happy_ghast.cpp`). In nobody: a leash.
 
 ## What a client says
 

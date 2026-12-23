@@ -4,8 +4,8 @@
 // BodyRotationControl at the tail of LivingEntity.tick. What they write is the mind's Steer (what
 // phys::living_move reads) and the three angles of Self.
 //
-// A class with a control of its own (a rabbit's, a slime's, a guardian's) is not moved by these
-// (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog, a dolphin - has SmoothSwimmingMoveControl in
+// A class with a control of its own (a slime's, a guardian's) is not moved by these - a rabbit is, once its own have said how
+// fast (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog, a dolphin - has SmoothSwimmingMoveControl in
 // MoveControl's place, and most of that SmoothSwimmingLookControl in LookControl's; a fish has AbstractFish.FishMoveControl, and
 // what flies FlyingMoveControl.
 #pragma once

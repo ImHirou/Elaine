@@ -24,23 +24,22 @@ def test_tadpole_grows_into_a_frog(srv: Server):
     _tadpole(a, 14.5, -59.5, 10.5, 'NoAI:1b,Age:23999,Tags:["still"]')
     _tadpole(a, 14.5, -59.5, 6.5, 'NoAI:1b,Age:23990,AgeLocked:1b,Tags:["locked"]')
     young = _tadpole(a, 24.5, -60, 8.5, 'NoAI:1b,Tags:["young"]')
-    _tadpole(a, 28.5, -60, 8.5, 'NoAI:1b,Age:2147483647,Tags:["oldest"]')
+    _tadpole(a, 20.5, -60, 8.5, 'NoAI:1b,Age:2147483647,Tags:["oldest"]')
     del a.sounds[:]
     step_game(a, 1)
     assert not _no_tag(a, "@e[type=frog,tag=oldest,limit=1]", "UUID")
-    run_command(a, "tp @e[tag=oldest] 28.5 -300 8.5")
-    settle(a)
-    (still,) = [e for e in of_type(a, "kFrog").values() if e.pos[0] < 20]
+    frogs = lambda: [e for e in of_type(a, "kFrog").values() if e.pos[0] < 20]       # noqa: E731   (in the tank: the oldest is at 20.5)
+    (still,) = frogs()
     # (Its middle is where a tadpole's was - fudgePositionAfterSizeChange -, and it is 0.5 high, not 0.3.)
     assert still.pos[0::2] == (14.5, 10.5) and abs(still.pos[1] + 59.6) < 1e-6, still.pos
     assert _entity_tag(a, "@e[tag=still,limit=1]", "NoAI") == "1b"
     assert _entity_tag(a, "@e[tag=young,limit=1]", "Age") == "1"
     step_game(a, 8)
-    assert one.id in a.entities and _entity_tag(a, "@e[tag=one,limit=1]", "Age") == "23999" and len(of_type(a, "kFrog")) == 1
+    assert one.id in a.entities and _entity_tag(a, "@e[tag=one,limit=1]", "Age") == "23999" and len(frogs()) == 1
     was = one.pos
     step_game(a, 1)
-    assert one.id not in a.entities and len(of_type(a, "kFrog")) == 2, a.entities
-    (frog,) = [e for i, e in of_type(a, "kFrog").items() if i != still.id]
+    assert one.id not in a.entities and len(frogs()) == 2, a.entities
+    (frog,) = [e for e in frogs() if e is not still]
     assert max(abs(p - q) for p, q in zip(frog.spawned[0], was)) < 0.6, (frog.spawned, was)
     who = "@e[tag=one,limit=1]"
     assert _entity_tag(a, who, "variant") == '"minecraft:temperate"' and _entity_tag(a, who, "PersistenceRequired") == "1b"

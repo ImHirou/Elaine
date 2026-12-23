@@ -249,7 +249,7 @@ so that whatever becomes of the one - it waits for chunks, bounces, the server s
 sent to where *it* goes: their `Arrival` is the vehicle's (`rides`), and where they are is worked out behind that (`Seat`, `behind`:
 `Entity.calculatePassengerTransition`). Of several players the first has it with it (`carries`); another that comes a loop ahead of
 that one waits for it, twenty loops at the most (`mount_is_coming`). They get on when everybody of the loop is here
-(`arrive_mounted`, between `arrive` and `settle`). A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
+(`arrive_mounted`, between `arrive` and `settle`), in the order they sat (`Arrival::place`): who sits in front steers. A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
 clock of the game that wrote them, and is moved to this game's as they are read (`Crossers::One::time`, `Game::rebase`
 of an `EntityTag`): what it says is how long ago, or how long yet. A key of a tag that is a game time is entered there.
 
@@ -366,7 +366,8 @@ is put.
   hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
   is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
   (the game rule `ender_pearls_vanish_on_death`, which is as it is made), and whom it led is let go of - as where it sees
-  the credits (`Note::kSeesCredits`), and is another player when it is back.
+  the credits (`Note::kSeesCredits`), and is another player when it is back. A villager's bed and workplace may be in another
+  dimension than where it dies: they are given back by a note to that one (`Note::kPlaceFree`: `Game::release_place`).
 - **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
   player is marked to leave and the one an entity is - `Entity.teleportSpectators`, which both
   `ServerPlayer.teleport` and `Entity.teleportCrossDimension` end with): the same arrival, so a place the game
@@ -837,6 +838,8 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    coordinates, in its own dimension, and hangs there).
 11. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
    dimension it left, sits on it, and is moved to its seat with the vehicle's next tick.
+12. The bed or the workplace of a villager that dies in another dimension, or is turned into somebody else there, is free for the
+   next one a loop after that; in vanilla in that tick (`Note::kPlaceFree`).
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.

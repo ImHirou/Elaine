@@ -16,8 +16,8 @@ click, a button or a name asks `Game::may_work` first; its client has done by it
 is shown its menu (`Game::owe_menu`).
 
 Who **opens what piglins think theirs** - a chest of any kind, a barrel, a shulker box, an ender chest, a cart or a boat with a chest - is
-minded by those that see it: whatever opens one calls `piglins::anger_nearby(*this, pi, true)` behind `send_menu` (or behind the word that it
-is locked), where vanilla has `PiglinAi.angerNearbyPiglins`. A hopper, a dispenser, a furnace is nobody's. (Who breaks one, or a block of
+minded by those at ease that see it: whatever opens one calls `piglins::anger_nearby(*this, pi, true)` behind `send_menu` (or behind the word
+that it is locked), where vanilla has `PiglinAi.angerNearbyPiglins`. A hopper, a dispenser, a furnace is nobody's. (Who breaks one, or a block of
 gold, is minded by those that do not see it, too: `Game::player_will_destroy`, `#guarded_by_piglins`.)
 
 The screen of what one **rides** (`Kind::kMount`: `HorseInventoryMenu`, `NautilusInventoryMenu`) is an entity's, not a block's: `Game::open_mount_screen` - behind

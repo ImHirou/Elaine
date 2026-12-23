@@ -341,7 +341,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
     const sp::Type& t = sp::kTypes[type];
     const BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
     if (rules && (t.flags & sp::kPathfinder) && spawn_walk_value(type, at) < 0.0f) return false;
-    const world::Aabb box = world::entity_box(x, y, z, size ? size->width : t.width, size ? size->height : t.height);
+    world::Aabb box = world::entity_box(x, y, z, size ? size->width : t.width, size ? size->height : t.height);
     // LevelReader.containsAnyLiquid: a cell the box reaches into that holds a fluid.
     const auto liquid = [&] {
         for (i32 by = floor_i(box.min[1]); by <= floor_i(box.max[1]); ++by)
@@ -371,8 +371,14 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
             if (!(sp::kEmptyIfDry[own >> 6] >> (own & 63) & 1) || !not_dangerous(own, t)) return false;
             return unobstructed();
         }
-        case sp::kObstructWarden:  // Mob's, and "level.noCollision(this, dimensions.makeBoundingBox(position))"
-            return !liquid() && unobstructed() && spawn_no_collision(why, box);
+        case sp::kObstructWarden: {
+            // Mob's, and "level.noCollision(this, getType().getDimensions().makeBoundingBox(position()))". (One that is called up
+            // is finished before it is asked, and lies in the ground by then, a block high - Warden.getDefaultDimensions: Mob's
+            // asks what is wet and who is in that, and what is wet in the block over it, where the box ends.)
+            const world::Aabb whole = box;
+            if (why == SpawnReason::kTriggered) box.max[1] = y + 1.0;
+            return !liquid() && unobstructed() && spawn_no_collision(why, whole);
+        }
         default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
     }
 }

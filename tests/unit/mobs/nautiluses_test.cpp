@@ -114,7 +114,8 @@ TEST(Nautiluses, ADashIsSeenForSixTicksAndWaitedForForty) {
     EXPECT_EQ(n.dash_cooldown, 29);
 
     // One that dashed before its first tick has no cooldown ("!firstTick"), and ends it at once - which starts one.
-    NautilusOwn fresh{0, true};
+    NautilusOwn fresh{};
+    fresh.dashing = true;
     EXPECT_FALSE(tick(fresh));
     EXPECT_FALSE(fresh.dashing);
     EXPECT_EQ(fresh.dash_cooldown, 39);
@@ -126,7 +127,7 @@ TEST(Nautiluses, ADashIsSeenForSixTicksAndWaitedForForty) {
 TEST(Nautiluses, WhatTheTagsName) {
     for (const u32 type : {et::kNautilus, et::kZombieNautilus}) {
         const mobs::Mob& m = mob_of(type);
-        EXPECT_EQ((std::vector<u32>{mobs::kItems + m.food, mobs::kItems + m.food + m.food_count}),
+        EXPECT_EQ(sorted({mobs::kItems + m.food, mobs::kItems + m.food + m.food_count}),
                   sorted({it::kCod, it::kCookedCod, it::kSalmon, it::kCookedSalmon, it::kPufferfish, it::kTropicalFish,
                           it::kPufferfishBucket, it::kCodBucket, it::kSalmonBucket, it::kTropicalFishBucket}));
     }

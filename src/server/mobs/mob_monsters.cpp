@@ -233,8 +233,12 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
         update_persistent_anger(row, m, true);
     }
     if ((row = ents_.by_slot(slot)) == kNone) return false;
-    // (Raider.updateNoActionTime, in the place of Monster's: "noActionTime += 2", dark or not.)
-    if (UNLIKELY(is_a(m, mobs::kClassRaider)) || brightness_of(row) > 0.5f) m.no_action_time += 2;
+    if (UNLIKELY(is_a(m, mobs::kClassRaider))) {
+        raider_before(row, m);  // Raider.aiStep, ahead of Monster's: a raid that is about it (server/mobs/raids.cpp)
+        m.no_action_time += 2;  // Raider.updateNoActionTime, in the place of Monster's: dark or not
+    } else if (brightness_of(row) > 0.5f) {
+        m.no_action_time += 2;
+    }
     if (is_a(m, mobs::kClassEndermite | mobs::kClassSilverfish)) mite_tick(row, m);  // its body, before the rest of it
     return true;
 }

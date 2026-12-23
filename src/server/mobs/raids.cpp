@@ -6,7 +6,7 @@
 //   net.minecraft.world.entity.raid.Raider, PatrollingMonster: what every raider is beside its class's own - of a wave, a leader
 //                                            with its banner, one that patrols
 //   Vindicator.applyRaidBuffs, Pillager.applyRaidBuffs (those of the others do nothing)
-// The goals of raiders are goals_raid.cpp's, patrols patrols.cpp's.
+// The goals of raiders are goals_raid.cpp's; what brings a patrol is spawner_patrols.cpp's.
 //
 // What is NOT here: the statistics raid_trigger and raid_win, and the criterion (no statistics, no advancements); /raid, which a
 // server registers only for a developer (RaidCommand: SharedConstants.DEBUG_DEV_COMMANDS); the debug subscription
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 
 #include "base/log.hpp"
 #include "item/codec.hpp"
@@ -43,20 +44,24 @@ namespace {
 
 constexpr u32 kNone = entity::kNone;
 
-i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
-
-// RAID_NAME_COMPONENT and its like, as a bar holds its name (boss_bars.hpp).
-std::vector<u8> encoded(const text::Text& t) {
+std::vector<u8> encoded(const text::Text& t) {  // as a bar holds its name (boss_bars.hpp)
     base::ByteBuf bytes;
     t.encode(bytes);
     return {bytes.data, bytes.data + bytes.len};
 }
-std::vector<u8> raid_name() { return encoded(text::Text::translatable("event.minecraft.raid")); }
 
 // Mth.clamp(value, 0.0f, 1.0f): a NaN - the health of nobody over none - is one after it.
 constexpr float clamp_unit(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
 }  // namespace
+
+std::vector<u8> raid_name(i32 left) {
+    text::Text name = text::Text::translatable("event.minecraft.raid");
+    if (left > 0)
+        name.append(text::Text::literal(" - "))
+            .append(text::Text::translatable("event.minecraft.raid.raiders_remaining").arg(left));
+    return encoded(name);
+}
 
 // ---------------------------------------------------------------------------- what is asked of raids
 
@@ -98,7 +103,7 @@ bool Game::has_active_raid(u32 row) const {
 }
 
 bool Game::has_raid(u32 row) const {
-    return raid_id(row) != 0 || raid_at({floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])}) != nullptr;
+    return raid_id(row) != 0 || raid_at({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}) != nullptr;
 }
 
 // Raids.canJoinRaid(raider): "raider.isAlive() && raider.canJoinRaid() && raider.getNoActionTime() <= 2400"
@@ -165,9 +170,9 @@ void Game::set_patrol_target(u32 row, BlockPos to) {
     if (RaiderOwn* o = raider_own(row)) o->patrol_target = to, o->has_patrol_target = o->patrolling = true;
 }
 // "blockPosition().offset(-500 + random.nextInt(1000), 0, -500 + random.nextInt(1000))"
-void Game::find_patrol_target(u32 row) {
+void Game::find_patrol_target(u32 row, BlockPos from) {
     const i32 dx = -500 + static_cast<i32>(random_int(1000)), dz = -500 + static_cast<i32>(random_int(1000));
-    set_patrol_target(row, {java_add(floor_i(ents_.x[row]), dx), floor_i(ents_.y[row]), java_add(floor_i(ents_.z[row]), dz)});
+    set_patrol_target(row, {java_add(from.x, dx), from.y, java_add(from.z, dz)});
 }
 
 // ---------------------------------------------------------------------------- what is of a raid (Raider)
@@ -197,7 +202,7 @@ void Game::raider_before(u32 row, ai::Mind& m) {
     if (!o.can_join_raid) return;
     if (o.raid == 0) {
         if (LIKELY(raids_.empty()) || time_ % 20 != 0 || dead_or_dying(row)) return;
-        Raid* near = raid_at({floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])});
+        Raid* near = raid_at({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
         if (near && may_join_raid(row)) join_raid(*near, near->groups_spawned, row);
         return;
     }
@@ -214,12 +219,17 @@ void Game::raider_hurt(u32 row) {
 }
 
 // Raider.die, before LivingEntity's: its wave has no leader any more if it was that, who killed it is a hero if a player did,
-// and what it had stays in what the wave came with.
+// and what it had stays in what the wave came with. One whose raid was stopped is taken out of that too, which is an object like
+// any other to it ("raid.removeFromRaid(...)": "raider.setCurrentRaid(null)"): it is of no raid as its loot is drawn, and a
+// captain leaves its bottle (RaiderPredicate asks "hasRaid() == false").
 void Game::raider_dies(u32 row, const entity::DamageSource& source) {
     RaiderOwn* o = raider_own(row);
-    if (!o || o->raid == 0) return;
+    if (LIKELY(!o || o->raid == 0)) return;
     Raid* r = raid_by_id(o->raid);
-    if (!r) return;
+    if (!r) {
+        o->raid = 0;
+        return;
+    }
     if (o->leader) drop_leader(*r, o->wave);
     if (const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         killer != kNone && killer < players_.size()) {
@@ -279,7 +289,7 @@ void Game::raider_picks_up(u32 slot, u32 item_slot) {
 
 // setCelebrating: IS_CELEBRATING, by which its client holds up its arms (AbstractIllager.getArmPose).
 void Game::set_celebrating(u32 row, bool on) {
-    if (RaiderOwn* o = raider_own(row)) o->celebrating = on;
+    if (raider_own(row)) ents_.set_shown(row, gen::entity_data::raider::kIsCelebrating, on);
 }
 
 // ---------------------------------------------------------------------------- who is of a raid (Raid)
@@ -411,20 +421,47 @@ void Game::stop_raid(Raid& r) {
     r.status = RaidStatus::kStopped;
 }
 
-// ---------------------------------------------------------------------------- villages
-//
-// What a raid and a patrol ask of villages: the points of interest (docs/conventions/villages.md). Until those are here nowhere
-// is a village: what is begun is stopped with its first tick.
+// ---------------------------------------------------------------------------- villages (docs/conventions/villages.md)
 
-bool Game::raid_in_village(BlockPos) const { return false; }
-BlockPos Game::village_middle(BlockPos at) const { return at; }
-void Game::move_raid_centre(Raid&) {}
+// Raids.createOrExtendRaid's middle of a village: what is held of #village within 64 blocks of the place - beds, workplaces,
+// bells -, all of it added up and shared out. Where nothing is held it is the place itself.
+BlockPos Game::village_middle(BlockPos at) const {
+    double x = 0.0, y = 0.0, z = 0.0;
+    i32 count = 0;
+    poi_.in_range(world::poi::tag::kVillage, at, 64, world::poi::Occupancy::kOccupied, [&](const world::poi::Record& p) {
+        x += static_cast<double>(p.pos.x), y += static_cast<double>(p.pos.y), z += static_cast<double>(p.pos.z);
+        ++count;
+        return false;
+    });
+    if (count == 0) return at;
+    const double share = 1.0 / static_cast<double>(count);
+    return {floor_int(x * share), floor_int(y * share), floor_int(z * share)};
+}
+
+// moveRaidCenterToNearbyVillageSection: "SectionPos.cube(SectionPos.of(center), 2).filter(level::isVillage)
+// .map(SectionPos::center).min(...)" - the nearest middle of a section within two of its own that is in a village; of two that
+// are as near the first, as the cube is walked (x, then y, then z). None: it stays.
+void Game::move_raid_centre(Raid& r) {
+    namespace poi = world::poi;
+    const poi::SectionPos own = poi::section_of(r.center);
+    BlockPos to = r.center;
+    double best = std::numeric_limits<double>::infinity();
+    for (i32 z = -2; z <= 2; ++z)
+        for (i32 y = -2; y <= 2; ++y)
+            for (i32 x = -2; x <= 2; ++x) {
+                const poi::SectionPos s{own.x + x, own.y + y, own.z + z};
+                if (poi_.sections_to_village(s) > 1) continue;  // ServerLevel.isVillage(SectionPos)
+                const BlockPos middle = poi::center_of(s);
+                if (const double far = r.distance_sqr(middle); far < best) best = far, to = middle;
+            }
+    r.center = to;
+}
 
 // ---------------------------------------------------------------------------- a tick of them all
 
 // Raids.tick, ServerLevel.tick's between the scheduled ticks of its fluids and its chunks'.
 void Game::tick_raids() {
-    ++raids_tick_;
+    raids_tick_ = java_add(raids_tick_, 1);
     if (LIKELY(raids_.empty())) return;
     for (usize i = 0; i < raids_.size();) {
         Raid& r = *raids_[i];
@@ -447,9 +484,9 @@ void Game::tick_raid(Raid& r) {
         if (difficulty_ == Difficulty::kPeaceful) return stop_raid(r);
         if (was_active != r.active) bar_visible(r.bar, r.active);
         if (!r.active) return;
-        if (!raid_in_village(r.center)) {
+        if (!is_village(r.center)) {
             move_raid_centre(r);
-            if (!raid_in_village(r.center)) {
+            if (!is_village(r.center)) {
                 // (Either way this tick goes on: a raid that was stopped just now may still have its horn blown.)
                 if (r.first_wave_spawned())
                     r.status = RaidStatus::kLoss;
@@ -476,14 +513,7 @@ void Game::tick_raid(Raid& r) {
         if (r.ticks_active % 20 == 0) {
             raid_players(r);
             raid_members(r);
-            // "RAID_NAME_COMPONENT.copy().append(" - ").append(Component.translatable("...raiders_remaining", raidersAlive))"
-            if (alive > 0 && alive <= Raid::kLowMobs)
-                bar_name(r.bar, encoded(text::Text::translatable("event.minecraft.raid")
-                                            .append(text::Text::literal(" - "))
-                                            .append(text::Text::translatable("event.minecraft.raid.raiders_remaining")
-                                                        .arg(text::Text::literal(std::to_string(alive))))));
-            else
-                bar_name(r.bar, raid_name());
+            bar_name(r.bar, raid_name(alive <= Raid::kLowMobs ? alive : 0));
         }
         bool horn = false;
         i32 failed = 0;
@@ -558,14 +588,14 @@ bool Game::chunks_about(i32 x, i32 z, i32 reach) const {
 bool Game::find_wave_pos(const Raid& r, i32 tries, BlockPos& out) {
     const i32 seconds = r.cooldown / 20;
     const float far = 0.22f * static_cast<float>(seconds) - 0.24f;
-    const i32 step = floor_i(static_cast<double>(far));
+    const i32 step = floor_int(static_cast<double>(far));
     const float start = random_float() * 6.2831855f;
     for (i32 i = 0; i < tries; ++i) {
         const double angle = static_cast<double>(start + 3.1415927f * static_cast<float>(i) / 8.0f);
         BlockPos at;
-        at.x = r.center.x + floor_i(static_cast<double>(phys::mth_cos(angle) * 32.0f * far)) +
+        at.x = r.center.x + floor_int(static_cast<double>(phys::mth_cos(angle) * 32.0f * far)) +
                static_cast<i32>(random_int(3)) * step;
-        at.z = r.center.z + floor_i(static_cast<double>(phys::mth_sin(angle) * 32.0f * far)) +
+        at.z = r.center.z + floor_int(static_cast<double>(phys::mth_sin(angle) * 32.0f * far)) +
                static_cast<i32>(random_int(3)) * step;
         // "level.getHeight(WORLD_SURFACE, x, z)": of a chunk that is not here the bottom of the world.
         const world::Chunk* c = world_.find(at.x >> 4, at.z >> 4);
@@ -573,7 +603,7 @@ bool Game::find_wave_pos(const Raid& r, i32 tries, BlockPos& out) {
             world_.min_y() +
             (c ? static_cast<i32>(c->world_surface.get((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4)) : 0);
         if (std::abs(at.y - r.center.y) > 96) continue;
-        if (raid_in_village(at) && seconds > 7) continue;
+        if (is_village(at) && seconds > 7) continue;
         if (!chunks_about(at.x, at.z, 10) || !ticks_entities_at(at)) continue;
         const bool on_snow = world::block_of(world_.block(at.x, at.y - 1, at.z)) ==
                                  world::block_of(static_cast<world::BlockState>(gen::block::kSnow)) &&
@@ -590,7 +620,7 @@ bool Game::find_wave_pos(const Raid& r, i32 tries, BlockPos& out) {
 void Game::raid_players(Raid& r) {
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         const bool in = !(ents_.flags[pi] & entity::flag::kGone) && alive(pi) &&
-                        raid_at({floor_i(ents_.x[pi]), floor_i(ents_.y[pi]), floor_i(ents_.z[pi])}) == &r;
+                        raid_at({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])}) == &r;
         if (in)
             bar_add(r.bar, pi);
         else if (!r.bar.players.empty())
@@ -609,7 +639,7 @@ void Game::raid_members(Raid& r) {
             out.push_back(m);
             continue;
         }
-        const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
+        const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
         Raid::Member now{m.who, m.id, o->wave, health(row), o->leader};
         if (!(r.distance_sqr(at) < Raid::kRemovalSqr)) {
             out.push_back(now);
@@ -617,7 +647,7 @@ void Game::raid_members(Raid& r) {
         }
         if (tick_count(row) <= 600) continue;
         // ("level.getEntity(raider.getUUID()) == null": of one that is not removed, never)
-        if (!raid_in_village(at) && mind_of(ents_.slot[row])->no_action_time > Raid::kMaxNoAction) ++o->ticks_outside;
+        if (!is_village(at) && mind_of(ents_.slot[row])->no_action_time > Raid::kMaxNoAction) ++o->ticks_outside;
         if (o->ticks_outside >= Raid::kOutsideTimeout) out.push_back(now);
     }
     for (const Raid::Member& m : out) {
@@ -644,13 +674,12 @@ void Game::blow_raid_horn(const Raid& r, BlockPos at) {
 
 // ---------------------------------------------------------------------------- a wave
 
-// "type.create(level, EVENT)", put where the wave comes and in the world at once: kNone where nobody can be made - as in vanilla
-// the wave goes on to its next type then. (So it does for a type that has no mind yet: it would stand where it was put.)
-u32 Game::make_raider(u32 type, BlockPos at) {
+// "type.create(level, EVENT)" - a patrol's, PATROL -, put where it comes and in the world at once: kNone where nobody can be made
+// - as in vanilla the wave goes on to its next type then. (So it would for a type without a mind, which stood where it was put.)
+u32 Game::make_raider(u32 type, double x, double y, double z) {
     if (!can_spawn(type) || ents_.full() || mobs::kMobOf[type] == mobs::kNoMob) return kNone;
     // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
-    return summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y) + 1.0, static_cast<double>(at.z) + 0.5,
-                  random_float() * 6.2831855f);
+    return summon(type, x, y, z, random_float() * 6.2831855f);
 }
 
 // joinRaid(.., exists = false): it is of the raid before it is finished, for its class asks (a vindicator has no axe of its own).
@@ -666,6 +695,11 @@ void Game::spawn_wave(Raid& r, BlockPos at) {
     const i32 wave = r.groups_spawned + 1;
     const bool bonus = r.should_spawn_bonus_group();
     const u32 difficulty = static_cast<u32>(difficulty_);
+    // "raider.setPos(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5)"
+    const auto make = [&](u32 type) {
+        return make_raider(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y) + 1.0,
+                           static_cast<double>(at.z) + 0.5);
+    };
     bool led = false;
     r.total_health = 0.0f;
     for (u32 kind = 0; kind < std::size(raids::kWaveRows); ++kind) {
@@ -674,7 +708,7 @@ void Game::spawn_wave(Raid& r, BlockPos at) {
                       raid_bonus_spawns(kind, wave, difficulty, bonus, [this](u32 bound) { return random_int(bound); });
         i32 ravagers = 0;
         for (i32 i = 0; i < n; ++i) {
-            const u32 slot = make_raider(type, at);
+            const u32 slot = make(type);
             if (slot == kNone) break;
             if (!led && raider_row(type)->may_lead) {
                 set_patrol_leader(ents_.by_slot(slot), true);
@@ -687,13 +721,19 @@ void Game::spawn_wave(Raid& r, BlockPos at) {
             // vindicator.
             u32 rider = kNone;
             if (wave == raids::kGroups[2])
-                rider = make_raider(entity_type::kPillager, at);
+                rider = make(entity_type::kPillager);
             else if (wave >= raids::kGroups[3])
-                rider = make_raider(ravagers == 0 ? entity_type::kEvoker : entity_type::kVindicator, at);
+                rider = make(ravagers == 0 ? entity_type::kEvoker : entity_type::kVindicator);
             ++ravagers;
             if (rider == kNone) continue;
             send_raider(r, wave, rider);
-            seat_beside(rider, slot);  // "ridingRaider.snapTo(pos, 0.0f, 0.0f); ridingRaider.startRiding(raider, false, false)"
+            // "ridingRaider.snapTo(pos, 0.0f, 0.0f); ridingRaider.startRiding(raider, false, false)" (its head stays as it was
+            // made)
+            if (const u32 row = ents_.by_slot(rider); row != kNone) {
+                ents_.yaw[row] = ents_.pitch[row] = 0.0f;
+                tracker_.created_turned(row);
+            }
+            seat_beside(rider, slot);
         }
     }
     r.has_wave_pos = false;
@@ -708,6 +748,7 @@ namespace {
 constexpr u8 kRaidsVersion = 1;
 constexpr u8 kStarted = 1, kActive = 2;
 constexpr u32 kMostRaids = 1u << 16, kMostHeroes = 1u << 16;  // more is no file of ours
+constexpr i32 kMostGiven = 1 << 30;                           // likewise: and as many again may follow (Game::next_raid_id_)
 }  // namespace
 
 // u8 version (1), i32 next_id, i32 tick, VarInt n, then n times: i32 id, u8 kStarted.., u8 the status, i64 ticks_active, u8
@@ -743,7 +784,7 @@ bool read_raids(std::span<const u8> bytes, i32 min_y, i32 max_y, KeptRaids& k) {
     if (in.u8v() != kRaidsVersion) return false;
     k.next_id = static_cast<i32>(in.be32()), k.tick = static_cast<i32>(in.be32());
     const u32 n = in.varint();
-    if (!in.ok || n > kMostRaids || k.next_id < 1) return false;
+    if (!in.ok || n > kMostRaids || k.next_id < 1 || k.next_id > kMostGiven) return false;
     k.raids.clear();
     for (u32 i = 0; i < n && in.ok; ++i) {
         KeptRaid r;

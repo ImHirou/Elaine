@@ -21,6 +21,7 @@ def shown(said) -> str:
 def record(p) -> dict:
     lock, a, w, at = p.lock, p.a, p.w, p.at
     out: list = []
+    known = [0]         # how many had been shown before the hive was put
     made = [0]          # (a tag and a UUID of its own for each: what was put away may be there for a while yet)
     x, y, z = w((8, 0, 8))
 
@@ -73,6 +74,8 @@ def record(p) -> dict:
     # ---- in a hive, and out of it: by the hour, the rain, what is before it
     def hive(more: str = "", kind: str = "beehive", been: int = 0, least: int = 5, inside: str = "", state: str = "facing=north") -> None:
         made[0] += 1
+        a.absorb()
+        known[0] = len(a.added)
         put((8, 1, 8), "air")
         put((8, 1, 8), f'{kind}[{state}]{{bees:[{{entity_data:{{id:"minecraft:bee",NoAI:1b,Tags:["out{made[0]}"]{inside}}},'
                        f"ticks_in_hive:{been},min_ticks_in_hive:{least}}}]{more}}}")
@@ -81,15 +84,18 @@ def record(p) -> dict:
     def outside() -> dict:
         tag = f"out{made[0]}"
         state = p.asked(tag)
-        return {"out": state is not None, **({"at": [round(c - o, 9) for c, o in zip(state["pos"], (x, y, z))], **here(tag)} if state else {})}
+        a.absorb()
+        # (Where it is, and where whoever sees it was shown it first.)
+        first = [[round(c - o, 9) for c, o in zip(a.mobs[eid][1], (x, y, z))] for eid in p.new_of("kBee", known[0])]
+        return {"out": state is not None, "shown at": first,
+                **({"at": [round(c - o, 9) for c, o in zip(state["pos"], (x, y, z))], **here(tag)} if state else {})}
 
-    for time in (1000, 12541, 12542, 18000, 23459, 23460):
+    # (It is out in the seventh tick or in the last of the twelve, or it is not: on which side of the hour that falls is to a tick.)
+    for time in (1000, *range(12531, 12539), 18000, *range(23445, 23452)):
         begin(time)
-        lock.console("gamerule minecraft:advance_time false")
         hive()
         lock.run(12)
-        out.append((f"a bee whose time is up at {time}", {"out": outside()["out"]}))
-    lock.console("gamerule minecraft:advance_time true")
+        out.append((f"a bee whose time is up twelve ticks from {time} on", {"out": outside()["out"]}))
     begin(weather="rain")
     lock.run(5)
     hive()
@@ -111,6 +117,26 @@ def record(p) -> dict:
             hive(inside=inside, been=been, state=f"facing={facing}")
             lock.run(7 if been == 0 else 1)
             out.append((f"{name} out of a hive that faces {facing}", outside()))
+
+    # ---- on its way to its flower, from rest: along an axis, and where neither axis gives it three thousandths of a block a tick,
+    # which is what LivingEntity.aiStep takes for standing still (it crawls)
+    for name, dx, dz in (("along an axis", 3.0, 0.0), ("at a slant", 3.0, 1.0), ("at a wider one", 2.5, 2.0), ("across", 2.5, 2.5), ("across, the other way", -2.5, 2.5)):
+        begin()
+        put((8, 0, 8), "poppy")
+        eid, tag = p.summon_even("bee", x + 0.5 + dx, y + 0.6, z + 0.5 + dz, f",{STILL}")
+        for _ in range(80):
+            lock.run(1)
+            if "BeePollinateGoal" in p.running(eid):
+                break
+        lock.run(3)         # (...and it has turned to it)
+        lock.console(f"attribute @e[tag={tag},limit=1] minecraft:flying_speed base set 0.6")
+        lock.sync()
+        way = {}
+        for ticks in (1, 1, 3, 5, 10, 20):
+            lock.run(ticks)
+            state = p.asked(tag)
+            way[f"{len(way)}: {ticks} on"] = state and [c - o for c, o in zip(state["pos"], (x, y, z))]
+        out.append((f"a bee and a flower {name}", way))
 
     # ---- one goes in: what the hive has of it
     for name, more, bees, extra in (("with nectar", ",HasNectar:1b", 0, None), ("that is tired of looking", ",TicksSincePollination:3601", 2, None),

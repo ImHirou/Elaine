@@ -19,12 +19,15 @@
 //   * PiglinArmPose, and that one shakes while it converts: its client works both out of what it is shown (Piglin.getArmPose:
 //     that it dances, draws its crossbow, is aggressive, what is in its hands; the renderer: that it is not immune, and where it
 //     is);
-//   * /item and a predicate on an entity's slots, which know hands and what is worn (Piglin.getSlot: its eight, from 300 on);
+//   * getSlot, its eight slots by number (from 300 on): for /item, which no command here is, and for a predicate on an entity's
+//   slots;
+//   * the world's own sequence for what it gives (the table's "random_sequence": what the first, the second ingot of a world
+//   gives goes
+//     by its seed): Game::mob_loot draws all that a mob gives by the game's source. The odds are the same;
 //   * the advancements (THROWN_ITEM_PICKED_UP_BY_ENTITY, "distract_piglin" and its like).
 #include "server/mobs/piglin_ai.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 #include "ai/navigation.hpp"
@@ -65,7 +68,6 @@ constexpr i64 kAdmireDuration = 119;                       // ...ADMIRE_DURATION
 constexpr i64 kEatCooldown = 200;                          // ...EAT_COOLDOWN
 constexpr i64 kHitByPlayerTimeout = 400;                   // ...HIT_BY_PLAYER_MEMORY_TIMEOUT
 constexpr i64 kBabyFleesFor = 100;                         // ...BABY_FLEE_DURATION_AFTER_GETTING_HIT
-constexpr i32 kTimeBetweenHunts[2] = {600, 2400};          // ...TIME_BETWEEN_HUNTS: TimeUtil.rangeOfSeconds(30, 120)
 constexpr i32 kRetreatDuration[2] = {100, 400};            // ...RETREAT_DURATION: (5, 20)
 constexpr double kPlayerAngerRange = 16.0;                 // ...PLAYER_ANGER_RANGE
 constexpr double kDistanceFromZombified = 6.0;             // ...DESIRED_DISTANCE_FROM_ZOMBIFIED
@@ -123,6 +125,8 @@ bool ClassCode<Piglin>::can_be_hunted(const Game& g, u32 row) {
 
 bool ClassCode<Piglin>::zombified(u32 type) { return type == entity_type::kZombifiedPiglin || type == entity_type::kZoglin; }
 
+// isNearZombified. (One that has gone at once, through a portal or with its chunk, is nobody here: vanilla's memory is where it
+// was until the sensor looks again.)
 bool ClassCode<Piglin>::near_zombified(const T& t) {
     const u32 who = remembered(t, mobs::kMemoryNearestVisibleZombified);
     return UNLIKELY(who != kNone) && closer_than(t.g.ents_, t.row, who, kDistanceFromZombified);
@@ -218,8 +222,8 @@ void each_piglin(Game::MobTick& t, const entity::Store& ents, u32 memory, F&& te
 }  // namespace
 
 // dontKillAnyMoreHoglinsForAWhile. (Of a brute, which remembers no such thing, the draw is made all the same.)
-void ClassCode<Piglin>::dont_hunt_for_a_while(T& t) {
-    ai::set_flag(*t.brain, *t.def, mobs::kMemoryHuntedRecently, true, between(t, kTimeBetweenHunts));
+void ClassCode<Piglin>::dont_hunt_for_a_while(T& t, ai::Brain& b, const ai::BrainDef& d) {
+    ai::set_flag(b, d, mobs::kMemoryHuntedRecently, true, between(t, kTimeBetweenHunts));
 }
 
 void ClassCode<Piglin>::set_anger_target(T& t, u32 target) {
@@ -488,27 +492,23 @@ void ClassCode<Piglin>::throw_somewhere(T& t, std::span<const ItemStack> stacks)
     throw_to(t, stacks, at);
 }
 
-// throwItemsTowardPos: its off arm swings, and each goes the way of a block above the place (BehaviorUtils.throwItem: from a
-// little under its eyes, at 0.3 of a block a tick, and it is a thing it has thrown).
+// throwItemsTowardPos: its off arm swings, and each goes the way of a block above the place (BehaviorUtils.throwItem).
 void ClassCode<Piglin>::throw_to(T& t, std::span<const ItemStack> stacks, const double (&at)[3]) {
     Game& g = t.g;
     if (stacks.empty()) return;
     g.swing(t.row, cb::SwingAnimation::kOffHand, {}, false);  // "swing(OFF_HAND, SwingAnimation.DEFAULT)"
+    const double above[3] = {at[0], at[1] + 1.0, at[2]};
     for (const ItemStack& stack : stacks) {
-        const entity::Store& e = g.ents_;
-        const double x = e.x[t.row], y = e.y[t.row], z = e.z[t.row];
-        double v[3] = {at[0] - x, at[1] + 1.0 - y, at[2] - z};
-        const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);  // Vec3.normalize
-        for (double& a : v) a = (length < 9.999999747378752E-6 ? 0.0 : a / length) * 0.30000001192092896;
-        const double hand = y + static_cast<double>(g.size_of(t.row).eyes) - static_cast<double>(0.3f);
-        const Uuid thrower = e.uuid[t.row];
         if (!stack.empty()) {
-            if (const u32 item = g.spawn_item(stack, x, hand, z, v[0], v[1], v[2], 10); item != kNone)
-                g.set_item_thrower(item, thrower);
+            Behaviors::throw_item(g, t.slot, stack, above);
         } else if (!g.ents_.full()) {
             // "new ItemEntity(level, x, y, z, ItemStack.EMPTY)": an item of nothing, which whoever sees it is shown, and which is
             // gone with its first tick (ItemEntity.tick: "if (getItem().isEmpty()) discard()").
-            const u32 row = g.ents_.by_slot(g.summon(entity_type::kItem, x, hand, z, g.random_float() * 360.0f));
+            const double from[3] = {g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row]};
+            double v[3];
+            pickup::throw_velocity(from, above, Behaviors::kThrow, v);
+            const double hand = from[1] + static_cast<double>(g.size_of(t.row).eyes) - static_cast<double>(0.3f);
+            const u32 row = g.ents_.by_slot(g.summon(entity_type::kItem, from[0], hand, from[2], g.random_float() * 360.0f));
             g.ents_.vx[row] = v[0], g.ents_.vy[row] = v[1], g.ents_.vz[row] = v[2];
             g.tracker_.created_with_velocity(row);
         }
@@ -521,18 +521,10 @@ void ClassCode<Piglin>::throw_to(T& t, std::span<const ItemStack> stacks, const 
 void ClassCode<Piglin>::pick_up_item(T& t, u32 lies) {
     Game& g = t.g;
     stop_walking(t);
-    u32 item = g.ents_.by_slot(lies);
-    const ItemStack found = g.ents_.item[item];
+    const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
     const u32 count = found.item() == it::kGoldNugget ? found.count() : 1;
-    // LivingEntity.take(entity, count): whoever sees the item sees it go to the piglin - and takes that many off it by that.
-    g.scratch_.clear();
-    write_packet(g.scratch_, g.s_.compression_threshold, cb::TakeItemEntity{g.ents_.net_id(item), g.ents_.net_id(t.row), count});
-    g.tracker_.broadcast(item, {g.scratch_.data, g.scratch_.len}, g.out_.data());
-    g.ents_.item[item].shrink(count);
-    if (g.ents_.item[item].empty()) {
-        g.remove_item(lies);
-        t.row = g.ents_.by_slot(t.slot);
-    }
+    g.take_item(t.row, lies, count);
+    t.row = g.ents_.by_slot(t.slot);
     ItemStack taken = found.with_count(count);
     if (loved(taken)) {
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryTimeTryingToReachAdmireItem);
@@ -704,9 +696,10 @@ void ClassCode<Piglin>::step(T& t) {
     Game& g = t.g;
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    const u8 old = ai::active_non_core(b);
+    // (getActiveNonCoreActivity, before and behind: one is active beside the core ones, which always are.)
+    const u32 old = b.active;
     ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-    if (ai::active_non_core(b) != old)
+    if (b.active != old)
         if (const u32 sound = sound_of_activity(g, t.row, t.mind); sound != mobs::kNoSound) g.make_sound(t.row, sound);
     g.set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
     // "if (!hasMemoryValue(RIDE_TARGET) && isBabyRidingBaby(body)) stopRiding()"
@@ -866,6 +859,12 @@ bool ClassCode<Piglin>::pick_up(Game& g, u32 slot, u32 lies) {
     return true;
 }
 
+// InventoryCarrier.getInventory
+std::span<const ItemStack> ClassCode<Piglin>::inventory(const Game& g, u32 row) {
+    const ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+    return m ? std::span<const ItemStack>{state(*m).inventory} : std::span<const ItemStack>{};
+}
+
 // performRangedAttack: "performCrossbowAttack(this, 1.6f)"
 void ClassCode<Piglin>::ranged(T& t, u32, float) { t.g.perform_crossbow_attack(t, kCrossbowPower); }
 
@@ -894,7 +893,8 @@ constinit const ClassHooks kHooksPiglin = {.step = ClassCode<Piglin>::step,
                                            .replaces = ClassCode<Piglin>::replaces,
                                            .wants = ClassCode<Piglin>::wants,
                                            .preferred_weapon = ClassCode<Piglin>::preferred_weapon,
-                                           .pick_up = ClassCode<Piglin>::pick_up};
+                                           .pick_up = ClassCode<Piglin>::pick_up,
+                                           .inventory = ClassCode<Piglin>::inventory};
 
 // ---------------------------------------------------------------------------- PiglinBrute
 
@@ -905,7 +905,7 @@ struct ClassCode<PiglinBrute> {
 
     // PiglinBruteAi.playActivitySound: "if (activity == Activity.FIGHT) body.playAngrySound()"
     static void activity_sound(T& t) {
-        if (ai::active_non_core(*t.brain) == mobs::kActivityFight) t.g.make_sound(t.row, gen::sound::kEntityPiglinBruteAngry);
+        if (ai::is_active(*t.brain, mobs::kActivityFight)) t.g.make_sound(t.row, gen::sound::kEntityPiglinBruteAngry);
     }
 
     // customServerAiStep, behind its brain's tick: updateActivity, and maybePlayActivitySound - in a fight it is heard some once
@@ -913,9 +913,9 @@ struct ClassCode<PiglinBrute> {
     static void step(T& t) {
         ai::Brain& b = *t.brain;
         const ai::BrainDef& d = *t.def;
-        const u8 old = ai::active_non_core(b);
+        const u32 old = b.active;
         ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-        if (ai::active_non_core(b) != old) activity_sound(t);
+        if (b.active != old) activity_sound(t);
         t.g.set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
         if (static_cast<double>(t.next_float()) < kAngrySoundLikelihood) activity_sound(t);
         ClassCode<Piglin>::converts(t);

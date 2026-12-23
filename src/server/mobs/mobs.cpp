@@ -103,7 +103,7 @@ const Layout& layout() {
 struct Host {
     Game::MobTick& t;
     u32 first;       // of the selector's rows in gen::mobs::kRows
-    u32 absent = 0;  // the rows that are not there now (Mind::absent, of the goal selector)
+    u32 absent = 0;  // the rows that are not there now (Mind::absent, absent_targets)
     ALWAYS_INLINE const mobs::GoalRow& row(u32 r) const { return mobs::kRows[first + r]; }
     ALWAYS_INLINE void* state(u32 r) const { return t.mind.state() + layout().offset[first + r]; }
     bool can_use(u32 r) {
@@ -194,6 +194,7 @@ void Game::make_mind(u32 slot) {
     if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
     // The goals its classes add and take away are not there until one of them says so (mob_made).
     m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
+    m->absent_targets = ((1u << type.late_targets) - 1u) << (type.target_count - type.late_targets);
     const auto made = [&](u32 first, u32 count) {
         for (u32 i = first; i < first + count; ++i)
             if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
@@ -428,7 +429,7 @@ void Game::think(MobTick& t) {
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
         if (count == 0) continue;
-        Host host{t, first, sel ? 0u : m.absent};
+        Host host{t, first, sel ? m.absent_targets : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
         if (looks)
             ai::selector_tick(m.running[sel], m.locked[sel], sel ? u8{0} : m.disabled, rows, host);
@@ -566,8 +567,12 @@ void Game::update_control_flags(u32 row, ai::Mind& m) {
 // alone - the selectors, the controls, the body's rotation - and its body is as it was. True: the mind gave
 // an input that moves, a jump, or another yRot, and the rest of this tick is the body's (tick_living).
 bool Game::think_at_rest(u32 slot) {
-    const u32 row = ents_.by_slot(slot);
+    u32 row = ents_.by_slot(slot);
     ai::Mind& m = *mind_of_slot_[slot];
+    if (UNLIKELY(ents_.sleeping(row))) {  // (its bed may be gone: it is up then, and its tick is one in full)
+        tick_lying(slot, false);
+        if ((row = ents_.by_slot(slot)) == kNone) return false;
+    }
     const Mover& mv = movers_[slot];
     phys::Kind own;
     const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
@@ -622,6 +627,7 @@ bool Game::think_at_rest(u32 slot) {
         !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
         ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(t.row, t.self);
+    if (UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
     // more to do - it is opening - is ticked in full from the next tick on.)
     if (shulker && !wakes) {
@@ -642,11 +648,16 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     if (UNLIKELY(dead_or_dying(row))) return;
     const i32 drawn = static_cast<i32>(random_int(1000));
     if (LIKELY(drawn >= m.ambient_sound_time++)) return;
-    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
-    i32 interval = static_cast<i32>(type.ambient_interval);
-    if (const auto fn = hooks_of(m.type).ambient_interval; UNLIKELY(fn != nullptr)) interval = fn(*this, row, interval);
-    m.ambient_sound_time = -interval;  // resetAmbientSoundTime
+    reset_ambient_sound(row, m);
     play_ambient_sound(row, m);
+}
+
+// Mob.getAmbientSoundInterval. (resetAmbientSoundTime, "ambientSoundTime = -getAmbientSoundInterval()", is called as it is heard
+// for its own sake, as it is hurt - Mob.playHurtSound - and by what trades.)
+i32 Game::ambient_interval(u32 row, const ai::Mind& m) const {
+    const i32 interval = static_cast<i32>(mobs::kMobs[mobs::kMobOf[m.type]].ambient_interval);
+    const auto fn = hooks_of(m.type).ambient_interval;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row, interval) : interval;
 }
 
 // Mob.playAmbientSound: "makeSound(getAmbientSound())" - of a mob that has one, with its volume and a pitch drawn
@@ -744,7 +755,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // "isPersistenceRequired() || requiresCustomPersistence()": one that rides, an enderman that carries a block.
+    // "isPersistenceRequired() || requiresCustomPersistence()": one that rides, an enderman that carries a block, a raider of a
+    // raid.
     const bool persistent = this->persistent(row);
     // "getNearestPlayer(this, -1.0)": the nearest that is no spectator. Whoever is within 32 blocks is among the
     // players near its chunk; with none of those within 32, the nearest is further than that - and further than
@@ -772,7 +784,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
+    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
+    // that is of a raid never goes, and is persistent.)
     if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
@@ -1208,7 +1221,6 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
         for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
             if (calm == ents_.type[row]) return;
     }
-    if (UNLIKELY(ents_.type[row] == entity_type::kVillager)) villager_hurt(row, by);
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);
@@ -1369,6 +1381,7 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
     hurt_somebody(t.row, ents_.resolve(victim));                         // "setLastHurtMob(target)"
     if (creaking) make_sound(t.row, gen::sound::kEntityCreakingAttack);  // Creaking.playAttackSound (Mob's own is nothing)
+    if (const auto fn = hooks_of(t.mind.type).attack_sound; UNLIKELY(fn != nullptr)) fn(*this, t.row);
     // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
     if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {

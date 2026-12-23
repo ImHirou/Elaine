@@ -97,7 +97,8 @@ struct Chest {
 
 // A block entity that holds one number, or nothing: a comparator (ComparatorBlockEntity.output), a daylight
 // detector (which only ticks).
-// (A sculk catalyst's number is its entry of Game::spreads_ and one, 0 while nothing spreads from it.)
+// (A sculk catalyst's number is its entry of Game::spreads_ and one, 0 while nothing spreads from it; a bell's likewise that of
+// Game::bells_, 0 while nobody rang it.)
 struct Gadget {
     i32 x = 0, y = 0, z = 0;
     i32 value = 0;

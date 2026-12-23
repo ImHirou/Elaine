@@ -28,6 +28,7 @@ struct Who {
     u8 variant = 0;       // its own variant: a chicken's (its registry's id), a mooshroom's (red 0, brown 1)
     const item::ItemStack* mainhand = nullptr;  // what it holds: asked for its enchantments
     i8 open_water = -1;  // a FishingHook's isOpenWaterFishing, as 0 or 1 (FishingHookPredicate); less: it is none
+    i8 raider = -1;      // a Raider's (RaiderPredicate): 1 it has a raid, and 2 it is a captain, more; less than 0: it is none
 };
 
 // LootContext, of what the tables read: for a block LootContextParams.BLOCK_STATE, TOOL, whether

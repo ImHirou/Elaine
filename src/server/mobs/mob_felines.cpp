@@ -51,14 +51,18 @@ struct CatTemptState {
     TemptState tempt;
     u64 selected;  // selectedPlayer: whom it has taken to (an entity handle), and is not scared off by
 };
+// (`asked`: both goals ask for their way with every look, and where there is none - out of the bedroom, at the fence of a hen -
+// each would be a search of all it can reach.)
 struct CatRelaxState {
     u64 owner;    // ownerPlayer (an entity handle)
     BlockPos at;  // goalPos: the foot of the bed
     i32 on_bed;   // onBedTicks
+    ai::NavAsked asked;
 };
 struct OcelotAttackState {
     u64 target;       // target (an entity handle)
     i32 attack_time;  // attackTime
+    ai::NavAsked asked;
 };
 
 bool one_of(std::span<const unsigned short> sorted, u32 id) {
@@ -176,7 +180,7 @@ struct ClassCode<Feline> {
             speed = kSprints;
         else if (far < 225.0)
             speed = kStalks;
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_int(x), floor_int(y), floor_int(z)}, speed);
+        ai::nav_move_to_entity_again(s.asked, t.way(), t.goer(), t.env, {floor_int(x), floor_int(y), floor_int(z)}, speed);
         s.attack_time = std::max(s.attack_time - 1, 0);
         if (far > reach || s.attack_time > 0) return;
         s.attack_time = 20;
@@ -235,9 +239,9 @@ struct ClassCode<Feline> {
 
     // finalizeSpawn, behind AgeableMob's: "VariantUtils.selectVariantToSpawn(SpawnContext.create(level, blockPosition()),
     // CAT_VARIANT) .ifPresent(this::setVariant)" - of the variants whose conditions hold, one of those of the highest priority:
-    // black in a witch's hut, else any, and a black one among them only while the moon is full -, and a sound variant of all
-    // there are.
-    // (The one that a CatSpawner brings into a hut is made before it is put there: SpawnGroup::asks_at.)
+    // "all_black" in a witch's hut, else any, and that one among them only while the moon is full ("black", which has white paws,
+    // is another) -, and a sound variant of all there are. (The one that a CatSpawner brings into a hut is made before it is put
+    // there: SpawnGroup::asks_at.)
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         g.finalize_shared(slot, group, reason);
         const u32 row = g.ents_.by_slot(slot);
@@ -408,10 +412,12 @@ struct ClassCode<Feline> {
         const u32 owner = g.ents_.resolve(s.owner);
         return g.is_tame(t.row) && !g.told_to_sit(t.row) && owner != kNone && g.sleeping(owner) && !occupied(g, t.row, s.at);
     }
-    static void to_bed(T& t, const CatRelaxState& s) {
-        t.g.set_sits(t.row, false);
-        ai::nav_move_to(t.way(), t.goer(), t.env, static_cast<double>(s.at.x), static_cast<double>(s.at.y),
-                        static_cast<double>(s.at.z), 1, kToBed);
+    static void to_bed(T& t, CatRelaxState& s) {
+        // (While it sits on that very bed its CatSitOnBlockGoal, which is ticked behind this one, has it sit down again in the
+        // same tick: nobody is told of it.)
+        if (!runs(t.mind, mobs::kGoalCatSitOnBlock)) t.g.set_sits(t.row, false);
+        ai::nav_move_to_again(s.asked, t.way(), t.goer(), t.env, static_cast<double>(s.at.x), static_cast<double>(s.at.y),
+                              static_cast<double>(s.at.z), 1, kToBed);
     }
     static void relax_start(T& t, const Row&, void* state) { to_bed(t, *static_cast<CatRelaxState*>(state)); }
     static void relax_tick(T& t, const Row&, void* state) {
@@ -430,8 +436,8 @@ struct ClassCode<Feline> {
             set_relaxed(g, t.row, true);
         }
     }
-    // stop: of one who has slept through the night, seven times in ten (EnvironmentAttributes.CAT_WAKING_UP_GIFT_CHANCE, in the
-    // morning alone), a gift.
+    // stop: of an owner who got up by themselves ("getSleepTimer() >= 100": deep asleep, or risen within the last ten ticks),
+    // seven times in ten (EnvironmentAttributes.CAT_WAKING_UP_GIFT_CHANCE: in the morning alone), a gift.
     static void relax_stop(T& t, const Row&, void* state) {
         CatRelaxState& s = *static_cast<CatRelaxState*>(state);
         Game& g = t.g;
@@ -481,7 +487,8 @@ struct ClassCode<Feline> {
     }
 
     // CatLieOnBlockGoal: "super(cat, speedModifier, searchRange, 6)", "verticalSearchStart = -2", "nextStartTick(mob) { return
-    // 40; }".
+    // 40; }". From -2 the search goes to 3, -3, 4, -4 ... ("y = y > 0 ? -y : 1 - y"), each a block lower ("y - 1"): it finds a
+    // bed two to five blocks over it or three to seven under it, and none on its own floor. Vanilla's: there it sits (kSit).
     static bool over_open_air(T& t, BlockPos at) {
         if (!world::is_air(t.g.world_.block(at.x, at.y + 1, at.z))) return false;  // "level.isEmptyBlock(pos.above())"
         if (world::block_of(t.g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kChest)) return true;

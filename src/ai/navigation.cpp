@@ -111,12 +111,14 @@ Walker asking(const Mind& m, const Self& self, const NavEnv& env) {
     return who;
 }
 
-// PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
-Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
+// PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength). (Nearly always of one target.)
+Path* create_path(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach, float max_length) {
     Nav& nav = m.nav;
+    if (UNLIKELY(targets.empty())) return nullptr;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
     if (!can_update_path(nav, self)) return nullptr;
-    if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
+    if (nav.path && !nav.path->done() && nav.has_target && std::ranges::find(targets, nav.target) != targets.end())
+        return nav.path;
     Walker who = asking(m, self, env);
     float swimming[path::kTypeCount];
     if (UNLIKELY(who.amphibious)) {
@@ -128,7 +130,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i
     const PathAsk ask{max_length, reach, nav.max_visited, nav.visited_multiplier};
     PathDebug* debug = env.capture ? new PathDebug : nullptr;
     if (debug) debug->id = env.pool.next_debug_id();
-    Path* found = find_path(env.blocks, who, {&pos, 1}, ask, env.scratch, env.pool, debug);
+    Path* found = find_path(env.blocks, who, targets, ask, env.scratch, env.pool, debug);
     if (found) {
         found->debug = debug;
         nav.target = found->target, nav.has_target = true;
@@ -260,7 +262,8 @@ Walker walker_of(const Self& self, const Nav& nav) {
     w.swims = water_bound(nav), w.breaches = nav.kind == mobs::kNavBreaching;  // "new SwimNodeEvaluator(allowBreaching)"
     // WalkNodeEvaluator.getStart asks the mob itself (canStandOnFluid): only a strider says yes, and only it has this navigation.
     w.stands_on_lava = nav.kind == mobs::kNavStrider;
-    w.flies = flying(nav);                                                                      // "new FlyNodeEvaluator()"
+    w.level_steps = nav.kind == mobs::kNavWarden;  // Warden.createNavigation's PathFinder
+    w.flies = flying(nav);                         // "new FlyNodeEvaluator()"
     if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }
@@ -281,14 +284,31 @@ Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos po
     if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
     // (PathNavigation.createPath, which what goes in the water and what flies have: no question about the chunk, no surface.)
     if (UNLIKELY(in_the_water(m.nav) || flying(m.nav)))
-        return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+        return create_path(m, self, env, {&pos, 1}, reach, max_path_length(m.nav, self));
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
-    return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+    return create_path(m, self, env, {&pos, 1}, reach, max_path_length(m.nav, self));
 }
 
 Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length) {
-    return create_path(m, self, env, pos, reach, static_cast<float>(max_length));
+    return create_path(m, self, env, {&pos, 1}, reach, static_cast<float>(max_length));
+}
+
+Path* nav_create_path_to_any(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach) {
+    // As the HashSet they are put in is walked: sixteen buckets for no more than twelve, each block's "(y + z * 31) * 31 + x"
+    // (Vec3i.hashCode) spread over them, and of one bucket in the order they are given in. The search puts them in a map of its
+    // own (find_path), which walks two of one bucket as they came: that is all this order decides.
+    DCHECK(targets.size() <= kMostTargets);
+    const auto bucket_of = [](const proto::BlockPos& p) {
+        const u32 h = (static_cast<u32>(p.y) + static_cast<u32>(p.z) * 31) * 31 + static_cast<u32>(p.x);
+        return (h ^ h >> 16) & 15;
+    };
+    proto::BlockPos ordered[kMostTargets];
+    u32 n = 0;
+    for (u32 bucket = 0; bucket < 16; ++bucket)
+        for (const proto::BlockPos& p : targets)
+            if (bucket_of(p) == bucket && n < kMostTargets) ordered[n++] = p;
+    return create_path(m, self, env, {ordered, n}, reach, max_path_length(m.nav, self));
 }
 
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier) {
@@ -333,10 +353,12 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, dou
     return nav_move_to(m, self, env, nav_create_path(m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach), speed_modifier);
 }
 
-bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
-                       double speed_modifier) {
+namespace {
+
+// `entity`: moveTo of one, to which no path leaves the one it has ("newPath != null && moveTo(newPath, speedModifier)").
+bool move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier,
+                   bool entity) {
     Nav& nav = m.nav;
-    const proto::BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
     // (Of a navigation on the ground alone: the others remember more of what they were asked. And an operator who watches is told
     // of every search.)
     const bool plain = (nav.kind == mobs::kNavGround || nav.kind == mobs::kNavStrider) && !env.capture;
@@ -362,7 +384,9 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
     }
     last.changes = 0;
     const u64 changes = env.blocks.changes(), shapes = env.blocks.shapes_asked();
-    if (nav_move_to(m, self, env, x, y, z, reach, speed_modifier)) return true;
+    Path* const path = nav_create_path(m, self, env, at, reach);
+    if (!path && entity) return false;
+    if (nav_move_to(m, self, env, path, speed_modifier)) return true;
     // Nothing came of it and it has a path of one node, which is done: that is what was found (nav_move_to: any other would be
     // its path now, and not done).
     if (!plain || !stands() || env.blocks.shapes_asked() != shapes) return false;
@@ -385,6 +409,13 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
     return false;
 }
 
+}  // namespace
+
+bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
+                       double speed_modifier) {
+    return move_to_again(last, m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach, speed_modifier, false);
+}
+
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier) {
     Path* path = nav_create_path(m, self, env, at, reach);
     return path && nav_move_to(m, self, env, path, speed_modifier);
@@ -399,6 +430,11 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
     if (Path* path = nav_create_path(m, self, env, at, 0)) return nav_move_to(m, self, env, path, speed_modifier);
     m.nav.speed_modifier = speed_modifier;
     return true;
+}
+
+bool nav_move_to_entity_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier) {
+    if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) return nav_move_to_entity(m, self, env, at, speed_modifier);
+    return move_to_again(last, m, self, env, at, 1, speed_modifier, true);
 }
 
 void nav_recompute(Mind& m, const Self& self, NavEnv& env) {
@@ -476,6 +512,10 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     const i32 bx = floor_i(at[0]), by = floor_i(at[1]), bz = floor_i(at[2]);
     const double ground = world::is_air(env.blocks.block(bx, by - 1, bz)) ? at[1] : floor_level(env.blocks, bx, by, bz);
     set_wanted_position(to, at[0], ground, at[2], nav.speed_modifier);
+}
+
+void nav_next_pos(const Nav& nav, const Self& self, double out[3]) {
+    entity_pos_at(nav.path->nodes()[nav.path->next], self, out);
 }
 
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {

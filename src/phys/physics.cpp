@@ -409,8 +409,8 @@ struct Seen {
 };
 
 // ...and a set of a great many of them: a bit for every block of the region a way leads through, for something so wide that
-// going through a list for each would be most of the work. (A block out of the region, by the rounding of the way's last
-// corner, is new each time: for who may be asked about one twice.)
+// going through a list for each would be most of the work. (With a block to spare all round, for the rounding of the way's
+// corners: out of 400 000 legs drawn none had a block out of it. One that is would be new each time.)
 struct SeenCells {
     std::vector<u64>& bits;
     i32 lo[3];
@@ -576,8 +576,23 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
                             floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]), travel,
                             [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
 }
+// ...with the bits, out of the way of everybody who is narrow.
+template <class V>
+[[gnu::noinline]] bool blocks_between_wide(const double from[3], const double to[3], const Aabb& at_target,
+                                           std::vector<u64>& scratch, V& visit) {
+    const Aabb at_start = world::moved(at_target, from[0] - to[0], from[1] - to[1], from[2] - to[2]);
+    SeenCells seen{scratch, at_start, at_target};
+    return blocks_between(from, to, at_target, seen, visit);
+}
+// ...with the set that suits who goes: a list, or, of something wide, the bits - as long as it goes no further than anything
+// does in a tick, for they are of all that lies between. (The walk of three legs of a tenth of a block, each along an axis: a
+// zombie 1.0 us with a list, a camel 3.2 and 1.4 with the bits, a ghast, which is in 125 blocks wherever it is, 26 and 5.)
 template <class V>
 bool blocks_between(const double from[3], const double to[3], const Aabb& at_target, std::vector<u64>& scratch, V&& visit) {
+    constexpr double kWide = 1.5, kFar = 32.0;
+    if (UNLIKELY(at_target.max[0] - at_target.min[0] > kWide) && std::fabs(to[0] - from[0]) < kFar &&
+        std::fabs(to[1] - from[1]) < kFar && std::fabs(to[2] - from[2]) < kFar)
+        return blocks_between_wide(from, to, at_target, scratch, visit);
     scratch.clear();
     Seen seen{scratch};
     return blocks_between(from, to, at_target, seen, visit);
@@ -2112,12 +2127,12 @@ void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer*
 }
 
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the
-// block it is in, or else of the one it stands on (honey).
-ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, const Body& b) {
+// block it is in, or else of the one it stands on (honey). `multiplier`: getJumpPower(multiplier)'s.
+ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, const Body& b, float multiplier = 1.0f) {
     const float here = material(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])})).jump_factor;
     const float factor =
         static_cast<double>(here) == 1.0 ? material(block_at(w, on_pos(w, m, b, k.below_offset))).jump_factor : here;
-    return k.jump_strength * 1.0f * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
+    return k.jump_strength * multiplier * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
 }
 
 }  // namespace
@@ -2125,8 +2140,8 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
 // LivingEntity.jumpFromGround: "if (!((jumpPower = getJumpPower()) <= 1.0E-5f)) setDeltaMovement(movement.x, Math.max(jumpPower,
 // movement.y), movement.z); if (isSprinting()) addDeltaMovement(new Vec3(-Mth.sin(angle) * 0.2, 0.0, Mth.cos(angle) * 0.2));
 // needsSync = true".
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw) {
-    const float power = jump_power(w, k, m, b);
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw, float multiplier) {
+    const float power = jump_power(w, k, m, b, multiplier);
     if (!(power > 1.0e-5f)) return;
     m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
     if (UNLIKELY(k.sprints)) {
@@ -2157,13 +2172,14 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
-        jump_from_ground(w, k, m, b, yaw);
+        jump_from_ground(w, k, m, b, yaw,
+                         UNLIKELY(s.jump_tenths != 0) ? static_cast<float>(s.jump_tenths) / 10.0f / 0.42f : 1.0f);
         // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
         // (moveControl.getSpeedModifier() > 0.0 && getDeltaMovement().horizontalDistanceSqr() < 0.01) moveRelative(0.1f, new
-        // Vec3(0.0, 0.0, 1.0))".
+        // Vec3(0.0, 0.0, 1.0))" - and Rabbit's, up as well (Steer::pushes_up).
         if (UNLIKELY(s.pushes_off) && m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 0.01) {
             Steer ahead;
-            ahead.zza = 1.0f;
+            ahead.zza = 1.0f, ahead.yya = static_cast<float>(s.pushes_up) * 0.5f;
             move_relative(m, &ahead, 0.1f, yaw);
         }
         s.no_jump_delay = 10;
@@ -2224,8 +2240,9 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     const bool jumping = s && s->jumping;
     move_relative(m, s, speed, yaw);
     // handleOnClimbable, of what climbs (a spider at what it ran into, a player and what flies in what it can climb:
-    // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of any other mob): its fall is none, it moves
-    // no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in scaffolding.
+    // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of a mob that goes on foot): its fall is none,
+    // it moves no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in
+    // scaffolding.
     const bool climber = k.wall_climber || k.player || k.grips;
     if (UNLIKELY(b.climbs) && climber) {
         b.fall_distance = 0;

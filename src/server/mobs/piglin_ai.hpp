@@ -48,7 +48,10 @@ struct ClassCode<Piglin> {
 
     // ---- whom it is angry at, and whom it flees from
     static T told(Game& g, u32 row, ai::Mind& m);
-    static void dont_hunt_for_a_while(T& t);
+    static constexpr i32 kTimeBetweenHunts[2] = {600, 2400};  // PiglinAi.TIME_BETWEEN_HUNTS: TimeUtil.rangeOfSeconds(30, 120)
+    // dontKillAnyMoreHoglinsForAWhile: of itself, or of another whose brain that is
+    static void dont_hunt_for_a_while(T& t, ai::Brain& b, const ai::BrainDef& d);
+    static void dont_hunt_for_a_while(T& t) { dont_hunt_for_a_while(t, *t.brain, *t.def); }
     static void set_anger_target(T& t, u32 target);
     static void set_anger_target_if_closer(T& t, u32 target);
     static void set_anger_target_to_nearest_player(T& t, u32 otherwise);
@@ -98,6 +101,7 @@ struct ClassCode<Piglin> {
     static Answer replaces(const Game& g, u32 row, const ItemStack& found, const ItemStack& current, u32 slot);
     static std::span<const unsigned short> preferred_weapon(const Game& g, u32 row);
     static bool pick_up(Game& g, u32 slot, u32 lies);
+    static std::span<const ItemStack> inventory(const Game& g, u32 row);
     static void ranged(T& t, u32 target, float power);
     static bool non_melee(const Game& g, u32 row, const ItemStack& stack);
     static void charging(Game& g, u32 row, bool charging);

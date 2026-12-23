@@ -67,6 +67,9 @@ struct ClassHooks {
     u8 (*controls)(const Game& g, u32 row, u32 by, bool in_boat) = nullptr;
     // A BodyRotationControl of its own: clientTick(). `x0`, `z0`: where its tick began. True: done, and nothing of Mob's.
     bool (*turn_body)(Game& g, u32 row, ai::Mind& m, ai::Self& self, double x0, double z0) = nullptr;
+    // jumpFromGround, behind LivingEntity's (what a class adds to the push is phys::Steer's): it has just jumped, and has not
+    // travelled by it for anybody to see.
+    void (*jumped)(Game& g, u32 row) = nullptr;
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
     // rest. (Of one that rests, too: what it counts down is counted here.) It may remove the mob.
     bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
@@ -93,6 +96,10 @@ struct ClassHooks {
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
+    // getSoundSource, where it goes by more than its type (Game::sound_source): a SoundSource's ordinal.
+    u32 (*sound_source)(const Game& g, u32 row) = nullptr;
+    // playAttackSound: a hit of its own came through (Game::hurt_target).
+    void (*attack_sound)(Game& g, u32 row) = nullptr;
     // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
     float (*volume)(const Game& g, u32 row, float volume) = nullptr;
     // getAmbientSoundInterval: `interval` is its type's.
@@ -144,6 +151,10 @@ struct ClassHooks {
     // ...and ahead of it: true, what LivingEntity's says of this source is not asked - that no fire hurts its type, that nothing
     // hurts it.
     bool (*vulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ignoreExplosion: true, a blast neither hurts it nor throws it.
+    bool (*ignores_explosion)(const Game& g, u32 row) = nullptr;
+    // getSecondsToDisableBlocking, in the place of LivingEntity's (what its weapon says): Game::disables_blocking asks.
+    float (*disables_blocking)(const Game& g, u32 row) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -276,6 +287,8 @@ struct ClassHooks {
     bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
     // ate: what an EatBlockGoal ends in, behind Mob's
     void (*ate)(Game& g, u32 row) = nullptr;
+    // applyImplicitComponents, of what the stack it is made of says of its class (Game::take_stack_components)
+    void (*components)(Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // Consumable.OverrideConsumeSound.getConsumeSound: what is heard of it as it eats or drinks this in its hand
     u32 (*consumes)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
@@ -311,7 +324,8 @@ struct ClassHooks {
     // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
     // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
     void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
-    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk.)
+    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk; a
+    // player who quits gets off as any other.)
     void (*boarded)(Game& g, u32 row, u32 rider) = nullptr;
     void (*got_off)(Game& g, u32 row, u32 rider) = nullptr;
     // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.

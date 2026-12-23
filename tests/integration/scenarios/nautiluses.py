@@ -9,6 +9,7 @@ NAUTILUS_TAME = 4               # TamableAnimal.setTame: a bit of its flags
 NAUTILUS_SMOKE, NAUTILUS_HEARTS, NAUTILUS_LOVES = 6, 7, 18     # its entity events
 NAUTILUS_ARMOR = 'body:{id:"minecraft:iron_nautilus_armor",count:1}'
 NAUTILUS_SADDLE = 'saddle:{id:"minecraft:saddle",count:1}'
+NAUTILUS_NO_FISH = 'Brain:{memories:{"minecraft:attack_target_cooldown":{value:100000}}}'      # no pufferfish is its business
 
 
 def _nautilus_pool(a: Client, x1: int = 11, z1: int = 5, x2: int = 17, z2: int = 11, deep: int = 3) -> None:
@@ -29,8 +30,9 @@ def _nautilus(a: Client, tag: str, at: tuple, more: str = "", kind: str = "nauti
 
 
 def _nautilus_tag(a: Client, tag: str, path: str) -> str | None:
-    """What its tag says under `path`; None: it says nothing of that."""
-    said = run_command(a, f"data get entity @e[tag={tag},limit=1] {path}")["said"][0]
+    """What its tag says under `path`; None: it says nothing of that. (A selector of no place asks every dimension that somebody is in,
+    and is answered some loops later: these are asked about her.)"""
+    said = run_command(a, f"data get entity @e[tag={tag},limit=1,distance=..300] {path}")["said"][0]
     return shown(said["with"][-1]) if said.get("translate") == "commands.data.entity.query" else None
 
 
@@ -54,11 +56,36 @@ def _nautilus_fed(a: Client, e) -> tuple:
     return server_menu(a)[36], _events_of(a, e, mark), eats
 
 
+def _nautilus_is_hurt(a: Client, tag: str, by: str = "Alice") -> None:
+    run_command(a, f"damage @e[tag={tag},limit=1,distance=..300] 1 minecraft:player_attack by {by}")
+
+
+def _nautilus_is_after(a: Client, e) -> bool:
+    """Whether there is somebody it charges at, or is about to."""
+    return _memories(a, e)["attack_target"] != "-"
+
+
+def _nautilus_is_done(a: Client, tag: str) -> bool:
+    """Whether its charge is over, and the time to the next runs: by its tag. (What is told of a brain is told to nobody any more once
+    somebody who saw the mob sees it no longer: ChunkMap.TrackedEntity.removePlayer drops it.)"""
+    return _nautilus_tag(a, tag, 'Brain.memories."minecraft:charge_cooldown_ticks".value') is not None
+
+
+def _nautilus_hits(a: Client, e, mark: int) -> list:
+    """Whom it has hit since."""
+    return [hit[0] for hit in a.damage_events[mark:] if hit[2] == e.id]
+
+
+def _nautilus_place(a: Client, tag: str) -> tuple:
+    """Where it is, to the bit: what is shown of it is some ticks old."""
+    return tuple(float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", _nautilus_tag(a, tag, "Pos")))
+
+
 def _nautilus_gone(a: Client) -> None:
     """Whoever is no player is gone, and what they left."""
-    run_command(a, "kill @e[type=!player]")
+    run_command(a, "kill @e[type=!player,distance=..300]")
     step_game(a, 22)
-    run_command(a, "kill @e[type=!player]")
+    run_command(a, "kill @e[type=!player,distance=..300]")
     step_game(a, 1)
 
 
@@ -152,12 +179,12 @@ def test_nautilus_that_is_tame_mends_by_its_food_and_loves(srv: Server):
     assert len(of_type(a, "kZombieNautilus")) == 1, "a zombie nautilus has a young one"
     _nautilus_gone(a)
 
-    # Two that love each other (AnimalMakeLove: they go to each other, and it is there 60 to 109 ticks after they found each other).
+    # Two that love each other: it is there 60 to 109 ticks after they found each other, which a sensor does within twenty - if they are
+    # within three blocks of each other in that very tick (AnimalMakeLove), as these are, who swim nowhere.
     run_command(a, "clear @s")
-    swims = 'attributes:[{id:"minecraft:movement_speed",base:1d}]'
-    pair = [_nautilus(a, tag, (at, -59.5, 8.0), f"{hers},InLove:600,{swims}") for tag, at in (("one", 12.0), ("two", 16.5))]
+    pair = [_nautilus(a, tag, (at, -59.5, 8.0), f"{hers},InLove:600") for tag, at in (("one", 13.0), ("two", 14.5))]
     young = []
-    for _ in range(40):
+    for _ in range(14):
         step_game(a, 10)
         young = [e for e in of_type(a, "kNautilus").values() if e not in pair]
         if young:
@@ -317,22 +344,24 @@ def test_nautilus_carries_who_steers_it_by_its_saddle(srv: Server):
     settle(b)
     hold(a, 1)
     assert gets_on(a, one) and one.passengers == [a.entity_id]
+    collect(a, 12, teleports=[])                # (it goes by where she looks as soon as she sits: to the south)
     settle(b)
     seen = b.entities[one.id]
-    # A right angle: what is left of it is halved with every tick, and it is told with every third at the least - so of 45, 22.5 and 11.25
+    # A right angle: what is left of it is halved with every tick, and it is told with every third at the least - so of 45, 67.5 and 78.75
     # degrees one is the first that is told (a horse is there at once), and after ten ticks a tenth of a degree is left.
+    assert abs(seen.yaw) < 1.5 and abs(seen.pitch) < 1.5, (seen.yaw, seen.pitch)
     mark = len(b.entity_log)
-    a.send("move_player_rot", struct.pack(">ffB", 0.0, 40.0, 0))
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 0))
     collect(a, 14, teleports=[])
     settle(b)
     heads = [what * 360 / 256 for name, eid, what in b.entity_log[mark:] if (name, eid) == ("rotate_head", one.id)]
-    assert heads and -50.0 < heads[0] < -10.0 and abs(heads[-1]) < 1.5, heads
-    assert abs(seen.yaw) < 1.5 and abs(seen.pitch - 20.0) < 1.5, (seen.yaw, seen.pitch)
+    assert heads and 40.0 < heads[0] < 80.0 and abs(heads[-1] - 90.0) < 1.5, (heads, b.entity_log[mark:])
+    assert abs(seen.yaw - 90.0) < 1.5 and abs(seen.pitch - 20.0) < 1.5, (seen.yaw, seen.pitch)
 
     # Under water, three quarters of a block a tick - its dash is faster than it swims -, and nothing has it back.
     backs = len(a.vehicle_moves)
     for i in range(1, 9):
-        a.send("move_vehicle", mc.move_vehicle(13.0 + 0.75 * i, -59.0, 8.0, 0.0, 20.0, False))
+        a.send("move_vehicle", mc.move_vehicle(13.0 + 0.75 * i, -59.0, 8.0, 90.0, 20.0, False))
         collect(a, 1, teleports=[])
     settle(b)
     assert a.vehicle_moves[backs:] == [] and math.dist(seen.pos, (19.0, -59.0, 8.0)) < 1e-3, (a.vehicle_moves[backs:], seen.pos)
@@ -340,7 +369,7 @@ def test_nautilus_carries_who_steers_it_by_its_saddle(srv: Server):
     # (MobEffectInstance(BREATH_OF_THE_NAUTILUS, 60, 0, true, true, true): ambient, seen, with its icon - 1, 2, 4; 8 is a client's to
     # fade in what is new.)
     breath = lambda: a.effects.get(a.entity_id, {}).get(BREATH)          # noqa: E731
-    air = lambda: a.own_data.get(AIR, (INT, 300))[1]                     # noqa: E731
+    air = lambda: a.own_data.get(AIR, (None, 300))[1]                     # noqa: E731
     assert breath() and (breath()[0], breath()[2] & 7) == (0, 7) and 0 < breath()[1] <= 60, a.effects
     # Ninety ticks: more than the sixty she was given as she sat down, and as many points of air as she would have lost by now.
     collect(a, 90, teleports=[])
@@ -380,7 +409,12 @@ def test_nautilus_dashes_for_its_rider(srv: Server):
     def jump(who: Client, power: int = 80) -> None:
         who.send("player_command", varint(who.entity_id) + varint(RIDE_JUMP) + varint(power))
 
-    dashes = lambda e: e.data.get(NAUTILUS_DASH, (BOOL, False)) == (BOOL, True)         # noqa: E731
+    def dashes(e, since: int = 0) -> list:
+        """What Bob was told since of whether it dashes."""
+        return [what[NAUTILUS_DASH][1] for name, eid, what in b.entity_log[since:]
+                if (name, eid) == ("set_entity_data", e.id) and NAUTILUS_DASH in what]
+
+    run_command(a, "setblock 9 -60 5 sculk_sensor")     # (an event is told of where somebody listens)
     told = events_told(a)
     hold(a, 8)
     for kind, at, dash, ready in (("nautilus", (12.5, -59.5, 8.5), "kEntityNautilusDash", "kEntityNautilusDashReady"),
@@ -396,18 +430,15 @@ def test_nautilus_dashes_for_its_rider(srv: Server):
         jump(a, 0)
         collect(a, 3, teleports=[])
         settle(b)
-        assert not dashes(e) and _nautilus_heard(b, mark, dash, ready) == [] and told("EntityAction") == [], (kind, e.data)
+        assert True not in dashes(e) and _nautilus_heard(b, mark, dash, ready) == [] and told("EntityAction") == [], (kind, b.entities[e.id].data)
+        seen = len(b.entity_log)
         jump(a)
-        assert loops_until(a, lambda: dashes(e), 3) is not None, e.data
-        ends = loops_until(a, lambda: not dashes(e), 12)
-        # (Six ticks find it dashing; what a tick changed comes behind the answer to the ping it read.)
-        assert ends is not None and 5 <= ends <= 8, ends
-        settle(b)
-        assert _nautilus_heard(b, mark, dash, ready) == [dash], (kind, b.sounds[mark:])
-        assert told("EntityAction") == [("EntityAction", tuple(math.floor(v) for v in e.pos))]
-        # (With the fortieth tick: seven of them are over, and the few that Bob took to hear of it.)
-        waited = loops_until(b, lambda: _nautilus_heard(b, mark, ready) == [ready], 50)
-        assert waited is not None and 20 <= waited <= 36, waited
+        # (How many ticks each takes is the unit test's: a client that is slow counts too few of them.)
+        assert loops_until(b, lambda: _nautilus_heard(b, mark, ready), 60) is not None, b.sounds[mark:]
+        assert dashes(e, seen) == [True, False] and _nautilus_heard(b, mark, dash, ready) == [dash, ready], (kind, dashes(e, seen), b.sounds[mark:])
+        settle(a)
+        actions, (dashed,) = told("EntityAction"), [s for s in b.sounds[mark:] if s[0] == S[dash]]
+        assert actions == [("EntityAction", tuple(math.floor(v) for v in dashed[2]))], (actions, dashed, e.pos)
         (heard,) = [s for s in b.sounds[mark:] if s[0] == S[ready]]
         assert math.dist(heard[2], e.pos) < 1.0 and 0.8 <= heard[4] <= 1.2, (heard, e.pos)        # (LivingEntity.getVoicePitch)
         gets_off(a)
@@ -420,7 +451,7 @@ def test_nautilus_dashes_for_its_rider(srv: Server):
     jump(a)
     collect(a, 4, teleports=[])
     settle(b)
-    assert not dashes(bare) and _nautilus_heard(b, mark, "kEntityNautilusDashLand") == [], bare.data
+    assert True not in dashes(bare) and _nautilus_heard(b, mark, "kEntityNautilusDashLand") == [], b.entities[bare.id].data
 
 
 @test()
@@ -434,11 +465,10 @@ def test_nautilus_charges_at_who_hurt_it(srv: Server):
     x, y, z = SPAWN
     _nautilus_pool(a, 11, 5, 20, 11)
     change_mode(a, "gamemode survival")
-    ready = 'Brain:{memories:{"minecraft:attack_target_cooldown":{value:100000}}}'      # (no pufferfish is its business here)
-    wild = _nautilus(a, "wild", (17.5, -59.5, 8.5), ready)
-    tame = _nautilus(a, "tame", (17.5, -59.5, 10.5), f"{_nautilus_of('Bob')},{ready}")
-    young = _nautilus(a, "young", (17.5, -59.5, 6.5), f"Age:-24000,{ready}")
-    land = _nautilus(a, "land", (x - 3.0, y, z), ready)
+    wild = _nautilus(a, "wild", (17.5, -59.5, 8.5), NAUTILUS_NO_FISH)
+    tame = _nautilus(a, "tame", (17.5, -59.5, 10.5), f"{_nautilus_of('Bob')},{NAUTILUS_NO_FISH}")
+    young = _nautilus(a, "young", (17.5, -59.5, 6.5), f"Age:-24000,{NAUTILUS_NO_FISH}")
+    land = _nautilus(a, "land", (x - 3.0, y, z), NAUTILUS_NO_FISH)
     run_command(a, "tp @s 13.5 -60 8.5")
     step_game(a, 3)         # (not long: one that does not swim is lifted by its MoveControl, a twentieth of a block a tick in the end)
     assert _brain(a, wild)["activities"] == ["core", "idle"] and _memories(a, wild)["angry_at"] == "-", _brain(a, wild)
@@ -462,8 +492,10 @@ def test_nautilus_charges_at_who_hurt_it(srv: Server):
     dashes = [s for s in a.sounds[mark:] if s[0] == S["kEntityNautilusDash"]]
     assert len(dashes) == 1 and dashes[0][3:] == (1.0, 1.0) and math.dist(dashes[0][2], (17.5, -59.5, 8.5)) < 0.7, dashes
     # Thrown away from it, to the west: 0.4 for the hit, of which the second throw leaves her half, and that is 0.4 as well - twice 0.2, the
-    # least there is of what goes by its speed (Mth.clamp): it has none.
-    assert abs(a.own_velocity[0] + 0.6) < 0.05 and abs(a.own_velocity[2]) < 0.1, a.own_velocity
+    # least there is of what goes by its speed (Mth.clamp): it has none. A tick in the water leaves four fifths of the 0.6, and of the 0.4
+    # up as much less her weight in it, before she is told (and the two have pushed each other a little: less than a twentieth).
+    vx, vy, vz = a.own_velocity
+    assert -0.48 - 0.05 < vx <= -0.4799 and abs(vy - (0.4 * 0.8 - 0.08 / 16)) < 1e-3 and abs(vz) < 0.01, a.own_velocity
     memory = _memories(a, wild)
     assert memory["attack_target"] == "-" and 78 <= int(memory["charge_cooldown_ticks"]) <= 80, memory
     assert _brain(a, wild)["activities"] == ["core", "idle"], _brain(a, wild)
@@ -486,6 +518,167 @@ def test_nautilus_charges_at_who_hurt_it(srv: Server):
     a.send("interact", mc.interact(wild.id))
     settle(a)
     assert wild.leash_holder == a.entity_id and server_menu(a)[36] is None, wild.leash_holder
+
+
+@test()
+def test_nautilus_lets_who_sits_in_a_boat_be(srv: Server):
+    """Whom it is angry with it charges at where they are in water - which who sits in a boat is not, though the water stands higher than
+    their feet: of their box counts what is over the boat's rim (AbstractBoat.modifyPassengerFluidInteractionBox). She gets into the
+    water, and it comes."""
+    a = brain_start(srv)
+    _nautilus_pool(a, 11, 5, 20, 11)
+    run_command(a, "fill 11 -57 5 20 -57 11 air")               # (a boat lies on open water)
+    boat = _mob(a, "kOakBoat", f"summon oak_boat 13.5 {AFLOAT + 3.0} 8.5")
+    assert len(_board(a, boat.id)) == 1 and a.rides() == boat.id, boat.passengers
+    change_mode(a, "gamemode survival")
+    wild = _nautilus(a, "wild", (18.5, -59.5, 8.5), NAUTILUS_NO_FISH)
+    step_game(a, 3)
+    _nautilus_is_hurt(a, "wild")
+    assert _until(a, lambda: _nautilus_is_after(a, wild), 12) is None and _memories(a, wild)["angry_at"] != "-", _memories(a, wild)
+    run_command(a, "tp @s 13.5 -60 8.5")
+    assert a.rides() is None and _until(a, lambda: _nautilus_is_after(a, wild), 3) is not None, _memories(a, wild)
+
+
+@test()
+def test_nautilus_goes_through_who_came_after_its_rider(srv: Server):
+    """ChargeAttack.tick: of all whom it would hit the first that is found is hit - and that can be whoever sits on it, and then nobody is
+    in this tick ("if (body.hasPassenger(closestAttackTarget)) return"). Of one section of entities the first is who came into it first:
+    a zombie nautilus with a drowned on it hits the cow that was there before them, and goes through the one that came after them, at
+    Alice, who was there before them all."""
+    a = brain_start(srv)
+    _nautilus_pool(a, 17, 5, 30, 11)        # (one section: sixteen blocks a side)
+    change_mode(a, "gamemode survival")
+    run_command(a, "tp @s 19.0 -60 8.5")
+    for first in ("the cow", "the pair"):
+        cow = _mob(a, "kCow", "summon cow 23.0 -60 8.5 {NoAI:1b}") if first == "the cow" else None
+        pair = _nautilus(a, "pair", (27.5, -59.5, 8.5), f'{NAUTILUS_NO_FISH},Passengers:[{{id:"minecraft:drowned",NoAI:1b}}]', "zombie_nautilus")
+        cow = cow or _mob(a, "kCow", "summon cow 23.0 -60 8.5 {NoAI:1b}")
+        assert len(pair.passengers) == 1, pair.passengers
+        step_game(a, 3)
+        hits = len(a.damage_events)
+        _nautilus_is_hurt(a, "pair")
+        # (Half a block a tick: 3.9 blocks until it touches the cow, 8 until it touches her.)
+        came = _until(a, lambda: _nautilus_hits(a, pair, hits), 24)
+        assert came is not None and _nautilus_hits(a, pair, hits) == [cow.id if first == "the cow" else a.entity_id], (first, came, a.damage_events[hits:])
+        assert not _nautilus_is_after(a, pair) and len(pair.passengers) == 1, (first, _memories(a, pair))
+        _nautilus_gone(a)
+
+
+@test()
+def test_nautilus_ends_its_charge_at_an_armor_stand(srv: Server):
+    """NautilusAi.ATTACK_TARGET_CONDITIONS: an armor stand in the way ends a charge as anybody does, though it is not hurt - but where the
+    rule mob_griefing says no it is nobody, and she is hit behind it."""
+    a = brain_start(srv)
+    _nautilus_pool(a, 11, 5, 24, 11)
+    change_mode(a, "gamemode survival")
+    for griefing in (True, False):
+        run_command(a, f"gamerule minecraft:mob_griefing {str(griefing).lower()}")
+        run_command(a, "tp @s 13.5 -60 8.5")
+        _mob(a, "kArmorStand", "summon armor_stand 17.5 -60 8.5")
+        wild = _nautilus(a, "wild", (21.5, -59.5, 8.5), NAUTILUS_NO_FISH)
+        step_game(a, 3)
+        hits = len(a.damage_events)
+        _nautilus_is_hurt(a, "wild")
+        assert _until(a, lambda: _nautilus_is_after(a, wild), 4) is not None, _memories(a, wild)
+        assert _until(a, lambda: _nautilus_is_done(a, "wild"), 20) is not None, _memories(a, wild)
+        assert _nautilus_hits(a, wild, hits) == ([] if griefing else [a.entity_id]), (griefing, a.damage_events[hits:])
+        x = _nautilus_place(a, "wild")[0]       # (it touches the stand at 18.2 at the most, her at 14.2, and drifts on a little)
+        assert (16.5 < x < 18.2) if griefing else x < 14.3, (griefing, x)
+        assert not _nautilus_is_after(a, wild), _memories(a, wild)
+        _nautilus_gone(a)
+    run_command(a, "gamerule minecraft:mob_griefing true")
+
+
+@test()
+def test_nautilus_charges_twelve_blocks_at_the_most(srv: Server):
+    """ChargeAttack.canStillUse: straight to where she was as it began, whatever she does since, and on - until it has come twelve blocks,
+    or she is eleven off."""
+    a = brain_start(srv)
+    _nautilus_pool(a, 14, 5, 31, 11)
+    change_mode(a, "gamemode survival")
+    for goes, to in (("aside", "22.0 -60 5.5"), ("far off", "14.5 -60 8.5")):
+        run_command(a, "tp @s 22.0 -60 8.5")
+        wild = _nautilus(a, "wild", (30.0, -59.5, 8.5), NAUTILUS_NO_FISH)
+        step_game(a, 3)
+        hits, sounds = len(a.damage_events), len(a.sounds)
+        _nautilus_is_hurt(a, "wild")
+        assert _until(a, lambda: _nautilus_heard(a, sounds, "kEntityNautilusDash"), 5) is not None, _memories(a, wild)
+        (began,) = (s[2] for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityNautilusDash"])
+        run_command(a, f"tp @s {to}")
+        ended = _until(a, lambda: _nautilus_is_done(a, "wild"), 30)
+        x, y, z = _nautilus_place(a, "wild")
+        if goes == "aside":     # (six tenths a tick: twenty of them, and one more where they come to a little less than twelve blocks)
+            assert ended in (20, 21) and 11.8 < math.dist((x, y, z), began) < 13.4 and abs(z - 8.5) < 0.1, (ended, (x, y, z), began)
+        else:
+            assert ended == 1 and x > 28.0, (ended, x)
+        assert not _nautilus_hits(a, wild, hits) and not _nautilus_is_after(a, wild), (a.damage_events[hits:], _memories(a, wild))
+        _nautilus_gone(a)
+
+
+@test()
+def test_nautilus_charges_at_where_he_was_who_has_left(srv: Server):
+    """Whom it is after is an entity, and ChargeAttack asks it where it is and whether it is to be seen from here - not whether it lives,
+    nor whether it is in the world. Bob dies when it is on its way, and is back at the spawn as another ServerPlayer: it goes its twelve
+    blocks. He goes to another dimension, and is the same one there: that ends it. He leaves the server when it has yet to begin: it is
+    heard, and hits who stands behind the place."""
+    a, b = brain_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    b.ignore = {"player_info_update", "player_info_remove", "block_update", "section_blocks_update", "light_update", "system_chat"}
+    run_command(a, "gamemode survival Bob")
+    _nautilus_pool(a, 14, 5, 31, 11)
+    run_command(a, "tp @s 24.5 -56 8.5")        # (on the lid: near enough to hear it)
+    pass_ticks((b,), lambda _: True)
+
+    def one(begins: bool) -> tuple:
+        """One that he has hurt from eight blocks off, both in the water: it has just begun to charge at him, or is about to. And how often
+        that was heard."""
+        run_command(a, "tp Bob 21.5 -60 8.5")
+        collect(b, 4, teleports=[])
+        wild = _nautilus(a, "wild", (29.5, -59.5, 8.5), NAUTILUS_NO_FISH)
+        step_game(a, 3)
+        mark = len(a.sounds)
+        heard = lambda: len(_nautilus_heard(a, mark, "kEntityNautilusDash"))        # noqa: E731
+        _nautilus_is_hurt(a, "wild", "Bob")
+        assert _until(a, heard if begins else lambda: _nautilus_is_after(a, wild), 5) is not None and heard() == begins, _memories(a, wild)
+        return wild, heard
+
+    def sent(dimension: str, at: str) -> None:
+        minded, b.ignore, b.order = b.ignore, set(), []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp Bob {at}"))
+        crossed(b, said=False)
+        b.ignore = minded
+        settle(a, b)
+
+    wild, heard = one(True)
+    run_command(a, "kill Bob")
+    settle(a, b)
+    minded, b.ignore = b.ignore, set()
+    come_back(b)
+    b.ignore = minded
+    b.send("player_loaded")
+    settle(a, b)
+    ended = _until(a, lambda: _nautilus_is_done(a, "wild"), 30)
+    assert ended in (20, 21) and heard() == 1 and _nautilus_place(a, "wild")[0] < 18.5, (ended, heard(), _nautilus_place(a, "wild"))
+    _nautilus_gone(a)
+
+    wild, heard = one(True)
+    sent("the_nether", "8.5 100 8.5")
+    step_game(a, 1)
+    assert _nautilus_is_done(a, "wild") and _nautilus_place(a, "wild")[0] > 27.5, _nautilus_place(a, "wild")
+    _nautilus_gone(a)
+    sent("overworld", "21.5 -60 8.5")
+
+    cow = _mob(a, "kCow", "summon cow 19.5 -60 8.5 {NoAI:1b}")
+    wild, heard = one(False)
+    hits = len(a.damage_events)
+    b.close()
+    a.expect("player_info_remove")
+    came = _until(a, lambda: _nautilus_hits(a, wild, hits), 24)
+    assert came is not None and _nautilus_hits(a, wild, hits) == [cow.id] and heard() == 1, (came, heard(), a.damage_events[hits:])
+    assert _nautilus_is_done(a, "wild"), _memories(a, wild)
 
 
 @test()
@@ -740,7 +933,7 @@ def test_nautilus_goes_to_the_nether_and_comes_back(srv: Server):
                             'Brain:{memories:{"minecraft:attack_target_cooldown":{value:3000}}}}')
         entries = lambda said: {key: value for key, value in _entries(shown(said["with"][-1])).items()         # noqa: E731
                                 if key not in ("Pos", "Rotation", "Motion", "OnGround", "PortalCooldown", "attributes")}
-        (said,) = run_command(a, f"data get entity @e[tag={name},limit=1]")["said"]
+        (said,) = reaches(a, f"data get entity @e[tag={name},limit=1]", (b,))
         before = entries(said)
         assert {"Owner", "equipment", "home_pos", "Brain"} <= set(before), before
         reaches(a, f"execute in minecraft:the_nether run tp @e[tag={name}] 10.5 100 8.5", (b,))
@@ -751,7 +944,6 @@ def test_nautilus_goes_to_the_nether_and_comes_back(srv: Server):
         assert entries(said) == before, (entries(said), before)
         reaches(a, f"execute in minecraft:overworld run tp @e[tag={name}] {x + 2} {y} {z}", (b,))
         pass_ticks((a, b), lambda _: of_type(a, kind) and not of_type(b, kind))
-        (said,) = run_command(a, f"data get entity @e[tag={name},limit=1]")["said"]
+        (said,) = reaches(a, f"data get entity @e[tag={name},limit=1]", (b,))
         assert entries(said) == before, (entries(said), before)
-        run_command(a, "kill @e[type=!player]")
-        step_game(a, 22)
+        _nautilus_gone(a)
