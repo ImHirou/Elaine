@@ -462,6 +462,15 @@ void rebase_unread(std::vector<u8>& unread, i64 ahead) {
         w.end_compound();
         w.end_compound();
     }
+    // ...and in which tick a mob that listens heard what it takes next (VibrationSelector: an allay, a warden): one that is still
+    // to come would leave it deaf until then.
+    if (const nbt::Tag tick = doc.root().get("listener").get("selector").get("tick"); tick.numeric() && tick.as_long() > 0) {
+        w.begin_compound("listener");
+        w.begin_compound("selector");
+        moved(tick, "tick");
+        w.end_compound();
+        w.end_compound();
+    }
     w.end_compound();
     nbt::Doc over;
     if (over.parse({times.data, times.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;

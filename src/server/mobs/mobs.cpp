@@ -205,6 +205,7 @@ void Game::make_mind(u32 slot) {
     mind_of_slot_[slot] = m;
     make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
     mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
+    if (const auto fn = hooks_of(m->type).ear) *fn(*m) = {};  // (nothing is heard, which is not nought: Vibration::kNone)
     if (const auto fn = hooks_of(m->type).made) fn(*this, *m);
     wake(slot);
 }

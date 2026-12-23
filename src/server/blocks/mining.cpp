@@ -23,6 +23,7 @@
 #include "item/tool.hpp"
 #include "server/blocks/mining.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/redstone/redstone.hpp"
 
 namespace server {
@@ -460,8 +461,19 @@ void Game::show_worn() {
         const u32 row = ents_.resolve(worn_pending_[i]);
         if (row == kNone || !ents_.cold(row)) continue;
         entity::Cold& c = ents_.make_cold(row);
-        equipment_changed(row, tracker_.shown_equipment(row), c.worn, false);
-        tracker_.show_equipment(row, c.worn, out_.data());
+        const ItemStack* const shown = tracker_.shown_equipment(row);
+        const ItemStack* now = c.worn;
+        ItemStack told[item::equip::kCount];
+        // equipmentHasChanged, of a class that has another answer to it: what it calls the same stays what it was.
+        if (const auto other = hooks_of(ents_.type[row]).other_equipment; UNLIKELY(other != nullptr)) {
+            for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
+                const ItemStack was = shown ? shown[slot] : ItemStack();
+                told[slot] = other(was, c.worn[slot]) ? c.worn[slot] : was;
+            }
+            now = told;
+        }
+        equipment_changed(row, shown, now, false);
+        tracker_.show_equipment(row, now, out_.data());
     }
     worn_pending_.clear();
 }
