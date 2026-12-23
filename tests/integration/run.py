@@ -16,6 +16,7 @@ import argparse
 import collections
 import concurrent.futures
 import datetime
+import dis
 import hashlib
 import http.server
 import itertools
@@ -52609,7 +52610,11 @@ SCENARIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios"
 for _name in sorted(os.listdir(SCENARIOS)):
     if _name.endswith(".py"):
         with open(os.path.join(SCENARIOS, _name)) as _f:
-            exec(compile(_f.read(), os.path.join(SCENARIOS, _name), "exec"))
+            _code = compile(_f.read(), os.path.join(SCENARIOS, _name), "exec")
+        # (One that takes a name again would have it changed for whoever used it before - a helper of the same name in two files.)
+        _again = set(_code.co_names) & globals().keys() & {_i.argval for _i in dis.get_instructions(_code) if _i.opname == "STORE_NAME"}
+        assert not _again, f"scenarios/{_name} gives {sorted(_again)} another meaning: a name of its own, please"
+        exec(_code)
 
 
 if __name__ == "__main__":
