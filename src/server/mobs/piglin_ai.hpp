@@ -99,6 +99,7 @@ struct ClassCode<Piglin> {
     static std::span<const unsigned short> preferred_weapon(const Game& g, u32 row);
     static bool pick_up(Game& g, u32 slot, u32 lies);
     static std::span<const ItemStack> inventory(const Game& g, u32 row);
+    static std::span<ItemStack> slots(Game& g, u32 row);
     static void ranged(T& t, u32 target, float power);
     static bool non_melee(const Game& g, u32 row, const ItemStack& stack);
     static void charging(Game& g, u32 row, bool charging);

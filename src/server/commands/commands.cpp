@@ -39,6 +39,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "text/nbt_text.hpp"
 
@@ -1363,13 +1364,16 @@ struct Game::Commands {
         else
             return multiple(n);
     }
+    // `none`: what is said in the place of `failed` where that sum is nought as well.
     template <class F>
-    static i32 feedback(Invocation& in, u32 count, Text single, F&& multiple, const Text* failed = nullptr, i32 amount = 0) {
+    static i32 feedback(Invocation& in, u32 count, Text single, F&& multiple, const Text* failed = nullptr, i32 amount = 0,
+                        const Text* none = nullptr) {
         if (in.share != Invocation::kWhole) {
             in.game.put_off(in, count, std::move(single), plural(multiple, static_cast<u32>(Text::kHole), Text::kSumHole), failed,
-                            amount);
+                            amount, none);
             return static_cast<i32>(count);
         }
+        if (count == 0 && amount == 0 && none) return in.fail(*none);
         if (count == 0 && failed) return in.fail(*failed);
         in.success(count == 1 ? single : plural(multiple, count, amount));
         return static_cast<i32>(count);
@@ -2623,6 +2627,175 @@ struct Game::Commands {
         return static_cast<i32>(slots.size());
     }
 
+    // ---- /item (replace|fill|override) (entity <target>|block <target>) <slots> from (entity <source>|block <source>)
+    //      <sourceSlots> [<modifier>], ... with <item> [<count>]; /item modify (entity <target>|block <target>) <slots>
+    //      <modifier>
+    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.3): `replace` puts each stack in once, `fill` begins again when
+    // they are used up, `override` empties the slots there are no more stacks for. Whose slots, and what setting one does, is
+    // Game::Slots; which slots an argument means is SlotCollection.
+    //
+    // An argument is an entity's or a block's by its type (both are called `target`, and `source`).
+    static bool of_block(const Invocation& in, std::string_view name) { return in.value(name)->type == cmd::Type::kBlockPos; }
+    // BlockItemAccessor.getContainer: asked when its slots are, not when the place is read.
+    static bool item_container(Invocation& in, BlockPos pos, std::string_view not_one) {
+        switch (Slots::OfBlock(in.game, pos).look()) {
+            case Slots::OfBlock::kContainer: return true;
+            case Slots::OfBlock::kPending:
+                return in.fail(
+                    Text::literal("What lies in there is not known yet: a map in it leads to a place that is looked for"));
+            default: return in.fail(tr(not_one).arg(pos.x).arg(pos.y).arg(pos.z));
+        }
+    }
+    // LootContextParams.THIS_ENTITY, whose slots a source may ask for: who runs the line. It has to be here, and so has to be
+    // everybody the line names - vanilla has them all in one place.
+    static bool item_self(Invocation& in, u32& slot) {
+        const cmd::Value* const from = in.value("sourceSlots");
+        slot = kNone;
+        const bool asked = in.value("slots")->slots->asks_who_runs_it() || (from && from->slots->asks_who_runs_it());
+        if (!asked || (in.source.player == cmd::kNone && !in.source.cart)) return true;
+        if (!in.lists.empty() || in.game.remote(in.source))
+            return in.fail(Text::literal("The slots of who runs this are not reached from another dimension"));
+        const u32 row = in.game.entity_of(in.source);
+        if (row != kNone) slot = in.game.ents_.slot[row];
+        return true;
+    }
+    static void item_copies(Game& g, const SlotSource& source, SlotHolder& of, u32 self, std::vector<ItemStack>& out) {
+        Slots::OfEntity runs(g, self);
+        SlotCollection(source, of, self != kNone ? &runs : nullptr).copies(out);
+    }
+    // LootContext, for a modifier: what applyModifier makes of the level.
+    static ModifierContext item_context(Game& g) {
+        return {{&g,
+                 [](void* game, i32 bound) {
+                     return static_cast<i32>(static_cast<Game*>(game)->random_int(static_cast<u32>(bound)));
+                 },
+                 [](void* game) { return static_cast<Game*>(game)->random_float(); }},
+                g.raining(),
+                g.thundering()};
+    }
+    // ItemCommands.getItems: copies of what lies in the slots of all it names, each changed by the modifier.
+    static bool item_source(Invocation& in, std::vector<ItemStack>& out) {
+        Game& g = in.game;
+        const cmd::Value& where = *in.value("sourceSlots");
+        u32 self;
+        if (of_block(in, "source")) {
+            BlockPos pos;
+            if (!loaded_block_pos(in, "source", pos) || !item_self(in, self) ||
+                !item_container(in, pos, "commands.item.source.not_a_container"))
+                return false;
+            Slots::OfBlock its(g, pos);
+            item_copies(g, *where.slots, its, self, out);
+        } else if (const cmd::NamedList* list = in.named_for(in.value("source")->selector)) {
+            if (list->all.empty()) return in.fail(tr("argument.entity.notfound.entity"));
+            if (!item_self(in, self)) return false;
+            for (const cmd::Named& n : list->all) Slots::unpack(n.stacks, out);
+        } else {
+            std::vector<u32> slots;
+            if (!entities(in, "source", slots) || !item_self(in, self)) return false;
+            for (const u32 slot : slots) {
+                Slots::OfEntity its(g, slot);
+                item_copies(g, *where.slots, its, self, out);
+            }
+        }
+        if (const cmd::Value* how = in.value("modifier")) {
+            const ModifierContext ctx = item_context(g);
+            for (ItemStack& s : out) s = modified(*how->modifier, s, ctx);
+        }
+        if (out.empty())
+            return in.fail(where.text.empty() ? tr("commands.item.source.no_such_slot.unnamed")
+                                              : tr("commands.item.source.no_such_slot").arg(where.text));
+        return true;
+    }
+    // ItemInput.createItemStack(count)
+    static bool item_given(Invocation& in, ItemStack& out) {
+        const ItemStack& prototype = in.value("item")->item.stack;
+        const i32 count = in.integer("count", 1);
+        const i32 most = prototype.empty() ? 64 : static_cast<i32>(prototype.max_stack());
+        if (count > most)
+            return in.fail(tr("arguments.item.overstacked").arg(world::item_name(in.value("item")->item.item)).arg(most));
+        if (prototype.damageable_and_stackable())
+            return in.fail(tr("arguments.item.malformed").arg("Item cannot be both damageable and stackable"));
+        if (u32 held, max; !item::contained_sizes_fit(prototype, held, max))
+            return in.fail(tr("arguments.item.malformed")
+                               .arg("Item stack with count of " + std::to_string(held) +
+                                    " was larger than maximum: " + std::to_string(max)));
+        out = prototype.with_count(static_cast<u32>(count));
+        return true;
+    }
+    static i32 item(Invocation& in) {
+        Game& g = in.game;
+        const cmd::Value& where = *in.value("slots");
+        const bool block = of_block(in, "target"), changes = in.has("modify");
+        std::vector<u32> slots;
+        BlockPos pos{};
+        if (block ? !loaded_block_pos(in, "target", pos) : !entities(in, "target", slots)) return 0;
+        // What is put there, found once for everybody.
+        ItemProvider items;
+        items.kind = in.has("fill") ? ItemProvider::kCycle : in.has("override") ? ItemProvider::kOrEmpty : ItemProvider::kOnce;
+        const bool known = in.value("item") != nullptr;
+        if (known) {
+            if (!item_given(in, items.items.emplace_back())) return 0;
+        } else if (in.stacks) {
+            Slots::unpack(*in.stacks, items.items);
+        } else if (!changes && !item_source(in, items.items)) {
+            return 0;
+        }
+        const ItemStack given = known ? items.items[0] : ItemStack();
+        u32 self;
+        if (!item_self(in, self) || (block && !item_container(in, pos, "commands.item.target.not_a_container"))) return 0;
+        // CommandResponseTracker: how many slots were set, of how many - and the one, if it is one.
+        i32 total = 0, selected = 0;
+        u32 counted = 0;
+        Text only;
+        const auto carry_out = [&](SlotHolder& its) {
+            Slots::OfEntity runs(g, self);
+            const SlotCollection meant(*where.slots, its, self != kNone ? &runs : nullptr);
+            if (changes) {
+                const ModifierContext ctx = item_context(g);
+                return meant.modify([&](const ItemStack& s) { return modified(*in.value("modifier")->modifier, s, ctx); },
+                                    selected);
+            }
+            items.restart();
+            return meant.replace(items, selected);
+        };
+        if (block) {
+            Slots::OfBlock its(g, pos);
+            total = carry_out(its);
+            counted = total != 0;
+        }
+        for (const u32 slot : slots) {
+            Slots::OfEntity its(g, slot);
+            const i32 n = carry_out(its);
+            const u32 row = g.ents_.by_slot(slot);
+            if (n > 0 && row < g.players_.size()) g.tell_menu(row);  // containerMenu.broadcastChanges
+            total += n;
+            if (n != 0 && ++counted == 1) only = g.display_name(row);
+        }
+        const Text none = where.text.empty() ? tr("commands.item.target.no_such_slot.unnamed")
+                                             : tr("commands.item.target.no_such_slot").arg(where.text);
+        const Text failed = known ? tr("commands.item.target.failed.known_item").arg(item_display_name(given))
+                                  : tr("commands.item.target.failed");
+        // "commands.item.<entity|block>.<replace|modify>.success[...]", with the stack behind the rest where the line says it
+        const auto said = [&](std::string key, auto&& args) {
+            Text t = tr(key.insert(0, changes ? "modify.success" : "replace.success")
+                            .insert(0, block ? "commands.item.block." : "commands.item.entity.") +
+                        (known ? ".known_item" : ""));
+            args(t);
+            if (known) t.arg(item_display_name(given));
+            return t;
+        };
+        if (block) {
+            if (selected == 0) return in.fail(none);
+            if (counted == 0) return in.fail(failed);
+            in.success(said("", [&](Text& t) { t.arg(total).arg(pos.x).arg(pos.y).arg(pos.z); }));
+            return total;
+        }
+        feedback(
+            in, counted, said(".single", [&](Text& t) { t.arg(total).arg(std::move(only)); }),
+            [&](u32 all) { return said(".multiple", [&](Text& t) { t.arg(all); }); }, &failed, selected, &none);
+        return in.failed ? 0 : total;
+    }
+
     static i32 kick(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
@@ -3086,6 +3259,14 @@ struct Game::Commands {
 // (`execute in`): every other is refused there (run_command).
 bool Game::reaches_across(cmd::Handler run) { return run == &Commands::teleport_cmd; }
 
+// What a line that is run by several games brings to all of them (brings_stacks). False: it said why not.
+bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
+    std::vector<ItemStack> stacks;
+    if (!Commands::item_source(in, stacks)) return false;
+    Slots::pack(stacks, out);
+    return true;
+}
+
 // The commands in vanilla's own words: the nodes, their names and their order are those of
 // the classes in net.minecraft.server.commands (tools/vanilla/command_probe.py compares the
 // tree with reports/commands.json).
@@ -3170,6 +3351,18 @@ void Game::init_commands() {
     }
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
+    // ItemCommands
+    for (const std::string target : {"entity <target:entities> ", "block <target:block_pos> "}) {
+        for (const std::string how : {"replace ", "fill ", "override "}) {
+            for (const std::string source : {"entity <source:entities> ", "block <source:block_pos> "})
+                r.add("item " + how + target + "<slots:slot_source> from " + source +
+                          "<sourceSlots:slot_source> [<modifier:loot_modifier>]",
+                      cmd::kGamemasters, &C::item);
+            r.add("item " + how + target + "<slots:slot_source> with <item:item> [<count:int(1,99)>]", cmd::kGamemasters,
+                  &C::item);
+        }
+        r.add("item modify " + target + "<slots:slot_source> <modifier:loot_modifier>", cmd::kGamemasters, &C::item);
+    }
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
     r.add("kill [<targets:entities>]", cmd::kGamemasters, &C::kill);
     r.add("list [uuids]", cmd::kAll, &C::list);

@@ -17,7 +17,7 @@ CLASSES = {
             "getNotifyTradeSound": "client", "getTradeUpdatedSound": "ported", "playCelebrateSound": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "teleport": "ported", "stopTrading": "ported",
             "die": "ported", "addParticlesAroundSelf": "client", "canBeLeashed": "elsewhere", "getInventory": "ported",
-            "getSlot": "left out: /item, which no command here is", "updateTrades": "ported", "addOffersFromTradeSet": "ported",
+            "getSlot": "ported", "updateTrades": "ported", "addOffersFromTradeSet": "ported",
             "addOffersFromItemListings": "ported", "addOffersFromItemListingsWithoutDuplicates": "ported",
             "getRopeHoldPosition": "client", "isClientSide": "client", "stillValid": "ported",
         },

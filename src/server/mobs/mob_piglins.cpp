@@ -19,7 +19,7 @@
 //   * PiglinArmPose, and that one shakes while it converts: its client works both out of what it is shown (Piglin.getArmPose:
 //     that it dances, draws its crossbow, is aggressive, what is in its hands; the renderer: that it is not immune, and where it
 //     is);
-//   * /item and a predicate on an entity's slots, which know hands and what is worn (Piglin.getSlot: its eight, from 300 on);
+//   * a predicate on an entity's slots, which knows hands and what is worn (/item reaches its eight, from 300 on: `slots`);
 //   * the advancements (THROWN_ITEM_PICKED_UP_BY_ENTITY, "distract_piglin" and its like).
 #include "server/mobs/piglin_ai.hpp"
 
@@ -858,6 +858,11 @@ std::span<const ItemStack> ClassCode<Piglin>::inventory(const Game& g, u32 row) 
     const ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
     return m ? std::span<const ItemStack>{state(*m).inventory} : std::span<const ItemStack>{};
 }
+// getSlot
+std::span<ItemStack> ClassCode<Piglin>::slots(Game& g, u32 row) {
+    ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+    return m ? std::span<ItemStack>{state(*m).inventory} : std::span<ItemStack>{};
+}
 
 // performRangedAttack: "performCrossbowAttack(this, 1.6f)"
 void ClassCode<Piglin>::ranged(T& t, u32, float) { t.g.perform_crossbow_attack(t, kCrossbowPower); }
@@ -888,7 +893,8 @@ constinit const ClassHooks kHooksPiglin = {.step = ClassCode<Piglin>::step,
                                            .wants = ClassCode<Piglin>::wants,
                                            .preferred_weapon = ClassCode<Piglin>::preferred_weapon,
                                            .pick_up = ClassCode<Piglin>::pick_up,
-                                           .inventory = ClassCode<Piglin>::inventory};
+                                           .inventory = ClassCode<Piglin>::inventory,
+                                           .slots = ClassCode<Piglin>::slots};
 
 // ---------------------------------------------------------------------------- PiglinBrute
 
