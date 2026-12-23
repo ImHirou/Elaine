@@ -233,7 +233,8 @@ that cannot move a step gets the node it stands in.
   off it ended (`distToTarget`), and how far along its mob is (`nextNodeIndex`). It lives in `PathPool` (by size:
   no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back
   (`PathPool::drop`). `Path::same_as` is `Path.sameAs`.
-- **Who asks for a way in every tick asks by `nav_move_to_again`** (`Leashable.closeRangeLeashBehaviour`: a mob on a lead):
+- **Who asks for a way in every tick asks by `nav_move_to_again`** (`Leashable.closeRangeLeashBehaviour`: a mob on a lead; a cat that
+  wants to its owner's bed), or by `nav_move_to_entity_again` of an entity (`OcelotAttackGoal`):
   `nav_move_to(x, y, z)` to the bit, but that a search which would find what the last one found is not made - the same
   walker (`Walker`, `PathAsk`: compared whole), the same block, and no chunk about what it looked at changed since
   (`Chunk::frame_version` against `Dimension::changes()`; none is remembered where a shape was a block entity's). A field

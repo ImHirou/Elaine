@@ -275,6 +275,7 @@ struct TwoOfOne {
     double to[3] = {24.5, -60.0, 15.5};
     i64 tick = 0;
     u32 searched = 0, spared = 0;
+    bool entity = false;  // whether it goes to an entity there (nav_move_to_entity_again), and not to the place
     double lid = 1.0;  // how high every shulker box is: it moves without a change of the block
 
     static constexpr i32 kY = -60, kLow = 10, kHigh = 20;  // (a pen over the edge of a chunk, on either axis)
@@ -318,8 +319,15 @@ struct TwoOfOne {
         ++tick;
         ai::NavEnv a{dim, plain.scratch, plain.pool, tick}, b{dim, wise.scratch, wise.pool, tick};
         plain.scratch.nodes.clear(), wise.scratch.nodes.clear();
-        const bool went = ai::nav_move_to(plain.mind, self, a, to[0], to[1], to[2], 1, 1.0);
-        ASSERT_EQ(ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0), went) << tick;
+        if (entity) {
+            const proto::BlockPos at{static_cast<i32>(std::floor(to[0])), static_cast<i32>(std::floor(to[1])),
+                                     static_cast<i32>(std::floor(to[2]))};
+            const bool went = ai::nav_move_to_entity(plain.mind, self, a, at, 1.0);
+            ASSERT_EQ(ai::nav_move_to_entity_again(asked, wise.mind, self, b, at, 1.0), went) << tick;
+        } else {
+            const bool went = ai::nav_move_to(plain.mind, self, a, to[0], to[1], to[2], 1, 1.0);
+            ASSERT_EQ(ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0), went) << tick;
+        }
         if (!plain.scratch.nodes.empty()) (wise.scratch.nodes.empty() ? spared : searched) += 1;
         same();
         ai::nav_tick(plain.mind, self, a), ai::nav_tick(wise.mind, self, b);
@@ -432,9 +440,10 @@ TEST(Leash, AWayThatIsRememberedIsTheOneThatWouldBeFound) {
                                             "minecraft:rail"};
     constexpr u32 kTypes[] = {entity_type::kCow, entity_type::kChicken, entity_type::kIronGolem, entity_type::kCamel};
     u32 searched = 0, spared = 0;
-    for (u32 seed = 1; seed <= 12; ++seed) {
+    for (u32 seed = 1; seed <= 24; ++seed) {
         SCOPED_TRACE(seed);
         TwoOfOne t;
+        t.entity = seed > 12;
         std::mt19937 rng{seed};
         const auto below = [&](u32 n) { return static_cast<i32>(rng() % n); };
         const auto in_pen = [&] { return t.kLow + below(static_cast<u32>(t.kHigh - t.kLow + 1)); };

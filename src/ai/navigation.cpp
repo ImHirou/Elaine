@@ -334,10 +334,12 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, dou
     return nav_move_to(m, self, env, nav_create_path(m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach), speed_modifier);
 }
 
-bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
-                       double speed_modifier) {
+namespace {
+
+// `entity`: moveTo of one, to which no path leaves the one it has ("newPath != null && moveTo(newPath, speedModifier)").
+bool move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier,
+                   bool entity) {
     Nav& nav = m.nav;
-    const proto::BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
     // (Of a navigation on the ground alone: the others remember more of what they were asked. And an operator who watches is told
     // of every search.)
     const bool plain = (nav.kind == mobs::kNavGround || nav.kind == mobs::kNavStrider) && !env.capture;
@@ -363,7 +365,9 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
     }
     last.changes = 0;
     const u64 changes = env.blocks.changes(), shapes = env.blocks.shapes_asked();
-    if (nav_move_to(m, self, env, x, y, z, reach, speed_modifier)) return true;
+    Path* const path = nav_create_path(m, self, env, at, reach);
+    if (!path && entity) return false;
+    if (nav_move_to(m, self, env, path, speed_modifier)) return true;
     // Nothing came of it and it has a path of one node, which is done: that is what was found (nav_move_to: any other would be
     // its path now, and not done).
     if (!plain || !stands() || env.blocks.shapes_asked() != shapes) return false;
@@ -386,6 +390,13 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
     return false;
 }
 
+}  // namespace
+
+bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach,
+                       double speed_modifier) {
+    return move_to_again(last, m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach, speed_modifier, false);
+}
+
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier) {
     Path* path = nav_create_path(m, self, env, at, reach);
     return path && nav_move_to(m, self, env, path, speed_modifier);
@@ -400,6 +411,11 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
     if (Path* path = nav_create_path(m, self, env, at, 0)) return nav_move_to(m, self, env, path, speed_modifier);
     m.nav.speed_modifier = speed_modifier;
     return true;
+}
+
+bool nav_move_to_entity_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier) {
+    if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) return nav_move_to_entity(m, self, env, at, speed_modifier);
+    return move_to_again(last, m, self, env, at, 1, speed_modifier, true);
 }
 
 void nav_recompute(Mind& m, const Self& self, NavEnv& env) {
