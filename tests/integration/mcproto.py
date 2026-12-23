@@ -1215,17 +1215,21 @@ class Client:
         finally:
             self._backlog = backlog + seen
 
-    def wait(self, name: str, rounds: int = 600) -> Reader:
+    def wait(self, name: str, rounds: int = 600, seconds: float = 10.0) -> Reader:
         """The next packet of that name, one that the model takes too - it has by then. Whatever else comes before it that is the
-        scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, without sending it does
-        not mean to; nor does one that answers none for as long as this client waits for anything (its timeout)."""
+        scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, and for so long,
+        without sending it does not mean to (vanilla answers a ping where it is read, beside its ticks: a hundred of them say nothing
+        of one); nor does one that answers none for as long as this client waits for anything (its timeout)."""
         import time
         for i, (got, r) in enumerate(self._backlog):
             if got == name:
                 del self._backlog[i]
                 return r
         came: dict[str, int] = {}
-        for asked in range(rounds):
+        asked, begun = -1, time.monotonic()
+        while (asked := asked + 1) < rounds or time.monotonic() - begun < seconds:
+            if asked >= 20:
+                time.sleep(0.002)
             token = struct.pack(">q", 0x4A17_0000_0000 + self._pings)
             self._pings += 1
             self.send("ping_request", token)

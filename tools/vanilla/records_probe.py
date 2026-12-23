@@ -766,7 +766,7 @@ def selftest() -> int:
     ways = {"m1": """
 def record(p):
     out = [("before", {"k": 1})]
-    out.append(("in vain", p.client.wait("award_stats", rounds=2)))
+    out.append(("in vain", p.client.wait("award_stats", rounds=2, seconds=0.0)))
     return {"m1": out}
 """, "m2": """
 import time
