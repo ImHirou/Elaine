@@ -32035,8 +32035,9 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     events = len(a.level_events)
     put((4, -60, 4), "sniffer_egg")
     assert [e[:3] for e in a.level_events[events:] if e[0] == 3009] == [(3009, (4, -60, 4), 0)], a.level_events[events:]
-    # Walls two high about its cell: what comes out thinks, and would go about.
-    for walls in ("3 -60 3 5 -59 3", "3 -60 5 5 -59 5", "3 -60 4 3 -59 4", "5 -60 4 5 -59 4"):
+    # Walls two high about its cell, and about the frogspawn's: what comes out thinks, and would go about.
+    for walls in ("3 -60 3 5 -59 3", "3 -60 5 5 -59 5", "3 -60 4 3 -59 4", "5 -60 4 5 -59 4",
+                  "11 -60 3 13 -59 3", "11 -60 5 13 -59 5", "11 -60 4 11 -59 4", "13 -60 4 13 -59 4"):
         run_command(a, f"fill {walls} stone")
     put((12, -61, 4), "water")
     put((12, -60, 4), "frogspawn")
@@ -32060,7 +32061,8 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     assert -48000 + 100 <= int(_entity_tag(a, "@e[type=sniffer,limit=1]", "Age")) <= -48000 + 5000
     tadpoles = of_type(a, "kTadpole")
     assert 2 <= len(tadpoles) <= 5, tadpoles
-    assert all(12.2 <= t.pos[0] <= 12.8 and t.pos[1] == -60.5 and 4.2 <= t.pos[2] <= 4.8 for t in tadpoles.values()), tadpoles
+    # (In the water there or just over it, 0.4 wide between the walls.)
+    assert all(12.19 < t.pos[0] < 12.81 and -61 <= t.pos[1] < -59 and 4.19 < t.pos[2] < 4.81 for t in tadpoles.values()), tadpoles
 
 
 @test()
@@ -46774,7 +46776,7 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
                                    'tropical_fish/pattern_color="white"]')
     assert one.data[TROPICAL["kIdTypeVariant"]] == (INT, betty), one.data
     one = let_out("kTadpole", "tadpole_bucket[bucket_entity_data={Age:1234}]")
-    assert _entity_tag(a, "@e[type=tadpole,limit=1]", "Age") == "1234"
+    assert _entity_tag(a, "@e[type=tadpole,limit=1]", "Age") == "1235"      # (a tick has gone by, and it grows)
     one = let_out("kSulfurCube", 'sulfur_cube_bucket[sulfur_cube_content={id:"minecraft:stone"}]')
     assert one.equipment == {mc.EQUIPMENT_SLOT["kBody"]: plain("kStone")}, one.equipment
     _use_on(a, one, I["kShears"])                   # (a cube that has a block gives it up before anything else)
@@ -46823,7 +46825,7 @@ def who_was_in_a_bucket_is_kept_across_a_restart():
         x, y, z = SPAWN
         for i, (kind, tag) in enumerate((("axolotl", "Variant:3,FromBucket:1b,Age:-6000,AgeLocked:1b"), ("salmon", 'type:"large"'),
                                          ("tropical_fish", f"Variant:{1025 | 14 << 16}"), ("pufferfish", "PuffState:2"),
-                                         ("tadpole", "Age:77"), ("sulfur_cube", "from_bucket:1b"))):
+                                         ("tadpole", "Age:77,AgeLocked:1b"), ("sulfur_cube", "from_bucket:1b"))):
             run_command(a, f"summon {kind} {x + 2} {y} {z - 4 + 2 * i} {{NoAI:1b,PersistenceRequired:1b,{tag}}}")
         step_game(a, 1)
 
@@ -47363,6 +47365,10 @@ OWN_KEYS = {
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
+    # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
+    "axolotl": {"Variant": "3", "FromBucket": "1b",
+                "Brain": '{memories: {"minecraft:has_hunting_cooldown": {value: 1b, ttl: 900L}}}'},
+    "tadpole": {"Age": "1234", "AgeLocked": "1b"},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "turtle": {"home_pos": "[I; 1, -60, 3]", "has_egg": "1b"},
     "glow_squid": {"DarkTicksRemaining": "77"},

@@ -32,6 +32,7 @@ u32 flop_sound(u32 type) {
         case entity_type::kSalmon: return gen::sound::kEntitySalmonFlop;
         case entity_type::kTropicalFish: return gen::sound::kEntityTropicalFishFlop;
         case entity_type::kPufferfish: return gen::sound::kEntityPufferFishFlop;
+        case entity_type::kTadpole: return gen::sound::kEntityTadpoleFlop;
         default: return gen::sound::kEntityCodFlop;
     }
 }

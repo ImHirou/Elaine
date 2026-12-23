@@ -137,19 +137,16 @@ constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
 constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
                                             "CanJoinRaid",   "RaidId",       "SpellTicks"};
-constexpr std::string_view kBrainKeys[] = {"Brain"};  // an axolotl's, a tadpole's (the rest of theirs: read_bucketed_tag)
 constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
     std::span<const std::string_view> keys;
 } kUnread[] = {
     {entity_type::kAllay, kAllayKeys},
-    {entity_type::kAxolotl, kBrainKeys},
     {entity_type::kCat, kCatKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
-    {entity_type::kTadpole, kBrainKeys},
     {entity_type::kVillager, kVillagerKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
 };
