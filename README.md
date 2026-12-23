@@ -21,7 +21,7 @@ is compared with a real vanilla server before it is called done.
 | ✅ Done                                | 🚧 In progress            | 🔜 Next       | ⬜ Later                    |
 | ------------------------------------- | ------------------------ | ------------ | -------------------------- |
 | Protocol 26.3                         | Items (528/529)          | World border | Advancements & statistics  |
-| Encryption                            | Commands (44/89)         |              | Scoreboards & teams        |
+| Encryption                            | Commands (45/89)         |              | Scoreboards & teams        |
 | Chunks & light                        | Mobs (76/90, 14 in part) |              | Movement checks            |
 | World saving                          |                          |              | Whitelist & bans           |
 | Anvil worldtype import                |                          |              | RCON                       |

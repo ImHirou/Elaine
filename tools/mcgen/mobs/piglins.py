@@ -32,8 +32,7 @@ CLASSES = {
         "declares": {
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "getInventory": "ported",
             "dropCustomDeathLoot": "ported", "addToInventory": "ported", "canAddToInventory": "ported",
-            # (Its eight slots by number, from 300 on: SlotRanges.)
-            "getSlot": "left out: /item, which no command here is",
+            "getSlot": "ported",
             "defineSynchedData": "ported", "onSyncedDataUpdated": "engine", "createAttributes": "engine",
             "checkPiglinSpawnRules": "elsewhere", "finalizeSpawn": "ported", "populateDefaultEquipmentSlots": "ported",
             "maybeWearArmor": "ported", "makeBrain": "ported", "getBrain": "engine", "mobInteract": "ported",

@@ -13,11 +13,13 @@
 #include <cstdlib>
 
 #include "item/codec.hpp"
+#include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
 #include "proto/static_data.hpp"
 #include "proto/wire.hpp"
 #include "server/commands/command.hpp"
+#include "server/items/slot_source.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 
@@ -1100,6 +1102,64 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
         }
     }
     out.text.assign(line.substr(cursor, r.at - cursor));
+    cursor = r.at;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- what a data pack would have, or written out
+
+namespace {
+
+// ResourceOrIdArgument.parse: the name of an element of the registry, or one written out as its codec reads it - `read`, which
+// says what is wrong in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat). Both registries that are asked
+// for here come from data packs and are empty in vanilla's own: every name is one of nothing.
+template <class T>
+bool resource_or_id(Reader& r, std::string_view registry, bool (*read)(nbt::Tag, T&, std::string&), std::shared_ptr<const T>& out,
+                    Error& err) {
+    // createGrammar: an identifier that is not empty (IdentifierParseRule, which passes over whitespace), else a value.
+    Reader name = r;
+    name.skip_whitespace();
+    const u32 from = name.at;
+    std::string id;
+    if (Error none; read_identifier(name, id, none) && name.at != from) {
+        err = here(name, tr("argument.resource_or_id.no_such_element").arg(id).arg(registry));
+        return false;
+    }
+    std::vector<u8> tag;
+    if (!parse_nbt(r.s, r.at, false, tag, err)) return false;
+    nbt::Doc doc;
+    auto made = std::make_shared<T>();
+    std::string why;
+    if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+        why = "Too deep a tag";
+    else if (read(doc.root(), *made, why))
+        return out = std::move(made), true;
+    err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));
+    return false;
+}
+
+}  // namespace
+
+bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out,
+                       Error& err) {
+    Reader r{line, cursor};
+    name.clear();
+    const std::string_view rest = line.substr(cursor);
+    const std::string_view word = rest.substr(0, rest.find(' '));  // SlotRanges.tryRead
+    if (const item::SlotRange* range = item::slot_range(word)) {
+        out = std::make_shared<SlotSource>(SlotSource::named(*range));
+        name = range->name;
+        cursor += static_cast<u32>(word.size());
+        return true;
+    }
+    if (!resource_or_id<SlotSource>(r, "minecraft:slot_source", &read_slot_source, out, err)) return false;
+    cursor = r.at;
+    return true;
+}
+
+bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err) {
+    Reader r{line, cursor};
+    if (!resource_or_id<ItemModifier>(r, "minecraft:item_modifier", &read_item_modifier, out, err)) return false;
     cursor = r.at;
     return true;
 }

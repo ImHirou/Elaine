@@ -108,7 +108,10 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
 // (ServerPlayer.tick: absSnapTo the camera, every tick).
 void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival) {
     for (u32 q = 0; q < players_.size(); ++q) {
-        if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
+        // (Who looks through a part of a dragon stays: the dragon that arrives has parts of its own.)
+        if (players_[q].camera != watched || players_[q].camera_part || (dirty_[q] & kLeaving) ||
+            (ents_.flags[q] & entity::flag::kGone))
+            continue;
         Arrival follows = arrival;
         follows.pearl = follows.mite = follows.has_camera = follows.rides = follows.carries = false;
         follows.beside = arrival.beside || arrival.rides;  // (`seat` says how far behind: that of the one it looked through)

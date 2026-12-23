@@ -142,7 +142,7 @@ def record(p) -> dict:
     facts["heard"] = [(source, volume, 0.83 <= pitch <= 1.26) for sound, source, _, volume, pitch in a.heard if sound == mc.SOUND["kEntityDrownedShoot"]]
     facts["it holds"] = p.of_tag(tag, "equipment.mainhand")
     facts["its goals"] = goals(eid)
-    # (That it stops when the trident is gone is a line of canUse; nothing here takes one from it - there is no /item.)
+    # (That it stops when the trident is gone is a line of canUse; nothing here takes one from it.)
     lock.console(f"gamemode creative {p.name_b}")
     lock.sync()
     facts["B may not be hurt any more: it stops after"] = wait(lambda: "DrownedTridentAttackGoal" not in p.running(eid), 10)

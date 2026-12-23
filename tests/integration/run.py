@@ -10826,7 +10826,7 @@ def command_tree_and_operators(srv: Server):
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
-                            "give", "help", "kick", "kill", "list", "locate", "me", "msg",
+                            "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
                             "weather", "xp"], sorted(tree)
@@ -19850,6 +19850,55 @@ def a_spectator_looks_through_a_pig(srv: Server):
     told = camera_packets(a)
     assert told == [("at", there, looks), bob, ("at", (1.5, -56.0, 1.5), (0.0, 0.0))], told
     assert tag_numbers(shown(a.said(mark)[0]["with"][-1])) == list(bob[1]), a.said(mark)
+
+
+@test()
+def a_spectator_looks_through_a_part_of_a_dragon(srv: Server):
+    """Each of a dragon's parts is an entity that can be clicked (ServerLevel.getEntityOrPart, EnderDragonPart.isPickable), the dragon
+    itself is none: who clicks one within reach looks through that part, is where it is and turned no way - and stays where it was when
+    the dragon is gone, for nobody removes a part, until it sneaks."""
+    a = srv.client()
+    ida = join(a, "Alice")["login"]["entity_id"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    x, y, z = SPAWN
+    dragon, _ = _dragon(a, x, y + 4, z + 3)
+    step_game(a, 2)
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    assert camera_packets(a) == []
+    head = dragon.id + 1
+    # The dragon, a part that is out of reach (the last of its tail, seven and a half blocks south of it), and nobody's number.
+    for other in (dragon.id, dragon.id + 6, dragon.id + 9 + 500):
+        a.send("spectator_action", varint(other + 1))
+        assert camera_packets(a) == [], other
+    a.send("spectator_action", varint(head + 1))
+    got = camera_packets(a)
+    assert len(got) == 2 and got[1] == ("camera", head) and got[0][2] == (0.0, 0.0), got
+    at = got[0][1]
+    assert abs(at[0] - x) < 1 and abs(at[2] - (z + 3 - 6.5)) < 1 and y < at[1] < y + 6, at
+    a.send("spectator_action", varint(head + 1))            # that already
+    assert camera_packets(a) == []
+    # The dragon flies, and it with it.
+    where = lambda: tag_numbers(_entity_tag(a, "@s", "Pos"))      # noqa: E731
+    step_game(a, 30)
+    now = where()
+    assert math.dist(now, at) > 0.5 and math.dist(now, a.entities[dragon.id].pos) < 12, (at, now, a.entities[dragon.id].pos)
+    # Another of its parts, from there: each has a number and a place of its own.
+    a.send("spectator_action", varint(dragon.id + 2 + 1))
+    got = camera_packets(a)
+    assert len(got) == 2 and got[1] == ("camera", dragon.id + 2) and 0.1 < math.dist(got[0][1], now) < 4, (got, now)
+    assert run_command(a, "kill @e[type=ender_dragon]")["said"][0]["translate"] == "commands.kill.success.single"
+    step_game(a, 5)
+    left = where()
+    step_game(a, 5)
+    assert not of_type(a, "kEnderDragon") and where() == left and camera_packets(a) == [], (left, where())
+    a.send("player_input", bytes([0x20]))
+    got = camera_packets(a)
+    assert [g[0] for g in got] == ["at", "camera"] and got[1][1] == ida and math.dist(got[0][1], left) < 1e-6, (got, left)
+    a.send("player_input", bytes([0]))
+    settle(a)
 
 
 @test(force_gamemode="true", gamemode="adventure")

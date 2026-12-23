@@ -63,7 +63,11 @@ namespace {
 ALWAYS_INLINE i32 count_of(const Drop& d) { return d.count > 0 ? d.count : 0; }
 
 // Math.round(float): the nearest int, a half upwards - exactly, which a float's "x + 0.5f" is not.
-i32 java_round(float x) { return static_cast<i32>(std::floor(static_cast<double>(x) + 0.5)); }
+// (What no int holds is the nearest that does: a cost that a command wrote.)
+i32 java_round(float x) {
+    const double r = std::floor(static_cast<double>(x) + 0.5);
+    return r >= 2147483647.0 ? INT32_MAX : r <= -2147483648.0 ? INT32_MIN : static_cast<i32>(r);
+}
 
 // The stack with component `type` set to `value` (PatchedDataComponentMap.set: what the item has
 // anyway is not said again).
@@ -164,11 +168,14 @@ bool compatible(u32 a, u32 b) {
 // EnchantmentHelper.selectEnchantment: the enchantments an item whose ENCHANTABLE is worth `value` gets for so many
 // levels, out of `options` in their order.
 u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list, Chosen* results) {
-    if (value == 0) return 0;  // no ENCHANTABLE: nothing, and no draw
     const rows::List& options = rows::kLists[list];
+    return select_enchantments(r, item, value, cost, {rows::kRefs + options.first, options.n}, results);
+}
+u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span<const u16> options, Chosen* results) {
+    if (value == 0) return 0;  // no ENCHANTABLE: nothing, and no draw
     const i32 first = r.next_int(r.user, static_cast<i32>(value / 4 + 1));
     const i32 second = r.next_int(r.user, static_cast<i32>(value / 4 + 1));
-    cost = cost + ((1 + first) + second);
+    cost = static_cast<i32>(static_cast<u32>(cost) + static_cast<u32>((1 + first) + second));  // (as Java's int: it wraps)
     const float a = r.next_float(r.user);
     const float b = r.next_float(r.user);
     const float span = ((a + b) - 1.0f) * 0.15f;
@@ -178,8 +185,8 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list,
     const bool book = item == gen::item::kBook;
     Chosen available[kMostChosen];
     u32 n = 0;
-    for (u32 k = 0; k < options.n && n < kMostChosen; ++k) {
-        const u16 e = rows::kRefs[options.first + k];
+    for (u32 k = 0; k < options.size() && n < kMostChosen; ++k) {
+        const u16 e = options[k];
         const rows::Enchantment& info = rows::kEnchantments[e];
         const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
         if (!primary && !book) continue;
@@ -221,6 +228,12 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list,
 }
 
 void enchant_stack(ItemStack& s, u32 enchantment, i32 level) { enchant(s, enchantment, level); }
+void set_enchantment(ItemStack& s, u32 enchantment, i32 level, bool add) {
+    update_enchantments(s, [&](Enchantments& all) {
+        const i64 to = static_cast<i32>(static_cast<u32>(add ? all.get(enchantment) : 0) + static_cast<u32>(level));
+        all.set(enchantment, static_cast<i32>(std::clamp<i64>(to, 0, 255)));  // Mth.clamp(..., 0, 255)
+    });
+}
 
 namespace {
 

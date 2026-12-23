@@ -484,12 +484,14 @@ struct ClassCode<AbstractVillager> {
     // die: "super.die(source); stopTrading()"; teleport: "stopTrading(); return super.teleport(transition)".
     static void died(Game& g, u32 row, const entity::DamageSource&) { g.set_trading_player(row, kNone); }
     static void teleports(Game& g, u32 row) { g.set_trading_player(row, kNone); }
+    static std::span<ItemStack> slots(Game& g, u32 row) { return {g.merchant_inventory(row), Merchant::kInventory}; }  // getSlot
 };
 constinit const ClassHooks kHooksAbstractVillager = {
     .die = ClassCode<AbstractVillager>::died,
     .teleports = ClassCode<AbstractVillager>::teleports,
     .loaded = ClassCode<AbstractVillager>::loaded,
     .write = ClassCode<AbstractVillager>::write,
+    .slots = ClassCode<AbstractVillager>::slots,
 };
 
 }  // namespace server

@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Which slots a line means: SlotSource (26.3) - "container.*", or `{type:"minecraft:filtered",slot_source:...,item_filter:...}` -
+// and what is done to them (SlotCollection, SlotSelector, ItemProvider): their stacks copied, others put in their place, or each
+// changed where it lies.
+//
+// A source is asked of somebody who has slots by number (SlotHolder: Entity.getSlot, Container.getSlot - Game::Slots, in
+// server/items/slots.hpp, is the game's). The slots it means are found first, all of them, and then gone through: setting one
+// does not change which come after it.
+#pragma once
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "base/types.hpp"
+#include "item/slot_range.hpp"
+#include "item/stack.hpp"
+#include "nbt/nbt.hpp"
+#include "server/items/item_modifier.hpp"
+
+namespace server {
+
+// SlotProvider, and the SlotAccess of each of its slots.
+struct SlotHolder {
+    virtual ~SlotHolder() = default;
+    virtual bool has(i32 number) = 0;  // getSlot(number) != null
+    virtual item::ItemStack get(i32 number) = 0;
+    virtual bool set(i32 number, item::ItemStack stack) = 0;  // false: it takes no such stack
+    // What lies in the slot was changed where it lies: vanilla's slots hand out the stack itself, and what is done to one that
+    // lies in it (a `contents` source) is done without the slot being set.
+    virtual void changed_within(i32 number, item::ItemStack stack) = 0;
+};
+
+struct SlotSource {
+    enum Kind : u8 { kEmpty, kRange, kGroup, kFiltered, kLimited, kContents };
+    enum Of : u8 {
+        kContainer,
+        kThis,
+        kNobody
+    };  // whose slots a range is of (LootContextArg): of whom the line names, of who runs it
+    Kind kind = kEmpty;
+    Of of = kContainer;
+    std::vector<i32> slots;
+    std::vector<SlotSource> terms;  // kGroup: all of them; those that change another: the one
+    ItemFilter filter;
+    i32 limit = 0;
+    u32 component = 0;
+
+    static SlotSource named(const item::SlotRange& range);
+    bool asks_who_runs_it() const;  // a range of kThis is in it
+};
+// SlotSources.DIRECT_CODEC. False, and `why` in words of our own.
+bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why);
+
+// ItemProvider: the stacks that are put in, one after another.
+struct ItemProvider {
+    enum Kind : u8 {
+        kOnce,     // of(items): each once
+        kCycle,    // cycle(items): over and over
+        kOrEmpty,  // of(items).orElseProvide(ItemStack.EMPTY): and nothing behind them, for every slot there is
+    };
+    Kind kind = kOnce;
+    std::vector<item::ItemStack> items;
+    usize at = 0;
+
+    bool has_next() const { return kind == kOrEmpty || (kind == kCycle ? !items.empty() : at < items.size()); }
+    const item::ItemStack& peek() const;
+    item::ItemStack next();
+    bool find_next_non_empty();
+    void restart() { at = 0; }
+};
+
+// SlotCollection: the slots a source means, found. (`source` outlives it.)
+class SlotCollection {
+  public:
+    // SlotSource.provide: of `container`, whose slots the line is about, and `self`, who runs it (null: nobody).
+    SlotCollection(const SlotSource& source, SlotHolder& container, SlotHolder* self);
+
+    void copies(std::vector<item::ItemStack>& out) const;  // itemCopies: appended
+    // replaceSlotItems with SlotSelector.tracking(selected): how many took their stack. `selected` counts the slots a stack was
+    // meant for, and goes on from what it is - as vanilla's does over all the entities of a line, a `limit_slots` with it.
+    i32 replace(ItemProvider& items, i32& selected) const;
+    // modifySlots of NON_EMPTY_SLOTS, tracked so, with a CountingModifier: how many took what `change` made of theirs.
+    i32 modify(const std::function<item::ItemStack(const item::ItemStack&)>& change, i32& selected) const;
+
+  private:
+    struct Slot;      // SlotAccess
+    struct Selector;  // SlotSelector
+    struct Within;    // ContainerComponent.Mutable
+    using Each = std::function<void(Slot& slot)>;
+    i32 replace_with(ItemProvider& items, const Selector& sel) const;
+    void modify_with(const Each& each, const Selector& sel) const;
+
+    const SlotSource* source_;
+    SlotHolder* holder_ = nullptr;
+    std::vector<i32> slots_;  // kRange: those the holder has
+    std::vector<SlotCollection> terms_;
+};
+
+}  // namespace server
