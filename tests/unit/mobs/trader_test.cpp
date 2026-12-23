@@ -13,6 +13,7 @@
 #include "item/food.hpp"
 #include "item/trading.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/items/inventory.hpp"
 #include "server/items/trades.hpp"

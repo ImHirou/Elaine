@@ -166,7 +166,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
-    // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // Camel, Hoglin, Sniffer, Goat, Frog and Nautilus: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if ((!says && !can_spawn(ageable ? mob.offspring : type)) || ents_.full()) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
     const u32 its = ents_.slot[row];
@@ -208,8 +208,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
 // and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
 // "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and the
-// seven that go into a bucket theirs.
+// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and
+// the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {

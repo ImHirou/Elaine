@@ -29,6 +29,7 @@
 
 #include "item/combat.hpp"
 #include "phys/mth.hpp"
+#include "server/mobs/jockeys.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
@@ -65,11 +66,11 @@ struct ChargeState {     // ChargeAttack
 };
 
 // What is heard of one: under water (isUnderWater), and out of it. (A young one dashes for nobody: getDashSound does not ask.)
-struct Heard {
+struct WetOrDry {
     unsigned short under, out;
 };
 struct Voice {
-    Heard ambient, hurt, death, dash, ready;
+    WetOrDry ambient, hurt, death, dash, ready;
     unsigned short eats;
 };
 constexpr Voice kGrown{
@@ -105,7 +106,7 @@ struct ClassCode<AbstractNautilus> {
         if (g.ents_.type[row] == entity_type::kZombieNautilus) return kZombie;
         return Behaviors::is_baby(g, row) ? kYoung : kGrown;
     }
-    static u32 heard(const Game& g, u32 row, const Heard& what) {
+    static u32 heard(const Game& g, u32 row, const WetOrDry& what) {
         return phys::under_water(g.movers_[g.ents_.slot[row]].body) ? what.under : what.out;
     }
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32) { return heard(g, row, voice(g, row).ambient); }
@@ -274,6 +275,8 @@ struct ClassCode<AbstractNautilus> {
     static void step(T& t) {
         ai::set_active_to_first_valid(*t.brain, *t.def, {t.def->type->update, t.def->type->update_count});
         check_restriction(t);
+        // (It charges with its next tick, or once nobody tempts it: whom it has just found may be gone by then.)
+        update_quarry(t);
     }
 
     static bool persists(const Game& g, u32 row) { return g.is_tame(row); }  // requiresCustomPersistence, beside Mob's
@@ -301,8 +304,8 @@ struct ClassCode<AbstractNautilus> {
     }
 
     // hurtServer: "wasHurt = super.hurtServer(..); if (wasHurt && source.getEntity() instanceof LivingEntity sourceEntity)
-    // NautilusAi.setAngerTarget(level, this, sourceEntity)" - a tame one, a young one and one on land too, who then do nothing of
-    // it.
+    // NautilusAi.setAngerTarget(level, this, sourceEntity)" - a tame one, a young one and one on land too: they charge at nobody
+    // for it, and are led by nobody while it lasts (isAggravated).
     static bool hurt(Game& g, u32 row, const entity::DamageSource& source, float damage) {
         const u32 slot = g.ents_.slot[row];
         const entity::Handle self = g.ents_.handle(row);
@@ -318,10 +321,9 @@ struct ClassCode<AbstractNautilus> {
         return true;
     }
 
-    // Entity.isInWater, of anybody that lives: as its own tick found it last.
-    static bool in_water(const Game& g, u32 row) {
-        return row < g.players_.size() ? g.players_[row].in_water : g.movers_[g.ents_.slot[row]].body.in_water;
-    }
+    // Entity.isInWater, of anybody that lives: as the tick of its body found it last - so a player who sits in a boat is in none
+    // that stands lower than its rim (getFluidInteractionBox), whatever Player::in_water says, which goes by their box alone.
+    static bool in_water(const Game& g, u32 row) { return g.movers_[g.ents_.slot[row]].body.in_water; }
 
     // NautilusAi.findNearestValidAttackTarget: whoever it is angry with, once they are in water - and else, when the time between
     // two such attacks is over, on every other try the nearest pufferfish that it sees. (The time begins anew with each try.)
@@ -345,25 +347,64 @@ struct ClassCode<AbstractNautilus> {
 
     static double square(double x, double y, double z) { return x * x + y * y + z * z; }
 
+    static u64 life_of(const Game& g, u32 who) { return who < g.players_.size() ? g.players_[who].listed_ns : 0; }
+
+    // ATTACK_TARGET, looked at anew. It asks the entity where it is and whether it sees it, not whether it lives or is in the
+    // world: it goes on to where the one was who has left - who is remembered here where they were a tick before that, at the
+    // most. False: it is after nobody.
+    static bool update_quarry(T& t) {
+        Game& g = t.g;
+        Quarry& q = own_of(t.mind).quarry;
+        const ai::Memory* const m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
+        if (LIKELY(!m)) {
+            q.at.entity = 0;
+            return false;
+        }
+        const u32 who = g.ents_.resolve(m->v.entity);
+        if (q.at.entity != m->v.entity) {
+            q = {};
+            q.at.entity = m->v.entity, q.life = life_of(g, who);
+        }
+        if (who != kNone && life_of(g, who) == q.life) Behaviors::refresh(g, q.at);
+        return true;
+    }
+    // "target.level() != this.level()": a player who has gone to another dimension, or will as this loop ends, is the same
+    // ServerPlayer there. (Of a mob that goes another is made there, and the one it was stays where it left. Of a player who died
+    // here and comes back to life there, too - but that one is taken for one who went, and the charge ends early.)
+    static bool in_other_level(const Game& g, const Quarry& q) {
+        const u32 who = g.ents_.resolve(q.at.entity);
+        if (who < g.players_.size())
+            return (g.dirty_[who] & Game::kLeaving) != 0 && !g.players_[who].dead && life_of(g, who) == q.life;
+        const u32 seat = static_cast<u32>(q.at.entity) & entity::kMaxEntities;
+        const Roster::Row* const away = who == kNone ? g.others_.row(seat) : nullptr;
+        return away && away->listed_ns == q.life;
+    }
+    // "body.hasLineOfSight(attackTarget)": from its eyes to where theirs are, or were. (Nobody eleven blocks off is too far.)
+    static bool sees(const T& t, const Quarry& q) {
+        if (in_other_level(t.g, q)) return false;
+        const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
+        const double to[3] = {q.at.pos[0], q.at.pos[1] + static_cast<double>(q.at.eye), q.at.pos[2]};
+        return !world::clip(t.g.world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+    }
+
     // canStillUse: `n` - the ticks between two charges, how far one goes, how far off its target may be.
     static bool charge_can_still_use(T& t, const Row& row, void* state) {
         const ChargeState& s = *static_cast<const ChargeState*>(state);
-        Game& g = t.g;
-        const u32 target = Behaviors::attack_target(t);
-        if (target == kNone || g.is_tame(t.row)) return false;
+        if (!update_quarry(t) || t.g.is_tame(t.row)) return false;
+        const Quarry& q = own_of(t.mind).quarry;
         const double far = static_cast<double>(row.n[1]), off = static_cast<double>(row.n[2]);
         return square(t.self.x - s.from[0], t.self.y - s.from[1], t.self.z - s.from[2]) < far * far &&
-               square(g.ents_.x[target] - t.self.x, g.ents_.y[target] - t.self.y, g.ents_.z[target] - t.self.z) < off * off &&
-               g.has_line_of_sight(t, target) && !ai::has_memory(*t.brain, *t.def, mobs::kMemoryChargeCooldownTicks);
+               square(q.at.pos[0] - t.self.x, q.at.pos[1] - t.self.y, q.at.pos[2] - t.self.z) < off * off && sees(t, q) &&
+               !ai::has_memory(*t.brain, *t.def, mobs::kMemoryChargeCooldownTicks);
     }
 
     static void charge_start(T& t, const Row& row, void* state) {
         ChargeState& s = *static_cast<ChargeState*>(state);
         const Game& g = t.g;
         s = {{0.0, 0.0, 0.0}, {t.self.x, t.self.y, t.self.z}};
-        const u32 target = Behaviors::attack_target(t);
-        if (target == kNone) return;
-        const double x = g.ents_.x[target] - t.self.x, y = g.ents_.y[target] - t.self.y, z = g.ents_.z[target] - t.self.z;
+        if (!update_quarry(t)) return;
+        const double (&to)[3] = own_of(t.mind).quarry.at.pos;
+        const double x = to[0] - t.self.x, y = to[1] - t.self.y, z = to[2] - t.self.z;
         if (const double length = std::sqrt(square(x, y, z)); !(length < 9.999999747378752E-6)) {  // Vec3.normalize
             const double speed = static_cast<double>(row.f[0]);
             s.velocity[0] = x / length * speed, s.velocity[1] = y / length * speed, s.velocity[2] = z / length * speed;
@@ -381,34 +422,47 @@ struct ClassCode<AbstractNautilus> {
         return t.g.can_target(t, who, how);
     }
 
-    // "level.getEntities(LivingEntity, body.getBoundingBox(), chargeTargeting, collidingEntities, 1)": the first the grids hand
-    // out, of several. But for who sits on it: where vanilla's first is one of those ("if (body.hasPassenger(..)) return") nobody
-    // is hit in that tick, and who came into a place along with the nautilus is behind whoever was there.
+    // Of two entities, whether a search of a box comes upon `a` before `b` (Level.getEntities): by section, and in one section by
+    // who came into it first. That is here who has been in the world longer (Mover::order; a player's is how many there were as
+    // they came) - what is different is one that walked in behind a younger one.
+    static bool found_before(const Game& g, u32 a, u32 b) {
+        const auto section = [&](u32 of) {
+            return jockeys::Section{floor_int(g.ents_.x[of]) >> 4, floor_int(g.ents_.y[of]) >> 4, floor_int(g.ents_.z[of]) >> 4};
+        };
+        const jockeys::Section in_a = section(a), in_b = section(b);
+        if (jockeys::before(in_a, in_b)) return true;
+        if (jockeys::before(in_b, in_a)) return false;
+        const u32 of_a = g.ents_.slot[a], of_b = g.ents_.slot[b];
+        const u32 its = g.movers_[of_a].order, other = g.movers_[of_b].order;
+        return its != other ? its < other : of_a < of_b;
+    }
+
+    // "level.getEntities(LivingEntity, body.getBoundingBox(), chargeTargeting, collidingEntities, 1)": the first of all it would
+    // hit. Whoever sits on it is one of those, and where the first is such a one ("if (body.hasPassenger(closestAttackTarget))
+    // return") nobody is hit in this tick, and the charge goes on - through whoever came to be there after its rider.
     static u32 in_the_way(T& t) {
         Game& g = t.g;
         const world::Aabb box = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
-        u32 hit = kNone;
+        u32 first = kNone;
         const auto look = [&](u32 slot) {
-            if (hit != kNone) return;
             const u32 who = g.ents_.by_slot(slot);
             if (who == kNone || who == t.row || !g.living(who) || !world::intersects(box, g.box_of(who)) ||
                 !g.in_search(who, box))
                 return;
-            if (g.vehicle_of(who) != t.row && charge_would_hit(t, who)) hit = who;
+            if ((first == kNone || found_before(g, who, first)) && charge_would_hit(t, who)) first = who;
         };
         const double reach = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));
         const i32 x0 = g.push_cell_of(box.min[0] - reach), z0 = g.push_cell_of(box.min[2] - reach);
         const i32 x1 = g.push_cell_of(box.max[0] + reach), z1 = g.push_cell_of(box.max[2] + reach);
         g.push_grid_.for_each(x0, z0, x1, z1, look);
         g.still_grid_.for_each(x0, z0, x1, z1, look);
-        return hit;
+        return first != kNone && g.vehicle_of(first) == t.row ? kNone : first;
     }
 
     // Mob.lookAt(target, 360.0f, 360.0f): it is turned to it at once.
-    static void face(T& t, u32 target) {
-        const Game& g = t.g;
-        const double xd = g.ents_.x[target] - t.self.x, zd = g.ents_.z[target] - t.self.z;
-        const double yd = g.ents_.y[target] + static_cast<double>(g.size_of(target).eyes) - t.self.eye_y();
+    static void face(T& t, const ai::Tracker& target) {
+        const double xd = target.pos[0] - t.self.x, zd = target.pos[2] - t.self.z;
+        const double yd = target.pos[1] + static_cast<double>(target.eye) - t.self.eye_y();
         const double sd = std::sqrt(xd * xd + zd * zd);
         const float yaw = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
         const float pitch = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
@@ -420,9 +474,7 @@ struct ClassCode<AbstractNautilus> {
     static void charge_tick(T& t, const Row& row, void* state) {
         const ChargeState& s = *static_cast<const ChargeState*>(state);
         Game& g = t.g;
-        const u32 target = Behaviors::attack_target(t);
-        if (target == kNone) return;  // (canStillUse was asked just before: it is there)
-        face(t, target);
+        face(t, own_of(t.mind).quarry.at);  // (canStillUse was asked just before: there is one)
         g.ents_.vx[t.row] = s.velocity[0], g.ents_.vy[t.row] = s.velocity[1], g.ents_.vz[t.row] = s.velocity[2];
         if (const u32 hit = in_the_way(t); hit != kNone) {
             charge_hit(t, row, hit);

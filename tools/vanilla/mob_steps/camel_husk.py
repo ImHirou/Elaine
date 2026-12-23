@@ -2,6 +2,7 @@
 """A camel husk (src/server/mobs/mob_camel_husk.cpp, mob_camel.cpp): what its Brain is told to hold and what its tag keeps, what it is
 tempted by and the way it comes, what its food and its egg do, how it swims, and the husk that steers it. (Its body - its fall, its
 pose, a push -: mob_probe.py's part `camel`; its dash and its saddle: mount_probe.py.)"""
+import re
 import struct
 
 import mcproto as mc
@@ -74,7 +75,10 @@ def record(p) -> dict:
     out.append(("one with nobody about", {
         "activities": told.get("activities"), "health": (told.get("health"), told.get("max_health")),
         "remembers": [line.partition(": ")[0] for line in told.get("memories", [])],
-        "keeps": {key: of_tag(tag, key) for key in ("Tame", "Bred", "Temper", "EatingHaystack", "InLove", "Age", "Brain", "PersistenceRequired")}}))
+        "keeps": {key: of_tag(tag, key) for key in ("Tame", "Bred", "Temper", "EatingHaystack", "InLove", "Age", "PersistenceRequired")},
+        # (How long until it looks about again is drawn: RandomLookAround, 150 to 250 ticks - of which two have passed at the most.)
+        "keeps of its Brain": re.sub(r"value: (\d+)", lambda m: "value: as drawn" if 148 <= int(m.group(1)) <= 250 else m.group(0),
+                                     of_tag(tag, "Brain") or "nothing")}))
 
     # ---- what tempts it, and the way it comes
     for kind, item in (("camel_husk", "kCactus"), ("camel_husk", "kRabbitFoot"), ("camel", "kRabbitFoot")):
@@ -88,12 +92,13 @@ def record(p) -> dict:
     lock.sync()
     eid, tag = camel("")
     until(lambda: runs(eid, "FollowTemptation"), 40)
-    first, facts = asked(tag)["pos"], {}
-    for tick in range(1, 31):       # (from where it is: when its sensor had its turn is drawn, and what it did before)
+    # (How far it has come by then hangs on when its sensor had its turn, which is drawn; how fast it goes does not.)
+    was, fastest = asked(tag)["pos"], 0.0
+    for _ in range(30):
         lock.run(1)
-        st = asked(tag)
-        facts[f"tick {tick}"] = [round(v - o, 5) for v, o in zip(st["pos"], first)]
-    out.append(("the pace it follows at", {"thirty ticks": round(sum(v * v for v in facts["tick 30"]) ** 0.5, 1)}))
+        now = asked(tag)["pos"]
+        fastest, was = max(fastest, ((now[0] - was[0]) ** 2 + (now[2] - was[2]) ** 2) ** 0.5), now
+    out.append(("the pace it follows at", {"a tick at the most": round(fastest, 2)}))
 
     # ---- its food, its egg
     for name, more in (("whole", ""), ("hurt", ",Health:20f"), ("in love", ",InLove:600"), ("hurt and in love", ",Health:20f,InLove:600")):
@@ -127,7 +132,8 @@ def record(p) -> dict:
 
     # ---- a husk on it
     PAIR = (f',Passengers:[{{id:"minecraft:husk",Tags:["mp","rides"],equipment:{{mainhand:{{id:"minecraft:iron_spear"}}}}{HURT}}},'
-            '{id:"minecraft:parched",Tags:["mp","rides"],NoAI:1b}]')
+            '{id:"minecraft:parched",Tags:["mp","rides"],NoAI:1b,Passengers:[]}]')
+    # (Three ids a try, which is odd as it has to be: summon_even counts who comes with one by that word, and would add a fourth.)
     begin((14, 0, 8), "survival")
     eid, tag = p.summon_even("camel_husk", x + 0.5, float(y), z + 0.5, f",OnGround:1b,LastPoseTick:{p.game_time() - 60}L" + PAIR)
     had, went, fastest = b.health, [asked(tag)["pos"]], 0.0
@@ -143,12 +149,16 @@ def record(p) -> dict:
     out.append(("a husk with a spear on it", {"hits": hit is not None, "by more than a husk on foot": hit is not None and had - b.health > 3.0,
                                               "a tick at the most": round(fastest, 2)}))
     lock.console(f"gamemode creative {p.name_b}")
+    # (In the middle of the stone again, here and below: on grass it may graze, and neither thinks nor panics for fifty ticks.)
+    middle = f"tp @e[tag={tag},limit=1] {at((7, 0, 7))}"
+    lock.console(middle)
     lock.run(25)
     lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {p.name_b}")
     lock.sync()
     facts = {"panics with them on it": until(lambda: runs(eid, "CamelPanic"), 45)}
     lock.console("kill @e[tag=rides]")
     lock.run(45)
+    lock.console(middle)
     lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {p.name_b}")
     lock.sync()
     facts["panics without"] = until(lambda: runs(eid, "CamelPanic"), 30) is not None
