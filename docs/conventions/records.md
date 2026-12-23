@@ -47,7 +47,7 @@ New files of `src/server/records/` and `tests/unit/records/` are found by CMake 
 - `Game::wear` says `ITEM_DURABILITY_CHANGED` with the number before it is held to what the stack can take, and `wear_to` counts
   `ITEM_BROKEN`. Whoever calls `wear_to` by itself says the trigger itself (a trident, a crossbow's shot).
 - `unpack_loot` has two players: `by`, whose the maps are, and `finder`, whom vanilla hands to `unpackLootTable` - nobody for a hopper, a block
-  that breaks, a creative player's shulker box.
+  that breaks, a creative player's shulker box. Where the chest has to wait for a map, it is whoever's click waited (`items/maps.cpp`).
 
 Compared by `records_probe -k items_used`, `items_worn`, `items_made`, `items_thrown`, `items_told`.
 
