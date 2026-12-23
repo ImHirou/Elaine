@@ -347,9 +347,12 @@ def test_turtle_young_one_is_hunted_on_land(srv: Server):
     pit = f"{x + 2} {y - 1} {z - 2} {x + 6} {y - 1} {z + 2}"
     run_command(a, f"fill {pit} water")
     middle = (x + 4.5, y - 1, z + 0.5)
-    zombie = _mob(a, "kZombie", f"summon zombie {x + 9.5} {y} {z + 0.5} {{{NO_SPEED},IsBaby:0b}}")
     _turtle(a, middle, NO_SPEED, YOUNG_TURTLE, 'Tags:["y"]')
     _turtle(a, (x + 9.5, y, z + 3.5), NO_SPEED)
+    # (Whoever has had no tick is in no water yet, wherever it is - isInWater: "return wasTouchingWater" -, and a zombie looks in the very
+    # first of its own, which one that was made before the turtle has before it.)
+    step_game(a, 2)
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 9.5} {y} {z + 0.5} {{{NO_SPEED},IsBaby:0b}}")
 
     def attacks(ticks: int) -> bool:
         """Whether the zombie is after somebody within so many ticks. (The young one is kept in the middle, where it is seen over the
