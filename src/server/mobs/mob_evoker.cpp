@@ -12,12 +12,11 @@
 // raider: raids.cpp, goals_raid.cpp. The totem it leaves is its loot table's.
 //
 // Its arms, and the sparks over them, are its client's (getArmPose, tick), by the spell it is shown to cast.
-//
-// What is NOT here: teams (a vex joins its evoker's).
 #include <cmath>
 
 #include "ai/control.hpp"
 #include "server/mobs/spells.hpp"
+#include "server/records/teams.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -124,12 +123,12 @@ struct ClassCode<Evoker> {
     static constexpr Spell kWololo{IllagerSpell::kWololo,        40, 60, 140, sound::kEntityEvokerPrepareWololo,
                                    sound::kEntityEvokerCastSpell};
 
-    // considersEntityAsAlly: beside its friends (AbstractIllager's, which Game::considers_ally asks behind this) a vex whose root
-    // owner it is, or one of them.
+    // considersEntityAsAlly: beside its team and its friends (AbstractIllager's, which Game::considers_ally asks behind this) a
+    // vex whose root owner it is, or one it sides with ("super.considersEntityAsAlly(rootOwner)").
     static bool ally(Game& g, u32 row, u32 other) {
         if (LIKELY(g.ents_.type[other] != entity_type::kVex)) return false;
         const u32 root = g.root_owner(other);
-        return root != kNone && (root == row || listed(mobs::kIllagers, g.ents_.type[root]));
+        return root != kNone && (root == row || g.sides_with(row, root));
     }
 
     // "level.getEntitiesOfClass(<class>, area)", of a class that is one type: `f(row)` of each, which makes and removes nobody.
@@ -197,6 +196,9 @@ struct ClassCode<Evoker> {
             o.owner = g.refer_to(t.row);
             o.bound = at, o.has_bound = true;
             o.life = 20 * (30 + static_cast<i32>(t.next_int(90))), o.limited = true;
+            // "if (evokerTeam != null) scoreboard.addPlayerToTeam(vex.getScoreboardName(), evokerTeam)"
+            if (const u32 team = g.team_of(t.row); UNLIKELY(team != 0))
+                Game::Teams::join(g, g.ents_.by_slot(slot), std::string(g.team_name(team)));
         }
         g.game_event(events::kEntityPlace, at, t.row);
     }

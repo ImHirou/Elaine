@@ -20,6 +20,9 @@ game (`Game::remote`): it is answered through `Invocation` / `command_success` a
 `players_` and `others_` (`/list`, `/op`).
 `/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
+So is `/scoreboard` about scores and `/team` about teams: whose, an argument of the type `score_holder(s)` says, and `score_holders()`
+(`server/records/score_holders.hpp`) answers. A component that is typed may hold a score: a handler takes it by `Game::Scores::resolved`, not
+by its tag (`records.md`, "A score in a text").
 `/item ... from` reads more of whom it names than a `cmd::Named` says, and gives it to others: what lies in their slots comes with the
 answer (`Named::stacks`), the game that has the line puts it together - a block's too, and through the modifier - and sends it with the
 line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said

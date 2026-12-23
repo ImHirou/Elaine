@@ -42,8 +42,21 @@ struct Tell {
         // No packet follows but a level event's type and data (two i32): ServerLevel.globalLevelEvent for the
         // players of the other levels, each of whom hears it where it stands - a packet each.
         kLevelEvent,
+        // By a team: a TeamTell follows, the team's name, and then what is said. A system message (a frame) to those who are of
+        // the team, or to those who are not (PlayerList.broadcastSystemToTeam, broadcastSystemToAllExceptTeam); a player's words
+        // to the team (PlayerChatTail), and those of nobody (a frame): TeamMsgCommand.
+        kTeamShown,
+        kOthersShown,
+        kTeamChat,
+        kTeamChatFull,
     };
     u8 audience;
+};
+// Whom a Tell that goes by a team is not for, whatever it is of (the player a death message is about; all zero: nobody), and how
+// long the team's name is. (Who is of the team is asked by the game that hears it, as it hears it.)
+struct TeamTell {
+    u64 but_hi = 0, but_lo = 0;
+    u32 name_len = 0;
 };
 
 // MailKind::kRoster begins with this.

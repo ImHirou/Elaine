@@ -42,6 +42,7 @@
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
 
 #include PROTO_GEN_EXPERIENCE_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -217,7 +218,8 @@ u32 Game::add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx,
 }
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
-void Game::remove_orb(u32 slot) {
+void Game::remove_orb(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     unride(ents_.by_slot(slot));
     Orb& o = orbs_[slot];
     DCHECK(o.alive);

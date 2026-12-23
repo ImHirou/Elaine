@@ -723,7 +723,7 @@ std::string generated_name(Uuid id) {
 // DebugEntityNameGenerator.getEntityName(entity): a player's name, a name it was given, or one made of its UUID.
 std::string Game::debug_name(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
-    if (row < players_.size() || (c && !c->name.empty())) return display_name(row).plain();
+    if (row < players_.size() || (c && !c->name.empty())) return entity_name(row).plain();
     return generated_name(ents_.uuid[row]);
 }
 

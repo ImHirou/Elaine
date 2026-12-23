@@ -14,6 +14,8 @@
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
+#include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -329,6 +331,7 @@ void Game::run() {
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
+        follow_teams();   // (who is of which team, as any dimension has written it: records/teams.cpp)
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
         reading_ = true;
@@ -462,6 +465,7 @@ void Game::run() {
             for (u32 pi = 0; pi < players_.size(); ++pi) send_commands(pi);
             commands_sent_ = commands_.version();
         }
+        tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
@@ -1028,6 +1032,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
     DCHECK(ei == pi && ents_.slot[pi] == seat);
     (void)ei;
+    ents_.teams.put(seat, static_cast<u16>(team_of_player(p.name)));
     if (seat < movers_.size()) movers_[seat] = {};  // (whose slot it was is gone)
     if (body) {
         enter_push_grid(seat, x, z, entity_type::kInfo[entity_type::kPlayer].width);
@@ -1070,6 +1075,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
         ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, saved.glides);
     }
     for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
+    if (!joining) p.menu.looked_at_all();  // (the same InventoryMenu: what it had was found where it left, Game::take_out)
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
     p.menu.inv.selected = saved.selected;
     // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
@@ -1288,7 +1294,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
     bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
-    // ServerPlayer.initInventoryMenu: the whole menu.
+    // ServerPlayer.initInventoryMenu: the whole menu - and first, as its listener is added, everything that is in it.
+    Criteria::look(*this, pi);
     p.menu.send_all(out(pi), p.threshold);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
     // PrepareSpawnTask.Ready.spawn, behind placeNewPlayer: what it rode is there again, and it rides that.
@@ -1465,6 +1472,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.shouldered_at = 0;  // (who sits on it, it keeps: setShoulderEntityLeft(oldPlayer.getShoulderEntityLeft()), and the right)
     p.sent_food = -1;     // lastSentFood
+    p.recorded = {};      // (restoreFrom takes none of the lastRecorded...: the new player's are told anew)
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
@@ -1545,7 +1553,10 @@ void Game::respawn(u32 pi) {
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
     enter_push_grid(slot, x, z, entity_type::kInfo[entity_type::kPlayer].width);
     restart_view(pi, chunk_of(x), chunk_of(z));
-    p.menu.send_all(out(pi), p.threshold);  // initInventoryMenu
+    // initInventoryMenu, of a new InventoryMenu: whatever its player has kept is found once more.
+    p.menu.forget_looks();
+    Criteria::look(*this, pi);
+    p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kAttrDirty | kAttrFresh | kEquipDirty;
     // restartClientLoadTimerAfterRespawn: it waits no more, and nothing hurts it until its client has its level.
     p.dead = false;
@@ -1598,7 +1609,7 @@ void Game::remove_player(u32 pi) {
     if (UNLIKELY(!shot_slots_.empty())) {
         for (usize i = shot_slots_.size(); i-- > 0;) {
             const Shot& s = shots_[shot_slots_[i]];
-            if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == uuid) remove_shot(shot_slots_[i]);
+            if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == uuid) remove_shot(shot_slots_[i], true);
         }
     }
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
@@ -1885,6 +1896,7 @@ void Game::tell_one(u32 pi, const Tell& tell, std::span<const u8> frame) {
                                 floor_int(ents_.z[pi]), event[1], true});
         return;
     }
+    if (tell.audience >= Tell::kTeamShown) return Teams::hear(*this, pi, tell.audience, frame);
     out(pi).append(frame.data(), frame.size());
 }
 

@@ -108,8 +108,8 @@ names, in the piece's own coordinates). The states a piece sets are named in `PI
 a set of blocks it asks about is a `PIECE_SETS` row; mirroring and turning a state is the JVM's table (`worldgen_turns.bin`), never
 a rule of ours. A piece is what its structure made it: what placing teaches it and the next chunk needs goes into the chunks
 (`Region::latest_note` / `put_note`), and a piece that fits into one chunk needs none - but a hut, whose height is asked for once more
-when it stands. **What a chunk keeps of its structures** is the boxes of the six that say themselves what spawns in them
-(`spawn_boxes.*`, `GenChunk::structure_boxes`; `spawning.md`), left there as the chunk is decorated. Everything else of a start is gone
+when it stands. **What a chunk keeps of its structures** is the boxes of the six that say themselves what spawns in them, and of the
+pieces of those an advancement is for being in (`spawn_boxes.*`, `GenChunk::structure_boxes`; `spawning.md`), left there as the chunk is decorated. Everything else of a start is gone
 with its square: whoever needs more of one later has the generator make it again (`find_structure_boxes`, `locate`) or keeps it in the
 chunks the same way. **A mob a piece makes** is the tag it is to be
 made of (`worldgen/mobs.hpp`: `add_mob`, and `add_spawned` for one that has a tag of its own), with what its class's

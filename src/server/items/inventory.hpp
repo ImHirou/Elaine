@@ -45,6 +45,7 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -185,8 +186,9 @@ struct Inventory {
 // "stack.getItem() instanceof BundleItem"
 inline bool is_bundle(const ItemStack& s) { return !s.empty() && s.info().kind == proto::gen::item_kind::kBundle; }
 
-// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now.
-bool resolve_book(ItemStack& book);
+// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now. `page`: what puts in the
+// places of a page's scores what they are now (Game::Scores::resolve), called for the pages that have any; without one they stay.
+bool resolve_book(ItemStack& book, const std::function<void(std::vector<u8>& component)>& page = {});
 
 // The containers behind the menu that is open - resolved by the caller for each operation,
 // never kept: a chest's stacks live in a store that grows.
@@ -414,6 +416,32 @@ class Menu {
     void own_remote_is_unknown(i32 slot);  // a slot of the player's own menu
     u32 state_id() const { return sync().state_id; }
 
+    // ---- what its player is found to have: ServerPlayer's ContainerListener (Game::Criteria::look)
+    // AbstractContainerMenu.triggerSlotListeners, of the slots of the open menu - `own`: of the player's own, whichever is open -
+    // that are the player's inventory's ("slot.container == player.getInventory()"), one after the other: `found(stack)`, of a
+    // copy, where another stack is than when that slot was last looked at. A menu that opens has looked at none of its slots yet
+    // (`lastSlots`), and hands on what it has seen as it closes (transferState): so what is seen of the 36 slots that all of them
+    // have is kept once, and is nothing again where one opens.
+    template <class Found>
+    void look(bool own, const Found& found) {
+        // (The slots of the own menu: head, chest, legs, feet; the 36 as every menu has them; the off hand.)
+        constexpr u32 kWorn = 4;
+        own |= kind_ == Kind::kInventory;
+        if (!own && kind_ == Kind::kLectern) return;
+        for (u32 i = own ? 0 : kWorn; i < kWorn + inv::kItems + (own ? 1 : 0); ++i) {
+            const u32 index = i < kWorn                 ? inv::kHead - i
+                              : i < kWorn + inv::kItems ? (i - kWorn + inv::kHotbarSize) % inv::kItems
+                                                        : inv::kOffhand;
+            if (LIKELY(item::matches(seen_[index], inv.items[index]))) continue;
+            const ItemStack now = seen_[index] = inv.items[index];
+            found(now);
+        }
+    }
+    void forget_looks() {  // a new InventoryMenu's
+        for (ItemStack& s : seen_) s = {};
+    }
+    void looked_at_all() { std::copy_n(inv.items, std::size(seen_), seen_); }  // ...of one that has come from another dimension
+
   private:
     // The kinds of slot there are (Slot and its subclasses).
     // (kShown: NonInteractiveResultSlot - what a crafter would make, to look at.)
@@ -576,6 +604,7 @@ class Menu {
     u32 used_[2] = {item::kNoRecipe, item::kNoRecipe};
     bool placing_ = false;   // CraftingMenu.placingRecipe
     ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
+    ItemStack seen_[inv::kOffhand + 1];  // AbstractContainerMenu.lastSlots, by the inventory's index (look)
     Sync own_;               // of the player's own menu
     Sync open_;              // of the chest, furnace or crafting menu that is open
     u64 told_ = 0;           // bytes of slots written for the client and not yet forgiven (told)

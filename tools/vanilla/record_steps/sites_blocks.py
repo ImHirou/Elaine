@@ -299,8 +299,9 @@ def record(p) -> dict:
         def jumps(sneaks: bool) -> None:
             a.send("player_input", bytes([0x20 if sneaks else 0]))
             x, y, z = a.pos
-            for dy in (1.0, 0.0):
+            for dy in (1.0, 0.0):       # (once in a tick of its own a client says where it is, or it is thrown out)
                 a.send("move_player_pos", struct.pack(">dddB", x, y + dy, z, dy == 0.0))
+                a.tick_end()
             p.sync()
 
         put((4, 0, 0), "sculk_shrieker")
@@ -316,7 +317,8 @@ def record(p) -> dict:
         step("blocks_heard", "sneaking, by a sensor")
         a.send("player_input", bytes([0]))
         cleared()
-        # What dies beside a catalyst: by nobody's hand, by hers.
+        # What dies beside a catalyst: by nobody's hand, by hers. (What it drops is drawn, and so is who takes it up.)
+        p.console("gamerule mob_drops false")
         put((3, 0, 0), "sculk_catalyst")
         for by_hand in (False, True):
             x, y, z = p.at(0, 0, 0)
@@ -329,6 +331,7 @@ def record(p) -> dict:
                 p.console("kill @e[type=pig]")
             p.run(22)
             step("blocks_heard", f"a pig beside a catalyst, {'by hand' if by_hand else 'by command'}")
+        p.console("gamerule mob_drops true")
         cleared()
 
     if wants("blocks_crafter"):

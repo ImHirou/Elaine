@@ -849,9 +849,11 @@ void Hub::on_world(const WorldState& state) {
 }
 
 // world.json: what the world was opened with, the spawn it has now, what each game last handed
-// over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file.
+// over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file. Beside it the
+// scoreboard, where anything of it is another than it was when it was last written (server/records/scoreboard_file.cpp).
 void Hub::write_world() {
     if (info_.dir.empty()) return;
+    if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(scoreboard_file(info_.dir), {board.data, board.len});
     shared_.copy_to(kept_);
     const std::string json = world_json(info_, spawn_, kept_);
     if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)

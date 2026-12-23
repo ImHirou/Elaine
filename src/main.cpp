@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     server::Shared shared(world.seed, world.kept);
+    server::load_scoreboard(world.dir, shared.scoreboard());
     shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 

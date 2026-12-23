@@ -69,6 +69,7 @@ struct DragonFight : KeptFight {
     i32 since_players = 21;   // ticksSinceLastPlayerScan
     BossBar bar;              // dragonEvent
     std::vector<u8> bar_for;  // the custom name of the dragon that the bar's name was made of
+    u32 bar_teams = 0;        // ...and the teams there were (Game::teams_seen_): its name is as its team shows it
     worldgen::EndSpike spikes[worldgen::kEndSpikes];
     bool held = false;         // TicketType.DRAGON is there: the arena's chunks stay
     bool arena_ready = false;  // ...and all of them have come (isArenaLoaded)

@@ -19,6 +19,7 @@
 
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -62,7 +63,8 @@ u32 Game::add_cloud(Uuid uuid, double x, double y, double z, float yaw, float pi
 }
 
 // Entity.discard.
-void Game::remove_cloud(u32 slot) {
+void Game::remove_cloud(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     unride(ents_.by_slot(slot));
     DCHECK(is_cloud(slot));
     const u32 at = cloud_of_slot_[slot];

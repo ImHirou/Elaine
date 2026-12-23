@@ -666,6 +666,7 @@ struct Goals {
     static void shulker_peek_stop(T& t, const Row& row, void* state);
     static void shulker_peek_tick(T& t, const Row& row, void* state);
     static bool shulker_nearest_can_use(T& t, const Row& row, void* state);
+    static bool shulker_defense_can_use(T& t, const Row& row, void* state);
     static const u16 kShulkerAttackState, kShulkerPeekState;
     // ---- goals_idle.cpp: what an endermite and a silverfish do beside the others
     static bool climb_snow_can_use(T& t, const Row& row, void* state);

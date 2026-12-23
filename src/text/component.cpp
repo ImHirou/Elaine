@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "text/component.hpp"
 
+#include <algorithm>
 #include <array>
+#include <deque>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include "nbt/snbt.hpp"
 #include "proto/identifier.hpp"
 #include "world/block.hpp"
 
@@ -65,7 +70,7 @@ constexpr NamedColor kColors[] = {
     {"red", 0xFF5555},       {"light_purple", 0xFF55FF}, {"yellow", 0xFFFF55},     {"white", 0xFFFFFF},
 };
 
-enum Contents : u8 { kPlain, kTranslatable, kKeybindContents };
+enum Contents : u8 { kPlain, kTranslatable, kKeybindContents, kScoreContents };
 enum Click : u8 { kOpenUrl, kRunCommand, kSuggestCommand, kChangePage, kCopyToClipboard };
 enum Hover : u8 { kShowText, kShowEntity, kShowItem };
 
@@ -93,8 +98,8 @@ struct Style {
 };
 struct Comp {
     Contents contents = kPlain;
-    Tag text;                                     // the text, the translation key or the key binding
-    Tag fallback;                                 // translatable
+    Tag text;                                     // the text, the translation key or the key binding; a score: its holder
+    Tag fallback;                                 // translatable; a score: its objective
     u32 first_arg = kNone;                        // translatable: its arguments, a chain through Arg::next
     u32 first_child = kNone, last_child = kNone;  // "extra", a chain through Comp::next
     u32 next = kNone;
@@ -199,19 +204,47 @@ ItemComponents item_components = nullptr;
 
 class Transcoder {
   public:
-    Result run(Tag in, base::ByteBuf& out) {
-        comps_.clear();
-        args_.clear();
-        side_.clear();
+    // `scores`: what stands for a score is put in its place (resolve_scores); null: it stays what it is.
+    Result run(Tag in, base::ByteBuf& out, const ScoreText* scores = nullptr) {
+        clear();
+        scores_ = scores;
         u32 root;
-        if (const Result r = resolve(in, 0, root); r != Result::kOk) return r;
+        const Result r = resolve(in, 0, root);
+        if (r == Result::kOk) {
+            nbt::Writer w(out);
+            w.root(shape(root));
+            emit(root, w);
+        }
+        scores_ = nullptr;
+        shown_.clear();
+        return r;
+    }
+
+    // A style by itself: Style.Serializer.CODEC.
+    Result run_style(Tag in, base::ByteBuf& out) {
+        clear();
+        if (in.type != nbt::kCompound) return Result::kInvalid;
+        Tag f[kKeyCount];
+        fields_of(in, f);
+        const u32 at = add();
+        if (const Result r = style(f, 0, at); r != Result::kOk) return r;
         nbt::Writer w(out);
-        w.root(shape(root));
-        emit(root, w);
+        w.root(nbt::kCompound);
+        Field fields[kKeyCount];
+        const u32 n = style_fields(comps_[at], fields, 0);
+        map_order(fields, n);
+        for (u32 i = 0; i < n; ++i) emit_field(comps_[at], fields[i].id, w);
+        w.end_compound();
         return Result::kOk;
     }
 
   private:
+    void clear() {
+        comps_.clear();
+        args_.clear();
+        side_.clear();
+    }
+
     // ---- reading: ComponentSerialization.CODEC's decode
 
     u32 add() {
@@ -259,8 +292,7 @@ class Transcoder {
         }
     }
 
-    Result record(Tag in, u32 depth, u32& out) {
-        Tag f[kKeyCount];
+    static void fields_of(Tag in, Tag (&f)[kKeyCount]) {
         for (const Tag e : in.entries()) {
             const std::string_view name = e.name();
             for (u32 k = 0; k < kKeyCount; ++k) {
@@ -269,6 +301,11 @@ class Transcoder {
                 break;
             }
         }
+    }
+
+    Result record(Tag in, u32 depth, u32& out) {
+        Tag f[kKeyCount];
+        fields_of(in, f);
         out = add();
         if (const Result r = contents(f, depth, out); r != Result::kOk) return r;
         if (const Tag extra = f[kExtra]) {  // optionalFieldOf: absent is fine, wrong is an error
@@ -301,7 +338,8 @@ class Transcoder {
             if (t == "text") return plain() ? Result::kOk : Result::kInvalid;
             if (t == "translatable") return translatable(f, depth, index);
             if (t == "keybind") return keybind() ? Result::kOk : Result::kInvalid;
-            if (t == "score" || t == "selector" || t == "nbt" || t == "object") return Result::kUnsupported;
+            if (t == "score") return score(f, depth, index);
+            if (t == "selector" || t == "nbt" || t == "object") return Result::kUnsupported;
             return Result::kInvalid;
         }
         // FuzzyCodec: the first type that can be read from these fields, in the order the types
@@ -309,9 +347,10 @@ class Transcoder {
         if (plain()) return Result::kOk;
         if (const Result r = translatable(f, depth, index); r != Result::kInvalid) return r;
         if (keybind()) return Result::kOk;
+        if (const Result r = score(f, depth, index); r != Result::kInvalid) return r;
         // Whether one of the others would take it is not this server's to say; without the
         // field each of them requires, none does.
-        if (f[kScore] || f[kSelector] || f[kNbt] || f[kObject] || f[kSprite] || f[kPlayer]) return Result::kUnsupported;
+        if (f[kSelector] || f[kNbt] || f[kObject] || f[kSprite] || f[kPlayer]) return Result::kUnsupported;
         return Result::kInvalid;
     }
 
@@ -349,6 +388,56 @@ class Transcoder {
         c.fallback = f[kFallback].type == nbt::kString ? f[kFallback] : Tag{};
         c.first_arg = first;
         return Result::kOk;
+    }
+
+    // ScoreContents.MAP_CODEC: "score", of whom - a selector that can be read, or any other string - and which objective.
+    Result score(const Tag* f, u32 depth, u32 index) {
+        const Tag it = f[kScore];
+        if (it.type != nbt::kCompound) return Result::kInvalid;
+        const Tag name = it.get("name"), objective = it.get("objective");
+        if (name.type != nbt::kString || objective.type != nbt::kString) return Result::kInvalid;
+        if (!scores_) {
+            Comp& c = comps_[index];
+            c.contents = kScoreContents;
+            c.text = name, c.fallback = objective;
+            return Result::kOk;
+        }
+        // ScoreContents.resolve: another component - its contents, its children and its style, over which this one's are laid.
+        // What is in that one stays as it is: a format may hold a score itself, and that one nobody resolves.
+        Shown& shown = shown_.emplace_back();
+        (*scores_)(nbt::to_utf8(name.str()), nbt::to_utf8(objective.str()), shown.bytes);
+        if (shown.doc.parse({shown.bytes.data, shown.bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+            !shown.doc.plain_strings())
+            return Result::kUnsupported;
+        const ScoreText* const scores = std::exchange(scores_, nullptr);
+        u32 c;
+        const Result r = resolve(shown.doc.root(), depth + 1, c);
+        scores_ = scores;
+        if (r != Result::kOk) return r;
+        const Comp it_is = comps_[c];
+        comps_[index] = it_is;
+        comps_[index].next = kNone;
+        return Result::kOk;
+    }
+
+    // Style.applyTo: what `over` does not say is what `under` does.
+    static void lay_over(Style& over, const Style& under) {
+        const u32 only = under.has & ~over.has;
+        const auto takes = [&](u32 key) { return (only & style_bit(key)) != 0; };
+        if (takes(kColor)) over.named = under.named, over.rgb = under.rgb;
+        if (takes(kShadowColor)) over.shadow = under.shadow;
+        for (u32 k = kBold; k <= kObfuscated; ++k)
+            if (takes(k)) over.flags |= static_cast<u8>(under.flags & (1u << (k - kBold)));
+        if (takes(kClickEvent)) over.click = under.click, over.click_value = under.click_value, over.page = under.page;
+        if (takes(kHoverEvent)) {
+            over.hover_kind = under.hover_kind, over.hover = under.hover, over.hover_id = under.hover_id;
+            std::copy_n(under.hover_uuid, 4, over.hover_uuid);
+            over.hover_count = under.hover_count, over.hover_components = under.hover_components;
+            over.hover_components_len = under.hover_components_len;
+        }
+        if (takes(kInsertion)) over.insertion = under.insertion;
+        if (takes(kFont)) over.font = under.font;
+        over.has |= only;
     }
 
     // Style.Serializer.MAP_CODEC: every field optional, and an error when it is there and wrong.
@@ -390,6 +479,7 @@ class Transcoder {
             s.font = t;
             s.has |= style_bit(kFont);
         }
+        lay_over(s, comps_[index].style);  // (which has none, but where something was put in a score's place)
         comps_[index].style = s;
         return Result::kOk;
     }
@@ -515,7 +605,11 @@ class Transcoder {
                 return uuid ? Result::kUnsupported : Result::kInvalid;
             }
             const Tag name = t.get("name");
-            return name ? resolve(name, depth + 1, s.hover) : Result::kOk;
+            // (ComponentUtils.resolveStyle: "hoverEvent instanceof HoverEvent.ShowText" - no score in any other is resolved)
+            const ScoreText* const scores = std::exchange(scores_, nullptr);
+            const Result r = name ? resolve(name, depth + 1, s.hover) : Result::kOk;
+            scores_ = scores;
+            return r;
         }
         if (a == "show_item") {  // ItemStackTemplate.MAP_CODEC: id, count (1..99, 1 if absent), components
             const std::string_view item = named(t.get("id"));
@@ -564,39 +658,51 @@ class Transcoder {
             if (c.fallback) field(kFallback);
             if (c.first_arg != kNone) field(kWith);
         } else {
-            field(c.contents == kPlain ? kText : kKeybind);
+            field(c.contents == kPlain ? kText : c.contents == kScoreContents ? kScore : kKeybind);
         }
         if (c.first_child != kNone) field(kExtra);
-        for (u32 k = kColor; k <= kFont; ++k)
-            if (c.style.has & style_bit(k)) field(k);
+        n = style_fields(c, fields, n);
         map_order(fields, n);
-        for (u32 i = 0; i < n; ++i) {
-            const u32 key = fields[i].id;
-            const std::string_view name = kKeyName[key];
-            switch (key) {
-                case kText:
-                case kTranslate:
-                case kKeybind: w.put_string_raw(name, c.text.str()); break;
-                case kFallback: w.put_string_raw(name, c.fallback.str()); break;
-                case kWith: emit_args(c, w); break;
-                case kExtra: emit_children(c, w); break;
-                case kColor: emit_color(c.style, w); break;
-                case kShadowColor: w.put_int(name, c.style.shadow); break;
-                case kClickEvent: emit_click(c.style, w); break;
-                case kHoverEvent: emit_hover(c.style, w); break;
-                case kInsertion: w.put_string_raw(name, c.style.insertion.str()); break;
-                case kFont: {  // Identifier.toString: always with its namespace
-                    proto::Identifier id;
-                    proto::parse_identifier(c.style.font.str(), id);
-                    u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
-                    store_be16(p, static_cast<u16>(id.size()));
-                    w.buf().commit(id.put(p + 2));
-                    break;
-                }
-                default: w.put_byte(name, static_cast<i8>((c.style.flags >> (key - kBold)) & 1)); break;  // bold .. obfuscated
-            }
-        }
+        for (u32 i = 0; i < n; ++i) emit_field(c, fields[i].id, w);
         w.end_compound();
+    }
+
+    static u32 style_fields(const Comp& c, Field* fields, u32 n) {
+        for (u32 k = kColor; k <= kFont; ++k)
+            if (c.style.has & style_bit(k)) fields[n++] = {kKeyHash[k], k};
+        return n;
+    }
+
+    void emit_field(const Comp& c, u32 key, nbt::Writer& w) const {
+        const std::string_view name = kKeyName[key];
+        switch (key) {
+            case kText:
+            case kTranslate:
+            case kKeybind: w.put_string_raw(name, c.text.str()); break;
+            case kFallback: w.put_string_raw(name, c.fallback.str()); break;
+            case kWith: emit_args(c, w); break;
+            case kScore:  // ("name" lies before "objective" in the map: below)
+                w.begin_compound(name);
+                w.put_string_raw("name", c.text.str());
+                w.put_string_raw("objective", c.fallback.str());
+                w.end_compound();
+                break;
+            case kExtra: emit_children(c, w); break;
+            case kColor: emit_color(c.style, w); break;
+            case kShadowColor: w.put_int(name, c.style.shadow); break;
+            case kClickEvent: emit_click(c.style, w); break;
+            case kHoverEvent: emit_hover(c.style, w); break;
+            case kInsertion: w.put_string_raw(name, c.style.insertion.str()); break;
+            case kFont: {  // Identifier.toString: always with its namespace
+                proto::Identifier id;
+                proto::parse_identifier(c.style.font.str(), id);
+                u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
+                store_be16(p, static_cast<u16>(id.size()));
+                w.buf().commit(id.put(p + 2));
+                break;
+            }
+            default: w.put_byte(name, static_cast<i8>((c.style.flags >> (key - kBold)) & 1)); break;  // bold .. obfuscated
+        }
     }
 
     static u8* put_tag_header(u8* p, nbt::Type type, std::string_view name) {
@@ -707,12 +813,20 @@ class Transcoder {
     std::vector<Comp> comps_;
     std::vector<Arg> args_;
     base::ByteBuf side_;  // what the item layer wrote for the components of the stacks that are shown
+    // resolve_scores: what is put in a score's place, for as long as the tags of it are read.
+    struct Shown {
+        base::ByteBuf bytes;
+        nbt::Doc doc;
+    };
+    const ScoreText* scores_ = nullptr;
+    std::deque<Shown> shown_;
 };
 
 // "action" before the field of every click and hover event: emit_click and emit rely on it.
 constexpr u32 bucket16(std::string_view s) { return map_hash(s) & 15; }
 static_assert(bucket16("action") < bucket16("url") && bucket16("action") < bucket16("command") &&
               bucket16("action") < bucket16("page") && bucket16("action") < bucket16("value"));
+static_assert(bucket16("name") < bucket16("objective"));
 // ...and the fields of show_entity and show_item, as emit_hover writes them.
 static_assert(bucket16("name") < bucket16("action") && bucket16("action") < bucket16("id") && bucket16("id") < bucket16("uuid") &&
               bucket16("count") < bucket16("action") && bucket16("components") < bucket16("count"));
@@ -727,13 +841,33 @@ thread_local u32 level = 0;
 
 void set_item_components(ItemComponents codec) { item_components = codec; }
 
-Result transcode(nbt::Tag tag, base::ByteBuf& out) {
+namespace {
+
+template <class Run>
+Result at_level(nbt::Tag tag, Run&& run) {
     // Names and strings are compared and copied as bytes: that is only right for the bytes Java
     // itself writes (see nbt::Doc::plain_strings).
     if (!tag.doc || !tag.doc->plain_strings() || level == kMaxLevels) return Result::kUnsupported;
-    const Result r = transcoders[level++].run(tag, out);
+    const Result r = run(transcoders[level++]);
     --level;
     return r;
+}
+
+}  // namespace
+
+Result transcode(nbt::Tag tag, base::ByteBuf& out) {
+    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out); });
+}
+Result transcode_style(nbt::Tag tag, base::ByteBuf& out) {
+    return at_level(tag, [&](Transcoder& t) { return t.run_style(tag, out); });
+}
+
+bool holds_score(std::span<const u8> component) {
+    static constexpr std::string_view kWord = "score";
+    return std::search(component.begin(), component.end(), kWord.begin(), kWord.end()) != component.end();
+}
+Result resolve_scores(nbt::Tag tag, const ScoreText& scores, base::ByteBuf& out) {
+    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out, &scores); });
 }
 
 }  // namespace text

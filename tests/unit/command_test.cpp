@@ -468,7 +468,17 @@ TEST(CommandArguments, EntitySelectors) {
     EXPECT_EQ(selector("@e[nbt=!{a:1b},nbt={b:[1,2]}]", T::kEntities), "ok 29");  // any number of them
     EXPECT_EQ(selector("@e[nbt=5]", T::kEntities), "Expected compound tag @8");
     EXPECT_EQ(selector("@e[nbt={a:}]", T::kEntities), "Expected a valid unquoted string @10");
-    EXPECT_EQ(selector("@e[scores={}]", T::kEntities), "Selectors with 'scores' are not supported by this server yet @3");
+    EXPECT_EQ(selector("@e[scores={}]", T::kEntities), "ok 13");
+    EXPECT_EQ(selector("@e[scores={a=1,b=..5, c = 2.. ,a=3}]", T::kEntities, &s), "ok 36");
+    ASSERT_EQ(s.scores.size(), 3u);  // (of an objective that is named twice, the later range)
+    EXPECT_EQ(s.scores[0].first, "b");
+    EXPECT_TRUE(s.scores[2].first == "a" && s.scores[2].second.matches(3) && !s.scores[2].second.matches(1));
+    EXPECT_EQ(selector("@e[scores={a=1},scores={b=1}]", T::kEntities), "Option 'scores' isn't applicable here @16");
+    EXPECT_EQ(selector("@e[scores=a]", T::kEntities), "Expected '{' @10");
+    EXPECT_EQ(selector("@e[scores={a}]", T::kEntities), "Expected '=' @12");
+    EXPECT_EQ(selector("@e[scores={a=1]", T::kEntities), "Expected '=' @14");
+    EXPECT_EQ(selector("@e[scores={a=1.5}]", T::kEntities), "Invalid integer '1.5' @13");
+    EXPECT_EQ(selector("@e[scores={a=1", T::kEntities), "Expected '}' @14");
     EXPECT_EQ(selector("", T::kEntity), "Invalid name or UUID @0");
     EXPECT_EQ(selector("ThisNameIsFarTooLong", T::kEntity), "Invalid name or UUID @0");
     EXPECT_EQ(selector("@e", T::kEntity), "Only one entity is allowed, but the provided selector allows more than one @0");

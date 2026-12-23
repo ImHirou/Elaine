@@ -15,7 +15,7 @@ namespace {
 
 constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
              kVersionWithoutTicks = 1;
-constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16, kInhabited = 32;
+constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16, kInhabited = 32, kPieces = 64;
 constexpr i64 kMostInhabited = i64{1} << 60;  // (a file may say any number, and it is counted on from there)
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 // The first byte of Chunk::keep: as an import wrote it, and as part_kept_entities left it.
@@ -226,7 +226,8 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     u8* p = out.reserve(16);
     *p++ = kVersion;
     *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain |
-                           (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes : 0) | (c.inhabited > 0 ? kInhabited : 0));
+                           (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes | kPieces : 0) |
+                           (c.inhabited > 0 ? kInhabited : 0));
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -322,7 +323,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         err = what;
         return false;
     };
-    bool terrain = false, boxes = false, inhabited = false;
+    bool terrain = false, boxes = false, pieces = false, inhabited = false;
     u8 version = kVersion;
     In in{blob.data(), blob.data() + blob.size()};
     if (!blob.empty()) {
@@ -339,6 +340,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         c.loaded_lit = terrain && (flags & kLit) != 0;
         c.spawn_pending = terrain && (flags & kSpawn) != 0;
         boxes = version > kVersionWithoutMadeEntities && (flags & kBoxes) != 0;
+        pieces = boxes && (flags & kPieces) != 0;
         inhabited = version > kVersionWithoutMadeEntities && (flags & kInhabited) != 0;
     }
     if (!terrain) {
@@ -423,8 +425,9 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         if (!ticks_valid(out.parts.ticks, state::kBlockCount, l.sections * 16) ||
             !ticks_valid(out.parts.fluid_ticks, kFluidTickTypes, l.sections * 16))
             return fail("scheduled ticks that are none");
-        // A chunk made before there were boxes: its generator works them out, once - from here on they are in its file.
-        if (std::vector<StructureBox> found; terrain && !c.boxes_known && gen.find_structure_boxes(c, found)) {
+        // A chunk made before there were boxes, or before there were as many: its generator works out what it lacks, once - from
+        // here on they are in its file. (One whose generator does not know keeps what it has.)
+        if (std::vector<StructureBox> found; terrain && !pieces && gen.find_structure_boxes(c, found)) {
             const std::span<const u8> held =
                 copy_into(out.arena, {reinterpret_cast<const u8*>(found.data()), found.size() * sizeof(StructureBox)});
             c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())};

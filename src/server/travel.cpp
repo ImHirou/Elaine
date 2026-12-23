@@ -28,6 +28,8 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
 
 namespace server {
@@ -226,6 +228,9 @@ void Game::take_out(u32 pi, Departure& d) {
     tracker_.vanish(pi, out_.data());
     forget_near();
     close_menus_to_leave(pi);
+    // (What came into its inventory last - out of its grid just now - vanilla's next look finds, in the level it goes to. Its own
+    // menu goes along, but for what it has seen: that is all of it, from here on.)
+    Criteria::look(*this, pi);
     d.before.append(out(pi).data + before, out(pi).len - before);
     out(pi).len = before;
     if (players_[pi].camera != Player::kNoCamera) set_camera(pi, pi);
@@ -398,6 +403,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode)});
     others_.each_seat([&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode}); });
     t->bars = std::move(d.bars);
+    t->scores_told = scores_told_, t->scores_seen = scores_seen_;
 
     // ---- its body, as a file keeps one. Its pearls stay in this world: they are not its file's while it is
     // on the server (docs/conventions/dimensions.md, step 8: where one lands for an owner who is elsewhere).
@@ -731,6 +737,7 @@ void Game::arrive(Traveller& t) {
     // ...and what changed of the bars it sees. At once: it is a player of its bars from here on, and a line that somebody who
     // arrives with it typed on the way may change one before this one is settled. (A client keeps its bars over a `respawn`.)
     follow_bars(pi, t.bars, out(pi));
+    Scores::catch_up(*this, pi, t.scores_told, t.scores_seen);  // (...nor is the scoreboard told anew)
 
     if (t.goes_on) {
         // Its place turned out to be in yet another dimension (a respawn anchor that is no more, and the world's

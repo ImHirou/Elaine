@@ -10,11 +10,14 @@ in one line, where vanilla's method says it, and knows nothing of who listens.
 | `src/server/records/records.hpp` | `Records`, what a `Player` has of its own: `Stats`, `Advancements`, `RecipeBook` |
 | `src/server/records/stats.*` | a statistic's number (`stat::Id`), a player's counts, `Game::award_stat` / `reset_stat` |
 | `src/server/records/criteria.hpp`, `criteria.cpp` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each asks |
+| `src/server/records/conditions.hpp`, `conditions.cpp` | what a condition of a criterion means: the predicates, over the table |
 | `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards |
 | `src/server/records/recipe_book.*` | which recipes it knows, how its client shows them, a recipe laid into a grid |
-| `src/server/records/scoreboard.*` | objectives, scores, display slots, teams: the server's one, and a game's look at it |
+| `src/server/records/scoreboard.*`, `scoreboard_state.hpp`, `scoreboard_file.cpp`, `name_table.hpp` | objectives, scores, display slots, teams: the server's one; its tables; its file, a vanilla world's; the tables' order |
+| `src/server/records/scores.hpp`, `scoreboard_game.cpp`, `score_holders.hpp` | `Game::Scores`: a game's look at it - who is told what, what is counted, whom an argument means, a score in a text |
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
+| `tools/mcgen/gen_criteria.py` | `criteria.hpp`: what each criterion asks, and by what it is found |
 
 New files of `src/server/records/` and `tests/unit/records/` are found by CMake by themselves.
 
@@ -157,6 +160,39 @@ Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the J
 `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
 field, `advancement_shown` which are shown with each of the 126 made by itself.
 
+## Triggers
+
+**What a criterion asks is a row, not code.** `gen_criteria.py` compiles the `conditions` of all 4045 into terms - a condition, and what of its
+trigger it is asked of (`field::kItem`, `kEntity`, `kPlayer` ...) -, all of which have to hold; names and tags are ids by then, a block with
+its properties the states it can be in. A trigger's function in `criteria.cpp` hands over what the terms ask of, `conditions.hpp` says what each
+means. The jar's advancements use a small closed set of the predicates there are, and **the generator stops at any other, with its name**, as it
+does at a class it was ported from that has changed (`PORTED`). A new one is: the field in `TRIGGERS`, or the kind in `CONDS` with the method of `Compiler`
+that reads it; its case in `conditions.hpp`; what a `World` has to answer for it (the game's: `Game::Criteria::World`, a test's: `criteria_test.cpp`).
+
+- **The order**: the trigger's own terms, then the player's (`instance.player()`), the cheapest first; whatever matches is collected and awarded
+  behind all of them. Of several that one event meets the order is that of vanilla's hash map (`kCriteria[c].order`): it is seen, a client is given
+  the recipes in it. (The map of a newcomer. Who comes back with 1536 or fewer of `inventory_changed` left has a smaller one in vanilla, and
+  what one stack gives it may come in another order.)
+- **None is looked for among all.** `of_trigger` has those of a trigger; those of a stack are found by its item (`of_item`: 29 at the most, of 1914), a biome's by the
+  biome, a recipe's by the recipe, and only what is open is asked (`listening`). So what a slot costs is what its item still gives, and nothing at all once
+  a player has met everything of the trigger: `Player::listens` has no bit for it. A trigger that comes to have hundreds gets a way of its own as well.
+- **Nobody** (`kNobody`) is null: every predicate of an entity says no, and what is turned round (`inverted`) yes. A place over or under what can be
+  built in, or in a chunk that is not there, has no biome, no structure and no block (`Level.isLoaded`). What may be gone by then - who fell to
+  an arrow, what blew up - is handed over as its type, and the generator lets nothing else be asked of it.
+- **In a structure** is in the box of one of its pieces, and the chunk has those (`Chunk::structure_boxes`, `spawning.md`): of the structures an
+  advancement asks for (`gen_criteria.structures_asked`), and of no other.
+
+**Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`); `LOCATION` with every twentieth of its ticks
+(`Game::tick_players`), and of where its own travel has just taken it (`phys::OwnWay::at`), for it is put back behind that: who hangs in the air is found up to
+four blocks further down, so a test of a place has its client fly; and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
+each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). Whoever changes what a player has marks
+its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
+No tick asks any of the three of who is out of the level (`flag::kGone`: on its way to another dimension, or its death is over): a level ticks who is in it, and
+nobody else (`ServerPlayer.tick`, `Entity.commonTick`), so that waits for the arrival, or the respawn. (What a command gives it is looked at there and then: `tell_menu`.)
+
+Compared by `compare.py records_probe -k asks`: a newcomer's stacks one by one with the recipes in their order, menus that open and shut, where it is,
+what it looks at. `tests/unit/records/criteria_test.cpp` holds the table to the pack's words, and says what a slot costs.
+
 ## The scoreboard: one for the server
 
 Every dimension's game reads and writes it and none may wait: `/scoreboard players add` in the overworld and in the nether in one tick are two
@@ -164,17 +200,102 @@ added, and the line behind either reads what was written. So it is neither a set
 of the two is lost) nor mail, but **one store behind a mutex**, beside `server::Shared` and by the same rule - what the server has one of and a
 game needs in the tick it asks. What keeps a tick from wanting it twice:
 
-- **Teams are read off a snapshot.** A game has a `TeamView`, which never changes and is replaced when a team did, and `team_[slot]`: whose
-  team who stands in an entity slot is of. A fight, a push and a mob's look at somebody cost a load. While there is no team at all that is one
-  test for everybody.
+- **Teams are read off a snapshot.** A game has a `TeamView`, which never changes and is replaced when a team did, and a number by entity
+  slot (`ents_.teams`): whose team who stands there is of. A fight, a push and a mob's look at somebody cost a load. While there is no team at
+  all that is one test for everybody.
+- **Who joins or leaves is one name, and no snapshot.** Most who do are a part of a cube, a vex, what a command summons: with thousands in a
+  team a roll made anew for each would stand still all three games. So the store makes a `TeamRoll` (who is of which team, the UUIDs parsed)
+  once, notes behind it who joined and left since (`State::since`), and hands a game what it has not seen (`Scoreboard::teams(TeamsSeen&)`).
+  The roll is made anew where a team comes or goes, for that numbers them otherwise, or where as many have moved as it has members.
 - **A criterion nobody asks for costs a test.** Which criteria some objective has is known to a game without the mutex; `award_stat` of a
   statistic no objective counts goes no further than its own number.
+- **What a game counts is noted down and written once a loop.** `score_add` and `score_set` ask one bit without the mutex, and where an
+  objective has the criterion write a line into `Game::counted_` - criterion, number, and whose: by the name its scores are kept by, since a row
+  may be another's, or its player in another dimension, before the loop ends. The loop's end writes them all, in their order, in one hold
+  (`write_counted`). Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
+  game reads or writes the store in between - a command, a selector, a text, somebody who joins - reaches it through **`Game::scoreboard()`**, which
+  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex.
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
-  and knows how far it has read; that there is more is one atomic load a loop (`Game::tell_scoreboard`). A game that has just written
-  something tells it at once, so that its players hear of it before the answer of the command, as in vanilla; the players of the others hear it
-  with their game's next loop (difference 4 of `dimensions.md`).
-- **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
-  the rest. The log keeps what the slowest game or a traveller has not read yet.
+  and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
+  something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
+  (difference 4 of `dimensions.md`).
+- **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
+  game it arrives in says the rest (`Scores::catch_up`). Vanilla says nothing of the scoreboard to who changes its dimension or comes back from
+  death, and neither does this.
+
+Who writes what and who reads it, thread by thread, is the table at the head of `scoreboard.hpp`. The mutex is a leaf: who holds it takes no other,
+sends no packet and looks up no row, so names and displays are made before it is held. It is not recursive: a function that is handed a
+`Held` never calls one that makes one.
+
+**The log.** Pieces of 64 KiB, of which the last 4 MiB are kept, whoever has read them: it knows no readers and waits for none. So a game
+that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
+everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
+and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written at its end alone, and
+is held by whoever reads it.
+
+**Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
+written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees
+fewer here (what a loop counted, a line that writes one score several times, what another dimension wrote in one loop). Nothing else is
+ever left out or moved.
+
+**Orders** that a client or a line sees are vanilla's: `NameTable` is fastutil's hash map place for place - objectives and holders at a load of
+a half, teams at three quarters -, a team's members a `HashSet`. Its `down()` is what a list is made of (`objectives list`, what a newcomer is
+told), its `up()` a stream (`*`, the file). One list has no order in vanilla either: the scores of one holder (`players list <who>`), whose map
+goes by the objects' identities.
+
+**Whom an argument means** (`score_holders.hpp`): a score holder is any name, so an argument of it is only read - one game runs the line, whomever it
+names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
+line in `Game::selectors_of`.
+
+**A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
+argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
+`allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
+component calls `Scores::resolved` instead of taking the argument's tag. `"*"` is whoever the source is - who typed the line, who opens the book -,
+and in `/tellraw` alone each who reads it; a console, a command block and a sign are nobody. A selector is looked for only where the source may use
+one: a page with one stays as it was written when who opens the book is no operator, and nobody has the entities searched by reading.
+
+**On disk**: `<level-name>/scoreboard.bin`, a version of its own, everything by its name (`scoreboard_file.cpp` has the layout). The hub writes it
+where it writes `world.json`, if anything changed; a game writes what it has counted before it hands over its last state. One that cannot be
+read is an empty scoreboard, and the log says so. A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
+cannot be read is left out, where vanilla would begin with none.
+
+## Teams
+
+What a team is lies in the scoreboard; what follows from being of one is `src/server/records/teams.cpp`, `/team` is
+`src/server/commands/team.cpp`.
+
+- **Whose team somebody is of is asked by row**: `Game::team_of(row)` (`Entity.getTeam`, of what is tame its owner's where it has none of its own,
+  in whichever dimension that one is), a number of `teams_.view->teams` that holds until the next `follow_teams`: nobody keeps one, nor a `team_at`,
+  over anything that may write (a death does: a cube's parts join its team). What is kept is the name. Behind it lies a number by slot
+  (`entity::Teams`, `ents_.teams`): `Store::create`, `set_uuid` and `destroy` keep it for whoever is no player, `seat_player` for who is.
+- **Which question**: `same_team` is `isAlliedTo(team)` and is asked where vanilla compares teams; `allied` is `isAlliedTo(entity)` and has all of it -
+  the team, whose somebody is, an illager's friends, a class's hook `ally`; `sides_with` is what an `ally` hook calls for `super`. Damage is
+  `teams_spare(row, other)`, which is `!doTeamsAllowDamage`, and between players `can_harm_player`, which has the game rule `pvp` too - of whoever
+  is behind the hit (`DamageSource::cause`): who shot, who lit the TNT (`tnt_owner`), whose thorns. A new way to hurt somebody asks what its class
+  asks, and most ask nothing (a skeleton's arrow hurts a skeleton of its team).
+- **Who may push whom** is `pushables_by`, of a box: `EntitySelector.pushableBy` (the push of living things has it in `push_entities`). `pushables_in` is without teams, and right for what
+  vanilla looks for with `isPushable` alone (a wall to a boat, one cart beside another).
+- **Two flags stand in front of all that** (`teams_hold_`, `teams_spare_`: some team has a collision rule, some spares its own) and `ents_.teams.none()`: a
+  server with no teams, or with teams for their colours alone, pays a test a push and a test a hit.
+- **Whoever writes of a team calls `Teams::written`** when it has let go of the scoreboard: this game goes by what was written, and its players are
+  told before anything else is said - the answer to `/team join` names somebody by the team they have joined. The other games find it with their next
+  loop, and ahead of whatever is said to a team there (`Teams::hear`): in one tick somebody may have been joined and spoken to.
+- **A name**: `display_name(row)` is `getDisplayName`, as the team shows it, and what every message takes; `entity_name(row)` is `getName`, for what
+  vanilla asks `getName` or `getPlainTextName` for (a selector's `name=`, a log line, who a cart with a command block is). Of a player who is elsewhere
+  `player_display_name(name, uuid)`. What goes before a name and behind it is in every line that names a member, so no text of a team is more than
+  `kMostTeamText` bytes: `/team` refuses it, and one that came by a file is not shown.
+- **Said to a team, or to all but one**: `Teams::tell_death`, `Teams::message` - this game's players there and then, the others' by `tell_team` (a `Tell` whose
+  audience goes by a team: `TeamTell`, the name, what is said). Who is of it the game that hears it decides.
+- **Who is made of somebody** is of their team by `Teams::hand_on` (`ConversionType.convertCommon`: the old one is of it no more), behind `convert_common`;
+  who is called by somebody by `Teams::join`.
+- **Who is gone for good is of no team, and has no score**: `Scores::gone(g, row)`, which is `Scoreboard.entityRemoved`, and is asked by
+  `remove_entity` behind what the class does of it, and by `remove_item`, `_orb`, `_shot`, `_cloud`, `_item_spawner`. Who leaves with its chunk, with its
+  player (a pearl) or for another dimension stays what it is: `remove_entity(slot, true)`, `remove_shot(slot, true)`. A TNT and an end crystal are
+  gone before they explode, so their team spares nobody; a creeper and a wither explode first.
+- **Nothing here asks what only a client does**: whose name is over a head (`nametagVisibility`), who is seen though invisible, the colour of what glows, the
+  names in the tab list, and that a player's own client does not push. The packets say it, and they are the scoreboard's.
+
+Its scenarios are `tests/integration/scenarios/teams.py`, its steps against vanilla `tools/vanilla/record_steps/teams.py` (`compare.py records_probe -k team`).
 
 ## What blocks say
 
@@ -349,6 +470,12 @@ either: with enough for it it throws (`recipeMatches` casts it to what it is not
 
 (Entered by whoever leaves it out, with why.)
 
+- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
+  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
+  `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
+  (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
+  in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is
+  measured by its bytes, not by the letters of its JSON.
 - The statistics of a vanilla world's players (`stats/<uuid>.json`) are not imported: its players are not.
 - Who is between two dimensions as the server stops has not left: its file is the one it was sent off with, and `leave_game` in it is one less
   than vanilla's.
@@ -358,5 +485,6 @@ either: with enough for it it throws (`recipeMatches` casts it to what it is not
   gateway then is nobody's step into it, and a mob that dies beside a catalyst nobody's kill.
 - **A kill of somebody who has gone to another dimension since**: `getKillCredit` finds a player in whichever level it is, and counts it there.
   Here it is nobody, and so is a bolt's caller, an arrow's shooter and whoever threw an item: a player of another dimension is no row.
+  (The scoreboard keeps a player by its name, so its kill criteria are counted for one who is elsewhere: `Scores::kill_from_afar`.)
 - **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
   has not. No advancement of the jar asks for a player there.

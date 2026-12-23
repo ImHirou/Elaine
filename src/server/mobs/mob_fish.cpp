@@ -7,7 +7,7 @@
 //   Salmon, TropicalFish    finalizeSpawn: its size; its colours, which a school has in common
 //   Pufferfish              tick, aiStep, touch, playerTouch, PufferfishPuffGoal
 // How they swim is docs/conventions/physics.md, "What swims"; what they show and save, how large one is and the bucket it goes
-// into are entity/bucketed.hpp and server/items/mob_buckets.cpp. Left out: teams (doTeamsAllowDamage).
+// into are entity/bucketed.hpp and server/items/mob_buckets.cpp.
 #include <algorithm>
 #include <vector>
 
@@ -290,6 +290,8 @@ struct ClassCode<Fish> {
         for (const entity::Handle who : near) {
             u32 other = g.ents_.resolve(who);
             if (other == kNone || !g.alive(other)) continue;
+            // touch: "if (doTeamsAllowDamage(mob)) {...}"
+            if (const u32 it = g.ents_.resolve(self); it != kNone && g.teams_spare(it, other)) continue;
             if (!g.hurt(other, sting(slot), static_cast<float>(1 + puffed))) continue;
             row = g.ents_.resolve(self);
             if ((other = g.ents_.resolve(who)) != kNone) g.add_effect(other, poison(puffed), row != kNone ? slot : kNone);
@@ -302,7 +304,7 @@ struct ClassCode<Fish> {
     // playerTouch: ...and so a player, whose client is told (it hears the sting by that).
     static void touched(Game& g, u32 row, u32 pi) {
         const i32 puffed = g.figure(row);
-        if (puffed <= 0) return;
+        if (puffed <= 0 || g.teams_spare(row, pi)) return;
         const u32 slot = g.ents_.slot[row];
         const entity::Handle self = g.ents_.handle(row);
         const entity::Cold* c = g.ents_.cold(row);
