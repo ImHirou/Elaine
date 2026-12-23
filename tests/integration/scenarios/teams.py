@@ -303,7 +303,8 @@ def teams_spare_their_own(srv: Server):
             assert hurt_by_her("Bob")["translate"] == "commands.damage.success"
             _teams_all(a, "join reds Bob", "modify reds friendlyFire true")
 
-    # ---- an arrow of hers, from behind him: through him, or into him
+    # ---- an arrow of hers, from behind him: through him, or into him. (Which she is told by a sound of her own: a game_event.)
+    a.ignore = a.ignore | {"game_event"}
     owner = "Owner:[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
     for spares in (True, False):
         run_command(a, f"team modify reds friendlyFire {str(not spares).lower()}")
@@ -395,7 +396,9 @@ def teams_mobs_take_no_aim_at_their_own(srv: Server):
     x, y, z = SPAWN
     _teams_all(a, "add reds", "add blues", "join reds Alice")
     change_mode(a, "gamemode survival")
-    after = lambda e: "NearestAttackableTargetGoal" in _running(a, e)      # noqa: E731
+    # (A client is told of a mob's goals, not of what gives it a target: Mob.registerDebugValues has the goalSelector alone. Who has one
+    # attacks it.)
+    after = lambda e: "ZombieAttackGoal" in _running(a, e)      # noqa: E731
     zombies = {team: _mob(a, "kZombie", f"summon zombie {x + 8} {y} {z + dz} {{{NO_SPEED},OnGround:1b{team and f',Team:{team}'}}}")
                for team, dz in (("", -3), ("reds", 0), ("blues", 3))}
     assert _until(a, lambda: after(zombies[""]) and after(zombies["blues"]), 200) is not None, {t: _running(a, e) for t, e in zombies.items()}
@@ -418,11 +421,9 @@ def teams_mobs_take_no_aim_at_their_own(srv: Server):
     change_mode(a, "gamemode survival")
     step_game(a, 3)
     run_command(a, f"damage {_teams_uuid(hit)} 1 minecraft:player_attack by Alice")
-    # (Whom it was called against it goes for, whether or not a goal of its own finds them.)
-    angry = lambda e: {"HurtByTargetGoal", "NearestAttackableTargetGoal", "ZombieAttackGoal"} & set(_running(a, e))      # noqa: E731
-    assert _until(a, lambda: angry(hit) and angry(other), 200) is not None, (_running(a, hit), _running(a, other))
+    assert _until(a, lambda: after(hit) and after(other), 200) is not None, (_running(a, hit), _running(a, other))
     step_game(a, 100)
-    assert not angry(friend), _running(a, friend)
+    assert not after(friend), _running(a, friend)
 
 
 @test()
@@ -432,16 +433,23 @@ def teams_a_shulker_defends_its_own(srv: Server):
     a = monster_start(srv)
     x, y, z = SPAWN
     _teams_all(a, "add reds")
-    defends = lambda e: "ShulkerDefenseAttackGoal" in _running(a, e)      # noqa: E731
-    _mob(a, "kZombie", f'summon zombie {x + 10} {y} {z - 2} {{{NO_SPEED},OnGround:1b,Health:20f,Team:"reds"}}')
-    alone, its = (_mob(a, "kShulker", f"summon shulker {x + 6.0} {y} {z + dz} {{{more}}}") for dz, more in ((6, ""), (0, 'Team:"reds"')))
+    # (ShulkerAttackGoal.canUse: it has a target. Which it can have by its defence alone: Alice is in creative.)
+    defends = lambda e: "ShulkerAttackGoal" in _running(a, e)      # noqa: E731
+    husk = f"summon husk {x + 10} {y} {z + 2} {{{NO_SPEED},OnGround:1b}}"
+    _mob(a, "kZombie", f'summon zombie {x + 10} {y} {z - 2} {{{NO_SPEED},OnGround:1b,Team:"reds"}}')
+    its = _mob(a, "kShulker", f'summon shulker {x + 6} {y} {z} {{Team:"reds"}}')
     step_game(a, 120)
-    assert not defends(its) and not defends(alone), (_running(a, its), _running(a, alone))
+    assert not defends(its), _running(a, its)
     # A husk that is of no team.
-    _mob(a, "kHusk", f"summon husk {x + 10} {y} {z + 2} {{{NO_SPEED},OnGround:1b}}")
+    _mob(a, "kHusk", husk)
     assert _until(a, lambda: defends(its), 200) is not None, _running(a, its)
     assert _until(a, lambda: of_type(a, "kShulkerBullet"), 200) is not None, "it shoots"
-    step_game(a, 60)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+    # One of no team, by itself: a shulker is an Enemy too, and the other would be after it.
+    _mob(a, "kHusk", husk)
+    alone = _mob(a, "kShulker", f"summon shulker {x + 6} {y} {z}")
+    step_game(a, 200)
     assert not defends(alone), _running(a, alone)
 
 
@@ -719,6 +727,7 @@ def teams_spare_by_who_lit_a_tnt(srv: Server):
     c.send("move_player_pos", struct.pack(">dddB", x, y, z + 3, 1))
     settle(a, b, c, ticks=64)       # (whoever has just come cannot be hurt for a while)
     run_command(a, "fill 2 -61 2 18 -61 18 obsidian")
+    pass_ticks((b, c), lambda got: all(sum(who is cl and name == "section_blocks_update" for who, name, _ in got) == 4 for cl in (b, c)))
     _teams_all(a, "add reds", "add blues", "join reds Alice", "join reds Bob", "join blues Carol", "modify reds friendlyFire false")
     run_command(a, "effect give @a minecraft:resistance 1000 3")
 
