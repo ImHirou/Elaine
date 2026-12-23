@@ -38423,10 +38423,11 @@ def nothing_spawns_in_a_trial_chamber():
 @test()
 def a_fortress_has_its_own_monsters():
     """In the pieces of a fortress, and on nether bricks anywhere in the box around them all (NaturalSpawner.mobsAt,
-    isInNetherFortressBounds), blazes, wither skeletons, skeletons and zombified piglins come by themselves, and nobody of the
-    wastes about it but these last; on netherrack in that box, and on bricks beside it, it is the wastes' own - no other. Four
+    isInNetherFortressBounds), blazes, wither skeletons, skeletons, zombified piglins and magma cubes come by themselves, and nobody of
+    the wastes about it but these last two; on netherrack in that box, and on bricks beside it, it is the wastes' own - no other. Four
     floors in a nether of nothing, whose chunks were told of the boxes while the server was away: they are in a chunk's file."""
-    FORTRESS, WASTES = {"kBlaze", "kWitherSkeleton", "kSkeleton", "kZombifiedPiglin"}, {"kPiglin", "kEnderman", "kZombifiedPiglin"}
+    FORTRESS = {"kBlaze", "kWitherSkeleton", "kSkeleton", "kZombifiedPiglin", "kMagmaCube"}
+    WASTES = {"kPiglin", "kEnderman", "kZombifiedPiglin", "kGhast", "kMagmaCube"}
     # Each fourteen blocks a side, two chunks from the next, and thirty-two and more from Alice (24 is too near).
     floors = {(-4, 0): ("nether_bricks", FORTRESS), (-2, 0): ("netherrack", FORTRESS), (0, 0): ("netherrack", WASTES),
               (2, 0): ("nether_bricks", WASTES)}
