@@ -78,6 +78,8 @@ PoseSize Game::long_jump_size(u32 row) const {
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
+    // LivingEntity.getDimensions: "pose == Pose.SLEEPING ? SLEEPING_DIMENSIONS : ..." - whatever it is, and at any age.
+    if (UNLIKELY(ents_.pose[row] == gen::pose::kSleeping)) return pose_size(gen::pose::kSleeping);
     if (const auto fn = hooks_of(ents_.type[row]).size; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (UNLIKELY(ents_.type[row] == entity_type::kAreaEffectCloud)) {
         // AreaEffectCloud.getDimensions: "EntityDimensions.scalable(getRadius() * 2.0f, 0.5f)" - whose eyes are at 0.85 of that.

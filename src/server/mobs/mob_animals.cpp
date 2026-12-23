@@ -639,6 +639,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         lead = held;
         lead.angular_momentum = 0;
     }
+    // "from.getSleepingPos().ifPresent(to::setSleepingPos)" - and not its pose: a witch made of who slept stands, and is asleep.
+    if (UNLIKELY(sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
     // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
     if (ents_.effects.any(old_slot)) {
         std::vector<entity::Effect> had;

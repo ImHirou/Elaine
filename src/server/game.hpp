@@ -2006,11 +2006,13 @@ class Game {
     bool jumps_small(u32 row) const {
         return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
     }
-    // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
-    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
-    // (as wide as it is now), of a salmon and a pufferfish? What size that is, size_of says.
+    // Is its body of another size than its type's for any reason: a young one's, that of one that sleeps (LivingEntity's
+    // SLEEPING_DIMENSIONS), of a camel that lies (Pose.SITTING), of a sniffer that digs (Sniffer.getDefaultDimensions), of a goat
+    // that jumps far, of a shulker (as far as it is open), of a cloud (as wide as it is now), of a salmon and a pufferfish? What
+    // size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
+               ents_.pose[row] == proto::gen::pose::kSleeping ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
                ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]) ||
@@ -5033,8 +5035,15 @@ class Game {
     void reset_position(u32 pi);
     void go_back(u32 pi);
     bool moved_too_quickly(u32 pi, const double to[3]);
-    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
-    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
+    // ...and whoever else sleeps: a villager, and what a tag says does.
+    double sleep_height(proto::BlockPos at) const;
+    bool put_to_bed(u32 row, proto::BlockPos bed);
+    bool lie_down(u32 row, proto::BlockPos bed);
+    void get_up(u32 row);
+    void tick_lying(u32 slot, bool first_tick);
+    u32 villager_in_bed(proto::BlockPos bed) const;
+    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, const PoseSize& size, double out[3]) const;
+    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, const PoseSize& size, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
                               u32 dimension = kNone);
     bool respawn_chunks_ready(proto::BlockPos pos);

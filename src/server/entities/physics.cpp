@@ -502,6 +502,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         else
             speeds_until_ = 0;
     }
+    if (!thought && UNLIKELY(sleeping(row))) {  // (server/blocks/beds.cpp)
+        tick_lying(slot, movers_[slot].body.first_tick);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
@@ -517,9 +521,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         UNLIKELY(own_code.picks_up != nullptr) || (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot));
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer, a goat and whoever's
     // class says how large it is that of what they do: its thought may have the first lie down to dig, or get up, the second
-    // begin a long jump or end one, and the rest of this tick is that body's (Entity.refreshDimensions), below.
-    const bool resizes =
-        UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat || own_code.size != nullptr);
+    // begin a long jump or end one, and the rest of this tick is that body's (Entity.refreshDimensions), below. (And a villager's
+    // has it lie down in its bed.)
+    const bool resizes = UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat ||
+                                  ents_.type[row] == entity_type::kVillager || own_code.size != nullptr);
     const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
@@ -723,6 +728,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             !(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
             ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
         ents_.head_yaw[row] = self.head_yaw;
+        if (UNLIKELY(sleeping(row))) ents_.pitch[row] = 0.0f;  // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)"
     }
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
@@ -1048,7 +1054,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;       // (and no player by another: see above)
+        if (other < np && row < np) continue;  // (and no player by another: see above)
+        if (UNLIKELY(ents_.pose[other] == pose::kSleeping) && sleeping(other)) continue;
         if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;

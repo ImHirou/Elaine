@@ -1550,6 +1550,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", ((ents_.shared_flags[row] >> entity::shared_flag::kFallFlying) & 1) != 0);
+        if (sleeping(row)) {  // "getSleepingPos().ifPresent(pos -> output.store("sleeping_pos", BlockPos.CODEC, pos))"
+            const BlockPos bed = unpack_block_pos(ents_.sleeping_pos(row));
+            w.put_int_array("sleeping_pos", {{bed.x, bed.y, bed.z}});
+        }
         nbt::Doc unread;  // (what nothing here reads of one without a mind may have its brain in it: below)
         if (c.unread.empty() || unread.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
             !unread.root().get("Brain"))

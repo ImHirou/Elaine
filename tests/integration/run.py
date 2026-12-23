@@ -47188,10 +47188,11 @@ ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
-    # - and Mob's lead, by who holds it and by the fence, and its home
+    # - and Mob's lead, by who holds it and by the fence, and its home; and LivingEntity's bed
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
             "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"', "leash": "{UUID: [I; 1, 2, 3, 4]}"},
-    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7"},
+    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7",
+            "sleeping_pos": "[I; 1, -60, 3]"},
     "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000", "IsChickenJockey": "1b"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},

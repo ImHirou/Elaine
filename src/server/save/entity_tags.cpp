@@ -290,6 +290,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric()) c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
+        // "input.read("sleeping_pos", BlockPos.CODEC).ifPresentOrElse(.., this::clearSleepingPos)": it lies there from its first
+        // tick on. (One so far off that no packet could say it is no bed's place: vanilla has it up again a tick later.)
+        if (i32 bed[3]; three_ints(tag.get("sleeping_pos"), bed))
+            if (const u64 at = pack_block_pos(bed[0], bed[1], bed[2]); unpack_block_pos(at) == BlockPos{bed[0], bed[1], bed[2]})
+                c.bits |= cold::kSleeping, c.sleeping_pos = at;
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
         out.has_hurt_by = uuid_of(tag.get("last_hurt_by_mob"), out.hurt_by);
@@ -827,6 +832,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
     if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    // LivingEntity.readAdditionalSaveData, of one that sleeps: "setSleepingPos(pos); entityData.set(DATA_POSE, Pose.SLEEPING)" -
+    // and of one that had ticks before it is put to its bed, or gets up, at once, and not in its first (tick_lying: beds.cpp).
+    if (UNLIKELY(c.bits & cold::kSleeping)) {
+        ents_.set_pose(row, proto::gen::pose::kSleeping);
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::living_entity::kSleepingPos;
+    }
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
@@ -887,6 +898,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (affected) load_effects(row, std::move(effects));
     of_its_class();
+    if (const u32 its = ents_.by_slot(slot);
+        its != kNone && UNLIKELY(sleeping(its)) && slot < movers_.size() && !movers_[slot].body.first_tick)
+        tick_lying(slot, true);
     wake(slot);
 }
 
@@ -1240,6 +1254,10 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (!c->data.empty()) w.put_raw("data", nbt::kCompound, {c->data.data() + 1, c->data.size() - 1});
     if (info.living && c->health >= 0.0f) w.put_float("Health", c->health);
     if (info.living && c->absorption != 0.0f) w.put_float("AbsorptionAmount", c->absorption);
+    if (c->bits & cold::kSleeping) {  // BlockPos.CODEC
+        const BlockPos bed = unpack_block_pos(c->sleeping_pos);
+        w.put_int_array("sleeping_pos", {{bed.x, bed.y, bed.z}});
+    }
     if (std::any_of(std::begin(c->worn), std::end(c->worn), [](const ItemStack& s) { return !s.empty(); })) {
         w.begin_compound("equipment");
         for (u32 slot = 0; slot < equip::kCount; ++slot) {
