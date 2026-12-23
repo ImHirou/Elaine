@@ -54,7 +54,7 @@
 //     VarInt n + n bytes   what it sat on, if nobody else did who is a player (RootVehicle); n = 0: nothing. u8 the version of a
 //             chunk's entities, the uuid of whom of them it sat on itself (Attach), then the vehicle and whoever else
 //             rides it as a chunk's bytes have them (server/save/persist.cpp)                         not before version 16
-//     u8      1: a raid omen came of a place (ServerPlayer.raidOmenPosition), then i32 x3 the block; else 0  - not before version 17
+//     u8      1: where a raid omen came of (ServerPlayer.raidOmenPosition), i32 x3 the block; 0: none  not before version 17
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves

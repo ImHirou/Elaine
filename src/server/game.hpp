@@ -2158,7 +2158,7 @@ class Game {
     void set_patrol_leader(u32 row, bool leads);
     void set_patrol_target(u32 row, proto::BlockPos to);
     void find_patrol_target(u32 row, proto::BlockPos from);  // (from: where it is)
-    void witch_goals_step(u32 row);  // Witch.aiStep's first lines: its two target goals (goals_raid.cpp)
+    void witch_goals_step(u32 row);                          // Witch.aiStep's first lines: its two target goals (goals_raid.cpp)
     // Raids.createOrExtendRaid: what comes of a player's raid omen, at the place it was had. Null: no raid.
     Raid* create_or_extend_raid(u32 pi, proto::BlockPos at);
     // ...and what a raid does by itself.
@@ -2185,10 +2185,10 @@ class Game {
     bool ticks_entities_at(proto::BlockPos pos) const;  // ServerLevel.isPositionEntityTicking
     bool chunks_about(i32 x, i32 z, i32 reach) const;   // LevelReader.hasChunksAt, of a square about a column
     template <class F>
-    void raiders_in(const world::Aabb& area, F&& f);         // (goals_raid.cpp)
-    proto::BlockPos on_the_ground(proto::BlockPos p) const;  // LevelReader.getHeightmapPos(MOTION_BLOCKING_NO_LEAVES, pos)
+    void raiders_in(const world::Aabb& area, F&& f);           // (goals_raid.cpp)
+    proto::BlockPos on_the_ground(proto::BlockPos p) const;    // LevelReader.getHeightmapPos(MOTION_BLOCKING_NO_LEAVES, pos)
     proto::BlockPos village_middle(proto::BlockPos at) const;  // of createOrExtendRaid: the middle of what is held about a place
-    void move_raid_centre(Raid& r);  // moveRaidCenterToNearbyVillageSection
+    void move_raid_centre(Raid& r);                            // moveRaidCenterToNearbyVillageSection
     void load_raids();
     void save_raids();
     std::vector<std::unique_ptr<Raid>> raids_;  // in the order they began; each stays where it is (its bar's address)
