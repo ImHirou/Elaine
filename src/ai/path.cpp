@@ -329,7 +329,8 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
             const u32 neighbor = neighbors[i];
             Node& to = s.nodes[neighbor];
             const Node& at = s.nodes[current];
-            const float step = distance(at.x, at.y, at.z, to.x, to.y, to.z);
+            const i32 from_y = UNLIKELY(who.level_steps) ? to.y : at.y;
+            const float step = distance(at.x, from_y, at.z, to.x, to.y, to.z);
             to.walked = at.walked + step;  // (written whether the node is taken or not: an operator is shown it)
             const float tentative = at.g + step + to.malus;
             if (to.walked < ask.max_length && (to.heap_idx < 0 || tentative < to.g)) {

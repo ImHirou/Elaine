@@ -195,6 +195,12 @@ def wolf_armor_takes_the_hits(srv: Server):
     step_game(a, 1)
     assert wolf.equipment[BODY][2] == {"kDamage": 3} and server_menu(a)[37] == plain("kArmadilloScute", 2), (wolf.equipment, a.slots[37])
     assert _hears_of(a, "kItemWolfArmorRepair") == [(1.0, 1.0)], a.sounds
+    # ...and at the next it is as good as new: nothing is said of a damage. A third finds nothing to mend, and it stands up.
+    _use_on(a, wolf, None)
+    step_game(a, 1)
+    assert wolf.equipment[BODY] == plain("kWolfArmor") and server_menu(a)[37] == plain("kArmadilloScute", 1), (wolf.equipment, a.slots[37])
+    _use_on(a, wolf, None)
+    assert server_menu(a)[37] == plain("kArmadilloScute", 1) and _wolf_tag(a, "w", "Sitting") == "0b", a.slots[37]
 
     # Shears: Bob's, and hers.
     known = set(of_type(a, "kItem"))
@@ -206,7 +212,7 @@ def wolf_armor_takes_the_hits(srv: Server):
     _use_on(a, wolf, None)
     step_game(a, 1)
     (lies,) = set(of_type(a, "kItem")) - known
-    assert not wolf.equipment and a.entities[lies].data[mc.ITEM_DATA["kItem"]][1] == (I["kWolfArmor"], 1, {"kDamage": 3}), wolf.equipment
+    assert not wolf.equipment and a.entities[lies].data[mc.ITEM_DATA["kItem"]][1] == plain("kWolfArmor"), wolf.equipment
     # ...and a hit that is more than the armor holds: it is gone, and the wolf none the worse.
     whole = _wolf(a, 1, -3, f'{WOLF_HERS},Health:40f,equipment:{{body:{{id:"minecraft:wolf_armor",count:1}}}},Tags:["b"]')
     step_game(a, 1)

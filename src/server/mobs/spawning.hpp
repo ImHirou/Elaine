@@ -36,6 +36,7 @@ enum class SpawnReason : u8 {
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
     kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
     kEvent,         // ...and of a raid's wave (EVENT: Raid.joinRaid), of which a raider's class asks
+    kTriggered,     // a warden that a shrieker calls up (TRIGGERED), of which its class asks
 };
 
 // SpawnUtil.Strategy: on what Game::try_spawn_mob puts somebody.
@@ -92,7 +93,8 @@ inline double potential_energy_change(std::span<const SpawnCharge> there, proto:
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish, kAxolotl } kind = kNone;
     u8 size = 0;  // AgeableMobGroupData.groupSize
-    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1; 0: AgeableMobGroupData(false) (mob_animals.cpp)
+    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's and a rabbit's group, 1; 0: AgeableMobGroupData(false)
+    // (mob_animals.cpp)
     float baby_chance = 0.05f;
     bool baby = false;  // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
@@ -103,7 +105,9 @@ struct SpawnGroup {
     bool unplaced = false;
     proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
-    i16 coat = -1;  // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type: every one of a herd has the first one's
+    // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type, RabbitGroupData.variant: every one of a herd has the
+    // first one's
+    i16 coat = -1;
     u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
     // SchoolSpawnGroupData.leader, as an entity handle: whom the others of a school swim behind; TropicalFishGroupData.variant
     // (mob_fish.cpp)

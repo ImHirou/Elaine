@@ -45,9 +45,8 @@ class in `gen_spawning.SCHOOLS`: a salmon's five, else a fish's eight). A tropic
 
 **What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
-with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category of which nothing can come where the
-dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
+with the types there are. (A warden, which no biome lists, is a sculk shrieker's to call: `game-events.md`.) A category of which
+nothing can come where the dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
 `Game::spawn_categories_` has those that a biome or a structure of some chunk lists that has been in this world
 (`natural_categories`, as each enters it), with a type that is made - so no bat is looked for in the nether, whatever its chunks were
 made or imported with.
@@ -147,8 +146,8 @@ animals when it first ticks (`Dimension::to_spawn`, also in a game that stands s
 drawn from the seed and the chunk's place (`WorldgenRandom.setDecorationSeed`): **they are vanilla's own herds**, as
 long as every creature of the biome has its rules entered - a type that has not is drawn as one that found no place,
 and what follows it in that chunk is another draw than vanilla's. A type whose rules are entered and that has no mind
-(a rabbit) is drawn exactly and not made. What a herd has in common is its `SpawnGroup`: horses the first one's coat, each with
-markings of its own, llamas theirs, each as strong as it is drawn. A zombie horse comes by night, as a monster does (its rule is a
+is drawn exactly and not made. What a herd has in common is its `SpawnGroup`: horses the first one's coat, each with
+markings of its own, rabbits theirs - and every one of them behind the first is a young one (`baby_chance` 1) -, llamas theirs, each as strong as it is drawn. A zombie horse comes by night, as a monster does (its rule is a
 monster's), and goes like one: `stays` is off for it alone of the horses. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty). In a dimension with a
 roof a place is looked for under it (`under_the_roof`): the first block below the first air, itself - lava, in which a strider spawns,
 and ground, in which what spawns on the ground has no room.
@@ -227,7 +226,7 @@ marks it updated (`world_.block_changed`) or changes its block.
 wandering trader -, each tick as `tickChunks` ends (behind the random ticks), where the rule `spawn_mobs` is on; what they are handed
 is `spawn_enemies_`. Each is a struct of `CustomSpawners` (its numbers, `Game::custom_spawners_`) and one function in a file of its own
 (`spawner_phantoms.cpp`, `spawner_patrols.cpp`, `spawner_cats.cpp`, `village_siege.cpp`, `spawner_trader.cpp`): whoever writes one fills
-these two. What a spawner saves goes where the world's other files are written (`Game::save_time`).
+these two. What a spawner saves goes where the world's other files are written (`Game::save_time`). (A patrol: `raids.md`, "A patrol".)
 `Game::spawn_type(type, pos, reason)` is `EntityType.spawn(level, pos, reason)`: one at the foot of a block, turned any way, finished
 and heard - and nothing asked of the place.
 

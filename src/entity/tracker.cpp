@@ -434,6 +434,10 @@ u32 Tracker::non_default(u32 e) const {
         if (c->stingers) mask |= bit_of(ed::living_entity::kStingerCount);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (c->score != 0 && e < s_.players()) mask |= bit_of(ed::player::kScore);
+        if (UNLIKELY((c->shoulder_parrot[0] | c->shoulder_parrot[1]) != 0)) {
+            if (c->shoulder_parrot[0]) mask |= bit_of(ed::player::kShoulderParrotLeft);
+            if (c->shoulder_parrot[1]) mask |= bit_of(ed::player::kShoulderParrotRight);
+        }
         if (s_.type[e] == entity_type::kArmorStand) {
             if (c->bits & (cold::kShowArms | cold::kNoBasePlate | cold::kMarker)) mask |= bit_of(ed::armor_stand::kClientFlags);
             for (u32 i = 0; i < 6; ++i)
@@ -1018,6 +1022,13 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
         p = cb::put_entity_float(p, ed::player::kPlayerAbsorption, s_.absorption(e));
     if (UNLIKELY(mask & bit_of(ed::player::kScore)) && e < s_.players())
         p = cb::put_entity_varint(p, ed::player::kScore, ed::serializer::kInt, static_cast<u32>(s_.score(e)));
+    // OPTIONAL_UNSIGNED_INT: "ByteBufCodecs.VAR_INT", what it is and one, and 0 for none.
+    for (u32 side = 0; side < 2; ++side)
+        if (UNLIKELY(mask & bit_of(ed::player::kShoulderParrotLeft + side)) && e < s_.players()) {
+            const Cold* worn = s_.cold(e);
+            p = cb::put_entity_varint(p, ed::player::kShoulderParrotLeft + side, ed::serializer::kOptionalUnsignedInt,
+                                      worn ? worn->shoulder_parrot[side] : 0);
+        }
     return p;
 }
 
@@ -1387,6 +1398,9 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         // owner it does not know, or is no player: recreateFromPacket.)
         const u32 owner = s_.resolve(s_.shot_owner(e));
         data = static_cast<u32>(s_.net_id(owner != kNone && !(s_.flags[owner] & flag::kGone) ? owner : e));
+    } else if (UNLIKELY(s_.type[e] == entity_type::kWarden)) {
+        // (Warden.getAddEntityPacket: "hasPose(Pose.EMERGING) ? 1 : 0" - its client has it come up from the first.)
+        data = s_.pose[e] == pose::kEmerging ? 1 : 0;
     }
     double at[3] = {t.bx, t.by, t.bz};
     if (UNLIKELY(hangs(s_.type[e]))) {

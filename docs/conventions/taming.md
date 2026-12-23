@@ -77,3 +77,25 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
 4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
    among the keys kept unread (`kUnread`, entity_tags.cpp).
 5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.
+
+## On a shoulder
+
+`src/server/mobs/shoulders.cpp`, a function a method of `ServerPlayer`; whoever wants to sit there is a class below
+`ShoulderRidingEntity` - of which there is the parrot.
+
+- **Who sits on a player is no entity**: it is its tag (`Player::shoulders[2]`, the left one first; `saveWithoutId` and its `id`), in no
+  level, with no tick and no id. It is an entity again, of the UUID it had, when it comes off - and anew: what no tag keeps (how long ago
+  it was hurt, where it was going, the hundred ticks before it may sit down again) begins at nought.
+- **`put_on_shoulder(pi, side, tag)` is the one writer** (`setShoulderEntityLeft`, `Right`): with the tag goes what everybody who sees the
+  player is shown, the coat of the parrot it names (`entity::Cold::shoulder_parrot`: DATA_SHOULDER_PARROT_LEFT and `_RIGHT`, a variant and
+  one, 0 for nobody), and whether it is heard (`Shoulder::voice`).
+- **`sit_on_shoulder(pi, row)`** says no to who rides, flies, or stands in water or powder snow, and to a third. The mob is the caller's to
+  take away, behind its own tick (`ParrotOwn::landed`, the class's `after` hook): nothing in the middle of a tick loses its row.
+- **`empty_shoulders(pi)`** (`removeEntitiesOnShoulder`) takes both off, the left one first, seven tenths of a block over the player's feet,
+  and does nothing until twenty-one ticks after the last sat down. Who calls it: a hit, ahead of what the difficulty makes of it - one that
+  hurts nobody in peace has them off -, a death, riptide, becoming a spectator, and the end of the player's tick (`tick_shoulders`: fallen
+  more than half a block, in water or powder snow, flying, asleep). A new way for a player to be thrown about is asked in the jar whether it
+  calls it too. A tick of a player with nobody on it is one test (`Player::shouldered`).
+- **They go where the player goes**: through a portal and into its file with it (`what-is-kept-on-disk.md`, a player's file 17), and it is
+  only in that file that they are, not in a chunk's. Whoever dies within those twenty ticks still has them when it comes back (`restoreFrom` takes both over).
+- Compared by `mob_probe.py -k parrot`; the scenarios are `tests/integration/scenarios/parrot.py`.

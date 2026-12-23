@@ -278,12 +278,15 @@ inline constexpr u8 kIdling = 0, kFeelingHappy = 1, kScenting = 2, kSniffing = 3
 }
 
 struct Cold {
-    std::vector<u8> name;                       // CustomName: a text component as a tag (type, payload); empty: none
-    std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
-    std::vector<std::string> tags;              // Tags (Entity.getTags)
-    float health = -1.0f;                       // LivingEntity's; below 0: its type's maximum
-    float absorption = 0.0f;                    // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
-    i32 score = 0;                              // Player.DATA_SCORE_ID: the experience points it was ever given (a player's)
+    std::vector<u8> name;           // CustomName: a text component as a tag (type, payload); empty: none
+    std::vector<u8> data;           // `data`: a compound of anybody's (CustomData), type and payload; empty: none
+    std::vector<std::string> tags;  // Tags (Entity.getTags)
+    float health = -1.0f;           // LivingEntity's; below 0: its type's maximum
+    float absorption = 0.0f;        // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
+    i32 score = 0;                  // Player.DATA_SCORE_ID: the experience points it was ever given (a player's)
+    // Player.DATA_SHOULDER_PARROT_LEFT, DATA_SHOULDER_PARROT_RIGHT: the variant of the parrot that sits there and one, which is
+    // what the wire has; 0: none (set_shoulder_parrot)
+    u8 shoulder_parrot[2] = {0, 0};
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
     // Mob.dropChances (DropChances): the chance it leaves what it holds or wears in a slot when it dies, by EquipmentSlot -
     // over 1, "preserved": left whoever kills it, and whole (Mob.dropCustomDeathLoot). Of a mob only; nought to
@@ -618,6 +621,15 @@ class Store {
         if (v == score(ei)) return;
         make_cold(ei).score = v;
         dirty[ei] |= 1u << proto::gen::entity_data::player::kScore;
+    }
+    // Player.setShoulderParrotLeft (`side` 0), setShoulderParrotRight: `v`, a Parrot.Variant's id and one, or 0.
+    void set_shoulder_parrot(u32 ei, u32 side, u8 v) {
+        static_assert(proto::gen::entity_data::player::kShoulderParrotRight ==
+                      proto::gen::entity_data::player::kShoulderParrotLeft + 1);
+        const Cold* c = cold(ei);
+        if (v == (c ? c->shoulder_parrot[side] : 0)) return;
+        make_cold(ei).shoulder_parrot[side] = v;
+        dirty[ei] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
     }
     // LivingEntity.getArrowCount / setArrowCount: the arrows that stick in it, as whoever sees it is shown them.
     u32 arrow_count(u32 ei) const {

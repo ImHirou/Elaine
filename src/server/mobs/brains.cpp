@@ -714,10 +714,10 @@ std::string Game::debug_name(u32 row) const {
 }
 
 // DebugBrainDump.takeBrainDump, as DebugBrainDump.STREAM_CODEC writes it: the name; a villager's profession and
-// experience (none); health and the most of it; what it carries; whether it wants a golem (no); a warden's
-// anger (-1); the active activities as a HashSet walks them; the behaviours that run, as Brain.getRunningBehaviors
-// walks them, each by its debugString; a line a memory type it has, sorted; a villager's gossips and the places
-// it knows (none).
+// experience (none); health and the most of it; what it carries; whether it wants a golem (no); a warden's anger, as it
+// was last told (of anybody else -1); the active activities as a HashSet walks them; the behaviours that run, as
+// Brain.getRunningBehaviors walks them, each by its debugString; a line a memory type it has, sorted; a villager's
+// gossips and the places it knows (none).
 void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     ai::Brain& b = *brain_of(const_cast<ai::Mind&>(mind));
     const ai::BrainDef& d = brain_def(b.def);
@@ -839,7 +839,9 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                 carried +=
                     (carried.empty() ? "[" : ", ") + std::to_string(s.count()) + " " + std::string{world::item_name(s.item())};
     if (!carried.empty()) carried += "]";
-    const cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines, {}, carried};
+    cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines, {}, carried};
+    if (UNLIKELY(ents_.type[row] == entity_type::kWarden))
+        dump.anger = static_cast<i32>(ents_.shown(row, gen::entity_data::warden::kClientAngerLevel));  // getClientAngerLevel
     out.commit(dump.encode(out.reserve(dump.bound())));
 }
 

@@ -66,7 +66,7 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
     bool hear[Listeners::kKinds];
     hear[Kind::kSensors] = (how.flags & events::kVibration) && how.frequency != 0;
     hear[Kind::kShriekers] = (how.flags & events::kShriekerHears) != 0;
-    hear[Kind::kCatalysts] = event == events::kEntityDie;         // (CatalystListener hears nothing else)
+    hear[Kind::kCatalysts] = event == events::kEntityDie;  // (CatalystListener hears nothing else)
     hear[Kind::kWardens] = (how.flags & events::kWardenHears) != 0;
     // (An allay's two listeners hear nothing both of them do: a note block is a vibration, a jukebox is told of at once.)
     const bool at_once = event == events::kJukeboxPlay || event == events::kJukeboxStopPlay;
@@ -86,6 +86,19 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
     }
     // (canReceiveVibration of a shrieker: is a player behind it? The same one, whichever of them asks.)
     if (hear[Kind::kShriekers] && !shriekers_mind(who, source)) hear[Kind::kShriekers] = false;
+    // (Somebody who was heard, and is told of again - by a sensor, by who it was -, and has gone since.)
+    const Told told{event, x, y, z, at, who, who == kNone && source && source->living};
+    // What a class is told at once is what it does from there on, and not only heard: an allay that was not told that the music
+    // is over would dance on without it. So that is told whatever this tick, or whoever's packet it is, has had others told
+    // already.
+    if (UNLIKELY(hear[Kind::kAllays] && at_once)) {
+        const MobListener& one = kMobListeners[Kind::kAllays - Listeners::kFirstMob];
+        listeners_.mobs(Kind::kAllays, at.x, at.z, r, [&](u32 slot) {
+            if (mob_in_reach(slot, one, at, r, true)) tell_mob(slot, told);
+            return true;
+        });
+        hear[Kind::kAllays] = false;
+    }
     // (So much of what a client's packets do is told, as so much is heard and seen of it.)
     if (UNLIKELY(!may_be_loud())) return;
     EventSource made;  // (asked of `who` once somebody is near)
@@ -108,17 +121,11 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
     for (const MobListener& one : kMobListeners) {
         const Kind kind = static_cast<Kind>(Listeners::kFirstMob + (&one - kMobListeners));
         if (LIKELY(!hear[kind])) continue;
-        // (Somebody who was heard, and is told of again - by a sensor, by who it was -, and has gone since.)
-        const Told told{event, x, y, z, at, who, who == kNone && source && source->living};
         listeners_.mobs(kind, at.x, at.z, r, [&](u32 slot) {
             if (!may_ask(kAskEar)) return false;
-            if (!mob_in_reach(slot, one, at, r, at_once)) return true;
-            if (at_once) {
-                tell_mob(slot, told);
-            } else {
-                if (!source) made = event_source(who), source = &made;
-                mob_hears(slot, one, told, *source, wool);
-            }
+            if (!mob_in_reach(slot, one, at, r, false)) return true;
+            if (!source) made = event_source(who), source = &made;
+            mob_hears(slot, one, told, *source, wool);
             return true;
         });
     }

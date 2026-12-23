@@ -4,18 +4,22 @@
 //
 // From the 26.3 jar, each function names the method it follows: BellBlock (getStateForPlacement, canSurvive,
 // getConnectedDirection, updateShape, neighborChanged, useWithoutItem, onProjectileHit, onHit, isProperHit,
-// attemptToRing, onExplosionHit), BellBlockEntity (onHit, triggerEvent).
+// attemptToRing, onExplosionHit), BellBlockEntity (onHit, triggerEvent, updateEntities, serverTick, makeRaidersGlow).
 //
 // A ring is its block entity's: a block event (1, the side it was struck on) - which its clients swing it by - and
 // the sound. Its block entity keeps nothing (BellBlockEntity saves nothing of its own) and shows nothing but what it
 // is (the chunk's packet names it, with no tag).
 //
-// What is NOT here: what its tick does on the server - the raiders within 48 blocks that it makes glow, though one of
-// them thinks by now (a vindicator), and the villagers that hear it (HEARD_BELL_TIME), of whom none does (its shaking is
-// the client's to show); the statistic of a bell rung.
+// While it swings, and as long as it remembers who was about, it has a record (Game::RingingBell): whoever hears it - a
+// villager's brain remembers when - and the raiders within 32 blocks, for whom it hums, and which glow two seconds later.
+//
+// What is NOT here: the statistic of a bell rung.
 #include "server/game.hpp"
+#include "server/mobs/behaviors.hpp"
+#include "server/mobs/goals.hpp"
 #include "server/redstone/redstone.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -108,7 +112,115 @@ bool Game::ring_bell(BlockPos pos, u32 dir, u32 by) {
     block_event(pos.x, pos.y, pos.z, kEventRing, static_cast<u8>(dir));  // (Direction.get3DDataValue is its ordinal)
     play_sound(gen::sound::kBlockBellUse, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 2.0f, 1.0f);
     game_event(events::kBlockChange, pos, by);
+    RingingBell& ring = ringing_bell(pos);  // BellBlockEntity.onHit: "if (shaking) ticks = 0; else shaking = true"
+    if (ring.shaking)
+        ring.ticks = 0;
+    else
+        ring.shaking = true;
     return true;
+}
+
+// ---------------------------------------------------------------------------- who hears it (BellBlockEntity)
+
+namespace {
+constexpr i32 kSwings = 50;                     // DURATION
+constexpr i64 kBetweenSearches = 60;            // MIN_TICKS_BETWEEN_SEARCHES
+constexpr i32 kBeforeHum = 5, kHumsFor = 40;    // TICKS_BEFORE_RESONATION, MAX_RESONATION_TICKS
+constexpr double kSearch = 48.0, kHear = 32.0;  // SEARCH_RADIUS and HIGHLIGHT_RAIDERS_RADIUS, HEAR_BELL_RADIUS
+constexpr i32 kGlowFor = 60;                    // GLOW_DURATION
+}  // namespace
+
+// The record of a bell that is rung: made where it has none, as a block entity that nobody rang yet is.
+Game::RingingBell& Game::ringing_bell(BlockPos pos) {
+    for (RingingBell& b : bells_)
+        if (b.pos == pos) return b;
+    RingingBell& b = bells_.emplace_back();
+    b.pos = pos;
+    return b;
+}
+
+// "entity.isAlive() && !entity.isRemoved() && pos.closerToCenterThan(entity.position(), distance)": its row, or kNone.
+u32 Game::hears_bell(const RingingBell& bell, entity::Handle who, double distance) const {
+    const u32 row = ents_.resolve(who);
+    if (row == kNone || !alive(row)) return kNone;
+    const double dx = bell.pos.x + 0.5 - ents_.x[row], dy = bell.pos.y + 0.5 - ents_.y[row], dz = bell.pos.z + 0.5 - ents_.z[row];
+    return dx * dx + dy * dy + dz * dz < distance * distance ? row : kNone;
+}
+
+// triggerEvent, of a ring: it looks who is about it - at most once in three seconds -, everybody near enough remembers the ring
+// (HEARD_BELL_TIME, in a brain that has that), and it begins anew. (Of all that lives about it only those are kept of whom
+// anything is asked: who has such a brain, and #raiders - the types of a Raider's class, gen_raids holds the tag to that.)
+void Game::bell_rings(BlockPos pos) {
+    RingingBell& b = ringing_bell(pos);
+    const auto ears = [&](u32 row, auto&& f) {
+        ai::Mind* m = mind_of(ents_.slot[row]);
+        ai::Brain* brain = m ? brain_of(*m) : nullptr;
+        if (brain == nullptr) return false;
+        const ai::BrainDef& d = brain_def(brain->def);
+        if (d.type->slot_of[mobs::kMemoryHeardBellTime] == mobs::kNoSlot) return false;
+        f(*brain, d);
+        return true;
+    };
+    if (const i64 now = static_cast<i64>(time_); !b.looked || now > b.searched + kBetweenSearches) {
+        b.looked = true, b.searched = now;
+        living_in({{pos.x - kSearch, pos.y - kSearch, pos.z - kSearch},
+                   {pos.x + 1.0 + kSearch, pos.y + 1.0 + kSearch, pos.z + 1.0 + kSearch}},
+                  b.near);
+        std::erase_if(b.near, [&](entity::Handle who) {
+            const u32 row = ents_.resolve(who);
+            return !listed(mobs::kRaiders, ents_.type[row]) && !ears(row, [](ai::Brain&, const ai::BrainDef&) {});
+        });
+    }
+    for (const entity::Handle who : b.near)
+        if (const u32 row = hears_bell(b, who, kHear); row != kNone)
+            ears(row, [&](ai::Brain& brain, const ai::BrainDef& d) {
+                ai::set_time(brain, d, mobs::kMemoryHeardBellTime, static_cast<i64>(time_));
+            });
+    b.resonation_ticks = b.ticks = 0;
+    b.shaking = true;
+}
+
+// serverTick, of those that were rung: a bell that has swung for five ticks hums if a raider is near, and when it has hummed for
+// forty every raider about it is seen through the walls for three seconds.
+void Game::tick_bells() {
+    const auto raider = [&](const RingingBell& b, entity::Handle who, double distance) {
+        const u32 row = hears_bell(b, who, distance);
+        return row != kNone && listed(mobs::kRaiders, ents_.type[row]) ? row : kNone;
+    };
+    for (usize i = 0; i < bells_.size();) {
+        RingingBell& b = bells_[i];
+        const world::Chunk* chunk = world_.find(b.pos.x >> 4, b.pos.z >> 4);
+        const bool there = chunk && world::block_info_of(world_.block(b.pos.x, b.pos.y, b.pos.z)).kind == block_kind::kBell;
+        if (there && !chunk->ticking) {  // (Level.shouldTickBlocksAt: it waits)
+            ++i;
+            continue;
+        }
+        if (there) {
+            if (b.shaking) ++b.ticks;
+            if (b.ticks >= kSwings) b.shaking = false, b.ticks = 0;
+            if (b.ticks >= kBeforeHum && b.resonation_ticks == 0 &&
+                std::any_of(b.near.begin(), b.near.end(), [&](entity::Handle who) { return raider(b, who, kHear) != kNone; })) {
+                b.resonating = true;
+                play_sound(gen::sound::kBlockBellResonate, cb::Sound::kSourceBlocks, b.pos.x + 0.5, b.pos.y + 0.5, b.pos.z + 0.5,
+                           1.0f, 1.0f);
+            }
+            if (b.resonating && b.resonation_ticks < kHumsFor) {
+                ++b.resonation_ticks;
+            } else if (b.resonating) {  // makeRaidersGlow
+                for (const entity::Handle who : b.near)
+                    if (const u32 row = raider(b, who, kSearch); row != kNone)
+                        add_effect(row, entity::Effect{kGlowFor, static_cast<u8>(gen::effect::kGlowing), 0});
+                b.resonating = false;
+            }
+            // (The next ring looks about it anew, whatever is remembered of this one: there is nothing more to it.)
+            if (b.shaking || b.resonating || static_cast<i64>(time_) <= b.searched + kBetweenSearches) {
+                ++i;
+                continue;
+            }
+        }
+        if (i + 1 != bells_.size()) b = std::move(bells_.back());
+        bells_.pop_back();
+    }
 }
 
 // BellBlock.isProperHit: struck on a side, below its top fifth (where its frame is) - and on the floor on a side it

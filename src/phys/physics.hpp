@@ -290,7 +290,8 @@ inline constexpr Kind kCloud = [] {
     return k;
 }();
 inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
-// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp): a current pushes them no more than a cloud.
+// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp). That no current pushes them is ours, as with a cloud: they do not override
+// isPushedByFluid, but a velocity takes them nowhere, and `/data get` alone would show it.
 inline constexpr Kind kFangs = [] {
     Kind k{0.5f, 0.8f, 0.0f, 0.0, 0.500001f, false};
     k.pushed_by_fluid = false;
@@ -582,9 +583,9 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
 // LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
 // panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
-// Body::needs_sync, by which whoever sees it is told. (Of one that
-// sprints, Kind::sprints, a push the way it looks as well: `yaw`.)
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw = 0.0f);
+// Body::needs_sync, by which whoever sees it is told. (Of one that sprints, Kind::sprints, a push the way it looks as well:
+// `yaw`.) `multiplier`: getJumpPower(multiplier)'s, of who jumps as high as it wants to (a rabbit).
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw = 0.0f, float multiplier = 1.0f);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 
@@ -736,6 +737,11 @@ struct Steer {
     // is pushed a tenth of a block ahead by its jump.
     bool pushes_off = false;
     u8 no_jump_delay = 0;
+    // Rabbit.getJumpPower: how fast this jump goes up, in tenths of a block a tick, where any other's is its JUMP_STRENGTH, 0.42
+    // ("super.getJumpPower(baseJumpPower / 0.42f)") - 0: as any other's. And what of its push is up, in halves
+    // (Rabbit.jumpFromGround: "new Vec3(0.0, isBaby() ? 0.5 : 1.5, 1.0)").
+    u8 jump_tenths = 0;
+    u8 pushes_up = 0;
     // getInputVector: an input this short moves nothing ("lengthSqr() < 1.0E-7").
     bool moves() const {
         const double x = static_cast<double>(xxa), y = static_cast<double>(yya), z = static_cast<double>(zza);

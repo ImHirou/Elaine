@@ -20,17 +20,22 @@ def test_vex_comes_through_a_wall_and_hits(srv: Server):
     vex = _mob(a, "kVex", f"summon vex {x + 6} {y + 2} {z}")
     assert vex.equipment[MAINHAND][:2] == (I["kIronSword"], 1), vex.equipment
     assert _entity_tag(a, "@e[type=vex,limit=1]", "drop_chances").replace(" ", "") == "{mainhand:0.0f}"
-    run_command(a, "kill @e[type=vex]")
-    step_game(a, 22)
-    vex = _mob(a, "kVex", f"summon vex {x + 6} {y + 2} {z} {{equipment:{{mainhand:{{id:iron_sword}}}},{_hurt_by('Alice')}}}")
     change_mode(a, "gamemode survival")
-    had, heard, charged = a.health, len(a.sounds), False
-    for tick in range(200):
-        step_game(a, 1)
-        charged = charged or _vex_charges(vex)
+    # (Whom it does not see it forgets in sixty ticks - TargetGoal's mustSee -, and whether it goes for her before that it draws: one
+    # after the other tries.)
+    for _ in range(12):
+        run_command(a, "kill @e[type=vex]")
+        step_game(a, 22)
+        vex = _mob(a, "kVex", f"summon vex {x + 6} {y + 2} {z} {{equipment:{{mainhand:{{id:iron_sword}}}},{_hurt_by('Alice')}}}")
+        had, heard, charged = a.health, len(a.sounds), False
+        for tick in range(70):
+            step_game(a, 1)
+            charged = charged or _vex_charges(vex)
+            if a.health < had:
+                break
         if a.health < had:
             break
-    assert a.health == had - 9.0, (had, a.health, vex.pos)
+    assert a.health == had - 9.0, (had, a.health, tick, charged, vex.pos)
     assert charged and mc.SOUND["kEntityVexCharge"] in [s[0] for s in a.sounds[heard:]]
     assert _entity_tag(a, "@e[type=vex,limit=1]", "NoGravity") == "1b"
 
@@ -77,8 +82,8 @@ def test_vex_withers_when_its_time_is_up(srv: Server):
 
 @test()
 def test_vex_is_after_whom_its_owner_is_after(srv: Server):
-    """Vex.VexCopyOwnerTargetGoal: a vex whose owner is a zombie goes for the cow that the zombie was hurt by, which it has not seen; one
-    that is nobody's lets the cow be."""
+    """Vex.VexCopyOwnerTargetGoal: a vex whose owner is a zombie goes for the cow that the zombie was hurt by, as no vex does by itself;
+    one that is nobody's lets the cow be."""
     a = monster_start(srv)
     x, y, z = SPAWN
     cow = _mob(a, "kCow", f"summon cow {x + 9} {y} {z} {{NoAI:1b,Tags:[cow]}}")
@@ -86,13 +91,15 @@ def test_vex_is_after_whom_its_owner_is_after(srv: Server):
     ints = _entity_tag(a, "@e[type=zombie,limit=1]", "UUID").replace(" ", "")
     owned = _mob(a, "kVex", f"summon vex {x + 4} {y + 5} {z} {{owner:{ints}}}")
     wild = _mob(a, "kVex", f"summon vex {x + 4} {y + 5} {z + 2}")
-    step_game(a, 6)
-    assert "VexCopyOwnerTargetGoal" in _running(a, owned), _running(a, owned)
-    assert "VexCopyOwnerTargetGoal" not in _running(a, wild), _running(a, wild)
     health = lambda: float(_entity_tag(a, "@e[tag=cow,limit=1]", "Health").rstrip("f"))
-    for _ in range(200):
+    charged = False
+    for _ in range(300):
         step_game(a, 1)
+        # (Who charges has a target: VexChargeAttackGoal.canUse. Which of its goals for one runs, no client is told.)
+        assert "VexChargeAttackGoal" not in _running(a, wild), "it is after somebody"
+        charged = charged or "VexChargeAttackGoal" in _running(a, owned)
         if health() < 10:
             break
+    assert charged
     # (Four of its own: it has no sword, for a tag made it - and the zombie, which does not move, hits nobody five blocks off.)
     assert health() == 6.0 and zombie.id in a.entities, health()

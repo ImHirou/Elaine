@@ -87,6 +87,8 @@ ALWAYS_INLINE void nav_stop(Nav& nav, PathPool& pool) {
 // stop for this one must not give it back. nav_take: start has it - the navigation's to take or to drop.
 ALWAYS_INLINE void nav_lend(Nav& nav, Path* path) { nav.lent = path && path == nav.path ? path : nullptr; }
 ALWAYS_INLINE void nav_take(Nav& nav) { nav.lent = nullptr; }
+// "getPath().getNextEntityPos(mob)": where the node it goes to next would have it. Of a navigation that is not done().
+void nav_next_pos(const Nav& nav, const Self& self, double out[3]);
 // PathNavigation.setSpeedModifier
 ALWAYS_INLINE void nav_set_speed(Nav& nav, double speed_modifier) { nav.speed_modifier = speed_modifier; }
 
