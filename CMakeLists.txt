@@ -270,6 +270,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/fluids.cpp
   src/server/game.cpp
   src/server/game_events.cpp
+  src/server/game_rules.cpp
   src/server/vibrations.cpp
   src/server/travel.cpp
   src/server/portals.cpp
