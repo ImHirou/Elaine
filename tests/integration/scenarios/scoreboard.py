@@ -380,6 +380,40 @@ def scoreboard_trigger(srv: Server):
         _board(a, "players enable @a home")
         assert typed(line) == [tr(f"commands.trigger.{said}.success", home, int(line.split()[-1]))]
         assert _value(b, "Bob", "home") == value, b.scores
+    # ---- who is no player triggers nothing, and is told so before anybody asks which objective
+    since = len(srv.read_log())
+    srv.console("trigger nothing")
+    srv.wait_log("A player is required to run this command here", since=since)
+    run_command(a, 'setblock 8 -60 12 repeating_command_block{auto:1b,Command:"trigger nothing"}', ticks=6)
+    assert "permissions.requires.player" in block_data(srv, (8, -60, 12), "LastOutput")
+
+
+@test()
+def scoreboard_counts_for_who_is_elsewhere(srv: Server):
+    """A kill is theirs who hurt it last, though they have gone to another dimension since; and an objective that keeps its names
+    up to date says what whoever is counted is called."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    pig = "damage @e[type=pig,limit=1] %d minecraft:player_attack by Alice"
+    for line in ("objectives add plain totalKillCount", "objectives add kills totalKillCount", "objectives modify kills displayautoupdate true",
+                 "objectives setdisplay list plain", "objectives setdisplay sidebar kills"):
+        _board(a, line)
+    run_command(a, "summon pig 8 -60 12 {NoAI:1b}")
+    run_command(a, pig % 100)
+    pass_ticks((a, b), lambda got: _value(b, "Alice", "kills") == 1)
+    assert b.scores[("Alice", "kills")]["display"] == player_name("Alice") and b.scores[("Alice", "plain")]["display"] is None, b.scores
+    pass_ticks((a, b), lambda got: not of_type(a, "kPig"))
+    # (In a world that stands: who hurt it is forgotten after a hundred of its own ticks.)
+    run_command(a, "tick freeze")
+    run_command(a, "summon pig 8 -60 12 {NoAI:1b}")
+    run_command(a, pig % 1)
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    assert _value(a, "Alice", "kills") == 1, a.scores
+    reaches(a, "kill @e[type=pig]", (b,))
+    pass_ticks((a, b), lambda got: _value(a, "Alice", "kills") == _value(b, "Alice", "kills") == 2)
+    assert a.scores == b.scores and a.scores[("Alice", "kills")]["display"] == player_name("Alice"), (a.scores, b.scores)
 
 
 @test()
@@ -413,6 +447,59 @@ def scoreboard_in_a_text(srv: Server):
         run_command(a, f'setblock 8 -60 {12 + op} oak_sign{{allow_op_features:{op}b,front_text:{{messages:[{{score:{{name:"Alice",objective:"x"}}}},"","",""]}}}}')
         said = said_one(a, f"data get block 8 -60 {12 + op} front_text.messages[0]")
         assert ("score" in str(said)) == (op == 0), said
+    # ---- "*" is whoever the source is: who types the line, from wherever it is run; a console and a sign are nobody
+    star = '{score:{name:"*",objective:"x"}}'
+    _board(a, "players set Alice x 8")
+    run_command(a, f'bossbar set bar name ["",{star}]')
+    assert said_one(a, "bossbar list")["with"][1]["with"][0]["extra"] == [red(8)]
+    _board(a, f"objectives add own dummy {star}")
+    reaches(a, f"execute in minecraft:the_nether run scoreboard objectives add far dummy {star}", (b,))
+    srv.console(f"scoreboard objectives add nobodys dummy {star}")
+    srv.typed()
+    settle(a, b)
+    a.mark_chat_read()
+    for slot, name in (("list", "own"), ("sidebar", "far"), ("below_name", "nobodys")):
+        _board(a, f"objectives setdisplay {slot} {name}")
+    assert [a.objectives[name]["title"] for name in ("own", "far", "nobodys")] == [red(8), red(8), ""], a.objectives
+    run_command(a, f'setblock 8 -60 14 oak_sign{{allow_op_features:1b,front_text:{{messages:[{star},"","",""]}}}}')
+    said = said_one(a, "data get block 8 -60 14 front_text.messages[0]")
+    assert "score" not in str(said) and "8" not in str(said["with"][-1]), said
+
+
+@test()
+def scoreboard_in_a_book(srv: Server):
+    """A page has the scores there are when its book is opened, or laid on a lectern; "*" is who does that. Who is no operator names
+    nobody by a selector - such a page stays as it was written, as one does whose selector names several -, but for a lectern, which
+    asks as a game master."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    for line in ("objectives add x dummy", "players set Alice x 3", "players set Bob x 4"):
+        _board(a, line)
+    names = ("Alice", "*", "@a[name=Alice]", "@a", "#nobody")
+    written = [{"score": {"name": name, "objective": "x"}} for name in names]
+
+    def takes(c: Client) -> None:
+        """The book, written and not resolved, in the first slot of the hotbar."""
+        pages = b"".join(mc.nbt(page) + b"\x00" for page in written)
+        give_stack(c, 36, "kWrittenBook", {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(0) + varint(len(written)) + pages + b"\x00"})
+        hold(c, 0)
+        settle(c)
+
+    def pages(stack) -> list:
+        book = stack[2]["kWrittenBookContent"]
+        assert book["resolved"] is True, book
+        return [text for text, _ in book["pages"]]
+    for c, seq, want in ((a, 1, ["3", "3", "3", written[3], ""]), (b, 1, ["3", "4", written[2], written[3], ""])):
+        takes(c)
+        use(c, seq, 0.0, 0.0)
+        settle(c)
+        assert c.books_opened == [0] and pages(c.slots[36]) == want, c.slots[36]
+    run_command(a, "setblock 8 -60 11 lectern")
+    takes(b)
+    for seq in (2, 3):                                          # laid on it, and its screen
+        click(b, (8, -60, 11), 2, seq=seq, cursor=(0.5, 0.5, 0.0))
+        settle(b)
+    assert b.window and b.window["type"] == "kLectern", b.window
+    assert pages(b.window["slots"][0]) == ["3", "4", "3", written[3], ""], b.window
 
 
 @test()
@@ -429,9 +516,59 @@ def scoreboard_of_who_is_gone(srv: Server):
     assert len(a.scores) == 2 and _value(a, pig, "x") == 1, a.scores
     said = _board(a, f"players get {pig} x")[0]
     assert said["with"][0]["translate"] == "entity.minecraft.pig" and said["with"][0]["hover_event"] == {"action": "show_text", "value": pig}, said
+    # ---- a search in no order that wants one looks on past who has not the score
+    _board(a, "players set @e[type=armor_stand] x 5")
+    for n, kind in ((1, "pig"), (5, "armor_stand")):
+        said = _board(a, f"players get @e[tag=p,scores={{x={n}}},limit=1] x")
+        assert said[0]["translate"] == "commands.scoreboard.players.get.success" and said[0]["with"][1] == n, (kind, said)
     _board(a, "players set Bob x 2")
     b.close()
     pass_ticks((a,), lambda got: any(name == "player_info_remove" for _, name, _ in got))
     run_command(a, "kill @e[tag=p]")
     pass_ticks((a,), lambda got: len(a.scores) == 1)
     assert _value(a, "Bob", "x") == 2 and _board(a, "players list") == [tr("commands.scoreboard.players.list.success", 1, "Bob")], a.scores
+
+
+@test(chunk_unload_seconds=1)
+def scoreboard_of_who_is_away(srv: Server):
+    """Who is not there for a while is not gone: a mob whose chunk is put away, and one that is sent to another dimension, keep the
+    scores they have by their UUID; they go when it dies."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    _board(a, "objectives add x dummy")
+    _board(a, "objectives setdisplay sidebar x")
+    pig, here = "00000001-0000-0002-0000-000300000004", "@e[type=pig,distance=..1000,limit=1]"
+    run_command(a, "tp @s 200.5 -60 8.5")
+    for _ in range(100):                                        # (its chunk may not be there yet)
+        said = run_command(a, "summon pig 202.5 -60 8.5 {NoAI:1b,NoGravity:1b,PersistenceRequired:1b,UUID:[I;1,2,3,4]}")["said"]
+        if said and said[0].get("translate") == "commands.summon.success":
+            break
+    else:
+        raise AssertionError(said)
+    _board(a, f"players set {here} x 5")
+    assert _value(a, pig, "x") == 5, a.scores
+    # ---- its chunk is put away, and comes back
+    nobody = [failure(tr("argument.entity.notfound.entity"))]
+    run_command(a, "tp @s 8.5 -60 8.5")
+    for there in (False, True):
+        for _ in range(400):
+            if (run_command(a, f"data get entity {here} Air")["said"] != nobody) == there:
+                break
+        else:
+            raise AssertionError(f"it is {'not ' if there else ''}there yet")
+        settle(a, b)
+        assert _value(a, pig, "x") == _value(b, pig, "x") == 5, (there, a.scores, b.scores)
+        if not there:
+            run_command(a, "tp @s 200.5 -60 8.5")
+    # ---- it goes to where Bob is
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @e[type=pig] 10.5 70 8.5"))
+    pass_ticks((a, b), lambda got: of_type(b, "kPig") and not of_type(a, "kPig"))
+    settle(a, b)
+    assert _value(a, pig, "x") == _value(b, pig, "x") == 5, (a.scores, b.scores)
+    a.send("chat_command", mc.mc_str("kill @e[type=pig]"))
+    pass_ticks((a, b), lambda got: not a.scores and not b.scores)

@@ -20,11 +20,11 @@ using proto::frame_raw;
 
 namespace {
 
-// Mth.ceil(float): "int i = (int)v; return v > (float)i ? i + 1 : i" - with Java's cast, which stops at either end.
+// Mth.ceil(float): "return (int)Math.ceil((double)v)" - with Java's cast, which stops at either end and makes nought of NaN.
 i32 mth_ceil(float v) {
-    if (v != v) return 0;
-    const i32 whole = v >= 2147483648.0f ? INT32_MAX : v <= -2147483648.0f ? INT32_MIN : static_cast<i32>(v);
-    return v > static_cast<float>(whole) ? java_add(whole, 1) : whole;
+    const double up = std::ceil(static_cast<double>(v));
+    if (up != up) return 0;
+    return up >= 2147483647.0 ? INT32_MAX : up <= -2147483648.0 ? INT32_MIN : static_cast<i32>(up);
 }
 
 }  // namespace
@@ -195,48 +195,56 @@ void Game::Scores::tick(Game& g, u32 pi) {
 
 void Game::Scores::death(Game& g, u32 pi) { g.score_add(pi, criterion::kDeathCount, 1); }
 
-// LivingEntity.die, ServerPlayer.die: "killer.awardKillScore(this, source)", what of ServerPlayer.awardKillScore is the
-// scoreboard's. The killer is getKillCredit(): the player whose hit it remembers, in whichever dimension that one is by now -
-// whose score is counted here, by its name -, else who hurt it last, if that is a player.
-void Game::Scores::kill(Game& g, u32 victim) {
-    const Scoreboard& board = g.shared_.scoreboard();
-    const bool player = victim < g.players_.size();
-    // (Nobody counts kills: nobody is looked up.)
-    bool teams = false;
-    for (u32 c = 0; c < std::size(kTeamColors) && !teams; ++c)
-        teams = board.wants(criterion::kTeamKill + c) || board.wants(criterion::kKilledByTeam + c);
-    if (LIKELY(!teams && !board.wants(criterion::kTotalKillCount) && !(player && board.wants(criterion::kPlayerKillCount))))
-        return;
-    const u32 row = Tracks::kill_credit(g, victim);
-    const Roster::Row* away = nullptr;
-    if (row == kNone) {
-        const entity::Ref& by = g.vitals_of(victim).by_player;
-        away = by.some ? g.others_.who(by.id) : nullptr;
-        if (!away) return;
-    } else if (row >= g.players_.size() || row == victim) {  // "if (victim == this) return"
-        return;
+namespace {
+
+// ServerPlayer.handleTeamKill, both ways: what counts for the killer is of the colour of the victim's team, and for the victim of
+// the killer's. `count`: one more of that for the killer, who may be in another dimension.
+template <class Count>
+void count_team_kill(Scoreboard& board, const std::string& killer, const std::string& victim, Count&& count, u8& killers) {
+    killers = Team::kNoColor;
+    bool any = false;  // (nobody counts such: nobody's team is looked up)
+    for (u32 c = 0; c < std::size(kTeamColors) && !any; ++c)
+        any = board.wants(criterion::kTeamKill + c) || board.wants(criterion::kKilledByTeam + c);
+    if (LIKELY(!any)) return;
+    u8 victims;
+    {
+        const Scoreboard::Held held(board);
+        const auto color_of = [&](const std::string& who) {
+            const Team* const team = held.team(held.team_of(who));
+            return team ? team->color : Team::kNoColor;
+        };
+        victims = color_of(victim), killers = color_of(killer);
     }
+    if (victims != Team::kNoColor) count(criterion::kTeamKill + victims);
+}
+
+}  // namespace
+
+void Game::Scores::team_kill(Game& g, u32 killer, u32 victim) {
+    u8 killers;
+    count_team_kill(
+        g.shared_.scoreboard(), name_of(g, killer), name_of(g, victim), [&](criterion::Id of) { g.score_add(killer, of, 1); },
+        killers);
+    if (killers != Team::kNoColor) g.score_add(victim, criterion::kKilledByTeam + killers, 1);
+}
+
+// The same of a killer who has gone to another dimension since (getKillCredit finds a player in any level): all of
+// ServerPlayer.awardKillScore that is the scoreboard's is counted here, by that one's name.
+void Game::Scores::kill_from_afar(Game& g, u32 victim) {
+    const entity::Ref& by = g.vitals_of(victim).by_player;
+    const Roster::Row* const away = by.some ? g.others_.who(by.id) : nullptr;
+    if (LIKELY(!away)) return;
+    Scoreboard& board = g.shared_.scoreboard();
     const auto count = [&](criterion::Id of) {
-        if (row != kNone) return g.score_add(row, of, 1);
         if (!board.wants(of)) return;
         base::ByteBuf called;
         if (board.wants_names(of)) player_display_name(away->name, away->uuid).encode(called);
         g.note_score(away->name, {called.data, called.len}, of, 1, false);
     };
     count(criterion::kTotalKillCount);
-    if (player) count(criterion::kPlayerKillCount);
-    if (LIKELY(!teams)) return;
-    // handleTeamKill(source, target, ...): what counts is of the colour of the target's team
-    u8 victims, killers;
-    {
-        const Scoreboard::Held held(g.shared_.scoreboard());
-        const auto color_of = [&](const std::string& who) {
-            const Team* const team = held.team(held.team_of(who));
-            return team ? team->color : Team::kNoColor;
-        };
-        victims = color_of(name_of(g, victim)), killers = color_of(away ? away->name : name_of(g, row));
-    }
-    if (victims != Team::kNoColor) count(criterion::kTeamKill + victims);
+    if (victim < g.players_.size()) count(criterion::kPlayerKillCount);
+    u8 killers;
+    count_team_kill(board, std::string(away->name), name_of(g, victim), count, killers);
     if (killers != Team::kNoColor) g.score_add(victim, criterion::kKilledByTeam + killers, 1);
 }
 
@@ -397,12 +405,21 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
     if (LIKELY(!text::holds_score(text))) return true;
     nbt::Doc doc;
     if (doc.parse(text, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return true;
-    bool several = false;
+    const char* wrong = nullptr;  // what vanilla throws, at the first that is wrong: the text stays as it was
     const auto shows = [&](const std::string& of, const std::string& objective, base::ByteBuf& out) {
+        nbt::Writer w(out);
+        if (wrong) return w.root(nbt::kString), w.put_string("");
         // findTargetName: whom a selector names - several are an error, nobody is the selector's own text - or the very name
         std::string name = of;
         if (of == "*") {
-            if (reader != kNone) name = name_of(g, reader);
+            // ResolutionContext.Builder.withSource: "this.defaultScoreboardEntity = source.getEntity()", if it is not said who
+            // reads it. (One of another dimension, whose line is run here, has brought who it is.)
+            if (const u32 row = reader != kNone ? reader : g.entity_of(source); row != kNone)
+                name = name_of(g, row);
+            else if (g.remote(source) && source.cart)
+                name = text::uuid_string(source.uuid);
+            else if (g.remote(source) && source.player != cmd::kNone)
+                name = source.name;
         } else {
             cmd::Value v;
             cmd::Error none;
@@ -410,7 +427,13 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
             const bool read = of.starts_with('@') ? cmd::parse_selector(of, at, cmd::Type::kEntities, true, v.selector, none)
                                                   : cmd::parse_score_holder(of, at, false, true, v.text, v.selector, none);
             if (read && at == of.size()) {
+                // EntitySelector.checkPermissions, before anybody is looked for: whoever opens a book need not be allowed to
+                if (v.selector.uses_selector && source.level < cmd::kGamemasters) {
+                    wrong = "argument.entity.selector.not_allowed";
+                    return w.root(nbt::kString), w.put_string("");
+                }
                 v.text = v.selector.uses_selector ? "@" : of;
+                usize found = 0;
                 // (Whom a line's own selectors name everywhere was found before it was run: Invocation::lists.)
                 const cmd::NamedList* list = nullptr;
                 if (in && v.selector.uses_selector)
@@ -420,22 +443,24 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
                             if (part.text == of) list = in->named_for(part.selector);
                     }
                 if (list) {
-                    several |= list->all.size() > 1;
-                    if (list->all.size() == 1)
-                        name = list->all[0].player ? list->all[0].name : text::uuid_string(list->all[0].uuid);
+                    found = list->all.size();
+                    if (found == 1) name = list->all[0].player ? list->all[0].name : text::uuid_string(list->all[0].uuid);
                 } else {
-                    std::vector<ScoreHolder> found;
-                    if (!holders(g, v, source, nullptr, false, found)) {
-                        several |= found.size() > 1;
-                        if (found.size() == 1) name = found[0].name;
+                    std::vector<ScoreHolder> all;
+                    if (!holders(g, v, source, nullptr, false, all)) {
+                        found = all.size();
+                        if (found == 1) name = all[0].name;
                     }
+                }
+                if (found > 1) {
+                    wrong = "argument.entity.toomany";
+                    return w.root(nbt::kString), w.put_string("");
                 }
             }
         }
         // getScore: "scoreInfo.formatValue(objective.numberFormatOrDefault(StyledFormat.NO_STYLE))"; without one, nothing
-        nbt::Writer w(out);
         const Scoreboard::Held held(g.scoreboard());
-        const Score* const score = several ? nullptr : held.score(name, objective);
+        const Score* const score = held.score(name, objective);
         const Objective* const o = held.objective(objective);
         static const NumberFormat kPlain;
         const NumberFormat& format = !score || !o                                  ? kPlain
@@ -461,8 +486,8 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
     };
     base::ByteBuf out;
     const text::Result made = text::resolve_scores(doc.root(), shows, out);
-    if (several) {
-        if (why) *why = Text::translatable("argument.entity.toomany");
+    if (wrong) {
+        if (why) *why = Text::translatable(wrong);
         return false;
     }
     if (made == text::Result::kOk) text.assign(out.data, out.data + out.len);

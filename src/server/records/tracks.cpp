@@ -5,6 +5,7 @@
 
 #include "server/dimensions.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 
 namespace server {
 
@@ -121,8 +122,12 @@ void Game::Tracks::award_kill_score(Game& g, u32 killer, u32 victim, const Damag
     if (player && killer == victim) return;  // ServerPlayer.awardKillScore: "if (victim != this) {...}"
     if (victim < np) Criteria::entity_killed_player(g, victim, killer, blow);  // Entity.awardKillScore
     if (!player) return;
-    // "if (victim instanceof Player) awardStat(Stats.PLAYER_KILLS) else awardStat(Stats.MOB_KILLS)"
+    // KILL_COUNT_ALL; "if (victim instanceof Player) {awardStat(Stats.PLAYER_KILLS); ...KILL_COUNT_PLAYERS} else
+    // awardStat(Stats.MOB_KILLS)"; the teams'
+    g.score_add(killer, criterion::kTotalKillCount, 1);
     g.award_stat(killer, victim < np ? stat::gen::kPlayerKills : stat::gen::kMobKills);
+    if (victim < np) g.score_add(killer, criterion::kPlayerKillCount, 1);
+    Scores::team_kill(g, killer, victim);
     Criteria::player_killed_entity(g, killer, victim, blow);
 }
 

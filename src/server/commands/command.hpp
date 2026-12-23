@@ -303,7 +303,7 @@ struct Source {
     // The game its player, its block, the console is of - the one that carries out what it is answered
     // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
     // travels with its line (server/commands/errand.hpp) names it, and then says who it is without being looked up:
-    // its player's UUID and its name as it is shown (CommandSourceStack.getDisplayName).
+    // its player's UUID, or its cart's, and its name as it is shown (CommandSourceStack.getDisplayName).
     static constexpr u8 kHere = 0xFF;
     u8 home = kHere;
     Uuid uuid{};

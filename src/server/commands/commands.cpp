@@ -2632,8 +2632,8 @@ struct Game::Commands {
     }
 
     // ---- /tellraw <targets> <message>
-    // (ComponentUtils.resolve fills in what a component asks the server for - selectors, scores,
-    // NBT; a component that holds such is not read here, so there is nothing to fill in.)
+    // (ComponentUtils.resolve fills in what a component asks the server for: a score. One that holds a selector or NBT is not
+    // read here, so there is nothing of those to fill in.)
     static i32 tellraw(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;

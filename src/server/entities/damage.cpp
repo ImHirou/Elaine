@@ -33,6 +33,7 @@
 //   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
 //     they are in a new vanilla world - teams;
 //   * a kill whose killer has gone to another dimension since: vanilla finds them there and counts it (Tracks::kill_credit).
+//     The scoreboard's part of it is counted (Scores::kill_from_afar).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -923,13 +924,14 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
-    Scores::kill(*this, row);  // "killer.awardKillScore(this, source)"
     // LivingEntity.die: "LivingEntity killer = getKillCredit(); if (killer != null) killer.awardKillScore(this, source)" -
     // whoever is to be credited, which need not be who dealt this hit.
     entity::Handle credited = 0;
     if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) {
         credited = ents_.handle(killer);
         Tracks::award_kill_score(*this, killer, row, source);
+    } else {
+        Scores::kill_from_afar(*this, row);
     }
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
@@ -1630,14 +1632,15 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
-    Scores::death(*this, pi);  // ServerPlayer.die: DEATH_COUNT, then who did it: "killer.awardKillScore(this, source)"
-    Scores::kill(*this, pi);
+    Scores::death(*this, pi);  // DEATH_COUNT
     // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));
     // killer.awardKillScore(this, source); createWitherRose(killer); }"
     if (const u32 killer = Tracks::kill_credit(*this, pi); killer != kNone) {
         award_stat(pi, stat::killed_by(ents_.type[killer]));
         Tracks::award_kill_score(*this, killer, pi, source);
         create_wither_rose(pi, killer);
+    } else {
+        Scores::kill_from_afar(*this, pi);
     }
     entity_event(pi, cb::EntityEvent::kDeath);
     award_stat(pi, stat::gen::kDeaths);

@@ -290,6 +290,7 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
             base::ByteBuf shown;
             display_name(cart).encode(shown);
             e->source.shown.assign(shown.data, shown.data + shown.len);
+            e->source.uuid = ents_.uuid[cart];
         }
     }
     box_.send(kHub, MailKind::kErrand, {}, std::move(e));
