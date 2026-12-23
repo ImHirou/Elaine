@@ -284,7 +284,7 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 
 // RandomStrollGoal.canUse, as WaterAvoidingRandomStrollGoal's above, with its own getPosition: "DefaultRandomPos.getPos(mob,
 // 10, 7)" - in water or out. (Every one that is built checks the mob's no action time; its interval is the row's: the 120 of
-// DEFAULT_INTERVAL, a strider's 60.)
+// DEFAULT_INTERVAL, or what its class says.)
 bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
@@ -297,7 +297,7 @@ bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {
 }
 
 // MoveTowardsRestrictionGoal.canUse: it is not within its home, and goes to a place that lies towards the middle of that. (Of
-// those that are built a blaze has it, which nobody leads: a home is a tag's to give it.)
+// a blaze, which nobody leads, a home is a tag's to give; an elder guardian gives itself one.)
 bool Goals::towards_home_can_use(T& t, const Row&, void* state) {
     if (t.self.within_home(BlockPos{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)})) return false;
     StrollState& s = *static_cast<StrollState*>(state);

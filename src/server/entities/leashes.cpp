@@ -169,7 +169,7 @@ bool Game::let_go(u32 slot, bool item) {
     const entity::Handle holder = lead->at == entity::Lead::kHeld ? lead->holder : 0;
     ents_.leads.drop(slot);
     led_asked_.drop(slot);
-    ents_.homes.drop(slot);  // Mob.onLeashRemoved: clearHome
+    clear_home(slot);  // Mob.onLeashRemoved
     u32 row = ents_.by_slot(slot);
     // spawnAtLocation(level, Items.LEAD)
     if (item) spawn_item(ItemStack(gen::item::kLead, 1), ents_.x[row], ents_.y[row], ents_.z[row], 10);
@@ -271,12 +271,12 @@ u32 Game::lead_holder(u32 slot) {
     return holder;
 }
 
+void Game::set_home(u32 slot, BlockPos at, i32 radius) { ents_.homes.make(slot) = {{at.x, at.y, at.z}, radius}; }
+void Game::clear_home(u32 slot) { ents_.homes.drop(slot); }
+
 // PathfinderMob.whenLeashedTo: "setHomeTo(leashHolder.blockPosition(), (int) leashElasticDistance() - 1)".
 void Game::home_at_holder(u32 slot, u32 holder, const double elastic) {
-    const BlockPos at = block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]);
-    entity::Home& home = ents_.homes.make(slot);
-    home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
-    home.radius = static_cast<i32>(elastic) - 1;
+    set_home(slot, block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]), static_cast<i32>(elastic) - 1);
 }
 
 // Leashable.tickLeash, of one that moves: `m` is its motion as its base tick left it. Rows and Movers may have moved.

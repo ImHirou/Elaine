@@ -36,7 +36,9 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
 - **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
   yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
-- **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
+- **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
+  holder, while there is one - and a mob may give itself one that no lead has to do with (an elder guardian's, sixteen about where it
+  first was). A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in

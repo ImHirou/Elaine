@@ -1921,6 +1921,9 @@ class Game {
     void lead_snaps(u32 slot);
     u32 lead_holder(u32 slot);
     void home_at_holder(u32 slot, u32 holder, double elastic);
+    // Mob.setHomeTo, clearHome: what a mob may not stray from (`radius`: any but -1, which is no home).
+    void set_home(u32 slot, proto::BlockPos at, i32 radius);
+    void clear_home(u32 slot);
     void tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m);
     void tick_still_leads();
     void still_turning(u32 slot) {  // Mob.stopInPlace: resetAngularLeashMomentum
@@ -3432,6 +3435,8 @@ class Game {
     // what the entity's data shows.
     bool can_be_affected(u32 row, u32 effect) const;
     bool add_effect(u32 row, entity::Effect e, u32 source_slot = kNone);
+    std::span<const u32> effect_on_players_around(u32 source, const double at[3], double radius, const entity::Effect& e,
+                                                  i32 limit);
     void effect_started(u32 row, const entity::Effect& e);
     bool remove_effect(u32 row, u32 effect);
     bool remove_all_effects(u32 row);
@@ -5905,6 +5910,7 @@ class Game {
     };
     std::vector<ArmSwing> arm_swings_;
     std::vector<u32> push_scratch_;
+    std::vector<u32> effect_given_;                               // effect_on_players_around's answer
     std::vector<entity::Handle> sleep_scratch_;                   // start_sleep_in_bed: what lives near a bed
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
