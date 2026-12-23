@@ -120,7 +120,7 @@ long as the server runs. An entity that comes to be wider than its type - a slim
 of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 
 **Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
-(`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
+(`gather_near`; `living_in` for the ones that touch it): an elder guardian or a mannequin is hurt like anybody. It is not thrown:
 `push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
 
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what

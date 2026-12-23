@@ -236,12 +236,12 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
 // ---------------------------------------------------------------------------- what lies by a mob
 
 // Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`, the caller's to ask): every item whose box touches its
-// own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1)), that may be picked up by now, is one it
-// wants or does not. NoAI does not stop it. True: it took something.
-bool Game::pick_up_loot(u32 slot) {
+// own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1) - and `up` and down, of the one class that says
+// otherwise), that may be picked up by now, is one it wants or does not. NoAI does not stop it. True: it took something.
+bool Game::pick_up_loot(u32 slot, double up) {
     if (LIKELY(item_slot_.empty())) return false;
     u32 row = ents_.by_slot(slot);
-    const world::Aabb area = world::inflated(box_of(row), 1.0, 0.0, 1.0);
+    const world::Aabb area = world::inflated(box_of(row), 1.0, up, 1.0);
     // (The cells are by where an item stands; its box reaches half its width further: EntityTypes.ITEM, 0.25.)
     constexpr double kHalf = 0.125;
     item_scratch_.clear();
@@ -303,9 +303,14 @@ pickup::Bases Game::pickup_bases(u32 slot) const {
 bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     const ItemStack found = ents_.item[ents_.by_slot(lies)];
     const u32 count = equip_if_possible(slot, found, bases);
-    if (count == 0) return false;
-    // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
-    const u32 row = ents_.by_slot(slot), item_row = ents_.by_slot(lies);
+    if (count != 0) take_item(ents_.by_slot(slot), lies, count);
+    return count != 0;
+}
+
+// LivingEntity.take(entity, count), of so many of what lies there, which are the mob's now: whoever sees the item sees it go to
+// it.
+void Game::take_item(u32 row, u32 lies, u32 count) {
+    const u32 item_row = ents_.by_slot(lies);
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
     tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
@@ -313,7 +318,6 @@ bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     // it takes that many off it by the packet)
     ents_.item[item_row].shrink(count);
     if (ents_.item[item_row].empty()) remove_item(lies);
-    return true;
 }
 
 // Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the

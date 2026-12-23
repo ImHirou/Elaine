@@ -38930,8 +38930,8 @@ def a_blast_finds_what_there_is_of_a_mob(srv: Server):
 
 @test()
 def what_nothing_moves_is_hurt_like_the_others(srv: Server):
-    """What nothing here moves yet - an allay, an elder guardian: who an outpost and a monument come with - is found by whatever
-    looks for who lives about a place: a creeper's blast (ServerExplosion.hurtEntities), of which one allay dies and one that is
+    """What nothing here moves yet - a mannequin, an elder guardian, who a monument comes with - is found by whatever looks for who
+    lives about a place: a creeper's blast (ServerExplosion.hurtEntities), of which one mannequin dies and one that is
     hardy loses what two blocks leave of it; a sweep beside the pig that is hit (Player.doSweepAttack), a point; and an anvil that
     comes down on it (FallingBlockEntity.causeFallDamage). But nothing throws it, where it would never come down: it is told no
     velocity but that it has none (hurtMarked), and stands where it stood - and the pig beside it is thrown."""
@@ -38948,10 +38948,10 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
         assert mob.pos == at, mob.pos
 
     # A creeper lit by hand whose fuse is a tick long. Its power, three, reaches six blocks: two off, with nothing between, an
-    # entity loses ((1 - 2 / 6) ** 2 + (1 - 2 / 6)) / 2 * 7 * 6 + 1 of its points - and an allay has twenty.
+    # entity loses ((1 - 2 / 6) ** 2 + (1 - 2 / 6)) / 2 * 7 * 6 + 1 of its points - and a mannequin has twenty.
     cx, cz, mark = x + 8, z + 4, len(a.entity_log)
-    frail = _mob(a, "kAllay", f'summon allay {cx + 2} {y} {cz} {{Tags:["frail"]}}')
-    firm = _mob(a, "kAllay", f'summon allay {cx - 2} {y} {cz} {{Tags:["firm"],{hardy}}}')
+    frail = _mob(a, "kMannequin", f'summon mannequin {cx + 2} {y} {cz} {{Tags:["frail"]}}')
+    firm = _mob(a, "kMannequin", f'summon mannequin {cx - 2} {y} {cz} {{Tags:["firm"],{hardy}}}')
     run_command(a, f"summon creeper {cx} {y} {cz} {{Fuse:1s,ignited:1b,{NO_SPEED}}}")
     step_game(a, 2)
     assert len(a.explosions) == 1 and abs(100.0 - left("firm") - 24.3333) < 1e-3, (a.explosions, left("firm"))
@@ -38959,12 +38959,12 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
     stands("firm", firm, (cx - 2, y, cz), mark)
     step_game(a, 20)
     assert frail.id not in a.entities and firm.id in a.entities
-    # A rested sword in the hand of one who stands, at a pig two blocks off; the allay is a block beside that.
+    # A rested sword in the hand of one who stands, at a pig two blocks off; the mannequin is a block beside that.
     give(a, 36, mc.ITEM["kIronSword"])
     hold(a, 0)
     a.send("move_player_status_only", b"\x01")
     pig = _mob(a, "kPig", f'summon pig {x + 2} {y} {z} {{Tags:["pig"],{hardy}}}')
-    beside = _mob(a, "kAllay", f'summon allay {x + 2} {y} {z + 1} {{Tags:["beside"],{hardy}}}')
+    beside = _mob(a, "kMannequin", f'summon mannequin {x + 2} {y} {z + 1} {{Tags:["beside"],{hardy}}}')
     settle(a, ticks=30)
     mark = len(a.entity_log)
     a.send_together(("attack", varint(pig.id)), ("punch",))
@@ -47295,7 +47295,7 @@ OWN_KEYS = {
                    "Johnny": "1b"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
+    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
@@ -47311,7 +47311,9 @@ OWN_KEYS = {
             "CollarColor": "4b"},
     "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
-    "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
+    "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
+              "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
+                          'game_event: "minecraft:note_block_play"}}',
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
     "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},

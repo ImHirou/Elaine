@@ -202,6 +202,12 @@ struct ClassHooks {
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+    // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
+    // `drops`')
+    std::span<const item::ItemStack> (*inventory)(const Game& g, u32 row) = nullptr;
+    // equipmentHasChanged(previous, current), of a slot: false, whoever sees it is told nothing of another stack there, and what
+    // that gives its attributes it has not
+    bool (*other_equipment)(const item::ItemStack& was, const item::ItemStack& now) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

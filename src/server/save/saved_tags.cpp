@@ -25,6 +25,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/save/persist.hpp"
@@ -1575,8 +1576,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
     }
-    if (info.mob) {  // ---- Mob
-        w.put_byte("CanPickUpLoot", (c.bits & cold::kPickUpLoot) != 0);
+    if (info.mob) {                                     // ---- Mob
+        const auto picks_up = hooks_of(type).picks_up;  // (an allay's: by what it holds)
+        w.put_byte("CanPickUpLoot", picks_up ? picks_up(*this, row) : (c.bits & cold::kPickUpLoot) != 0);
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
         write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)

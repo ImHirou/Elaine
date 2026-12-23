@@ -2241,9 +2241,10 @@ class Game {
     void equip_from_table(u32 slot, const EquipmentTable& table);
     void drop_preserved_equipment(u32 row);
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
-    bool pick_up_loot(u32 slot);
+    bool pick_up_loot(u32 slot, double up = 0.0);
     pickup::Bases pickup_bases(u32 slot) const;
     bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
+    void take_item(u32 row, u32 lies, u32 count);                       // LivingEntity.take, and what is left of it
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool may_hold(u32 row, const ItemStack& stack) const;
     bool can_use_slot(u32 row, u32 slot) const;
@@ -5733,7 +5734,7 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
-    // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
+    // ...and where what nothing moves is - a mannequin, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
