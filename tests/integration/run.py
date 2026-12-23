@@ -29498,7 +29498,8 @@ def experience_orbs(srv: Server):
     assert not orbs() and a.xp[1] == 26 and server_menu(a)[36][2]["kDamage"] == 4, (a.xp, server_menu(a)[36])
     said("summon experience_orb ~ ~ ~ {Value:7}")
     settle(a, ticks=4)
-    assert not orbs() and a.xp[1] == 31 and server_menu(a)[36][2].get("kDamage", 0) == 0, (a.xp, server_menu(a)[36])
+    # (...and what is mended whole has no damage of its own any more: PatchedDataComponentMap.set.)
+    assert not orbs() and a.xp[1] == 31 and "kDamage" not in server_menu(a)[36][2], (a.xp, server_menu(a)[36])
 
 
 @test()
