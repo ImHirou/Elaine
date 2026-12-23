@@ -88,6 +88,13 @@ The whole of them; AGENTS.md has the gate.
   to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest; one that fills cores and measures nothing
   (a world of terrain, `many_players`) is `@test(heavy=True)`: after the pool, two at a time on eight threads. A client joins with the smallest view (`join()`'s
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
+- **What comes by a draw is waited for, and as the very thing that is asserted.** A mob strolls, looks about it and comes into
+  the world in a tick of its own choosing. So a scenario waits for what it asks for (`until`), not for what is as a rule
+  beside it: near a stick is not at play with it, and there is not seen - a view ends three chunks from who looks. And what
+  is laid down for one mob has gone before another comes that would look at it. One that hangs on a draw fails one time in
+  twenty, or in a hundred, and then each run of all of them has two or three: a new one is run forty times by itself before
+  it is called done (a loop around `run.py <exe> -k <name>`, four side by side), and one that failed once is read and
+  mended, not run until it passes. (Why it failed stands above its `FAIL` line.)
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
   Undefined behaviour is a failure there: run.py starts the server, and `tools/check.py` the unit tests, with
