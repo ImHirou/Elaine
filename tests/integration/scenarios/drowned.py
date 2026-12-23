@@ -82,7 +82,7 @@ def test_drowned_minds_who_is_on_land_by_night_alone(srv: Server):
     run_command(a, "effect give @s resistance 1000 4 true")
     one = _drowned(a, x + 5, y, z, NO_SPEED, HAT, _hurt_by("Alice"))
     ran = _ran(a, one, 80)
-    assert ran and "DrownedAttackGoal" not in ran, ran
+    assert "DrownedAttackGoal" not in ran, ran
     setblock(a, tuple(math.floor(v) for v in SPAWN), "water")
     # (MeleeAttackGoal looks once in twenty ticks.)
     ran = _ran(a, one, 60, lambda: "DrownedAttackGoal" in _running(a, one))

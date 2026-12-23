@@ -97,8 +97,8 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
 
 ## Who comes on whom
 
-A mob's `finalizeSpawn` may make another and sit on it, or have it sit there: `server/mobs/jockeys.cpp`, called from `finalize_monster` (one with
-a mind), `finalize_zombie_body` (a drowned, a zombie villager) and `finalize_spawn` at the place its class has among the draws. All of it goes by
+A mob's `finalizeSpawn` may make another and sit on it, or have it sit there: `server/mobs/jockeys.cpp`, called from `finalize_monster`,
+`finalize_spawn` and a class's own `finalize` (a drowned's: `mob_drowned.cpp`) at the place its class has among the draws. All of it goes by
 slot: whoever calls one of these asks for the row again.
 
 | Who | Draws | Made |
@@ -106,7 +106,7 @@ slot: whoever calls one of these asks for the row again.
 | A young zombie of any kind (`come_on_chicken`; not where `SpawnGroup::can_spawn_jockey` says no) | 0.05: a chicken within five blocks sideways and three up or down that nobody rides (`chicken_near`: the first by section, `jockeys::before`), if there is one; else 0.05 | a chicken, `JOCKEY` |
 | A spider, not a cave spider (`carry_skeleton`) | `nextInt(100) == 0` | a skeleton, for the reason the spider came |
 | A husk that comes by itself, where a camel husk has room (`come_on_camel_husk`; each of a group) | 0.1 | a spear in its hand; a camel husk (`force`), a parched behind it |
-| A drowned that comes by itself (`come_on_nautilus`; none does yet) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
+| A drowned that comes by itself (`come_on_nautilus`) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
 | A zombie horse that comes by itself (`carry_zombie`) | - | a zombie, whatever it held a spear in its hand |
 | A strider | `mob_strider.cpp` | a zombified piglin with a saddle and a stick, or a young strider |
 
