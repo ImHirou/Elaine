@@ -259,7 +259,8 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     Game& g = t.g;
     // "getNearestEntity(getEntitiesOfClass(avoidClass, mob.getBoundingBox().inflate(maxDist, 3.0, maxDist), e -> true),
     // avoidEntityTargeting, mob, mob.getX(), mob.getY(), mob.getZ())": forCombat().range(maxDist), and of a player
-    // none who is a spectator or has everything (no class that is built is avoided as a player).
+    // none who is a spectator or has everything - which forCombat asks already (canAttack): a fish whose goal is given
+    // NO_SPECTATORS alone minds a creative player no more than another does, and nobody in peace.
     const double reach = static_cast<double>(row.f[0]);
     Game::Targeting how;
     how.combat = true;
@@ -269,10 +270,15 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
         area.max[2] += reach;
     // kSelectNotScared - Spider's "!armadillo.isScared()": one that hides scares no spider.
     const bool not_scared = (row.opts & mobs::kSelectNotScared) != 0;
-    const u32 found =
-        g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z, [&](u32 who) {
-            return (!not_scared || g.ents_.state(who) == 0) && (LIKELY(row.select == 0) || named_select(t, row.select, who));
-        });
+    const std::span<const unsigned short> types{mobs::kTypes + row.types, row.type_count};
+    const auto minded = [&](u32 who) {
+        return (!not_scared || g.ents_.state(who) == 0) && (LIKELY(row.select == 0) || named_select(t, row.select, who));
+    };
+    // (Of players there is a list, by the chunk they are near: most fish have none of them about, and ask every other tick.)
+    const u32 found = types.size() == 1 && types[0] == entity_type::kPlayer
+                          ? g.nearest_player(t, how, t.self.x, t.self.y, t.self.z,
+                                             [&](u32 pi) { return world::intersects(area, g.box_of(pi)) && minded(pi); })
+                          : g.nearest_of(t, types, area, how, t.self.x, t.self.y, t.self.z, minded);
     if (found == kNone) return false;
     s.to_avoid = g.ents_.handle(found);
     // "DefaultRandomPos.getPosAway(mob, 16, 7, toAvoid.position())" - and not a place nearer to it than the mob is.

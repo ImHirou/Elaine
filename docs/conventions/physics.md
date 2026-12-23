@@ -256,9 +256,11 @@ tick left it, and then its stroke says what it has for the next - the arithmetic
 on, and its clients are told of each. A dolphin's leap, its flop on land, its moistness, and that one with `NoAI` has all its air, are its
 class's too (`server/mobs/mob_dolphin.cpp`).
 
-What is still a class's own, and no row: a fish's flop, and a guardian's on land (`mob_guardians.cpp`: the head of its `aiStep`, the
-hook `acts`). None of all this is recorded: it is held by `tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the probe's steps of
-each of these mobs (`mob_probe.py`, parts `guardians`, `squids`, `dolphin`).
+**What a class does to its body ahead of `super.aiStep()`** is the hook `acts`: behind the base tick, ahead of the thought and the move,
+on the `Motion` and the `Body` the rest of the tick goes by - a fish that lies on land and jumps (`mob_fish.cpp`), a guardian there
+(`mob_guardians.cpp`). A row at rest has no such tick: what `acts` waits for has to keep one from resting, as the fish's fall to the
+ground and its collision do. None of all this is recorded: it is held by `tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the
+probe's steps of each of these mobs (`mob_probe.py`, parts `fish`, `guardians`, `squids`, `dolphin`).
 
 ## A player's velocity
 

@@ -305,7 +305,9 @@ SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 
                 "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
-FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
+# jumpInLiquid: Mob's is phys::jump's own (whether its navigation may float), a bee's is FLIES' `liquid_jump`. A magma cube's is
+# not here (in lava its velocity up is 0.22 and a twentieth of its size, whatever it was): nothing has one jump until it thinks.
+LIQUID_JUMPERS = {"Mob", "Bee", "MagmaCube"}
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop).
 # Their types are left where they are put, as before there was physics - **until they think**: a type is moved from the day every
@@ -391,6 +393,14 @@ NEVER_MOVES = {"Shulker"}
 # keeps it up in lava that is deeper is the tail of its tick (Strider.floatStrider: server/mobs/mob_strider.cpp). Its walks on
 # lava and off it are compared tick by tick (mob_probe.py -k walk -k strider, mount_probe.py -k lava).
 LAVA_WALKERS = {"Strider"}
+# Which classes have a word above for which of the fluid's methods: a class answers for the methods it is entered with, and for no
+# other that it declares (a dolphin was entered for its travelInWater, and its splash was nobody's).
+FLUID_WORDS = {
+    "isPushedByFluid": NOT_PUSHED_BY_FLUID | {"Drowned"},       # (while it swims, by kWaterSwims)
+    "travelInWater": set(WATER_TRAVEL), "getWaterSlowDown": set(WATER_SLOW_DOWN), "getFluidJumpThreshold": EYE_HIGH_JUMP_THRESHOLD,
+    "canStandOnFluid": LAVA_WALKERS, "getLiquidCollisionShape": LAVA_WALKERS, "jumpInLiquid": LIQUID_JUMPERS,
+    "getSwimSplashSound": set(SPLASH), "getSoundSource": set(SOUND_SOURCE) | SOUND_AS_ENTITY,
+}
 # ...and the one whose own way is a line at the head of its travel, which is ported with its mind (gen_mobs.PORTED_MOBS:
 # Camel). Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0.0, 1.0, 0.0));
 # input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
@@ -864,13 +874,8 @@ struct Shape {
         fluid_methods = set(MOVE_METHODS[MOVE_METHODS.index("isPushedByFluid"):])
         if mover in ("kMoverLiving", "kMoverArmorStand"):
             for c in chain:
-                if declared.get(c, set()) & fluid_methods and c not in (
-                        NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
-                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS | DRIFTS):
-                    die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
-                # (...and one that is in a table for something else says nothing of its splash.)
-                if "getSwimSplashSound" in declared.get(c, set()) and c not in SPLASH:
-                    die(f"{name}: {c} has a splash of its own, and SPLASH has no word for it")
+                if unsaid := sorted(m for m in declared.get(c, set()) & fluid_methods if c not in FLUID_WORDS.get(m, ())):
+                    die(f"{name}: {c} declares {unsaid}, and the port has no word for it (gen_physics.FLUID_WORDS)")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
             die(f"{name}: gamedata/entities.json has no eye_height / fire_immune for it - run: mcgen.py gamedata")

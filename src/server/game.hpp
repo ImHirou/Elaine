@@ -2777,6 +2777,7 @@ class Game {
         double range = -1.0;  // below nought: any
         bool combat = false, line_of_sight = true, test_invisible = true;
     };
+    bool can_be_seen(u32 row) const;  // LivingEntity.canBeSeenByAnyone
     bool can_target(const MobTick& t, u32 target, const Targeting& how);
     bool has_line_of_sight(const MobTick& t, u32 target);
     double visibility_percent(u32 target, u32 by_type) const;
@@ -5180,7 +5181,7 @@ class Game {
     i32 figure(u32 row) const;
     void set_figure(u32 row, i32 figure);
     void set_from_bucket(u32 row);
-    void finalize_bucketed(u32 row, bool behind);
+    void finalize_bucketed(u32 row);
     void take_bucketed_components(u32 row, const ItemStack& stack);
     void play_bucketed_ambient(u32 row);
     static void read_bucketed_tag(u32 type, nbt::Tag tag, entity::Cold& c);

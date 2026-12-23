@@ -25284,14 +25284,15 @@ def a_mob_gets_on_a_mob(srv: Server):
 def who_sits_on_what_changes_its_size_sits_as_high_as_that_is(srv: Server):
     """An entity's points go with its size (EntityDimensions.scale: "attachments.scale(...)"): who sits on a salmon or on a pufferfish sits as high
     as that one is - on a new one half as high as its type (Pufferfish.getScale: 0.5, 0.7, 1) -, and a shulker's lid lifts who sits on it
-    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)")."""
+    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)"). (A pufferfish that is blown up stings who sits on it, too: these
+    hens are not hurt.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     wants = {"pufferfish": 0.35, "pufferfish,PuffState:0": 0.35, "pufferfish,PuffState:1": 0.49, "pufferfish,PuffState:2": 0.7,
              "salmon": 0.4, 'salmon,type:"small"': 0.2, 'salmon,type:"large"': 0.6, "shulker": 1.0, "shulker,Peek:100b": 2.0}
     for n, what in enumerate(wants):
         kind, _, tag = what.partition(",")
-        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Tags:[on{n}]')}]"
+        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Invulnerable:1b,Tags:[on{n}]')}]"
         run_command(a, f"summon {kind} {x + 2 * n - 8} {y} {z + 4} {{{STILL},{more}}}")
     step_game(a, 24)
     sits = {what: round(_lies(a, f"@e[tag=on{n},limit=1]")[1] - y, 5) for n, what in enumerate(wants)}
@@ -35168,7 +35169,7 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     step_game(a, 1)
     assert not of_type(a, "kItem"), of_type(a, "kItem")
 
-    # ...and so is what a cod leaves, though nothing here ticks a cod: it is alight while the bolt has it.
+    # ...and so is what a cod leaves.
     cod, _, hurt = struck("kCod", -20, 0, ticks=1)
     assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0, (hurt, cod.data)
     assert items_of(a, "kCookedCod") and not items_of(a, "kCod"), of_type(a, "kItem")
@@ -36819,6 +36820,51 @@ def a_mob_is_heard_to_swim(srv: Server):
             assert all(s[3:] == (f32(0.15), 1.0) for s in heard), heard
         run_command(a, "kill @e[type=!player]")
         step_game(a, 24)
+
+
+@test()
+def who_breathes_water_gasps_out_of_it(srv: Server):
+    """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
+    gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
+    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    axolotl's (isInWaterOrRain), nobody else's."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    who = {}
+    for i, (kind, ai) in enumerate((("nautilus", ""), ("nautilus", "NoAI:1b,"), ("axolotl", ""), ("axolotl", "NoAI:1b,"), ("cod", ""), ("cod", "NoAI:1b,"))):
+        tag = f"{kind}{'_still' if ai else ''}"
+        who[tag] = _mob(a, "k" + kind.capitalize(), f'summon {kind} {x + 4 + 4 * (i // 2)} {y} {z + 4 * (i % 2)} '
+                        f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
+    air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
+    health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
+    still = {"nautilus_still": -18, "axolotl_still": -18}
+    had, hits = health(), len(a.damage_events)
+    step_game(a, 1)
+    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    step_game(a, 1)
+    assert air() == {tag: 0 for tag in who} | still, air()
+    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
+    assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
+        (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
+    step_game(a, 1)
+    assert air() == {tag: -1 for tag in who} | still, air()
+    # ---- into the water: about each of the two that dry out
+    for tag in ("nautilus", "axolotl"):
+        px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
+        run_command(a, f"fill {px - 1} -60 {pz - 1} {px + 1} -60 {pz + 1} water")
+    step_game(a, 1)
+    got = air()
+    assert (got["nautilus"], got["axolotl"]) == (300, 6000), got
+    # ---- the rain, once it has come (Level.isRaining: more than a fifth of it, at a hundredth a tick)
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "weather rain 1d")
+    step_game(a, 40)
+    for i, kind in enumerate(("nautilus", "axolotl")):
+        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+    step_game(a, 3)
+    got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
+    assert got == ["97s", "6000s"], got
 
 
 @test()
@@ -46859,7 +46905,7 @@ def what_a_dispenser_uses_is_heard_of(srv: Server):
 @test()
 def who_is_dead_in_a_bucket_does_not_stay(srv: Server):
     """Bucketable.loadDefaultDataFromBucketTag, "Health": a bucket may hold a fish that has none, as /summon may make one - it dies like
-    any other, twenty ticks long, though nothing here moves it. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
+    any other, twenty ticks long. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
     of any other's."""
     a = wet_start(srv)
     hold(a, 0)
