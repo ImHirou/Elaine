@@ -678,6 +678,12 @@ void Game::open_horse_inventory(u32 pi, u32 row) {
     if (!entity::is_horse(type)) return;
     if (!entity::is_camel(type) && ((is_vehicle(row) && vehicle_of(pi) != row) || !ents_.horse_flag(row, entity::horse::kTame)))
         return;
+    open_mount_screen(pi, row);
+}
+
+// ServerPlayer.openHorseInventory; and openNautilusInventory, which is the same but for whose menu it makes: a
+// NautilusInventoryMenu has the two slots of a HorseInventoryMenu, in their places, and no chest behind them.
+void Game::open_mount_screen(u32 pi, u32 row) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter

@@ -48,6 +48,9 @@ using EffectInstance = proto::gen::effect::Instance;
 inline constexpr u32 kNoRemainder = ~0u;
 
 Edible edible_of(const ItemStack& stack);
+// "stack.get(DataComponents.FOOD)", of what need not be eaten: true, `nutrition` is its FoodProperties' - of a fish in a bucket,
+// which is food and no consumable, as well.
+bool food_of(const ItemStack& stack, u32& nutrition);
 
 // Whether the stack's own patch sets the component - which is what decides when it hears of the
 // stack's being consumed: ItemStack.getAllOfType walks the patch's components first, then the

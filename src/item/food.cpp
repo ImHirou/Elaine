@@ -46,6 +46,17 @@ Edible edible_of(const ItemStack& stack) {
     return out;
 }
 
+bool food_of(const ItemStack& stack, u32& nutrition) {
+    if (stack.empty()) return false;
+    const auto uneaten = std::ranges::find(gf::kUneaten, stack.item(), &gf::Uneaten::item);
+    const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]];
+    if (uneaten == std::end(gf::kUneaten) && !(row.flags & gf::kFood)) return false;
+    // (A patch may take FOOD away, and sets no other: the head of food.hpp.)
+    if (stack.has_patch() && patches().find(stack.patch(), component::kFood).state == Patches::State::kRemoved) return false;
+    nutrition = uneaten != std::end(gf::kUneaten) ? uneaten->nutrition : row.nutrition;
+    return true;
+}
+
 namespace {
 
 constexpr u8 kShown = 2 | 4;  // "new MobEffectInstance(effect, duration, amplifier)": not ambient, visible, with its icon

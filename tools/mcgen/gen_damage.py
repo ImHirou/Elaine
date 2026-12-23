@@ -30,8 +30,8 @@ SOUND_METHODS = ("getHurtSound", "getDeathSound", "getFallSounds", "getSoundVolu
                  "canBreatheUnderwater", "canFreeze", "isSensitiveToWater", "decreaseAirSupply")
 
 # (method, class) -> what it answers here. A string: a field of SoundEvents. ("water", wet, dry): wet while
-# Entity.isInWater(); ("eyes", wet, dry): while isUnderWater(). ("variant", registry path, key): the sound a
-# data-driven sound variant names - the `classic` one, an adult's: nothing here draws a variant.
+# Entity.isInWater(). ("variant", registry path, key): the sound a data-driven sound variant names - the `classic`
+# one, an adult's: nothing here draws a variant.
 SOUND_BY_HAND = {
     ("getHurtSound", "AbstractCow"): ("variant", "cow_sound_variant", "hurt_sound"),
     ("getDeathSound", "AbstractCow"): ("variant", "cow_sound_variant", "death_sound"),
@@ -61,10 +61,11 @@ SOUND_BY_HAND = {
     ("getDeathSound", "Horse"): "HORSE_DEATH",
     ("getHurtSound", "Turtle"): "TURTLE_HURT",
     ("getDeathSound", "Turtle"): "TURTLE_DEATH",
-    ("getHurtSound", "Nautilus"): ("eyes", "NAUTILUS_HURT", "NAUTILUS_HURT_ON_LAND"),
-    ("getDeathSound", "Nautilus"): ("eyes", "NAUTILUS_DEATH", "NAUTILUS_DEATH_ON_LAND"),
-    ("getHurtSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_HURT", "ZOMBIE_NAUTILUS_HURT_ON_LAND"),
-    ("getDeathSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_DEATH", "ZOMBIE_NAUTILUS_DEATH_ON_LAND"),
+    # (By whether it isUnderWater(), and by its age: their class says it, server/mobs/mob_nautilus.cpp.)
+    ("getHurtSound", "Nautilus"): "NAUTILUS_HURT",
+    ("getDeathSound", "Nautilus"): "NAUTILUS_DEATH",
+    ("getHurtSound", "ZombieNautilus"): "ZOMBIE_NAUTILUS_HURT",
+    ("getDeathSound", "ZombieNautilus"): "ZOMBIE_NAUTILUS_DEATH",
     # A cube of size 1, which is what one is made as here (its size is entity data nothing sets): isTiny().
     ("getHurtSound", "MagmaCube"): "MAGMA_CUBE_HURT_SMALL",
     ("getDeathSound", "MagmaCube"): "MAGMA_CUBE_DEATH_SMALL",
@@ -97,7 +98,6 @@ ENTITY_FLAGS = [
     ("kFreezeImmune", "Entity.canFreeze() is false: #freeze_immune_entity_types, a skeleton"),
     ("kFreezeHurtsExtra", "#freeze_hurts_extra_types: five times the damage"),
     ("kWaterSensitive", "LivingEntity.isSensitiveToWater(): water hurts it"),
-    ("kWetByEyes", "its sounds are the wet ones while isUnderWater(), not isInWater()"),
     ("kUndead", "#undead"),
     ("kKeepsAir", "its decreaseAirSupply gives back what it is given: under water it never loses its breath (IronGolem)"),
 ]
@@ -273,7 +273,7 @@ namespace proto::gen::damage {
         return sounds[name.split(":", 1)[1]]
 
     def answer(method: str, chain: list[str]):
-        """What `method` returns for an entity of this class chain: (wet, dry) sound ids, and whether wet is by the eyes."""
+        """What `method` returns for an entity of this class chain: (wet, dry) sound ids."""
         for c in chain:
             if (c, method) not in declared:
                 continue
@@ -282,15 +282,15 @@ namespace proto::gen::damage {
                 continue                     # as its superclass
             if isinstance(hand, tuple) and hand[0] == "variant":
                 s = variant(hand[1], hand[2])
-                return s, s, False
+                return s, s
             if isinstance(hand, tuple):
-                return sound(hand[1]), sound(hand[2]), hand[0] == "eyes"
+                return sound(hand[1]), sound(hand[2])
             if hand:
-                return sound(hand), sound(hand), False
+                return sound(hand), sound(hand)
             ins = declared[(c, method)]
             if len(ins) == 2 and _field(ins[0]) and ins[1] == "areturn":
                 s = sound(_field(ins[0]))
-                return s, s, False
+                return s, s
             die(f"{c}.{method} computes its sound, and gen_damage.SOUND_BY_HAND has no answer for it: {ins[:6]}")
         die(f"{chain[0]}: no class of it declares {method}")
 
@@ -361,7 +361,6 @@ namespace proto::gen::damage {
         f |= flag["kUndead"] if eid in undead else 0
         sensitive = next(declared[(c, "isSensitiveToWater")] for c in chain if (c, "isSensitiveToWater") in declared)
         f |= flag["kWaterSensitive"] if sensitive[0] == "iconst_1" else 0
-        f |= flag["kWetByEyes"] if hurt[2] or death[2] else 0
         f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
         gills = next((GILLS[c][0] for c in chain if c in GILLS), "kGillsNone")
         rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f, gills))

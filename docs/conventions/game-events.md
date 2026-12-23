@@ -130,7 +130,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; mobs/mob_horse.cpp (a llama's meal tells nobody: Llama.handleEating); items/eating.cpp; blocks/block_entities.cpp | it has no mind here (Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (AbstractNautilus.handleStartJump, Wolf.tick, Ravager.roar) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_nautilus.cpp; mobs/mob_sniffer.cpp; mobs/mob_turtle.cpp; mobs/mounts.cpp; entities/leashes.cpp | it has no mind here (Wolf.tick, Ravager.roar) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |

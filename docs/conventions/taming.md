@@ -27,7 +27,8 @@ its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and it
   of keeping away - there and nowhere else. It may be run for one that is so already.
 - **`try_to_tame(row, pi, one_in)`** is what every `tryToTame` begins with: the draw, then hearts (event 7) or smoke (6). What a class
   does beside - it stops, forgets whom it is after, sits down - stands behind it, where it answers true.
-- **What is fed** - `feed_tame(row, pi, hand, factor, otherwise)`: `feed` - and what is used up on any animal goes through
+- **What is fed** - `feed_tame(row, pi, hand, factor, otherwise)`: `feed`, which mends by what the stack is worth as food
+  (`item::food_of`: a fish in a bucket too, which nobody eats) - and what is used up on any animal goes through
   `use_up_food` (`Mob.usePlayerItem`), which leaves what the stack leaves (a stew's bowl); never `consume` for a food.
 - **Whom it goes after**: `can_attack` is never its owner (for every tamable type), `can_target` of a fight is never an ally of it
   (`allied`: `isAlliedTo` with no teams - its owner, whom its owner sides with), and the class's `wants_to_attack` (`wantsToAttack`) is asked by

@@ -1907,6 +1907,9 @@ class Game {
     void lead_snaps(u32 slot);
     u32 lead_holder(u32 slot);
     void home_at_holder(u32 slot, u32 holder, double elastic);
+    // Mob.setHomeTo, clearHome: what a mob may not stray from (`radius`: any but -1, which is no home).
+    void set_home(u32 slot, proto::BlockPos at, i32 radius);
+    void clear_home(u32 slot);
     void tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m);
     void tick_still_leads();
     void still_turning(u32 slot) {  // Mob.stopInPlace: resetAngularLeashMomentum
@@ -2634,6 +2637,7 @@ class Game {
     void horse_jump(u32 row, i32 power);
     void horse_jump_ends(u32 row);
     void open_horse_inventory(u32 pi, u32 row);  // openCustomInventoryScreen, of whoever has one that is no boat
+    void open_mount_screen(u32 pi, u32 row);     // ...and that said yes: a class with a hook of its own for it calls this one
     bool dispense_chest(proto::BlockPos front);  // a dispenser's: onto a tame donkey, mule or llama that has none
     // ...what one is made with, and born with; whose kind goes with whose (canMate, getClass)
     void finalize_horse(u32 row, SpawnGroup& group);

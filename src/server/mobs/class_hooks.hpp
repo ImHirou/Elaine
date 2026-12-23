@@ -227,6 +227,24 @@ struct ClassHooks {
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
     // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
     Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+
+    // ---- what it wears (docs/conventions/riding.md, "What it wears")
+    // canUseSlot. "super.", behind kSuper: any slot.
+    Answer (*can_use_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+    // getEquipSound, of what is put into the slot it is made for: `sound` is "equippable.equipSound()".
+    u32 (*equip_sound)(const Game& g, u32 row, u32 slot, u32 sound) = nullptr;
+
+    // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
+    // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
+    void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
+    // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.
+    // (handleStopJump is empty in every class that has it.)
+    bool (*can_jump)(const Game& g, u32 row) = nullptr;
+    void (*jump)(Game& g, u32 row, i32 power) = nullptr;
+    // HasCustomInventoryScreen.openCustomInventoryScreen, for the player who sits on it and asks (Game::open_mount_screen)
+    void (*open_screen)(Game& g, u32 row, u32 pi) = nullptr;
+    // canBeLeashed, of a class whose row in gen::leashes says that it goes by what the mob is at (kCanUnlessAngry)
+    bool (*can_be_leashed)(const Game& g, u32 row) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

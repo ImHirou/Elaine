@@ -15,7 +15,8 @@ is made of the stacks in a menu is counted where it is made (`Menu::works`: a ne
 click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
 is shown its menu (`Game::owe_menu`).
 
-The screen of what one **rides** (`Kind::kMount`: `HorseInventoryMenu`) is an entity's, not a block's: `Game::open_horse_inventory` opens it with
+The screen of what one **rides** (`Kind::kMount`: `HorseInventoryMenu`, `NautilusInventoryMenu`) is an entity's, not a block's: `Game::open_mount_screen` - behind
+`open_horse_inventory`, or whatever a class asks first (`ClassHooks::open_screen`) - opens it with
 `mount_screen_open` in the place of `open_screen`, `Player::open_entity` is the mount, and whoever takes that entity away, or gives it
 another inventory, shuts it first (`close_mount_menus`). `rows_` are its columns. Its first two slots (`SlotKind::kGear`) are what the mount wears:
 `Containers::worn` is `Cold::worn` by equipment slot, `mount_slots` which of the two its class lets be used now; every change of one goes out as
