@@ -2021,9 +2021,9 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the
-phantoms come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather that sleep would clear and the storm
-one may sleep through by day.
+(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the phantoms
+come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather
+that sleep would clear and the storm one may sleep through by day.
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 

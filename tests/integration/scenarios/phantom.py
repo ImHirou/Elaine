@@ -46,6 +46,24 @@ def phantom_is_as_large_as_its_tag_says(srv: Server):
 
 
 @test()
+def phantom_carries_higher_the_larger_it_is(srv: Server):
+    """EntityDimensions.scale: the point somebody sits on goes with its size. A chicken on one of size ten sits two and a half times
+    as high over it as on one of size nought - less what is under the chicken itself, which is the same on both."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    high = {}
+    for size in (0, 10):
+        run_command(a, f"summon phantom {x} {y + 20} {z} {{NoAI:1b,size:{size},Tags:[carries],Passengers:[{_one('chicken')}]}}")
+        step_game(a, 1)
+        high[size] = _lies(a, "@e[type=chicken,limit=1]")[1] - (y + 20)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 21)
+        run_command(a, "kill @e[type=item]")
+    # (Its PASSENGER point is 0.3375 up.)
+    assert abs((high[10] - high[0]) - 0.3375 * 1.5) < 1e-5, high
+
+
+@test()
 def phantom_comes_down_and_bites(srv: Server):
     """It takes a player it may attack for its target, circles over them, and swoops (PhantomAttackStrategyGoal: heard), bites - two
     points on normal, of one of size nought - and is up again (PhantomSweepAttackGoal: the level event of its bite); and again, once
@@ -109,8 +127,12 @@ def phantom_burns_under_the_sun(srv: Server):
     for hour, burns in ((18000, False), (6000, True)):
         run_command(a, f"time set {hour}")
         e = _mob(a, "kPhantom", f"summon phantom {x} {y + 12} {z}")
-        lit = _until(a, lambda: e.data.get(D_FLAGS, (0, 0))[1] & 1, 300)
-        assert bool(lit) == burns, (hour, lit)
+        on_fire = lambda: bool(e.data.get(D_FLAGS, (0, 0))[1] & 1)      # noqa: E731
+        if burns:       # (a draw of one in twenty-five a tick)
+            assert _until(a, on_fire, 300), "the sun lets it be"
+        else:
+            step_game(a, 300)
+            assert not on_fire(), "it burns by night"
         run_command(a, "kill @e[type=phantom]")
         step_game(a, 21)
 
