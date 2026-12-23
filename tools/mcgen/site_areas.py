@@ -108,7 +108,6 @@ MOBS_MAY_LACK = {
     "followMommy": "a horse's and a llama's way to its mother: nobody follows it, and only a tag has one make it",
     "wantsItem": "a pillager's white banner: never asked",
     "postDataManipulated": "what /data does behind a villager it has changed: it only reads",
-    "Shulker$ShulkerDefenseAttackGoal": "its own team's defence: there are no teams",
 }
 
 
@@ -148,7 +147,7 @@ ITEM_CLASSES = {
     "SpawnEggItem": ("done", ""),
     "MinecartItem": ("done", ""),
     "LeadItem": ("done", ""),
-    "KnowledgeBookItem": ("todo", "No recipe book yet."),
+    "KnowledgeBookItem": ("done", ""),
 }
 
 # Components an item has of its own (reports/item_components) that only a client reads, or that another thing runs:
@@ -381,7 +380,8 @@ DONE_AREAS = [
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
     "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
     "Blocks", "Item frames, paintings & armor stands", "Enchantments", "Weather", "Fishing",
-    "Projectiles", "Vehicles", "Block entities", "Villagers & trading", "Mobs",
+    "Projectiles", "Vehicles", "Block entities", "Villagers & trading", "Mobs", "Advancements & statistics",
+    "Scoreboards & teams", "Whitelist & bans",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
@@ -390,8 +390,7 @@ IN_PROGRESS = [
 ]
 NEXT = ["World border"]
 LATER = [
-    "Advancements & statistics", "Scoreboards & teams", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
-    "Secure chat", "500 players in online mode", "Lua plugins",
+    "Movement checks", "RCON", "Proxy support", "Secure chat", "500 players in online mode", "Lua plugins",
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
@@ -401,6 +400,19 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-23", "Advancements & statistics", "Advancements are made: pick up cobblestone and it is Stone Age, build a beacon, breed the "
+     "animals, find a stronghold, win a raid. They slide in at the corner, are told to everybody and fill their screen; /advancement gives and "
+     "takes them.", ""),
+    ("2026-12-23", "Advancements & statistics", "The statistics screen is filled: how far you walked, swam, rode and fell, what you mined, "
+     "crafted, used and dropped, whom you killed and what killed you.", ""),
+    ("2026-12-23", "Recipes", "The recipe book works: what you pick up and make teaches you recipes, and a click lays one into the grid. With "
+     "it come the knowledge book, /recipe and the rule limited_crafting.", ""),
+    ("2026-12-23", "Scoreboards & teams", "Scoreboards: /scoreboard and /trigger, in the sidebar, the player list and under the name, with "
+     "everything that can be counted - one for all three dimensions, and kept with the world.", ""),
+    ("2026-12-23", "Scoreboards & teams", "Teams: /team makes them, for mobs as well as for players - names, chat, friendly fire, pushing and "
+     "death messages go by them, and /teammsg reaches yours in every dimension.", ""),
+    ("2026-12-23", "Whitelist & bans", "A server can be closed: /whitelist, /ban, /ban-ip and their kin, in vanilla's files. Who is banned is "
+     "told why, and until when - and a player who has never been here can be named too.", ""),
     ("2026-12-23", "Commands", "/item is here: put stacks into any slot of a player, a mob, a chest or a minecart, copy them "
      "from one to another, and change what lies there with a loot modifier.", "commands.html"),
     ("2026-12-23", "Villagers & trading", "Villagers live: they take up a trade where a workplace is free, work, meet "

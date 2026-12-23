@@ -20,15 +20,15 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                                | 🚧 In progress    | 🔜 Next       | ⬜ Later                    |
 | ------------------------------------- | ---------------- | ------------ | -------------------------- |
-| Protocol 26.3                         | Items (528/529)  | World border | Advancements & statistics  |
-| Encryption                            | Commands (45/89) |              | Scoreboards & teams        |
-| Chunks & light                        |                  |              | Movement checks            |
-| World saving                          |                  |              | Whitelist & bans           |
-| Anvil worldtype import                |                  |              | RCON                       |
-| Physics                               |                  |              | Proxy support              |
-| Entity tracking                       |                  |              | Secure chat                |
-| Inventory                             |                  |              | 500 players in online mode |
-| Fluids                                |                  |              | Lua plugins                |
+| Protocol 26.3                         | Items (529/529)  | World border | Movement checks            |
+| Encryption                            | Commands (56/89) |              | RCON                       |
+| Chunks & light                        |                  |              | Proxy support              |
+| World saving                          |                  |              | Secure chat                |
+| Anvil worldtype import                |                  |              | 500 players in online mode |
+| Physics                               |                  |              | Lua plugins                |
+| Entity tracking                       |                  |              |                            |
+| Inventory                             |                  |              |                            |
+| Fluids                                |                  |              |                            |
 | Game modes                            |                  |              |                            |
 | Combat                                |                  |              |                            |
 | Mob effects                           |                  |              |                            |
@@ -53,6 +53,9 @@ is compared with a real vanilla server before it is called done.
 | Block entities                        |                  |              |                            |
 | Villagers & trading                   |                  |              |                            |
 | Mobs                                  |                  |              |                            |
+| Advancements & statistics             |                  |              |                            |
+| Scoreboards & teams                   |                  |              |                            |
+| Whitelist & bans                      |                  |              |                            |
 
 <!-- End of what roadmap.py writes. -->
 
