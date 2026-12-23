@@ -266,6 +266,7 @@ void Game::change_brain(u32 row, u32 brain) {
     const u32 slot = ents_.slot[row];
     ai::Mind* mind = mind_of(slot);
     if (!mind || !brain_of(*mind)) return;
+    if (growing_up_) return void(brain_of(*mind)->next = static_cast<u8>(brain));  // (as the tick that is due ends: brain_tick)
     MobTick t = tick_of(slot, row, *mind, kind_of(slot, row));
     change_brain(t, brain);
 }

@@ -232,7 +232,10 @@ void Game::grow_up_due() {
             std::push_heap(growing_.begin(), growing_.end(), later);
             continue;
         }
+        // (AgeableMob.aiStep counts when super's is over: the brain of one that is grown has its first tick in the next.)
+        growing_up_ = true;
         set_age(row, 0);
+        growing_up_ = false;
     }
 }
 
