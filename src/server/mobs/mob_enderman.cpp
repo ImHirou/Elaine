@@ -247,7 +247,10 @@ bool Game::persistent(u32 row) const {
     if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) return true;
     const entity::Cold* c = ents_.cold(row);
     if ((c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row)) return true;
-    if (UNLIKELY(listed(mobs::kRaiders, ents_.type[row])) && raid_id(row) != 0) return true;
+    // (By its class's bit, and not by a list of types: every mob is asked this every tick.)
+    if (const u8 mob = mobs::kMobOf[ents_.type[row]];
+        mob != mobs::kNoMob && UNLIKELY(mobs::kMobs[mob].classes & mobs::kClassRaider) && raid_id(row) != 0)
+        return true;
     const auto fn = hooks_of(ents_.type[row]).persists;
     return UNLIKELY(fn != nullptr) && fn(*this, row);
 }
@@ -770,6 +773,13 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
+    // Mob: "persistenceRequired = input.getBooleanOr("PersistenceRequired", false)", of one whose constructor had it stay (an
+    // elder guardian's).
+    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & cold::kPersistent))
+        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPersistent);
+    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false))" - of one whose constructor says yes: a dolphin.
+    if (const entity::Cold* c = row != kNone ? ents_.cold(row) : nullptr; c && (c->bits & cold::kPickUpLoot))
+        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPickUpLoot);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});

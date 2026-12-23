@@ -7,7 +7,7 @@
 //   lead_to, let_go   Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
 //                     (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
 //   tick_leash        Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it
-//   tick_still_leads  ...of who has one and no tick of its own here (a bee, a squid): it is not pulled
+//   tick_still_leads  ...of who has one and no tick of its own here (a bee): it is not pulled
 //   leash_interact    a hand on an entity
 //   knot_interact     ...on a knot
 //   bind_led          ...on a fence
@@ -584,8 +584,9 @@ void Game::write_leash_tag(u32 row, nbt::Writer& w) const {
     }
     if (const entity::Home* home = ents_.homes.find(slot)) {
         w.put_int("home_radius", home->radius);
-        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it: that is what there is then.)
-        if (!heart_bound(row)) w.put_int_array("home_pos", home->at);
+        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it, and Turtle's its beach: that is what
+        // there is then.)
+        if (!heart_bound(row) && ents_.type[row] != entity_type::kTurtle) w.put_int_array("home_pos", home->at);
     }
 }
 

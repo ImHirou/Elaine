@@ -441,7 +441,8 @@ def test_raids_who_is_of_one():
 @test()
 def test_raids_the_banner_is_taken_up():
     """Raider$ObtainRaidLeaderBannerGoal and Raider.pickUpItem: a raider whose wave has nobody that leads goes for an ominous banner that
-    lies within its twelve blocks, puts it on, leads and patrols from then on. A banner that is only white is nothing to it."""
+    lies within its twelve blocks, puts it on, leads and patrols from then on. A banner that is only white is nothing to it. And peace ends
+    a raid in its next tick (Raid.tick), and takes who is of it."""
     with _raid_village([_raid()]) as v:
         a = monster_start(v.srv)
         _raid_come(a)
@@ -458,6 +459,10 @@ def test_raids_the_banner_is_taken_up():
         assert heir.equipment[HEAD][0] == I["kWhiteBanner"], heir.equipment
         assert [_entity_tag(a, one, key) for key in ("PatrolLeader", "Patrolling")] == ["1b", "1b"]
         assert len(items_of(a, "kWhiteBanner")) == 1, items_of(a, "kWhiteBanner")
+        assert len(a.bars) == 1
+        run_command(a, "difficulty peaceful")
+        step_game(a, 1)
+        assert not a.bars and not of_type(a, "kVindicator"), (a.bars, of_type(a, "kVindicator"))
 
 
 @test()
