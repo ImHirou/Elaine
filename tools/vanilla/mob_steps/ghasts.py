@@ -101,9 +101,12 @@ def record(p) -> dict:
         out.append(("it is after B", {"heard": wait(lambda: any(e[0] == WARNS for e in a.level_events), 600) is not None}))
         line, mouth, known = [], shown(eid, GHAST["kIsCharging"]), len(a.added)
         del a.level_events[:]
-        first = None
+        first = hit = None
         for tick in range(1, 72):
             step()
+            # (As it comes: a player heals with every loop of the server, in a game that stands too, and those are not counted here.)
+            if hit is None and b.health is not None and b.health < 20.0:
+                hit = 20.0 - b.health
             line += [(tick, kind) for kind, _, _ in a.level_events]
             del a.level_events[:]
             if shown(eid, GHAST["kIsCharging"]) != mouth:
@@ -114,7 +117,7 @@ def record(p) -> dict:
                 line.append((tick, "a fireball"))
                 if first is None:
                     first = ([round(v - o, 3) for v, o in zip(a.mobs[ball][1], w((0, 0, 0)))], [round(v, 3) for v in a.motion[ball]])
-        out.append(("...and shoots", {"tick by tick": line, "the first": first, "B was hit": b.health is not None and b.health < 20.0}))
+        out.append(("...and shoots", {"tick by tick": line, "the first": first, "B is hit for": hit}))
         # ---- behind a wall it loses of the shot what it had, a tick a tick
         begin((1, 0, 8))
         made("ghast", (12, 3, 8), HANGS + ",Rotation:[90f,0f],ExplosionPower:0b")

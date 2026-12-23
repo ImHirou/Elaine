@@ -674,7 +674,8 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     step_game(a, 45)
     assert adult() == "-", _memories(a, young)
     run_command(a, f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
-    assert _until(a, lambda: adult() != "-", 21) is not None, _memories(a, young)
+    # (Two sensors, each with a turn every twenty ticks: this one goes through whom the other saw.)
+    assert _until(a, lambda: adult() != "-", 41) is not None, _memories(a, young)
     # (To within two blocks of where its walk leads, the cow's eyes: "followRange.minInclusive() - 1".)
     assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 400, 5), (young.pos, _brain(a, young))
     assert "panic" not in _brain(a, young)["activities"]
