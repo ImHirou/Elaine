@@ -11,8 +11,9 @@
 // whatever led the mob there - its attack - goes on beside it.
 //
 // What is NOT here:
-//   * the rest of DoorInteractGoal - `passed`, by the way the mob came from: its own canContinueToUse asks that, and
-//     BreakDoorGoal's, which is in its place, does not (OpenDoorGoal's asks it too: no mob that runs one is here yet);
+//   * the rest of DoorInteractGoal - `passed`, by the way the mob came from: its own canContinueToUse asks that, and neither
+//     BreakDoorGoal's, which is in its place, nor that of an OpenDoorGoal which is made not to shut the door - a raider's, the
+//     only one there is;
 //   * the game rule mob_griefing: as it is made, on - doors are broken.
 #include "server/mobs/goals.hpp"
 

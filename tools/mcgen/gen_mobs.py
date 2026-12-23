@@ -510,8 +510,6 @@ ENTITY = "net.minecraft.world.entity."
 TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
-RAIDS = "left out: raids"
-PATROLS = "left out: patrols"
 NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
                   "that has another answer than Mob's has one")
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
@@ -1294,31 +1292,31 @@ PORTED_MOBS = {
             "finalizeSpawn": "ported",
         },
     },
-    # server/mobs/mob_vindicator.cpp: what patrols, what raids, what is an illager, and the one of them that thinks. There
-    # are no patrols and no raids: what a tag says of either is kept, and six in a hundred lead - with the banner on their heads.
+    # server/mobs/raids.cpp, goals_raid.cpp (docs/conventions/raids.md): what patrols, what raids. And server/mobs/mob_vindicator.cpp:
+    # what is an illager, and the first of them that thought.
     "PatrollingMonster": {
         "class": ENTITY + "monster.PatrollingMonster",
         "goals": PATROL_GOALS,
         "declares": {
             "registerGoals": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "canBeLeader": "ported", "finalizeSpawn": "ported", "checkPatrollingMonsterSpawnRules": "elsewhere",
-            "removeWhenFarAway": "ported", "setPatrolTarget": PATROLS, "getPatrolTarget": PATROLS, "hasPatrolTarget": PATROLS,
-            "setPatrolLeader": PATROLS, "isPatrolLeader": "ported", "canJoinPatrol": PATROLS, "findPatrolTarget": PATROLS,
-            "isPatrolling": PATROLS, "setPatrolling": PATROLS,      # (its two goals ask it; removeWhenFarAway reads the field)
+            "removeWhenFarAway": "ported", "setPatrolTarget": "ported", "getPatrolTarget": "ported", "hasPatrolTarget": "ported",
+            "setPatrolLeader": "ported", "isPatrolLeader": "ported", "canJoinPatrol": "ported", "findPatrolTarget": "ported",
+            "isPatrolling": "ported", "setPatrolling": "ported",
         },
     },
     "Raider": {
         "class": ENTITY + "raid.Raider",
         "goals": RAIDER_GOALS,
         "declares": {
-            "registerGoals": "ported", "defineSynchedData": RAIDS, "applyRaidBuffs": RAIDS, "canJoinRaid": RAIDS,
-            "setCanJoinRaid": "ported", "aiStep": RAIDS, "updateNoActionTime": "ported", "die": RAIDS, "canJoinPatrol": PATROLS,
-            "setCurrentRaid": RAIDS, "getCurrentRaid": RAIDS, "hasRaid": RAIDS, "hasActiveRaid": RAIDS,
-            "isCaptain": "left out: the raider predicate of a loot table asks it, a pillager's alone (gen_mining: never)",
-            "setWave": RAIDS, "getWave": RAIDS, "isCelebrating": RAIDS, "setCelebrating": RAIDS,
-            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": RAIDS,
-            "removeWhenFarAway": "ported", "requiresCustomPersistence": RAIDS, "getTicksOutsideRaid": RAIDS,
-            "setTicksOutsideRaid": RAIDS, "hurtServer": RAIDS, "finalizeSpawn": "ported", "getCelebrateSound": RAIDS,
+            "registerGoals": "ported", "defineSynchedData": "ported", "applyRaidBuffs": "ported", "canJoinRaid": "ported",
+            "setCanJoinRaid": "ported", "aiStep": "ported", "updateNoActionTime": "ported", "die": "ported", "canJoinPatrol": "ported",
+            "setCurrentRaid": "ported", "getCurrentRaid": "ported", "hasRaid": "ported", "hasActiveRaid": "ported",
+            "isCaptain": "ported",
+            "setWave": "ported", "getWave": "ported", "isCelebrating": "client", "setCelebrating": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": "ported",
+            "removeWhenFarAway": "ported", "requiresCustomPersistence": "ported", "getTicksOutsideRaid": "ported",
+            "setTicksOutsideRaid": "ported", "hurtServer": "ported", "finalizeSpawn": "ported", "getCelebrateSound": "ported",
         },
     },
     "AbstractIllager": {
@@ -1350,9 +1348,9 @@ PORTED_MOBS = {
         ],
         "declares": {
             "registerGoals": "ported", "customServerAiStep": "ported", "createAttributes": "engine", "addAdditionalSaveData": "ported",
-            "getArmPose": "client", "readAdditionalSaveData": "ported", "getCelebrateSound": RAIDS, "finalizeSpawn": "ported",
+            "getArmPose": "client", "readAdditionalSaveData": "ported", "getCelebrateSound": "ported", "finalizeSpawn": "ported",
             "populateDefaultEquipmentSlots": "ported", "setCustomName": "ported", "getAmbientSound": "engine",
-            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": RAIDS,
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": "ported",
         },
     },
     # ---- a camel (server/mobs/mob_camel.cpp), and what it is of a horse. The goals of a horse, its rearing and its taming

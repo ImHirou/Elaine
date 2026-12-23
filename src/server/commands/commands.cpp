@@ -1088,6 +1088,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot, bool leaves) {
     if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
+    if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
     unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
         // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),

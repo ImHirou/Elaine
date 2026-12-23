@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The vindicator (net.minecraft.world.entity.monster.illager.Vindicator, 26.3), and what it is for being an illager, a
-// raider and one that patrols - of the classes of which it is the only one that thinks. Its goals are rows
-// (gen_mobs.PORTED_MOBS); here is what is its classes' own, each function named for the method it follows:
+// The vindicator (net.minecraft.world.entity.monster.illager.Vindicator, 26.3), and what it and every other is for being an
+// illager, a raider and one that patrols. Its goals are rows (gen_mobs.PORTED_MOBS); here is what is its classes' own, each
+// function named for the method it follows:
 //   PatrollingMonster.removeWhenFarAway    one that patrols stays within 128 blocks of somebody (Game::despawn_check)
+//   Raider.requiresCustomPersistence       ...and one that is of a raid wherever everybody is (Game::persistent)
 //   Raider.updateNoActionTime              it counts itself idle three times as fast, light or not (Game::mob_before)
 //   AbstractIllager.canAttack              no villager's child (Game::can_attack)
-//   AbstractIllager.considersEntityAsAlly  no other illager: #illager_friends, where neither has a team (Game::can_target)
+//   AbstractIllager.considersEntityAsAlly  no other illager: #illager_friends, where neither has a team (Game::considers_ally)
 //   Vindicator.finalizeSpawn               an iron axe (Game::populate_equipment), and doors it would open
 //   Vindicator.customServerAiStep          ...while a raid is about it, and until its first thought is over
 //   Vindicator.setCustomName               one that is called Johnny goes for whatever lives:
@@ -23,18 +24,6 @@
 namespace server {
 
 using namespace proto;
-
-namespace {
-
-// What Game::can_attack asks by entity type is asked of the illagers that think: this one.
-consteval u32 illagers_that_think() {
-    u32 n = 0;
-    for (const mobs::Mob& mob : mobs::kMobs) n += (mob.classes & mobs::kClassAbstractIllager) != 0;
-    return n;
-}
-static_assert(illagers_that_think() == 1, "Game::can_attack asks AbstractIllager.canAttack of a vindicator alone");
-
-}  // namespace
 
 // ---------------------------------------------------------------------------- doors
 
@@ -74,7 +63,7 @@ void Goals::johnny_start(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- what is kept of it
 
-// PatrollingMonster, Raider and Vindicator.readAdditionalSaveData ("RaidId" names a raid, and there is none).
+// PatrollingMonster, Raider and Vindicator.readAdditionalSaveData.
 Game::RaiderTag Game::read_raider_tag(nbt::Tag tag) {
     RaiderTag out;
     i32 at[3];
@@ -83,6 +72,7 @@ Game::RaiderTag Game::read_raider_tag(nbt::Tag tag) {
     out.patrolling = bool_or(tag, "Patrolling", false);
     out.wave = int_or(tag, "Wave", 0);
     out.can_join_raid = bool_or(tag, "CanJoinRaid", false);
+    if (const nbt::Tag raid = tag.get("RaidId"); raid.numeric()) out.raid = raid.int_value(), out.has_raid = true;
     out.johnny = bool_or(tag, "Johnny", false);
     return out;
 }
@@ -95,6 +85,15 @@ void Game::raider_loaded(u32 row, const RaiderTag& tag) {
     o.leader = tag.leader, o.patrolling = tag.patrolling;
     o.wave = tag.wave, o.can_join_raid = tag.can_join_raid;
     if (is_a(*m, mobs::kClassVindicator)) own<VindicatorOwn>(*m, mobs::kClassVindicator).johnny = tag.johnny;
+    // "input.getInt("RaidId").ifPresent(raidId -> { raid = level.getRaids().get(raidId); if (raid != null) {
+    // raid.addWaveMob(level, wave, this, false); if (isPatrolLeader()) raid.setLeader(wave, this); } })": of a number that no
+    // raid has it is of none. (The last thing its tag does: what a leader has on its head is what it wears.)
+    if (LIKELY(!tag.has_raid)) return;
+    Raid* r = raid_by_id(tag.raid);
+    o.raid = r ? r->id : 0;
+    if (!r) return;
+    enter_wave(*r, tag.wave, row, false);
+    if (tag.leader) set_leader(*r, tag.wave, row);
 }
 
 // addAdditionalSaveData of the three. `all`: every key, as a vanilla server writes them (`/data get`); else what is not what
@@ -111,6 +110,8 @@ void Game::write_raider_tag(u32 row, nbt::Writer& w, bool all) const {
     if (all || o.patrolling) w.put_byte("Patrolling", o.patrolling);
     if (all || o.wave != 0) w.put_int("Wave", o.wave);
     if (all || o.can_join_raid) w.put_byte("CanJoinRaid", o.can_join_raid);
+    // "level.getRaids().getId(raid).ifPresent(id -> output.putInt("RaidId", id))": of a raid that was stopped nothing is said
+    if (UNLIKELY(o.raid != 0) && raid_by_id(o.raid)) w.put_int("RaidId", o.raid);
     // "if (isJohnny) output.putBoolean("Johnny", true)"
     if (is_a(*m, mobs::kClassVindicator) && own<VindicatorOwn>(*m, mobs::kClassVindicator).johnny) w.put_byte("Johnny", 1);
 }

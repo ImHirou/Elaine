@@ -118,8 +118,8 @@ slot: whoever calls one of these asks for the row again.
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
-  `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
-  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` and
+  `Drowned`, `ZombieHorse`, `ConversionType` (above); `Raid`, of who comes on a ravager (`raids.cpp`: `spawn_wave`). `SkeletonTrapGoal` is a skeleton horse's
+  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `HappyGhast` and
   `AbstractNautilus` (no mind), a leash.
 
 ## What a client says

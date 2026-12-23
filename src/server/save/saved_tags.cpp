@@ -1763,6 +1763,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_int("warning_level", p.warnings.level);
         w.put_int("cooldown_ticks", p.warnings.cooldown);
         w.end_compound();
+        if (p.has_raid_omen_at) {  // "output.storeNullable("raid_omen_position", BlockPos.CODEC, raidOmenPosition)"
+            const i32 at[3] = {p.raid_omen_at.x, p.raid_omen_at.y, p.raid_omen_at.z};
+            w.put_int_array("raid_omen_position", at);
+        }
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));
         if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);

@@ -5,7 +5,8 @@
 // A raid is its dimension's (Game::raids_) and stays where it was made, for its boss bar may not move (server/boss_bars.hpp).
 // Whoever is of one, or remembers one, keeps its number - Raid::id - and asks for the raid by it (Game::raid_by_id): no two of a
 // dimension ever have the same one, so a number that names none is a raid that was stopped. That is an answer too: vanilla's
-// raider goes on holding the Raid object, which is in no list any more, and joins no other.
+// raider goes on holding the Raid object, which is in no list any more - it looks for no other, though one whose raiders pass by
+// may take it along (PathfindToRaidGoal.recruitNearby).
 #pragma once
 
 #include <memory>
@@ -110,6 +111,11 @@ struct Raid : KeptRaid {
 constexpr float raid_enchant_odds(i32 omen_level) {
     return omen_level == 2 ? 0.1f : omen_level == 3 ? 0.25f : omen_level == 4 ? 0.5f : omen_level == 5 ? 0.75f : 0.0f;
 }
+
+// What its bar says, as a bar holds its name: RAID_NAME_COMPONENT - and, of one of whom so few are left,
+// "RAID_NAME_COMPONENT.copy() .append(" - ").append(Component.translatable("event.minecraft.raid.raiders_remaining",
+// raidersAlive))" (nought: nothing of that).
+std::vector<u8> raid_name(i32 left = 0);
 
 // The row of an entity type among the raiders (gen::raids::kRaiderRows); null: its class is no Raider.
 constexpr const proto::gen::raids::RaiderRow* raider_row(u32 type) {

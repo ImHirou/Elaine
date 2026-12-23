@@ -9,6 +9,8 @@ A raider's own fight - an evoker's spells, a witch's bottles - is its own file's
 | `server/mobs/raids.hpp` | `Raid`: its state and what is asked of it; the pure rules (how many of whom a wave has); the kept form |
 | `server/mobs/raids.cpp` | a raid's tick, its waves, who is of it; what every raider and patrolling mob is beside its class's own; `raids.bin` |
 | `server/mobs/goals_raid.cpp`, `goals_doors.cpp` | their goals |
+| `server/mobs/spawner_patrols.cpp` | what brings a patrol |
+| `server/entities/effects.cpp` (`apply_effect_tick`), `server/blocks/bells.cpp` | the two omens; a bell that shows who comes |
 | `gen_raids.py` -> `raids.hpp` (`gen::raids`) | the waves by difficulty and type, who may lead, what they celebrate with, where a raid may begin and a patrol come |
 
 ## Whose it is, and how one is named
@@ -18,8 +20,10 @@ A raid is its dimension's game's (`Game::raids_`). It stays where it was made, f
 
 - nought: "`getCurrentRaid() == null`";
 - a number and a raid: it goes on, or is over (won, lost) and celebrated;
-- a number and no raid: it was **stopped**. Vanilla's raider goes on holding the object, which is active, over and lost to nobody; it stays
-  (`requiresCustomPersistence`), and joins no other. `raid_of` is null then, `raid_id` is not nought.
+- a number and no raid: it was **stopped**. Vanilla's raider goes on holding the object, which is neither active nor over. `raid_of` is null
+  then, `raid_id` is not nought: such a one still stays however far everybody is (`requiresCustomPersistence`: `Game::persistent`), and looks for
+  no other raid, though one whose raiders pass by may take it along (`recruitNearby`: whoever has no *active* raid). As it dies it is of none
+  (`raider_dies`), and a captain leaves its bottle.
 
 A pointer to a raid is good for the length of the call that asked for it: `tick_raids` takes away what was stopped.
 
@@ -51,7 +55,8 @@ of whoever is none. A class that is a raider
   `gen::raids::kRaiderRows`;
 - does nothing for raids in its own file. The hooks are called for every raider: `finalize_raider(row, reason)` before Mob's
   finalizeSpawn (who leads, the banner, one that patrols), `raider_before` (aiStep: it looks for a raid about it), `raider_hurt`, `raider_dies`,
-  `raider_gone`, `raider_takes_banner` (from `pick_up_loot`);
+  `raider_gone`, `raider_takes_banner` (from `pick_up_loot`), and its keys (`read_raider_tag`, `write_raider_tag`: `mob_vindicator.cpp`) - none of
+  them is behind a hook of its own class, which would hide them (a type has the hook of the nearest class alone);
 - that overrides `pickUpItem` ends in `raider_picks_up(slot, item_slot)` where vanilla calls `super.pickUpItem` (a pillager, of a banner);
 - comes with a wave as soon as it has a mind: the waves are a table, and a type without one is passed over as vanilla passes over a
   `create` that answers null.
@@ -61,15 +66,25 @@ The kinds of goal that are here for others: `Raider$HoldGroundAttackGoal` (`{"ra
 and `NearestAttackableWitchTargetGoal` (`{"target": "Player", "interval": 10, "must_see": True}`), whose fields are in `RaiderOwn` because
 `Witch.aiStep` counts them: it calls `witch_goals_step(row)` first, while it lives. What it does to a target that is a raider is the witch's.
 
-To be made for a raid or a patrol is a reason: `SpawnReason::kEvent`, `kPatrol`.
+To be made for a raid or a patrol is a reason: `SpawnReason::kEvent`, `kPatrol`. What a loot table asks (`RaiderPredicate`: a pillager's, of a
+captain) is `loot::Who::raider`.
+
+## What brings a raid: the omens
+
+Drunk of a bottle, a **bad omen** does nothing until its holder - a player, no spectator, not in peace - stands in a village that has no raid
+about it whose omen is at its most (5). Then it is a **raid omen** of thirty seconds (`apply_effect_tick`), and the place is remembered
+(`Player::raid_omen_at`: `raid_omen_position`, kept, and taken along to another dimension - where the raid then is; not by who comes back from the
+dead or the end). In its last tick that is `create_or_extend_raid`: no raid in the nether, nor where the rule `raids` says no. The bad omen is there for
+a tick more than the raid omen that came of it: the walk over the effects ends where one of them is new (`tick_effects`).
 
 ## A raid
 
 `tick_raids` runs once a tick, between the scheduled ticks of the fluids and the chunks' (`ServerLevel.tick`), in a game that does not stand.
 
 - **It begins** with `create_or_extend_raid(pi, pos)`: a player's raid omen that has run out, at the place it was had. The centre is the middle
-  of the village's points of interest that are held within 64 blocks.
-- **It goes on** while the chunk of its centre is here (`active`) and that is in a village; the centre moves with the village.
+  of the village's points of interest that are held within 64 blocks (`villages.md`), and the place itself where there are none.
+- **It goes on** while the chunk of its centre is here (`active`) and that is in a village; when it is in none any more it goes to the nearest
+  section within two that is (`move_raid_centre`).
 - **A wave** comes when nobody of the last is left and its three hundred ticks have run (`should_spawn_group`), three, five or seven of them by the
   difficulty it began on, and one more for an omen of two and up. `spawn_wave`: the first who may lead leads.
 - **A member** (`Raid::Member`) is an entity by its handle. One that is gone is a member until the raid next looks, once a second
@@ -83,4 +98,29 @@ What a vanilla server does with a raid that it has just stopped inside its own t
 
 `raids.bin`, beside the dimension's chunks: version 1; `Raids.CODEC`'s fields (`write_raids` says the bytes). A reader refuses what no raid can be. The bar is
 made anew, `celebration_ticks` and the place of the next wave are not kept, as in vanilla. Who is of a raid is not in it: each raider's tag has
-`RaidId`, `Wave` and `CanJoinRaid`, and enters its wave as it is loaded.
+`Wave`, `CanJoinRaid` and - as long as its raid is in the list - `RaidId`, and enters its wave as it is loaded; a number that no raid has is none.
+
+## A patrol
+
+`tick_patrol_spawner` (`PatrolSpawner`; `spawning.md`, "The custom spawners") every ten or eleven minutes, by day, one time in five: about somebody who is not
+within two sections of a village, twenty-four to forty-seven blocks off on either axis, as many pillagers as `ceil(effective difficulty)` and one, each at
+the top of its column and two or three steps from the last; the first leads, and without one that leads there is none. Not on the mushrooms' fields, not
+before the overworld's clock is at 120000, not where the rule `spawn_patrols` says no (`gen::raids`). Nothing of it is kept, as in vanilla.
+
+Two of vanilla's own: they stand on the corners of their blocks, and the first way of every patrol is to within five hundred blocks of 0 0 0, for its leader
+draws where to go before it is put anywhere (`find_patrol_target(row, from)`).
+
+One that patrols goes on while another is within sixteen blocks of it, tells the others where to when it leads, goes for nobody at once
+(`HoldGroundAttackGoal`), and is let go of only 128 blocks from everybody. A captain is one that leads *and* has the banner on: `is_captain`.
+
+## A bell
+
+A ring (`bell_rings`, the block event's side of the server) looks who lives within forty-eight blocks - at most once in three seconds - and has a villager within
+thirty-two remember when it heard it (`HEARD_BELL_TIME`, of whatever brain has that). Five ticks later the bell hums if a raider - `#raiders`, whether it thinks or not -
+is within thirty-two, and forty ticks after that all of them within forty-eight glow for three seconds (`tick_bells`: a list of those that are swinging, empty where none does).
+
+## Tests
+
+`Raids.*` (`tests/unit/raids_test.cpp`): the waves, the odds, the bar's name, where they may be, the file and what it refuses. `test_raids_*`
+(`tests/integration/scenarios/raids.py`): a village is one there by a bed whose ticket the scenario takes out of `poi.bin` (`_raid_village`), and a raid that is
+under way comes out of a `raids.bin` it writes itself. The probe: `mob_probe.py -k raids` (`tools/vanilla/mob_steps/raids.py`).

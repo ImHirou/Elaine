@@ -705,7 +705,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
+    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
+    // that is of a raid never goes, and is persistent.)
     if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
@@ -1055,10 +1056,10 @@ bool Game::can_attack(u32 row, u32 target) const {
     if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem) &&
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
         return false;
-    // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false".
-    if (UNLIKELY(ents_.type[row] == entity_type::kVindicator) &&
-        (ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
-        age_of(target) < 0)
+    // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false". (The
+    // types of its class: gen_mobs holds kIllagers to that.)
+    if (UNLIKELY(ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
+        age_of(target) < 0 && listed(mobs::kIllagers, ents_.type[row]))
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
     if (target < players_.size()) {

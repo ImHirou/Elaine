@@ -219,12 +219,14 @@ void Game::forgive_dead_player(u32 pi) {
 
 // ---------------------------------------------------------------------------- what every mob may ask
 
-// Mob.isPersistenceRequired or requiresCustomPersistence: who is on a lead, and an enderman that carries a block, is not taken
-// for being far from everybody, and is none of those a place has enough of.
+// Mob.isPersistenceRequired or requiresCustomPersistence: who is on a lead, an enderman that carries a block, and a raider that
+// is of a raid ("super.requiresCustomPersistence() || getCurrentRaid() != null" - of one that was stopped, too), is not taken for
+// being far from everybody, and is none of those a place has enough of.
 bool Game::persistent(u32 row) const {
     if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) return true;
     const entity::Cold* c = ents_.cold(row);
     if ((c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row)) return true;
+    if (UNLIKELY(listed(mobs::kRaiders, ents_.type[row])) && raid_id(row) != 0) return true;
     const auto fn = hooks_of(ents_.type[row]).persists;
     return UNLIKELY(fn != nullptr) && fn(*this, row);
 }

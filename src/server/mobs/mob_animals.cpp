@@ -96,7 +96,7 @@ void Game::set_wool(u32 row, u8 wool) {
 
 // What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: whether it is young -
 // LivingEntity.isBaby, a zombie's too -, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a
-// mooshroom's; its ATTACKING_ENTITY: a frog's).
+// mooshroom's, whether a raider is a captain; its ATTACKING_ENTITY: a frog's).
 void Game::loot_who(u32 row, loot::Who& who) const {
     const entity::Cold* c = ents_.cold(row);
     who.baby = c && is_small(row, *c);
@@ -105,6 +105,8 @@ void Game::loot_who(u32 row, loot::Who& who) const {
     if (const u32 on = vehicle_of(row); UNLIKELY(on != kNone)) who.vehicle = ents_.type[on];
     const entity::Variants v = entity::variants_of(ents_.type[row]);
     who.variant = v.data == entity::kNoData ? 0 : c && c->variant ? static_cast<u8>(c->variant - 1) : v.standard;
+    if (UNLIKELY(raider_own(row) != nullptr))  // (hasRaid: its own has let go of it by now, but one that goes on about it counts)
+        who.raider = static_cast<i8>((has_raid(row) ? 1 : 0) | (is_captain(row) ? 2 : 0));
     // (Of a frog a table asks by another count than its registry's ids: loot::Who.)
     if (UNLIKELY(ents_.type[row] == entity_type::kFrog))
         who.frog_variant = who.variant == reg::frog_variant::kWarm ? 1 : who.variant == reg::frog_variant::kCold ? 2 : 0;

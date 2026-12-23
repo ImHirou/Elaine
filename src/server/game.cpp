@@ -239,6 +239,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_maps();
     load_portals();
     load_poi();
+    load_raids();  // (before any chunk is: a raider's tag names the raid it is of)
     // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
     // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
     if (dimension == kEndDimension && world.nether_and_end) begin_fight();
@@ -364,6 +365,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_raids();                                     // ("if (runs) raids.tick(this)", ahead of the chunks')
             if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
             tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
@@ -413,6 +415,7 @@ void Game::run() {
             if (UNLIKELY(!spawners_.empty())) tick_spawners();
             if (UNLIKELY(!trial_spawners_.empty())) tick_trial_spawners();
             if (UNLIKELY(!gateways_.empty())) tick_gateways();
+            if (UNLIKELY(!bells_.empty())) tick_bells();
             if (UNLIKELY(!hearts_.empty())) tick_hearts();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
@@ -1125,6 +1128,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
+        p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1432,6 +1436,7 @@ void Game::respawn(u32 pi) {
     if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     forget_exit(pi);
     p.sleep_counter = 0;
+    p.has_raid_omen_at = false;  // (raidOmenPosition: restoreFrom hands it on to nobody, not to one that comes back whole)
     if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.spin = {};
@@ -1663,6 +1668,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

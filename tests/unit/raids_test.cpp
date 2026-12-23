@@ -4,11 +4,15 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <iterator>
 #include <limits>
 
+#include "nbt_bytes.hpp"
 #include "server/mobs/raids.hpp"
 
+#include PROTO_GEN_DIMENSION_TYPES_HPP
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_MOBS_HPP
 
 using namespace server;
 namespace type = proto::gen::entity_type;
@@ -123,6 +127,31 @@ TEST(Raids, WhenAWaveIsDue) {
     EXPECT_EQ(r.leader_of(2), 0u);
 }
 
+// The name of its bar, a component as a tag: the raid's - and, of one of whom no more than two are left, how many: a number, as
+// Component.translatable is given an Integer, and not a text that says one.
+TEST(Raids, TheBarSaysHowManyAreLeft) {
+    using namespace nbt_bytes;
+    EXPECT_EQ(raid_name(), root(10, compound({s("translate", "event.minecraft.raid")})));
+    const Bytes two = compound({l("with", 3, {be32(2)}), s("translate", "event.minecraft.raid.raiders_remaining")});
+    EXPECT_EQ(raid_name(2),
+              root(10, compound({l("extra", 10, {compound({s("", " - ")}), two}), s("translate", "event.minecraft.raid")})));
+}
+
+// Where a raid may begin and a patrol come: not in the nether (its dimension type says so), and on the mushrooms' fields no
+// patrol.
+TEST(Raids, WhereTheyMayBe) {
+    namespace reg = proto::gen::reg;
+    ASSERT_EQ(std::size(raids::kCanStart), std::size(proto::gen::dimension::kTypes));
+    for (u32 t = 0; t < std::size(raids::kCanStart); ++t)
+        EXPECT_EQ(raids::kCanStart[t], t != reg::dimension_type::kTheNether) << "dimension type " << t;
+    ASSERT_EQ(std::size(raids::kNoPatrolBiomes), 1u);
+    EXPECT_EQ(raids::kNoPatrolBiomes[0], reg::worldgen_biome::kMushroomFields);
+    EXPECT_EQ(raids::kPatrolsFrom, 5 * 24000);  // the first five days
+    // #raiders, which a bell asks for: whoever is a Raider.
+    EXPECT_EQ(std::size(proto::gen::mobs::kRaiders), std::size(raids::kRaiderRows));
+    for (const u32 t : proto::gen::mobs::kRaiders) EXPECT_NE(raider_row(t), nullptr) << t;
+}
+
 namespace {
 KeptRaids some() {
     KeptRaids k;
@@ -191,6 +220,9 @@ TEST(Raids, AFileThatIsNoneIsRefused) {
     };
     EXPECT_FALSE(refused([](KeptRaids&) {}));
     EXPECT_TRUE(refused([](KeptRaids& k) { k.next_id = 4; }));          // (one of them has an id that was not given yet)
+    EXPECT_TRUE(refused([](KeptRaids& k) { k.next_id = std::numeric_limits<i32>::max(); }));  // (there is no next one)
+    EXPECT_FALSE(
+        refused([](KeptRaids& k) { k.tick = std::numeric_limits<i32>::max(); }));  // (Raids.tick: an int that goes round)
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[1].id = 3; }));      // two of one id
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].id = 0; }));      // (nought is "none")
     EXPECT_TRUE(refused([](KeptRaids& k) { k.raids[0].groups = 8; }));  // Raid$RaiderType has no such wave

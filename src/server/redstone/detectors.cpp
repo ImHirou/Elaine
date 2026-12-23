@@ -141,7 +141,10 @@ bool Game::trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
         // DecoratedPotBlockEntity.triggerEvent: EVENT_POT_WOBBLES with one of the two WobbleStyles - the client's to show.
         case block_kind::kDecoratedPot: return b0 == 1 && b1 < 2;
         case block_kind::kPotentSulfur: return true;  // PotentSulfurBlock.triggerEvent: the eruption's first tick, the client's
-        case block_kind::kBell: return b0 == 1;       // BellBlockEntity.triggerEvent: a ring, which its clients show
+        case block_kind::kBell:  // BellBlockEntity.triggerEvent: a ring, which its clients show, and who hears it
+            if (b0 != 1) return false;
+            bell_rings(pos);  // server/blocks/bells.cpp
+            return true;
         case block_kind::kSpawner: return b0 == 1;    // BaseSpawner.onEventTriggered: its clients wait the least again
         case block_kind::kEndGateway: return gateway_trigger_event(pos, b0);  // server/blocks/portal_blocks.cpp
         default: return false;

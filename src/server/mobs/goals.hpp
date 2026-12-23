@@ -221,7 +221,6 @@ struct RaiderOwn {                  // Raider, and PatrollingMonster - of which 
     bool has_patrol_target;
     bool leader, patrolling;  // patrolLeader, patrolling
     bool can_join_raid;       // canJoinRaid
-    bool celebrating;         // IS_CELEBRATING
     // What a witch's two target goals keep in themselves, which its aiStep counts and sets (goals_raid.cpp: witch_goals_step):
     bool no_players;    // NearestAttackableWitchTargetGoal.canAttack, the other way round: true as it is made
     i32 heal_cooldown;  // NearestHealableRaiderTargetGoal.cooldown

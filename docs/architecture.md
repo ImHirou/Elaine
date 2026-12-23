@@ -382,7 +382,7 @@ What vanilla's loaders read of a tag and this server does not - an egg's, `/summ
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
 own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
+camel's `Owner`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
 a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
 a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
@@ -2915,8 +2915,8 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size, a rider, a
-pillager that is a raid's captain - which is as the mob is made; who lit a TNT; the world
+`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size -, which is
+as the mob is made; who lit a TNT; the world
 border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
@@ -3199,9 +3199,7 @@ it is gone before, and no bottle is left to the dead either way.
 ### What is not there
 
 An effect whose consequence needs what this server has not is kept, ticked, shown, told and
-saved all the same - the precedent is an attribute nothing reads: raid omen (no raid; a bad omen
-becomes one in a village, of which there is
-none - and a trial omen where a trial spawner sees its holder: docs/conventions/spawning.md), hero of the village, luck
+saved all the same - the precedent is an attribute nothing reads: luck
 (no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
 slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
 makes something of. Splash and lingering potions and tipped arrows want things that fly; the

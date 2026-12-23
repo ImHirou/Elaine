@@ -471,7 +471,7 @@ READ_DYNAMIC = {"minecraft:sherds"}
 COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
               "kRandomChance", "kLocationCheck", "kEntity",
               # ...and what the tables of entities ask: of the one that died, of who killed it and with what
-              "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityVehicle", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
+              "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityVehicle", "kEntityFlag", "kRaider", "kSlimeSize", "kSheep",
               "kFrogVariant", "kVariant", "kMainhandEnchanted", "kDamageTag",
               # ...and a container's: of the place it stands at
               "kBiome",
@@ -792,11 +792,12 @@ class LootCompiler:
             self.keys(p["minecraft:vehicle"], {"minecraft:entity_type"}, "the predicate of a vehicle")
             term("kEntityVehicle", types(p["minecraft:vehicle"]["minecraft:entity_type"]))
         if "minecraft:type_specific/raider" in p:
-            # (Raider.isCaptain: one that leads, with the ominous banner on its head. A vindicator may be one; the table that
-            # asks is a pillager's, the only one that does, and no pillager thinks, nor leads: never.)
-            if p["minecraft:type_specific/raider"] != {"is_captain": True}:
-                die(f"{self.where}: a raider that is asked {p['minecraft:type_specific/raider']}")
-            term("kEntityNever")
+            # RaiderPredicate: "raider.hasRaid() == hasRaid && raider.isCaptain() == isCaptain", each false where it is not said
+            raider = p["minecraft:type_specific/raider"]
+            self.keys(raider, {"has_raid", "is_captain"}, "a raider predicate")
+            if not all(isinstance(v, bool) for v in raider.values()):
+                die(f"{self.where}: a raider that is asked {raider}")
+            term("kRaider", int(raider.get("has_raid", False)), int(raider.get("is_captain", False)))
         if "minecraft:type_specific/fishing_hook" in p:     # FishingHookPredicate: a hook, and whether it is in open water
             hook = p["minecraft:type_specific/fishing_hook"]
             if set(hook) != {"in_open_water"} or not isinstance(hook["in_open_water"], bool):
@@ -1416,7 +1417,7 @@ inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of
 // kChanceEnchanted: a draw below kFloats[`b`], or - with the killer's main hand at a level of enchantment `a` -
 // kFloats[`b` + 1] + kFloats[`b` + 2] for each level past the first. kEntityType: its type is in set `a`
 // (kItemSets, of entity types). kEntityVehicle: it sits on something whose type is. kEntityFlag: flag `a` (0 on fire, 1 a baby)
-// is `b`. kEntityNever: what nothing here is (a pillager that is a captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
+// is `b`. kRaider: a raider that has a raid (or not) as `a` says, and is a captain (or not) as `b` does. kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
 // (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold). kVariant: its own variant is `a` (a chicken's registry id, a mooshroom's id).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
 // (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by
