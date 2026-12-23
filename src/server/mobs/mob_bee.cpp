@@ -78,10 +78,9 @@ constexpr float kHoverOffset = 0.33333334f;  // HOVER_POS_OFFSET
 // searches, none of which arrives.
 constexpr u32 kMostSearches = 16;
 
-ALWAYS_INLINE BlockPos block_at(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
 // Bee.closerThan(targetPos, distance): "targetPos.closerThan(blockPosition(), distance)" - Vec3i.distSqr, of the two corners.
 bool closer(const ai::Self& self, BlockPos to, double than) {
-    const BlockPos from = block_at(self);
+    const BlockPos from = block_position(self);
     const double dx = static_cast<double>(to.x) - static_cast<double>(from.x),
                  dy = static_cast<double>(to.y) - static_cast<double>(from.y);
     const double dz = static_cast<double>(to.z) - static_cast<double>(from.z);
@@ -217,7 +216,7 @@ struct ClassCode<Bee> {
 
     // pathfindRandomlyTowards(targetPos): a place in the air, towards it. (Of what is no further than 48: no number wraps.)
     static void path_towards(T& t, BlockPos to) {
-        const BlockPos from = block_at(t.self);
+        const BlockPos from = block_position(t.self);
         const i32 up = to.y - from.y;
         const i32 dist = std::abs(to.x - from.x) + std::abs(to.y - from.y) + std::abs(to.z - from.z);
         const double towards[3] = {to.x + 0.5, static_cast<double>(to.y), to.z + 0.5};
@@ -303,8 +302,8 @@ struct ClassCode<Bee> {
         BeeOwn& o = own_of(t);
         o.next_hive_search = kLocatesAgain;
         std::vector<world::poi::Record> hives;
-        t.g.poi_.find_all_closest_first(world::poi::tag::kBeeHome, block_at(t.self), kHiveSearch, world::poi::Occupancy::kAny,
-                                        hives, [&](BlockPos pos) {  // doesHiveHaveSpace
+        t.g.poi_.find_all_closest_first(world::poi::tag::kBeeHome, block_position(t.self), kHiveSearch,
+                                        world::poi::Occupancy::kAny, hives, [&](BlockPos pos) {  // doesHiveHaveSpace
                                             const Hive* h = t.g.hive_at(pos);
                                             return h && h->bees.size() != 3;
                                         });
@@ -400,7 +399,7 @@ struct ClassCode<Bee> {
         Game& g = t.g;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(30))) != 0) return;
         for (i32 i = 1; i <= 2; ++i) {
-            BlockPos below = block_at(t.self);
+            BlockPos below = block_position(t.self);
             below.y -= i;
             const BlockState state = g.world_.block(below.x, below.y, below.z);
             const u32 block = world::block_of(state);
@@ -473,7 +472,7 @@ struct ClassCode<Bee> {
         const std::vector<Game::FarFlower>& known = o.far_flowers != 0 ? g.far_flowers_[o.far_flowers - 1] : none;
         u32 searches = 0;
         bool some = false, cut = false;
-        flowers_about(g.world_, block_at(t.self), [&](BlockPos p) {
+        flowers_about(g.world_, block_position(t.self), [&](BlockPos p) {
             const i64 at = static_cast<i64>(pack_block_pos(p.x, p.y, p.z));  // BlockPos.asLong
             for (const Game::FarFlower& f : known) {
                 if (f.at != at) continue;
@@ -497,7 +496,7 @@ struct ClassCode<Bee> {
         // of its reach by now and has run out goes all the same: no more is kept than a look can see and thirty seconds bring.)
         const bool was_cut = std::exchange(o.look_cut, cut);
         if (UNLIKELY(cut)) {
-            const BlockPos from = block_at(t.self);
+            const BlockPos from = block_position(t.self);
             const auto about = [&](const Game::FarFlower& f) {
                 const BlockPos p = unpack_block_pos(static_cast<u64>(f.at));
                 return std::abs(p.x - from.x) <= kFlowerReach && std::abs(p.y - from.y) <= kFlowerReach &&

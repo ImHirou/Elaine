@@ -33,7 +33,7 @@ A pointer to a raid is good for the length of the call that asked for it: `tick_
 an empty list where there is no raid. Of the raid: `active`, `stopped()`, `over()`, `victory()`, `loss()`, `first_wave_spawned()`,
 `between_waves()`, `alive()`, `center`, `omen_level`.
 
-What a villager's brain asks, by its behaviours (theirs to write):
+What a villager's brain asks, by its behaviours (`server/mobs/villager_raid.cpp`):
 
 | Behaviour | Asks |
 |---|---|
@@ -103,10 +103,13 @@ is ten of its ticks, the one it began in the first: the spell is done eighteen t
 
 - **It begins** with `create_or_extend_raid(pi, pos)`: a player's raid omen that has run out, at the place it was had. The centre is the middle
   of the village's points of interest that are held within 64 blocks (`villages.md`), and the place itself where there are none.
-- **It goes on** while the chunk of its centre is here (`active`) and that is in a village; when it is in none any more it goes to the nearest
+- **It goes on** while somebody has the chunk of its centre (`active`: `Game::somebody_has`, and not whether the chunk is in the world still, which it is
+  for some hundred ticks when everybody has left) and that is in a village; when it is in none any more it goes to the nearest
   section within two that is (`move_raid_centre`).
 - **A wave** comes when nobody of the last is left and its three hundred ticks have run (`should_spawn_group`), three, five or seven of them by the
-  difficulty it began on, and one more for an omen of two and up. `spawn_wave`: the first who may lead leads.
+  difficulty it began on, and one more for an omen of two and up. `spawn_wave`: the first who may lead leads. The three hundred ticks begin in a tick
+  that finds nobody ahead of its look: where the look itself strikes off the last one (`raid_members`: gone, in another dimension, too far), the next
+  wave comes in that tick.
 - **A member** (`Raid::Member`) is an entity by its handle. One that is gone is a member until the raid next looks, once a second
   (`raid_members`), with the health it went with; one that comes back out of a chunk is the same one by its UUID.
 - **It is won** forty ticks after the last of them died, lost when the village is no more, and stopped 600 ticks later, or by peace, by the
@@ -142,6 +145,9 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
 ## Where this differs from vanilla
 
 - `ObtainRaidLeaderBannerGoal` remembers eight banners it found no way to, not any number.
+- What somebody has goes by the view its client asks for, in vanilla by the server's `view-distance`: with a view of two chunks a raid six chunks off waits,
+  and a wave comes from within three chunks of somebody (`find_wave_pos` asks for places that tick).
+- An import does not take a vanilla world's raids: its villages are none until somebody takes a bed (`villages.md`), so each would be over in its first tick.
 - The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
 - Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`), the
   debug subscription `minecraft:raids`.
@@ -151,5 +157,7 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
 `Raids.*` (`tests/unit/raids_test.cpp`): the waves, the odds, the bar's name, where they may be, the file and what it refuses. `test_raids_*`
 (`tests/integration/scenarios/raids.py`): a village is one there by a bed whose ticket the scenario takes out of `poi.bin` (`_raid_village`), and a raid that is
 under way comes out of a `raids.bin` it writes itself, for a village where nobody's view is until the scenario goes there: until then it stands. The probe
-(`tools/vanilla/mob_steps/raids.py`): `-k raids` a bell, a patrol, who leads, a captain; `-k a_raid` a whole raid, won and lost - of a village whose bed a
-villager takes, so of servers whose villagers think.
+(`tools/vanilla/mob_steps/raids.py`): `-k raids` a bell, a patrol, who leads, a captain; `-k a_raid` a whole raid that is won, one that everybody leaves
+for a while, and one whose wave is put out of its reach and whose village dies - of a village whose bed a villager takes, so of servers whose villagers
+think. The count to the next patrol is over as a server begins, and waits while the rule `spawn_patrols` is off, which the world keeps: a scenario has its
+patrols by starts, one go each, and not by sprints.

@@ -427,7 +427,8 @@ def allay_is_not_thrown_by_whom_it_likes(srv: Server):
     a, b, _, _, pig = fight_start(srv, "mace")
     at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
     x, y, z = PIG_AT
-    srv.console(f"summon allay {x} {y} {z + 2.0} {{{ALLAY_STILL},Brain:{{memories:{{{_allay_likes('Bob')}}}}}}}")
+    # (Beside the pig, not behind it: that is where the pig itself is thrown, and it would push who stands there.)
+    srv.console(f"summon allay {x + 2.0} {y} {z} {{{ALLAY_STILL},Brain:{{memories:{{{_allay_likes('Bob')}}}}}}}")
     settle(a, b, ticks=20)
     (likes,) = of_type(a, "kAllay").values()
     srv.console(f"summon allay {x} {y} {z - 2.0} {{{ALLAY_STILL}}}")

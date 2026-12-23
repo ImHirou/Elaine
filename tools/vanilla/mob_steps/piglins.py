@@ -111,17 +111,21 @@ def record(p) -> dict:
     def does(eid: int) -> list | None:
         return dump(eid).get("activities")
 
-    def memories(eid: int, keys=KNOWS, ttl: bool = False, **who: int) -> dict:
+    def left(who: str, *keys: str) -> dict:
+        """How many ticks it remembers each of those for yet, by its tag. (What a brain's dump calls a ttl is the game's time:
+        DebugBrainDump hands on its timestamp.)"""
+        return {key: p.query(who, f'Brain.memories."minecraft:{key}".ttl') for key in keys}
+
+    def memories(eid: int, keys=KNOWS, **who: int) -> dict:
         """What it holds of those: the players as A and B, the mobs a step knows by what they are to it, anybody else as somebody, a
-        place as one of the plot - and how long yet only where that is asked for."""
+        place as one of the plot - and that it is not for ever where it is not (how long yet: `left`)."""
         names = {p.name_a: "A", p.name_b: "B", **{dump(e).get("name"): label for label, e in who.items()}}
         found = {}
         for line in dump(eid).get("memories", []):
             key, _, text = line.partition(": ")
             if key not in keys:
                 continue
-            if not ttl:
-                text = re.sub(r" \(ttl: \d+\)", " (ttl)", text)
+            text = re.sub(r" \(ttl: \d+\)", " (ttl)", text)
             for name in sorted((n for n in names if n), key=len, reverse=True):
                 text = text.replace(name, names[name])
             text = re.sub(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}",
@@ -282,9 +286,11 @@ def record(p) -> dict:
             "forty": len(made), "some are young": bool(young), "and hold and wear nothing": not any(holds(e) for e in young),
             "the others hold": {"Crossbow", "GoldenSword"} <= hands <= {"Crossbow", "GoldenSword", "GoldenSpear"},
             "and wear gold": all(name.startswith("Golden") for e in grown for slot, name, _ in holds(e) if slot != "mainhand")}))
-        step(1)
-        waits = [re.search(r"ttl: (\d+)", memories(e, ("hunted_recently",), ttl=True).get("hunted_recently", "")) for e in made]
-        out.append(("how long until they hunt", {"600 to 2400": all(m and 599 <= int(m[1]) <= 2400 for m in waits)}))
+        waits = [left(f"@e[type=piglin,x={x + i % 8 + 0.5!r},y={y},z={z + i // 8 + 0.5!r},distance=..0.4,limit=1]", "hunted_recently")["hunted_recently"]
+                 for i in range(40)]
+        waits = [int(wait.rstrip("L")) if wait else None for wait in waits]
+        out.append(("how long until they hunt", {"600 to 2400": all(wait is not None and 600 <= wait <= 2400 for wait in waits),
+                                                 "each its own": len(set(waits)) > 10}))
 
         # ---- gold out of a hand: what is seen of it, and what comes of it by the tick
         begin(NEAR)
@@ -301,7 +307,7 @@ def record(p) -> dict:
         lock.sync()
         step(1)
         facts.update({"holds": [holds(e) for e in (eid, young)], "does": does(eid), "heard": heard(),
-                      "for how long": memories(eid, ("admiring_item",), ttl=True)})
+                      "for how long": left(f"@e[tag={tag},limit=1]", "admiring_item")})
         facts["gives in"] = wait(lambda: bool(lying(known)), 130)
         (x, y, z), given = a.mobs[eid][1], is_there("kItem", known)
         facts.update({"one thing": len(given), "of its table": [GIVES[n][0] <= c <= GIVES[n][1] for n, c in lying(known) if n in GIVES],
@@ -331,15 +337,17 @@ def record(p) -> dict:
                 hits(tag, p.name_b, "player_attack")
                 step(1)
                 ANGER = ("admiring_item", "admiring_disabled", "angry_at", "attack_target")
-                facts["the tick behind it"] = (holds(eid), lying(known), does(eid), memories(eid, ANGER, ttl=True))
+                facts["the tick behind it"] = (holds(eid), lying(known), does(eid), memories(eid, ANGER))
+                facts["for how long"] = left(f"@e[tag={tag},limit=1]", "admiring_disabled", "angry_at")
                 step(1)
                 facts["and the next"] = (does(eid), memories(eid, ANGER), arms_up(eid), heard())
         out.append(("a blow while it admires", facts))
 
-        # ---- what lies by it: of one that holds a golden sword, one that holds nothing, and a young one
+        # ---- what lies by it: of one that holds a golden sword - which falls for certain, if it takes another thing in its place
+        # ("Math.max(random.nextFloat() - 0.1f, 0.0f) < dropChance") -, one that holds nothing, and a young one
         for item, count in (("gold_ingot", 3), ("gold_nugget", 5), ("porkchop", 2), ("golden_helmet", 1), ("clock", 2), ("golden_sword", 1), ("crossbow", 1),
                             ("iron_sword", 1), ("iron_helmet", 1), ("leather", 1), ("soul_torch", 1), ("stick", 1)):
-            takes_up("piglin", "with a golden sword", item, count, SWORD)
+            takes_up("piglin", "with a golden sword", item, count, SWORD + ",drop_chances:{mainhand:1.0f}")
         for item, count in (("gold_nugget", 5), ("golden_sword", 1), ("crossbow", 1), ("iron_sword", 1), ("stick", 2), ("cooked_porkchop", 1), ("shield", 1)):
             takes_up("piglin", "with nothing", item, count)
         for item, count in (("gold_ingot", 1), ("leather", 1), ("crossbow", 1), ("golden_boots", 1), ("stick", 1)):
@@ -439,7 +447,7 @@ def record(p) -> dict:
                 "visible_adult_hoglin_count", "visible_adult_piglin_count")
         forget()
         facts = {"after it within 42": within(42, lambda: all(memories(them[n], ("attack_target",)).get("attack_target", "-") != "-" for n in ("one", "two")))}
-        step(20)        # (the young one's sensors, and the lists of the others)
+        step(SETTLED)   # (the young one's: the two may be after it in their second tick)
         facts.update({"know": {name: memories(e, HUNT, **who) for name, e in them.items()}, "do": [does(e) for e in them.values()], "heard": heard()})
         out.append(("piglins and a hoglin", facts))
         time = p.game_time() + 1

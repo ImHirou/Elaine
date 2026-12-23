@@ -95,7 +95,8 @@ blocks about, and asks only then whether there is room for it. So
 
 What it is and does: `server/mobs/mob_warden.cpp`, its rows `tools/mcgen/mobs/warden.py`. **Whom it is angry at** is
 `server/mobs/warden_anger.hpp` (`AngerManagement`), pure: suspects that are here, the angriest first and a player before anybody as
-angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. **Whoever has
+angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. One that it was
+after and that is gone it may be after still until then: it roars at them, where it saw them last (`seen`). **Whoever has
 a warden notice something** calls `increase_anger` (which asks `can_target`) and `disturb`, as its hooks do.
 
 ## Held to vanilla by
@@ -123,7 +124,8 @@ a warden notice something** calls `increase_anger` (which asks `can_target`) and
 
 - Beyond what a tick may cost (above) fewer hear, or later.
 - A warden's tag may name whom it was angry at for as long as that lasts where vanilla's would not: somebody that is gone without having died
-  is taken for one that may come back. Of a tag it takes 256 suspects.
+  is taken for one that may come back. Of a tag it takes 256 suspects. At who has left while what they did was on its way to it, or
+  while it sniffed for them, it is not angrier.
 - `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
   that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
   not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.
@@ -140,13 +142,13 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp; mobs/mob_rabbit.cpp | it has no mind here (BeehiveBlockEntity.addOccupant) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_fox.cpp; mobs/mob_rabbit.cpp | - |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
 | `block_detach` | redstone/detectors.cpp | - |
 | `block_open` | blocks/openables.cpp | - |
-| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; mobs/mob_turtle.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | it has no mind here (HarvestFarmland.tick) |
+| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; mobs/mob_turtle.cpp; mobs/villager_work.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | - |
 | `bounce` | entities/steps.cpp | - |
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
@@ -157,7 +159,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
-| `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp; entities/leashes.cpp | - |
+| `entity_interact` | mobs/interact.cpp; mobs/mob_sulfur_cube.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp; entities/leashes.cpp | - |
 | `entity_mount` | riding.cpp | - |
 | `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp; mobs/mob_evoker.cpp | - |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
@@ -173,12 +175,12 @@ By event; the methods are `gen_events.POSTS`'s.
 | `jukebox_stop_play` | blocks/jukeboxes.cpp (but not of one whose chunk is unloaded) | - |
 | `lightning_strike` | lightning.cpp | - |
 | `note_block_play` | redstone/detectors.cpp | - |
-| `prime_fuse` | mobs/mob_monsters.cpp; entities/explosion.cpp | it has no mind here (SulfurCube.primeTime) |
+| `prime_fuse` | mobs/mob_monsters.cpp; mobs/mob_sulfur_cube.cpp; entities/explosion.cpp | - |
 | `projectile_land` | entities/projectiles.cpp | - |
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; mobs/put_on_others.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | - |
+| `shear` | mobs/mob_animals.cpp; mobs/mob_copper_golem.cpp; mobs/mob_sulfur_cube.cpp; mobs/shearing.cpp; mobs/put_on_others.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | - |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
 | `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |

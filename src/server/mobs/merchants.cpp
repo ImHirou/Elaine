@@ -15,6 +15,7 @@
 #include "server/game.hpp"
 #include "server/items/trades.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/pickup.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_LOOT_HPP
@@ -120,7 +121,7 @@ void Game::add_offers(u32 row, u32 set) {
     const u32 slot = ents_.slot[row];
     Merchant& m = merchants_.make(slot);
     m.has_offers = true;
-    m.due.push_back(static_cast<u8>(set));
+    m.due.push_back({static_cast<u8>(set), 0});
     if (!m.collecting) draw_due_offers(slot);
 }
 
@@ -148,6 +149,12 @@ void Game::drop_offers(u32 row) {
     m->payer = 0;
 }
 
+// "for (offer : getOffers()) offer.updateDemand()", so many times, of those that are still to be drawn.
+void Game::miss_due_offers(u32 row, i32 times) {
+    if (Merchant* const m = merchants_.find(ents_.slot[row]))
+        for (Merchant::Due& d : m->due) d.missed = java_add(d.missed, times);
+}
+
 // The sets that are due, one after the other, for as long as nothing has to be looked for.
 void Game::draw_due_offers(u32 slot) {
     bool drew = false;
@@ -163,7 +170,8 @@ void Game::draw_due_offers(u32 slot) {
         MapThrottle& made = player ? players_[by].maps_made : chest_maps_;
         if (m->waits && made.spent(tick_)) return;  // (the next who asks for its offers tries again)
         m->waits = false;
-        const u32 missing = draw_offers(row, m->due.front());
+        const usize had = m->offers.size();
+        const u32 missing = draw_offers(row, m->due.front().set);
         m = merchants_.find(slot);
         if (missing != kNone) {
             if (!made.take(tick_, player ? MapThrottle::kPlayer : MapThrottle::kWorld)) {
@@ -175,6 +183,9 @@ void Game::draw_due_offers(u32 slot) {
                                missing);
             return;
         }
+        // (MerchantOffer.updateDemand, of one that nobody has bought of: its maxUses less, each time.)
+        for (usize i = had; i < m->offers.size(); ++i)
+            m->offers[i].demand = java_sub(m->offers[i].demand, java_mul(m->due.front().missed, m->offers[i].max_uses));
         m->due.erase(m->due.begin());
         drew = true;
     }
@@ -412,7 +423,7 @@ bool MerchantTag::any() const {
 }
 
 // AbstractVillager.readAdditionalSaveData: "offers = input.read("Offers", MerchantOffers.CODEC).orElse(null);
-// readInventoryFromTag(input)" - InventoryCarrier's list of stacks, one after the other as SimpleContainer.addItem puts them.
+// readInventoryFromTag(input)".
 void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
     if (const nbt::Tag offers = tag.get("Offers"); offers.type == nbt::kCompound)
         out.has_offers = true, out.offers = item::offers_from_nbt(offers);
@@ -420,12 +431,8 @@ void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
         for (const nbt::Tag e : due.elements())
             if (const u32 set = e.type == nbt::kString ? trades::find_set(e.str()) : trades::kNoSet;
                 set != trades::kNoSet && out.due.size() < trades::set_count())
-                out.has_offers = true, out.due.push_back(static_cast<u8>(set));
-    if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList)
-        for (const nbt::Tag e : list.elements()) {
-            ItemStack stack;
-            if (item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to(out.inventory, stack);
-        }
+                out.has_offers = true, out.due.push_back({static_cast<u8>(set), 0});
+    pickup::read_inventory(tag, out.inventory);
 }
 
 void Game::take_merchant_tag(u32 row, MerchantTag&& tag) {
@@ -447,17 +454,9 @@ void Game::write_merchant_tag(u32 row, nbt::Writer& w, bool all) const {
     if (m->has_offers) item::offers_to_nbt(m->offers, w, "Offers");
     if (!m->due.empty()) {
         w.begin_list("DueTrades", nbt::kString, static_cast<u32>(m->due.size()));
-        for (const u8 set : m->due) w.put_string(trades::set_name(set));
+        for (const Merchant::Due& d : m->due) w.put_string(trades::set_name(d.set));
     }
-    const u32 n = static_cast<u32>(std::ranges::count_if(m->inventory, [](const ItemStack& s) { return !s.empty(); }));
-    if (n == 0 && !all) return;
-    w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
-    for (const ItemStack& s : m->inventory) {
-        if (s.empty()) continue;
-        w.begin_compound();
-        item::stack_to_nbt(s, w);
-        w.end_compound();
-    }
+    pickup::write_inventory(m->inventory, w, all);
 }
 
 // ---------------------------------------------------------------------------- the class's hooks
@@ -474,12 +473,14 @@ struct ClassCode<AbstractVillager> {
     // die: "super.die(source); stopTrading()"; teleport: "stopTrading(); return super.teleport(transition)".
     static void died(Game& g, u32 row, const entity::DamageSource&) { g.set_trading_player(row, kNone); }
     static void teleports(Game& g, u32 row) { g.set_trading_player(row, kNone); }
+    static std::span<ItemStack> slots(Game& g, u32 row) { return {g.merchant_inventory(row), Merchant::kInventory}; }  // getSlot
 };
 constinit const ClassHooks kHooksAbstractVillager = {
     .die = ClassCode<AbstractVillager>::died,
     .teleports = ClassCode<AbstractVillager>::teleports,
     .loaded = ClassCode<AbstractVillager>::loaded,
     .write = ClassCode<AbstractVillager>::write,
+    .slots = ClassCode<AbstractVillager>::slots,
 };
 
 }  // namespace server

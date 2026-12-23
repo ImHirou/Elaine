@@ -27,6 +27,14 @@ def _ghast_clicked(c: Client, e) -> list:
     return [tp["pos"] for tp in where]
 
 
+def _ghastling_room(a: Client) -> None:
+    """A room of glass, fourteen blocks by five and three high, with SPAWN at one end: wherever in it a ghastling is, it sees who else is there. In the open its
+    first walk takes it up to ten blocks any way (RandomStroll.fly) before it follows anybody: a sensor has its first turn in one of twenty ticks that is
+    drawn (Sensor.randomlyDelayStart). That may be out of sight, and then it comes back when it happens to."""
+    said = run_command(a, "fill 7 -61 6 22 -57 12 glass hollow")["said"]
+    assert [m["translate"] for m in said] == ["commands.fill.success"], said
+
+
 def _ghast_goal_runs(a: Client, e, goal: str) -> bool:
     return any(runs for _, runs, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])] if name == goal)
 
@@ -86,7 +94,9 @@ def ghasts_shoot_at_who_is_as_high_as_they_are(srv: Server):
     changed = _flown_out(a, ball.id, 40)
     settle(a)
     (blast,) = a.explosions[booms:]
-    assert blast["radius"] == 3.0 and any(state == AIR for state in changed.values()), (blast, changed)
+    # (Of what it breaks one place in three burns at once, and it may have broken a single stone: ServerExplosion.createFire.)
+    broken = [changed[at] for at in ((wx, wy + up, wz + side) for up in range(8) for side in range(-3, 4)) if at in changed]
+    assert blast["radius"] == 3.0 and broken and all(state == AIR or is_fire(state) for state in broken), (blast, changed)
 
 
 @test()
@@ -238,8 +248,8 @@ def ghasts_happy_one_is_dressed_by_a_dispenser(srv: Server):
 def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     """A happy ghast that a player is on - or as good as: over it - is where it is and no further, squared up with the blocks, and
     says so at once to who sees it (STAYS_STILL, an entity_position_sync); a pig stands on it as on a block, a boat and an item too
-    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more: they fall. Of a spectator, and of who sits on another
-    happy ghast, it takes no notice."""
+    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more, and the pig and the item fall (the boat stands on it all the
+    same: walls_at_times_let_go_of_all_but_a_boat_and_a_cart). Of a spectator, and of who sits on another happy ghast, it takes no notice."""
     a = wet_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1] + 3, SPAWN[2]
     G = '@e[tag=g,limit=1]'
@@ -265,13 +275,15 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     at = _ghast_is_at(a, G)
     pig = _mob(a, "kPig", f'summon pig {at[0]} {at[1] + 7} {at[2] + 1} {{{NO_SPEED},Tags:["p"]}}')
     run_command(a, f"summon oak_boat {at[0]} {at[1] + 6} {at[2] - 1.2}")
-    run_command(a, f'summon item {at[0] + 1.5} {at[1] + 6} {at[2]} {{Item:{{id:"minecraft:stone",count:1}},Motion:[0d,0d,0d]}}')
-    high = lambda: [_ghast_is_at(a, f"@e[{who},limit=1]")[1] - at[1] for who in ("tag=p", "type=oak_boat", "type=item")]      # noqa: E731
+    # (Out of her reach: she hangs over where its middle was, half a block from there or less, and picks up what is within 1.42 of her.)
+    run_command(a, f'summon item {at[0] + 1.9} {at[1] + 6} {at[2] + 1.9} {{Item:{{id:"minecraft:stone",count:1}},PickupDelay:32767s,Motion:[0d,0d,0d]}}')
+    high = lambda *who: [_ghast_is_at(a, f"@e[{one},limit=1]")[1] - at[1] for one in who]      # noqa: E731
     step_game(a, 25)
     assert still() and _ghast_is_at(a, G) == at, (_ghast_is_at(a, G), at)
     assert float(_entity_tag(a, G, "Rotation[0]").rstrip("f")) % 90.0 == 0.0, _entity_tag(a, G, "Rotation[0]")
     assert _entity_tag(a, "@e[tag=p,limit=1]", "OnGround") == "1b", pig.pos
-    assert all(abs(h - 4.0) < 1e-9 for h in high()), high()
+    stood = high("tag=p", "type=oak_boat", "type=item")
+    assert all(abs(h - 4.0) < 1e-9 for h in stood), stood
 
     run_command(a, f"tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
     step_game(a, 9)
@@ -279,7 +291,8 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     step_game(a, 1)
     assert not still()
     step_game(a, 10)
-    assert all(h < 3.9 for h in high()), high()
+    fell = high("tag=p", "type=item")
+    assert all(h < 3.9 for h in fell), fell
 
     # ---- she sits on one, over the other.
     run_command(a, "kill @e[type=!player,type=!happy_ghast]")
@@ -396,15 +409,17 @@ def ghasts_young_one_follows_and_grows_up(srv: Server):
     (HappyGhast.adultGhastSetup)."""
     a = brain_start(srv)
     x, y, z = SPAWN
+    _ghastling_room(a)
     young = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 9} {y + 1} {z} {{Age:-24000,Tags:["y"]}}')
     GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
     step_game(a, 25)
     told = _brain(a, young)
     assert told["activities"] == ["core", "idle"] and not a.debug_values.get((young.id, GOALS)), (told, a.debug_values)
     assert young.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True)
-    # (To within two blocks of where its walk leads, her eyes: "followRange.minInclusive() - 1".)
+    # (To within two blocks of where its walk leads, her eyes: "followRange.minInclusive() - 1". It may have strolled off first, for 250 ticks at the most
+    # - MoveToTargetSink -, and then has ten blocks to go, at a twentieth of a block a tick.)
     near = lambda: math.dist(young.pos, (x, y + 1.62, z)) < 4.0          # noqa: E731
-    assert _until_by(a, near, 400, 5), (young.pos, _brain(a, young))
+    assert _until_by(a, near, 600, 5), (young.pos, _brain(a, young))
     give(a, 36, I["kSnowball"])
     hold(a, 0)
     # (TemptingSensor looks every twenty ticks.)
@@ -417,6 +432,7 @@ def ghasts_young_one_follows_and_grows_up(srv: Server):
     assert age() == before + 20 * int(f32(f32(-before // 20) * f32(0.1))), (before, age())
     run_command(a, "kill @e[tag=y]")
 
+    run_command(a, "fill 7 -60 6 22 -57 12 air")        # (a grown one is four blocks high and wide)
     grows = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 8} {y + 1} {z} {{Age:-30,Tags:["g"]}}')
     step_game(a, 25)
     assert any(value != "-" for value in _memories(a, grows).values()) and grows.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True)
@@ -667,6 +683,7 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     a = brain_start(srv)
     change_mode(a, "gamemode spectator")            # (who looks on is nobody to follow: PlayerSensor)
     x, y, z = SPAWN
+    _ghastling_room(a)
     young = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 9} {y + 1} {z} {{Age:-24000,Tags:["y"]}}')
     for kind, more in (("cow", ",Age:-24000"), ("turtle", "")):
         run_command(a, f"summon {kind} {x + 12} {y} {z + 2} {{{NO_SPEED}{more}}}")
@@ -674,11 +691,35 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     step_game(a, 45)
     assert adult() == "-", _memories(a, young)
     run_command(a, f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
-    assert _until(a, lambda: adult() != "-", 21) is not None, _memories(a, young)
-    # (To within two blocks of where its walk leads, the cow's eyes: "followRange.minInclusive() - 1".)
-    assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 400, 5), (young.pos, _brain(a, young))
+    # (Two sensors, each with a turn every twenty ticks: this one goes through whom the other saw.)
+    assert _until(a, lambda: adult() != "-", 41) is not None, _memories(a, young)
+    # (To within two blocks of where its walk leads, the cow's eyes - once the stroll that it is on is over: as above.)
+    assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 600, 5), (young.pos, _brain(a, young))
     assert "panic" not in _brain(a, young)["activities"]
     run_command(a, "damage @e[tag=y,limit=1] 1 minecraft:cactus")
     # (HurtBySensor looks every twenty ticks; a panic is a hundred to a hundred and twenty long.)
     assert _until(a, lambda: "panic" in _brain(a, young)["activities"], 21) is not None, _brain(a, young)
     assert _until_by(a, lambda: "panic" not in _brain(a, young)["activities"], 130, 5), _brain(a, young)
+
+
+@test()
+def ghasts_happy_one_is_heard_seldom_while_it_is_ridden_or_hurt(srv: Server):
+    """Mob.baseTick: a draw in a thousand against a count that goes up from minus its class's interval - 120 of a happy ghast, six times that while
+    somebody sits on it (getAmbientSoundInterval). And it begins anew with every hurt (Mob.playHurtSound): one that is hurt every hundred ticks is heard for
+    that alone."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    AMBIENT, HURT = (mc.SOUND_IDS[f"entity.happy_ghast.{what}"] for what in ("ambient", "hurt"))
+    ghasts = {}
+    for tag, dx, more in (("alone", 6, ""), ("ridden", 12, f",Passengers:[{_one('chicken')}]"), ("hurt", 18, "")):
+        ghasts[tag] = _mob(a, "kHappyGhast", f'summon happy_ghast {x + dx} {y} {z} {{{GHAST_HANGS},Tags:["{tag}"]{more}}}')
+    del a.sounds[:], a.ambient_sounds[:]
+    for _ in range(8):
+        run_command(a, "damage @e[tag=hurt,limit=1] 1 minecraft:generic")
+        step_game(a, 100)
+    heard = lambda sound: {tag: sum(s[0] == sound and abs(s[2][0] - e.pos[0]) < 1.0 for s in a.sounds + a.ambient_sounds)       # noqa: E731
+                           for tag, e in ghasts.items()}
+    assert heard(HURT) == {"alone": 0, "ridden": 0, "hurt": 8}, heard(HURT)
+    # (Two are never closer together than the interval; forty ticks more it takes as a rule. In eight hundred: five, or one, or two.)
+    found = heard(AMBIENT)
+    assert found["hurt"] == 0 and 1 <= found["ridden"] <= 2 and 3 <= found["alone"] <= 7, found

@@ -242,8 +242,10 @@ def test_illagers_an_evoker_calls_three_vexes(srv: Server):
 
     left = _illagers_until(a, 100, lambda: over(lambda: _illagers_spell(evoker) != SPELL_SUMMONS), "it casts for good")
     assert left >= 70, left
-    # (A draw of one in seven, every other tick that it is not on its way somewhere.)
-    _illagers_until(a, 300, lambda: over(lambda: charged == set(vexes)), lambda: (charged, set(vexes)))
+    # (A draw of one in four, every other tick that it is not on its way somewhere - and else, by the same, it is for fifty ticks or
+    # so: one in fourteen thousand has not in seven hundred.)
+    _illagers_until(a, 700, lambda: over(lambda: charged == set(vexes)),
+                    lambda: [(e.id in charged, e.id in a.entities, e.pos, _running(a, e)) for e in vexes.values()])
 
 
 @test()

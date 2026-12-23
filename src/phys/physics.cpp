@@ -2124,6 +2124,15 @@ void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer*
     travel_in_fluid(w, k, m, b, s, yaw);
     if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.03999999910593033, m.vel[2] = m.vel[2] + 0.0;
+    // SulfurCube.travelInFluid, behind it: "immersion = (getFluidHeight(isInWater() ? FluidTags.WATER : FluidTags.LAVA) -
+    // getFluidJumpThreshold()) + (double) vibeAmount; if (immersion > 0.0) setDeltaMovement(getDeltaMovement().add(0.0,
+    // Math.min(1.0, immersion) * 0.03999999910593033, 0.0))".
+    if (UNLIKELY(k.buoyant)) {
+        const double immersion = ((b.in_water ? b.water_height : b.lava_height) - k.jump_threshold) + static_cast<double>(k.bobs);
+        if (immersion > 0.0)
+            m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + std::min(1.0, immersion) * 0.03999999910593033,
+            m.vel[2] = m.vel[2] + 0.0;
+    }
 }
 
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the
@@ -2142,6 +2151,12 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
 // needsSync = true".
 void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw, float multiplier) {
     const float power = jump_power(w, k, m, b, multiplier);
+    if (UNLIKELY(k.hops)) {
+        // AbstractCubeMob.jumpFromGround: "setDeltaMovement(movement.x, (double) getJumpPower(), movement.z); needsSync = true"
+        m.vel[1] = static_cast<double>(power + k.hop_more);
+        b.needs_sync = true;
+        return;
+    }
     if (!(power > 1.0e-5f)) return;
     m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
     if (UNLIKELY(k.sprints)) {
@@ -2170,6 +2185,13 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     if (water && (!b.on_ground || height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
+        if (UNLIKELY(k.lava_leap != 0.0)) {
+            // MagmaCube.jumpInLiquid(LAVA): "setDeltaMovement(movement.x, (double) (0.22f + (float) getSize() * 0.05f),
+            // movement.z); needsSync = true"
+            m.vel[1] = k.lava_leap;
+            b.needs_sync = true;
+            return;
+        }
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
         jump_from_ground(w, k, m, b, yaw,

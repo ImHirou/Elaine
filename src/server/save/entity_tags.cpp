@@ -3,16 +3,14 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant). What the others save (how large a slime is) is not read; of those a structure
-// comes with it is kept as the tag said it (kUnread).
+// them (a pig's variant).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
 // is cold (entity::Cold): few entities have any, and it is read when one is shown or saved.
 //
-// A tag is read whole before anything is made of it: what this server cannot do - a young one of a type whose young have
-// no size here (can_be_baby); a small armor stand or a marker; a text it does not read - is refused in words of our own,
-// and no entity appears.
+// A tag is read whole before anything is made of it: what this server cannot do - a small armor stand or a marker; a text
+// it does not read - is refused in words of our own, and no entity appears.
 #include <algorithm>
 #include <cmath>
 
@@ -124,38 +122,7 @@ void read_anger(nbt::Tag tag, Tag& out) {
     out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
 }
 
-// What the classes of the mobs that a structure comes with and that have no mind yet save of themselves, and nothing here
-// reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
-// as the tag said it (entity::Cold::unread), and is there on the day there is a mind to read it: whoever gets one reads its
-// keys itself, and leaves this list.
-constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
-constexpr struct {
-    u32 type;
-    std::span<const std::string_view> keys;
-} kUnread[] = {
-    {entity_type::kSulfurCube, kSulfurCubeKeys},
-};
-static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
-                          [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
-              "a type that has a mind now reads what its class saves by itself: take its row out");
-
-void keep_unread(u32 type, nbt::Tag tag, std::vector<u8>& out) {
-    for (const auto& of : kUnread) {
-        if (of.type != type) continue;
-        base::ByteBuf kept;
-        nbt::Writer w(kept);
-        w.root(nbt::kCompound);
-        const usize none = kept.len;
-        for (const std::string_view key : of.keys)
-            if (const nbt::Tag t = tag.get(key)) w.put_raw(key, t.type, t.bytes());
-        if (kept.len == none) return;
-        w.end_compound();
-        out.assign(kept.data, kept.data + kept.len);
-        return;
-    }
-}
-
-// ...and of a type with a mind, what the hooks of its classes read of it (ClassHooks::loaded), kept until its entity is made:
+// What the hooks of its classes read of a tag (ClassHooks::loading, loaded), kept until its entity is made:
 // the keys their entries name (tools/mcgen/mobs/<family>.py: "saves").
 void keep_saved(u32 type, nbt::Tag tag, std::vector<u8>& out) {
     const u8 mob = mobs::kMobOf[type];
@@ -326,12 +293,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.age = number(tag, "Age", 0);
         c.forced_age = number(tag, "ForcedAge", 0);
         if (flag(tag, "AgeLocked")) c.bits |= cold::kAgeLocked;
-        // A baby is smaller, which is another body to the physics: of the kinds whose class says how large one
-        // is (server/mobs/ageable.cpp).
-        if (c.age < 0 && !can_be_baby(type)) {
-            why = "Mobs that are not grown up";
-            return false;
-        }
     }
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal)) {
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
@@ -434,7 +395,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (c.villager_settled) c.villager_level = 1;
     }
     read_bucketed_tag(type, tag, c);  // (server/items/mob_buckets.cpp)
-    keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
@@ -718,7 +678,15 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // health that is held to what it may be now, and is all of that where the tag names none.
     bool healthy = false;
     float health = 0.0f;
+    // What was kept of the tag for the hooks of its classes (keep_saved) - of which some is read ahead of all that: a cube's
+    // size.
+    const std::vector<u8> own_keys = std::move(t.own_keys);
+    nbt::Doc own_doc;
+    const bool has_own = !own_keys.empty() && own_doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+    const nbt::Tag own_tag = has_own ? own_doc.root() : nbt::Tag{};
+    if (const auto fn = hooks_of(ents_.type[row]).loading; UNLIKELY(fn != nullptr)) fn(*this, row, own_tag);
     if (entity_type::kInfo[ents_.type[row]].living) {
+        take_kept_attributes(slot, t.kept_attributes);
         if (!t.attributes.empty()) {
             for (const TagAttribute& a : t.attributes)
                 if (ents_.attrs.has(slot, a.attribute)) ents_.attrs.apply(slot, a.attribute, a.base, a.modifiers);
@@ -740,7 +708,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 scute_time = t.scute_time;
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
-    const std::vector<u8> own_keys = std::move(t.own_keys);
     // Who hurt it (LivingEntity.lastHurtByMob, lastHurtByPlayer): looked for by the UUID when it is asked for, not now - its
     // chunk may be the next to come. And since when, in its own ticks: of which it has had none (Entity.tickCount is nought
     // as it is read).
@@ -777,11 +744,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
         if (hooks_of(m->type).neutral) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
-        if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) {
-            nbt::Doc doc;  // (what was kept of the tag for it: keep_saved)
-            const bool some = !own_keys.empty() && doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
-            fn(*this, ents_.by_slot(slot), *mind_of(slot), some ? doc.root() : nbt::Tag{});
-        }
+        if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(slot), *mind_of(slot), own_tag);
     };
     // "activeEffects.clear()", then each of them put.
     const bool affected = !effects.empty() || ents_.effects.any(slot);
@@ -806,6 +770,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
+    t.cold.shown = std::move(c.shown);  // (no tag of its own has these: they are its classes' - ClassHooks::loading, loaded)
     c = std::move(t.cold);
     // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
     if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);

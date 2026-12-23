@@ -238,9 +238,7 @@ GOALS = {
                                                     "target.TargetGoal": "49958e882dbb"}},
     # ---- rows that are there and never run
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
-    # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
-    "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
-    # (...and this one runs too, since there are points of interest: goals_village.cpp.)
+    # ---- and one of a village (goals_village.cpp)
     "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                "digest": {"MoveThroughVillageGoal": "74c25943001a"},
                                "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
@@ -367,7 +365,6 @@ GOALS = {
                                   "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
-    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "tools/mcgen/mobs/trader.py enters it"},
     # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim; the way back into water of what
     # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -498,6 +495,7 @@ PORTED_MIND = {
 #     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
 #                 ("half",) of a class that has none: LivingEntity.getAgeScale, half of all three
 #                 or ("scaled", its type's times that, eyes and all) of a class whose own are no more than that
+#                 or ("same",) of one whose size goes by something else than its age: its hook has it
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
@@ -1420,7 +1418,7 @@ PORTED_MOBS = {
             "getMouthAnim": "client", "onPlayerJump": "client", "canJump": "ported", "handleStartJump": "ported",
             "handleStopJump": "ported", "spawnTamingParticles": "client", "handleEntityEvent": "client", "positionRider": "elsewhere",
             "generateMaxHealth": "ported", "generateJumpStrength": "ported", "generateSpeed": "ported", "onClimbable": "elsewhere",
-            "getSlot": "left out: /item and /loot do not reach what an entity carries", "getControllingPassenger": "elsewhere",
+            "getSlot": "ported", "getControllingPassenger": "elsewhere",
             "getDismountLocationInDirection": "elsewhere", "getDismountLocationForPassenger": "elsewhere",
             "randomizeAttributes": "engine", "finalizeSpawn": "ported", "hasInventoryChanged": "ported",
             "getAmbientStandInterval": "ported", "getPassengerAttachmentPoint": "elsewhere", "getInventoryColumns": "ported",
@@ -1612,7 +1610,7 @@ PORTED_MOBS = {
             "randomizeAttributes": "ported", "defineSynchedData": "ported", "createBaseChestedHorseAttributes": "engine",
             "hasChest": "ported", "setChest": "ported", "getDefaultDimensions": "engine", "dropEquipment": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
-            "getSlot": "left out: /item and /loot do not reach what an entity carries (a dispenser's chest does)",
+            "getSlot": "ported",
             "mobInteract": "ported", "equipChest": "ported", "getQuadLeashOffsets": "client",
             "playChestEquipsSound": "ported", "getInventoryColumns": "ported",
         },
@@ -1994,6 +1992,11 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
         if m or "getAgeScale" in methods:
             die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS or a getAgeScale of its own")
+    elif "baby" in entry and entry["baby"][0] == "same":
+        # (Its size goes by something else than its age - its class's own code has it, the `size` hook -, and a young one is as
+        # large as its type is.)
+        if m or "getAgeScale" in methods or not entry.get("hooks"):
+            die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS, a getAgeScale of its own, or no hooks to say how large it is")
     elif "baby" in entry:
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
@@ -2221,7 +2224,7 @@ def _check_goals(version: str) -> None:
         if "left_out" in kind:
             continue
         declared: set[str] = set()
-        flags = None
+        flags = ""
         classes = [c if c.startswith("net.") else GOAL + c for c in kind["digest"]]
         for cls, digest in zip(classes, kind["digest"].values()):
             now = _digest(version, cls)
@@ -2230,9 +2233,12 @@ def _check_goals(version: str) -> None:
                     f"{digest}):\n       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
             methods = _methods(version, cls)
             declared |= set(methods) & set(GOAL_METHODS)
-        text = mcgen.javap_text(version, mcgen.JAVAP_CODE, classes)
-        found = re.findall(r"setFlags\(EnumSet\.of\(([^)]*)\)\)", pseudo.pseudo(text, None, fields=False))
-        flags = " ".join(sorted({f.split(".")[-1] for call in found for f in call.split(", ")}, key=["MOVE", "LOOK", "JUMP", "TARGET"].index))
+            # (Goal.setFlags clears what was set before it: the constructor of the class itself, which is named first, has the last
+            # word, and one above it only where it says nothing.)
+            found = re.findall(r"setFlags\(EnumSet\.of\(([^)]*)\)\)",
+                               pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [cls]), None, fields=False))
+            flags = flags or " ".join(sorted({f.split(".")[-1] for call in found for f in call.split(", ")},
+                                             key=["MOVE", "LOOK", "JUMP", "TARGET"].index))
         if flags != kind["flags"]:
             die(f"{name} sets the flags '{flags}', gen_mobs.GOALS has '{kind['flags']}'")
         if declared != kind["declares"]:
@@ -2668,8 +2674,8 @@ inline constexpr unsigned char kFloor[] = {
     stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
     stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
 
-    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
-    # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
+    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one
+    # (Game::frog_eats).
     frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
 
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
@@ -2966,15 +2972,17 @@ inline constexpr unsigned char kFloor[] = {
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
         # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
         never_young = any("canBeABaby" in PORTED_MOBS[c]["declares"] for c in own if c != "AgeableMob")
-        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
+        # (...and a sulfur cube is fed and has young without being one.)
+        if bool({"Animal", "SulfurCube"} & set(own)) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         # (...or one of a class above it, whose young it never is: a camel husk's is a camel's.)
         baby = (0.0, 0.0, 0.0) if never_young or not facts["baby"] else facts["baby"]
         f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
-        elif baby[0] in ("half", "scaled"):     # LivingEntity.getAgeScale: a half of all three; EntityDimensions.scale: of all three
-            baby = tuple(f32(f32(t[key]) * f32(0.5 if baby[0] == "half" else baby[1])) for key in ("width", "height", "eye_height"))
+        elif baby[0] in ("half", "scaled", "same"):     # LivingEntity.getAgeScale: a half of all three; EntityDimensions.scale: of all three
+            by = {"half": 0.5, "same": 1.0}.get(baby[0]) or baby[1]
+            baby = tuple(f32(f32(t[key]) * f32(by)) for key in ("width", "height", "eye_height"))
         # Its brain: the nearest class of its chain that makes one (makeBrain).
         brain = next((brain_of[c] for c in own if c in brain_of), None)
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):
@@ -3145,15 +3153,11 @@ inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(s
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
 // BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
 inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
-// The types that are a Zombie, with a mind here or without one: by whom a villager that is killed becomes a zombie villager
+// The types that are a Zombie: by whom a villager that is killed becomes a zombie villager
 // (Zombie.killedEntity) - and BlockTags.SPEEDS_UP_ZOMBIE_VILLAGER_CURING, what one that is becoming a villager again likes to have
 // about it (ZombieVillager.getConversionProgress), by block id. Both sorted.
 inline constexpr unsigned short kZombies[] = {""" + ", ".join(str(t) for t in zombies) + """};
 inline constexpr unsigned short kCuresZombieVillager[] = {""" + ", ".join(str(b) for b in cures) + """};
-// EntityTypeTags.BURN_IN_DAYLIGHT, a bit an entity type: whom the sun sets alight (Mob.aiStep: burnUndead), with a mind here
-// (Mob::burns, of its row) or without one.
-inline constexpr unsigned long long kBurnsInDaylight[""" + str((len(entity_ids) + 63) // 64) + """] = {""" + ", ".join(
-        f"0x{sum(1 << (entity_ids[n] & 63) for n in burns if entity_ids[n] >> 6 == word):016X}ull" for word in range((len(entity_ids) + 63) // 64)) + """};
 // BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
 // and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
 // minecraft:instrument's id, in the tag's order - it is drawn from.

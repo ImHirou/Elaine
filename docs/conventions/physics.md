@@ -28,7 +28,10 @@ the state of a class says of its body the game tells it in the same way: a camel
 holds still on the ground whatever pushes it (`Body::holds_still`), a horse and a camel that carry somebody are borne by water
 (`Kind::floats_ridden`: `floatInLiquidWhileRidden`, of `#can_float_while_ridden` - `gen::riding::kFloatsRidden`), who is in the middle of a long jump is slowed by nothing
 (`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`), and so is a rabbit, up as well (`pushes_up`) and by a
-jump that is as high as it wants to go (`jump_tenths`: `Rabbit.getJumpPower`). A body of another
+jump that is as high as it wants to go (`jump_tenths`: `Rabbit.getJumpPower`), a sulfur cube with a block
+in it climbs nothing, goes up and down in the air as it goes sideways, and is borne by a fluid if its block floats
+(`SulfurCubeCode::body`: `Kind::max_up_step`, `all_ways` with `air_drag`, `buoyant` and `bobs`; how it bounces and slides is its
+attributes'). A body of another
 size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
 (`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in; to a breeze it is shallow up to its eyes,
 `Kind::shallow_to_eyes`). What a mob's thought asks of it is `MobTick::jump_threshold`, the same function. How a type
@@ -104,16 +107,21 @@ a move pays a test. Rules that go with it:
 - **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
   so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
   anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do, and a boat behind a tick that moved it), for an item
-  it now stands in.
+  it now stands in. (Scenario `walls_that_go_let_fall_what_stood_on_them`: each kind that can rest, on each wall that can go.)
+- **a boat and a cart need no wall to stand on somebody**: they are stopped by whoever can be pushed (`AbstractBoat.canVehicleCollide`,
+  riding.md). On a happy ghast that holds still no more they stay where they are, glide off as it flies out from under them, sink as it
+  sinks, and fall when it dies - while a pig, an armor stand and an item fall through it at once. One that is still up there is
+  no sleeper that somebody forgot to wake (`walls_at_times_let_go_of_all_but_a_boat_and_a_cart`).
 - the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
   does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
   `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`. (The rest of that rule, `out_of_sections`,
   tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon, and - of whoever's
-  class says how large it is - a phantom of size 23 and more.)
+  class says how large it is - a phantom of size 23 and more, a slime of eight. What a command's selector, a shot, a boat or a player's
+  touch looks for in a box asks it too: nobody finds the edge of a slime of size a hundred.)
 
-What it does is compared by `mob_probe.py -k placing`.
+What it does is compared by `mob_probe.py -k placing`, and what becomes of who stands on one, tick by tick, by `-k walls`.
 
 ## Who touches whom
 
@@ -121,9 +129,10 @@ What it does is compared by `mob_probe.py -k placing`.
 nothing here moves is in `still_grid_`). **A search looks as far beyond its box as the widest type that is in the grid now
 reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block and a half): who enters widens that, and
 `left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
-long as the server runs. An entity whose class says how large it is (`ClassHooks::size`) and that comes to be wider
-than its type - a phantom's size - says so there and then, `Game::grew_wider(row)`, or no search by a box finds the rest of it;
-`left_grid` lets go of that once the last of such a class is gone.
+long as the server runs. One that may be wider than its type (`ClassHooks::size`) says so whenever its size is another
+(`Game::grew_wider(row)`), or no search by a box finds the rest of it: what no type says of itself - a phantom's size, a slime of a
+command's, a hundred times as wide - is kept by who it is, and is taken back as that one goes or shrinks. A slime that comes by itself
+is in `side_of`.
 
 **Boats and carts** are in `push_grid_` with the living, and what they do to each other and to who touches them is their classes'
 (`docs/conventions/riding.md`, "Whom it touches"). A boat at rest is neither passed by nor ticked: the pass asks who is about it, a search
@@ -136,10 +145,7 @@ of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns
-(`gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
-by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. (Every type of that tag thinks now, so
-there is none.) Where a chunk stops ticking whoever rests in it is woken too
+it touches - but not for another shulker, or two that touch would never rest. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
 behind the boxes, once a chunk) but a horse and its kin, whose own `isPushable` asks nothing of the kind
 (`EntityPhysics::pushed_anyhow`).

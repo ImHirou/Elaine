@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The rabbit: what it is told to be, how it hops - tick by tick, on the flat and up a block -, what makes one a killer and how that
 one leaps, and what it eats of a garden (src/server/mobs/mob_rabbit.cpp)."""
+import re
+
 import mcproto as mc
 
 PARTS = {"rabbit"}
@@ -51,6 +53,10 @@ def record(p) -> dict:
         out.append((f"RabbitType:{said}", {"tag": p.of_tag(tag, "RabbitType"), "shown": a.data.get(eid, {}).get(TYPE),
                                            "name": p.of_tag(tag, "CustomName"), "carrots": p.of_tag(tag, "MoreCarrotTicks"),
                                            "armor": p.query(f"@e[tag={tag},limit=1]", 'attributes[{id:"minecraft:armor"}].base')}))
+    for kind in (1, 99):
+        begin()
+        eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, f",NoAI:1b,RabbitType:{kind}")
+        out.append((f"what one of kind {kind} has attributes of", {"names": sorted(re.findall(r'"minecraft:(\w+)"', p.of_tag(tag, "attributes") or ""))}))
     begin()
     eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, ',NoAI:1b,RabbitType:99,CustomName:"Toast"')
     out.append(("a killer of another name", {"name": p.of_tag(tag, "CustomName")}))
@@ -67,7 +73,12 @@ def record(p) -> dict:
         lock.console(f"tp {p.name_b} {x + 8.5!r} {y + (1 if name == 'up a block' else 0)} {z + 0.5!r}")
         lock.sync()
         eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, ",RabbitType:1" + more)
-        out.append((f"after a carrot, {name}", {"tick by tick": went(tag, eid, 70)}))
+        if name == "in water":      # (whether it swims up in a tick is drawn: FloatGoal)
+            rows = went(tag, eid, 200)
+            facts = {"is across": float(rows[-1][0].strip("[]").split(",")[0].rstrip("d")) > x + 5.0}
+        else:
+            facts = {"tick by tick": went(tag, eid, 70)}
+        out.append((f"after a carrot, {name}", facts))
 
     # ---- a killer that a wolf has just hurt: how it gets there, and what it does to it
     begin()
@@ -82,14 +93,16 @@ def record(p) -> dict:
         health.append(p.of_tag("prey", "Health"))
     out.append(("a killer after a wolf", {"tick by tick": rows, "the wolf's health": health}))
 
-    # ---- whom one runs from
+    # ---- whom one runs from. (Whether a look finds a place to run to is drawn - one that is at the ground's height, of fifteen, in ten
+    # tries: one time in two. Thirty looks of one that has no speed, and strays no farther than its hops push it.)
     for mob, off in (("wolf", 8.0), ("wolf", 12.0), ("zombie", 3.0), ("zombie", 6.0), ("slime", 3.0), ("fox", 3.0), ("creeper", 3.0)):
         for kind in (1, 99):
             begin()
             lock.console(f'summon minecraft:{mob} {x + 0.5 + off!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,PersistenceRequired:1b}}')
-            eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, f",RabbitType:{kind}")
+            eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5,
+                                     f',RabbitType:{kind},attributes:[{{id:"minecraft:movement_speed",base:0d}}]')
             ran = set()
-            for _ in range(8):
+            for _ in range(60):
                 lock.run(1)
                 a.absorb()
                 ran |= set(p.running(eid))

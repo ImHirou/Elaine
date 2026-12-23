@@ -94,8 +94,12 @@ class RaidVillage:
         with open(path, "wb") as f:
             f.write(data)
 
-    def kept(self) -> tuple:
-        with open(os.path.join(self.files, "raids.bin"), "rb") as f:
+    def kept(self, dimension: str = "overworld") -> tuple:
+        """The last number a raid was given there, and the raids. (Where there never was one is no file: the first is the second.)"""
+        path = os.path.join(self.world, "chunks", "minecraft", dimension, "raids.bin")
+        if not os.path.exists(path):
+            return 1, []
+        with open(path, "rb") as f:
             return _raids_read(f.read())
 
 
@@ -113,7 +117,8 @@ def _raid_village(raids: list = (), beds: tuple = (RAID_BED,), **settings):
             setblock(a, (x, y, z + 1), "red_bed[facing=north,part=foot]")
         _raid_leave(a)
         v.stop()
-        v.hold_beds(len(beds))
+        if beds:            # (without a place anybody can hold there is no file of them)
+            v.hold_beds(len(beds))
         if raids:
             with open(os.path.join(v.files, "raids.bin"), "wb") as f:
                 f.write(_raids_written(raids))
@@ -161,6 +166,18 @@ def _raid_hit(a: Client, e, amount: int) -> None:
 def _told_of_effects(a: Client, mark: int) -> list:
     """What came and went of her effects, in order. (One that goes on is told again every thirty seconds.)"""
     return list(dict.fromkeys((what, effect) for what, _, effect, *_ in a.effect_log[mark:]))
+
+
+def _effects_by_loop(a: Client, line: str, loops: int) -> list:
+    """...and in which of the server's loops, of so many from the command on: the effects of a player have their turn in each, behind what
+    it sent."""
+    mark, told = len(a.effect_log), []
+    run_command(a, line, ticks=1)
+    for _ in range(loops):
+        told.append([(what, effect) for what, _, effect, *_ in a.effect_log[mark:]])
+        mark = len(a.effect_log)
+        collect(a, ticks=1)
+    return told
 
 
 def _is_about(value: float, want: float) -> bool:
@@ -242,8 +259,12 @@ def test_raids_a_bad_omen_brings_one():
         (bar,) = bars_of(a)
         assert bar["name"] == RAID_NAME and _is_about(bar["progress"], 81 / 300), bar
 
-        # Two and five are five; and a raid of five takes no more.
-        assert drinks(4) == [("update", BAD), ("update", OMEN), ("remove", BAD)], a.effect_log
+        # Two and five are five; and a raid of five takes no more. (The turn of her effects ends where one of them is new, before the one
+        # that brought it is taken off: LivingEntity.tickEffects, which catches its map's exception.)
+        told = _effects_by_loop(a, "effect give @s bad_omen 1000 4", 6)
+        assert sum(told, []) == [("update", BAD), ("update", OMEN), ("remove", BAD)], told
+        came, went = (next(i for i, of in enumerate(told) if one in of) for one in (("update", OMEN), ("remove", BAD)))
+        assert went == came + 1, told
         omen_ends(4)
         assert drinks(0) == [("update", BAD)], a.effect_log
 
@@ -273,6 +294,51 @@ def test_raids_a_bad_omen_brings_one():
         assert drinks(0) == [("update", BAD)], a.effect_log
         v.stop()
         assert v.kept() == (2, []), v.kept()
+
+
+@test()
+def test_raids_an_effect_that_brings_others_ends_the_turn_of_all(srv):
+    """LivingEntity.tickEffects stops where an effect's tick had others come or go. A wither whose hit a totem takes: all there were are gone,
+    three are new, and none of them has had a tick of its time - nor has the fire resistance, which it had before, behind the wither."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    IT = "@e[type=vindicator,limit=1]"
+    _mob(a, "kVindicator", f'summon vindicator {x + 4} {y} {z} {{NoAI:1b,Health:1f,equipment:{{mainhand:{{id:"minecraft:totem_of_undying",count:1}}}},'
+         'active_effects:[{id:"minecraft:wither",duration:100,amplifier:6b},{id:"minecraft:fire_resistance",duration:100}]}')
+
+    def lasts() -> dict:
+        return {effect: int(_entity_tag(a, IT, f'active_effects[{{id:"minecraft:{effect}"}}].duration'))
+                for effect in ("regeneration", "absorption", "fire_resistance")}
+
+    step_game(a, 1)
+    assert _no_tag(a, IT, 'active_effects[{id:"minecraft:wither"}]') and lasts() == {"regeneration": 900, "absorption": 100, "fire_resistance": 800}
+    step_game(a, 1)
+    assert lasts() == {"regeneration": 899, "absorption": 99, "fire_resistance": 799}
+
+
+@test()
+def test_raids_an_omen_goes_along_to_another_dimension():
+    """Where a bad omen became a raid omen is its holder's to know (ServerPlayer.raidOmenPosition), and the raid is at that place of whatever
+    dimension the raid omen ends in: in the end, where nobody holds anything about it, that block is its middle. In the nether none can be
+    (EnvironmentAttributes.CAN_START_RAID), and the place is forgotten all the same."""
+    OMEN = mc.EFFECT["kRaidOmen"]
+    with _raid_village() as v:
+        a = monster_start(v.srv)
+        for dimension in ("the_nether", "the_end"):
+            _raid_come(a)
+            run_command(a, "effect give @s bad_omen 1000", ticks=6)
+            assert _entity_tag(a, "@s", "raid_omen_position") == "[I; 150, -60, 12]"
+            # (Far from there: a raid whose chunk is not there waits.)
+            cross_over(a, f"execute in minecraft:{dimension} run tp @s -40.5 80 8.5")
+            assert OMEN in a.effects[a.entity_id] and _entity_tag(a, "@s", "raid_omen_position") == "[I; 150, -60, 12]", a.effects
+            run_command(a, "effect clear @s raid_omen")
+            run_command(a, "effect give @s raid_omen 1", ticks=26)
+            assert OMEN not in a.effects.get(a.entity_id, {}) and _no_tag(a, "@s", "raid_omen_position"), a.effects
+            cross_over(a, "execute in minecraft:overworld run tp @s {} {} {}".format(*SPAWN))
+        v.stop()
+        there = _raid(id=2, started=False, ticks_active=0, groups=5, spawned=0, cooldown=300, health=0.0, centre=(150, -60, 12))
+        assert v.kept("the_end") == (2, [there]), v.kept("the_end")
+        assert v.kept("the_nether") == v.kept() == (1, []), (v.kept("the_nether"), v.kept())
 
 
 @test()
@@ -331,7 +397,8 @@ def test_raids_a_wave_comes_and_is_beaten():
             _raid_hit(a, raiders.pop(), 1000)
         assert bars_of(a)[0]["progress"] == 0.0, bars_of(a)
 
-        step_game(a, 40)
+        # (The first of the forty was the tick its last wave came in: who is alive is counted ahead of that.)
+        step_game(a, 39)
         assert HERO not in a.effects.get(a.entity_id, {}), a.effects
         step_game(a, 1)
         assert a.effects[a.entity_id][HERO] == (0, 48000, 4), a.effects     # (its icon, and nothing about her)
@@ -378,8 +445,197 @@ def test_raids_the_last_wave_comes_with_its_riders():
             _raid_hit(a, e, 1000)
             left -= 1
         assert left == 0 and bars_of(a)[0]["progress"] == 0.0, bars_of(a)
-        step_game(a, 41)
+        step_game(a, 40)
         assert a.effects[a.entity_id][mc.EFFECT["kHeroOfTheVillage"]] == (0, 48000, 4), a.effects
+
+
+@test()
+def test_raids_a_strong_omen_has_one_wave_more_and_better_weapons():
+    """A raid of an omen of five from its fourth wave to its last, which is one more than a hard raid has (Raid.hasBonusWave) - in a game that is
+    not hard. Who comes with each is by the table (Raid$RaiderType) and by draws (getPotentialBonusSpawns), and somebody comes on every ravager; one
+    of each wave leads. Three in four have a better weapon (getEnchantOdds): an axe is sharper and a crossbow quicker by one, behind the fifth
+    wave by two (Vindicator and Pillager.applyRaidBuffs). A wave comes three hundred ticks behind the tick that finds nobody of the last."""
+    KINDS = ("vindicator", "evoker", "pillager", "witch", "ravager")
+    WAVES = {4: ((1, 2), (0, 0), (4, 5), (3, 3), (0, 0)), 5: ((4, 5), (1, 1), (5, 6), (0, 1), (1, 1)), 6: ((2, 3), (1, 1), (4, 5), (0, 1), (0, 0)),
+             7: ((6, 7), (3, 3), (2, 3), (1, 2), (2, 2)), 8: ((6, 8), (3, 3), (2, 3), (1, 2), (2, 3))}
+    ANY, LEADS = "#minecraft:raiders", '{PatrolLeader:1b,equipment:{head:{id:"minecraft:white_banner"}}}'
+    with _raid_village([_raid(ticks_active=15, omen=5, groups=7, spawned=3, cooldown=5, health=0.0)]) as v:
+        a = monster_start(v.srv)
+        _raid_come(a)
+        run_command(a, "tick rate 1000")
+
+        def armed(kind: str, weapon: str, more: str = "") -> int:
+            return _many(a, kind, f'{{equipment:{{mainhand:{{id:"minecraft:{weapon}"{more}}}}}}}')
+
+        better = {"iron_axe": 0, "crossbow": 0}
+        step_game(a, 4)
+        for wave, share in WAVES.items():
+            assert _many(a, ANY, "{}") == 0, wave
+            step_game(a, 1)
+            n = dict(zip(KINDS, (_many(a, kind, f"{{RaidId:4,Wave:{wave},CanJoinRaid:1b}}") for kind in KINDS)))
+            assert all(least <= n[kind] <= most for kind, (least, most) in zip(KINDS, share)), (wave, n)
+            assert _many(a, ANY, "{}") == sum(n.values()) and _many(a, ANY, LEADS) == 1, (wave, n)
+            for kind, weapon, enchantment in (("vindicator", "iron_axe", "sharpness"), ("pillager", "crossbow", "quick_charge")):
+                by = [armed(kind, weapon, f',components:{{"minecraft:enchantments":{{"minecraft:{enchantment}":{level}}}}}') for level in (1, 2)]
+                assert armed(kind, weapon) == n[kind] and by[0 if wave > 5 else 1] == 0, (wave, kind, by)
+                better[weapon] += sum(by)
+            run_command(a, f"kill @e[type={ANY}]")
+            step_game(a, 300)
+        # (Of thirteen axes and seventeen crossbows at the least.)
+        assert all(better.values()), better
+        assert bars_of(a)[0]["name"] == tr("event.minecraft.raid.victory.full"), bars_of(a)
+
+
+@test()
+def test_raids_one_that_finds_no_place_or_no_end_is_given_up():
+    """Raid.tick: a wave for which there is no place in six goes - it wants ground that a ravager may come up on, and glass is none - has its raid
+    stopped; and so has its tick 48000 (RAID_TIMEOUT_TICKS)."""
+    other = (RAID_BED[0] + 64, RAID_BED[1], RAID_BED[2])
+    with _raid_village([_raid(cooldown=5, health=0.0), _raid(id=5, ticks_active=47979, cooldown=246, health=0.0, centre=other)],
+                       beds=(RAID_BED, other)) as v:
+        a = monster_start(v.srv)
+        _raid_come(a)
+        run_command(a, "fill 120 -61 -8 152 -61 24 glass")
+        step_game(a, 4)
+        (bar,) = bars_of(a)
+        assert _is_about(bar["progress"], 299 / 300), bar
+        step_game(a, 1)
+        assert not a.bars and _many(a, "#minecraft:raiders", "{}") == 0, bars_of(a)
+        # (The other has gone on beside it. Its bar is shown when its count is a whole number of seconds.)
+        _raid_come(a, 186.5)
+        step_game(a, 2)
+        (bar,) = bars_of(a)
+        assert _is_about(bar["progress"], 61 / 300), bar
+        step_game(a, 13)
+        assert len(a.bars) == 1
+        step_game(a, 1)
+        assert not a.bars
+        step_game(a, 1)
+        v.stop()
+        assert v.kept() == (5, []), v.kept()
+
+
+@test()
+def test_raids_of_two_the_nearer_is_seen():
+    """ServerLevel.getRaidAt is the nearest of the raids that go on within 96 blocks: who has two about them is shown the bar of that one, as of
+    when they were last asked for, once a second (Raid.updatePlayers)."""
+    other = (RAID_BED[0] + 80, RAID_BED[1], RAID_BED[2])
+    with _raid_village([_raid(cooldown=100, health=0.0), _raid(id=5, cooldown=200, health=0.0, centre=other)], beds=(RAID_BED, other)) as v:
+        a = monster_start(v.srv)
+
+        def shows() -> list:
+            return [round(bar["progress"] * 300) for bar in bars_of(a)]
+
+        _raid_come(a, 168.5)        # (33 blocks from the first, 48 from the second)
+        step_game(a, 1)
+        assert shows() == [201], bars_of(a)
+        _raid_come(a, 184.5)        # (the other way round)
+        step_game(a, 19)
+        assert shows() == [220], bars_of(a)
+        step_game(a, 1)
+        assert shows() == [121], bars_of(a)
+
+
+@test()
+def test_raids_one_that_everybody_has_left_waits():
+    """Raid.tick does nothing while nobody has the chunk of its middle (Level.hasChunkAt asks for whose sake it is there, not whether it is gone
+    yet): its bar is hidden, neither its count nor its forty minutes run, and it is not given up because no wave finds a place. It goes on
+    where it was when somebody comes."""
+    with _raid_village([_raid(cooldown=100, health=0.0)]) as v:
+        a = monster_start(v.srv)
+        run_command(a, "tick rate 1000")
+        _raid_come(a)
+        step_game(a, 1)
+        assert _is_about(bars_of(a)[0]["progress"], 201 / 300), bars_of(a)
+        _raid_leave(a)
+        step_game(a, 1)
+        assert not a.bars
+        step_game(a, 150)
+        _raid_come(a)
+        step_game(a, 1)
+        assert _is_about(bars_of(a)[0]["progress"], 202 / 300) and _many(a, "#minecraft:raiders", "{}") == 0, bars_of(a)
+
+
+@test()
+def test_raids_a_wave_is_back_when_its_chunk_is():
+    """Who is of a raid is in each raider's tag, not in the raid's: after a restart it has nobody until they are loaded, and counts to its next wave
+    meanwhile. With the first that is back - in the wave it was of - the count stands, and goes on from there when that one is dead."""
+    with _raid_village([_raid()]) as v:
+        a = monster_start(v.srv)
+        _raid_come(a, 226.5)
+        _mob(a, "kVindicator", f"summon vindicator 241.5 -60 8.5 {{RaidId:4,Wave:1,CanJoinRaid:1b,{NO_SPEED}}}")
+        _raid_leave(a)
+        v.stop()
+        v.start()
+        a = monster_start(v.srv)
+        of_it = lambda: _many(a, "vindicator", "{RaidId:4,Wave:1}")                                         # noqa: E731
+        _raid_come(a)               # (six chunks from the raider, one from the middle of the raid)
+        step_game(a, 11)            # (the first of them finds nobody)
+        (bar,) = bars_of(a)
+        assert of_it() == 0 and bar["name"] == RAID_NAME and _is_about(bar["progress"], 10 / 300), bar
+        _raid_come(a, 166.5)
+        assert any(collect(a) is not None and of_it() == 1 for _ in range(200)), "it does not come back"
+        assert bars_of(a)[0]["progress"] == 1.0, bars_of(a)
+        step_game(a, 20)
+        (bar,) = bars_of(a)
+        assert bar["name"] == _raid_name(1) and bar["progress"] == 1.0, bar
+        run_command(a, "kill @e[type=vindicator]")
+        step_game(a, 1)
+        assert _is_about(bars_of(a)[0]["progress"], 11 / 300), bars_of(a)
+
+
+@test()
+def test_raids_one_that_is_over_is_over_after_a_restart():
+    """RaidStatus is kept, for how long it has been celebrated is not: one that was won or lost is that for six hundred ticks more, wherever
+    everybody is and whether there is a village or none, and says so to whoever comes, once a second."""
+    other = (RAID_BED[0] + 160, RAID_BED[1], RAID_BED[2])
+    with _raid_village([_raid(status="victory", spawned=3, post=40), _raid(id=5, status="loss", centre=other)], beds=()) as v:
+        a = monster_start(v.srv)
+        for x, says in ((150.5, "victory"), (310.5, "defeat")):
+            _raid_come(a, x)
+            step_game(a, 20)
+            assert [bar["name"] for bar in bars_of(a)] == [tr(f"event.minecraft.raid.{says}.full")], bars_of(a)
+        run_command(a, "tick rate 1000")
+        step_game(a, 600)
+        assert not a.bars
+        v.stop()
+        assert v.kept() == (5, []), v.kept()
+
+
+@test()
+def test_raids_a_raider_in_another_dimension_is_of_none():
+    """The number of a raid is its own dimension's: a raider that is sent to the end is of no raid there (Raider.readAdditionalSaveData:
+    "getRaids().get(raidId)" is null), and keeps its wave. The raid it left counts it until it looks again, once a second (updateRaiders). Then it has
+    nobody - and the next wave comes in that same tick: the three hundred ticks between two begin where one finds nobody ahead of the look, as it
+    does when they are killed."""
+    with _raid_village([_raid()]) as v:
+        a = monster_start(v.srv)
+        (b,) = _joined_by(v.srv, a, "Bob")
+        b.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 8.5 80 8.5"))
+        crossed(b, said=False)
+        b.send("player_loaded")
+        settle(a, b)
+        _raid_come(a)
+        _mob(a, "kVindicator", "summon vindicator 146.5 -60 6.5 {RaidId:4,Wave:1,CanJoinRaid:1b,NoAI:1b,NoGravity:1b}")
+        step_game(a, 1)
+        assert bars_of(a)[0]["name"] == _raid_name(1), bars_of(a)
+        reaches(a, "execute in minecraft:the_end run tp @e[type=vindicator] 12.5 80 8.5", (b,))
+        pass_ticks((a, b), lambda _: of_type(b, "kVindicator") and not of_type(a, "kVindicator"))
+        tag = "execute in minecraft:the_end run data get entity @e[type=vindicator,limit=1] "
+        raid, wave = (reaches(a, tag + key, (b,))[0] for key in ("RaidId", "Wave"))
+        assert not raid.get("translate", "").endswith("query") and wave["translate"].endswith("query") and shown(wave["with"][-1]) == "1", (raid, wave)
+        step_game(a, 19)
+        assert bars_of(a)[0]["name"] == _raid_name(1), bars_of(a)
+        here = "#minecraft:raiders,distance=..300"      # (without which a selector looks in every dimension)
+        assert _many(a, here, "{}") == 0
+        step_game(a, 1)
+        came = _many(a, here, "{RaidId:4,Wave:2}")
+        (bar,) = bars_of(a)
+        # (The name was made of who there was ahead of the look.)
+        assert came > 2 and _many(a, here, "{}") == came and bar["name"] == _raid_name(1) and bar["progress"] == 1.0, (came, bar)
+        step_game(a, 20)
+        assert bars_of(a)[0]["name"] == RAID_NAME, bars_of(a)
 
 
 @test()
@@ -532,6 +788,10 @@ def test_raids_a_witch_heals_her_own():
         a = monster_start(v.srv)
         _raid_come(a)
         run_command(a, "tick rate 1000")
+        # (A fence about her, which her eyes are over: of a stroll that she begins with NO_SPEED there is no end, and it stands in the way of
+        # her throw. In here it is over at once.)
+        run_command(a, "fill 145 -60 3 147 -60 5 oak_fence")
+        setblock(a, (146, -60, 4), "air")
         _mob(a, "kVindicator", f"summon vindicator 151.5 -60 4.5 {{RaidId:4,Wave:1,CanJoinRaid:1b,Health:3f,{NO_SPEED}}}")
         _mob(a, "kWitch", f"summon witch 146.5 -60 4.5 {{CanJoinRaid:0b,{NO_SPEED}}}")
         heard = len(a.sounds)
@@ -546,11 +806,12 @@ def test_raids_a_witch_heals_her_own():
             assert _until(a, lambda: of_type(a, "kSplashPotion"), ticks), _running(a, witch)
             potion = _entity_tag(a, "@e[type=splash_potion,limit=1]", 'Item.components."minecraft:potion_contents".potion')
             step_game(a, 3)         # (her selector looks every other tick)
-            assert "NearestHealableRaiderTargetGoal" not in _running(a, witch), _running(a, witch)
+            assert "RangedAttackGoal" not in _running(a, witch), _running(a, witch)
             return potion.strip('"')
 
-        # (One look in two, every other tick: none of twenty finds it once in a million.)
-        assert _until(a, lambda: "NearestHealableRaiderTargetGoal" in _running(a, witch), 40), _running(a, witch)
+        # (One look in two, every other tick: none of twenty finds it once in a million. A client is told of no goal that looks for a
+        # target; it sees what she does with one.)
+        assert _until(a, lambda: "RangedAttackGoal" in _running(a, witch), 40), _running(a, witch)
         assert throws(66) == "minecraft:healing"
         # Four points where it breaks, and two at the least two blocks from there.
         assert _until(a, lambda: _entity_tag(a, HURT, "Health") != "3.0f", 30)
@@ -573,7 +834,7 @@ def test_raids_a_patrol_goes_its_way(srv):
     way = f"[I;{int(x) + 40},{ground},{int(z)}]"
     # (OnGround: one that finds no way - in the air, where a summoned one is until its first tick is over - gives up for ten seconds.)
     lead = _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z} {{OnGround:1b,Patrolling:1b,PatrolLeader:1b,patrol_target:{way},Tags:["lead"]}}')
-    follows = _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z + 4} {{Patrolling:1b,Tags:["follows"]}}')
+    follows = _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z + 4} {{OnGround:1b,Patrolling:1b,Tags:["follows"]}}')
     _mob(a, "kVindicator", f'summon vindicator {x - 22} {y} {z} {{OnGround:1b,Patrolling:1b,patrol_target:{way},Tags:["alone"]}}')
     assert _no_tag(a, "@e[tag=follows,limit=1]", "patrol_target")
     step_game(a, 6)
@@ -593,7 +854,8 @@ def test_raids_a_patrol_goes_its_way(srv):
 
     run_command(a, "kill @e[type=vindicator]")
     step_game(a, 21)
-    _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z} {{Patrolling:1b,PatrolLeader:1b,patrol_target:[I;{int(x) + 5},{ground},{int(z)}],{NO_SPEED},Tags:["lead"]}}')
+    _mob(a, "kVindicator", f'summon vindicator {x + 2} {y} {z} {{Patrolling:1b,PatrolLeader:1b,patrol_target:[I;{int(x) + 5},{ground},{int(z)}],'
+                           f'{NO_SPEED},Tags:["lead"]}}')
     _mob(a, "kVindicator", f"summon vindicator {x + 2} {y} {z + 4} {{Patrolling:1b,{NO_SPEED}}}")
     step_game(a, 6)
     drawn = [int(v) for v in _entity_tag(a, "@e[tag=lead,limit=1]", "patrol_target").strip("[]I; ").split(",")]
@@ -630,7 +892,8 @@ def test_raids_a_patrol_stands_before_it_goes_for_somebody(srv):
     run_command(a, f"tp @s {x + 3} {y} {z}")
     # Its attack asks once in twenty ticks; then six and a half blocks at over a quarter of a block a tick.
     assert _until(a, lambda: a.health < had, 120), (first.pos, _running(a, first))
-    assert a.health == had - 13.0 and first.data[FLAGS][1] & AGGRESSIVE, (a.health, first.data)
+    # (Five: one that a tag makes has no axe.)
+    assert a.health == had - 5.0 and first.data[FLAGS][1] & AGGRESSIVE, (a.health, first.data)
     change_mode(a, "gamemode creative")
 
 
@@ -696,28 +959,138 @@ def test_raids_a_bell_shows_who_comes(srv):
     assert hummed(mark) == 1
 
 
-@test(slow=True, spawn_mobs="true")
-def test_raids_a_patrol_comes_over_the_land(srv):
-    """PatrolSpawner: every ten or eleven minutes, by day, from the clock's fifth day on, one time in five, as many pillagers as the place is
-    hard and one - three of them here - come 24 to 47 blocks off somebody on either axis, the first with the banner; all of them patrol.
-    (Sixty goes, of which none is one once in seven hundred thousand. They are looked for every two hundred ticks: they walk a tenth of a
-    block a tick, and are gone where they are 128 from her.)"""
+@test()
+def test_raids_each_bell_knows_whom_it_found(srv):
+    """BellBlockEntity.nearbyEntities is each bell's own: of three that are rung ten ticks apart the first may look about it again while the others
+    still know of whom they found, which is nobody; and one that is broken and set again is another, that has not looked yet."""
     a = srv.client()
-    join(a, "Alice", view=5)        # (a place whose chunks within ten blocks are not there is none)
+    join(a, "Alice", view=4)
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
     run_command(a, "tick freeze")
-    run_command(a, "gamerule minecraft:advance_time false")
-    run_command(a, "time set 126000")
-    a.ignore |= {"sound"}
-    for _ in range(60 * 66):
-        mark = len(srv.read_log())
-        srv.console("tick sprint 200")
-        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
-        collect(a, ticks=2)     # (an operator is told of the sprint)
-        if came := _many(a, "pillager", "{}"):
-            break
-    assert came == 3
-    assert _many(a, "pillager", '{PatrolLeader:1b,Patrolling:1b,equipment:{head:{id:"minecraft:white_banner"}}}') == 1
-    assert _many(a, "pillager", "{PatrolLeader:0b,Patrolling:1b}") == 2
+    BELLS = [(6, -60, 10), (8, -60, 10), (10, -60, 10)]
+    BELL, SOUTH = "bell[attachment=floor,facing=north]", 3
+    for at in BELLS:
+        setblock(a, at, BELL)
+    seq = [7200]
+
+    def ring(which: int, ticks: int) -> None:
+        """...and so many ticks, in the first of which it looks."""
+        seq[0] += 1
+        click(a, BELLS[which], SOUTH, seq=seq[0], cursor=(0.5, 0.5, 1.0))
+        collect(a)
+        step_game(a, ticks)
+
+    def hum() -> list:
+        """Which of them have hummed so far."""
+        return [BELLS.index(tuple(math.floor(v) for v in at)) for sound, _, at, *_ in a.sounds if sound == mc.SOUND["kBlockBellResonate"]]
+
+    ring(0, 10)         # (it looks in tick 1)
+    ring(1, 10)         # (11)
+    ring(2, 42)         # (21; in tick 62 the first is through)
+    _mob(a, "kVindicator", "summon vindicator 20.5 -60 10.5 {NoAI:1b}")
+    ring(2, 5)          # (63: until 81 it knows of nobody)
+    ring(1, 5)          # (68: until 71)
+    assert hum() == [], hum()
+    ring(1, 5)          # (73)
+    assert hum() == [1], hum()
+    setblock(a, BELLS[2], "air")
+    setblock(a, BELLS[2], BELL)
+    ring(2, 5)          # (78)
+    assert hum() == [1, 2], hum()
+    ring(0, 5)
+    assert hum() == [1, 2, 0], hum()
+
+
+@_raid_manager
+def _patrol_world():
+    """A world with one village, each start of which has one go at a patrol, in a tick that is known: the count to the next one
+    (PatrolSpawner.nextTick) is not kept, so it is over as a server begins - and it waits for the rule spawn_patrols, which is, and is off."""
+    with _raid_village(spawn_mobs="true", advance_time="false") as v:
+        a = wet_start(v.srv)
+        _patrols_may_come(a, False)
+        v.stop()
+        yield v
+
+
+def _patrols_may_come(a: Client, may: bool) -> None:
+    said = run_command(a, f"gamerule minecraft:spawn_patrols {str(may).lower()}")["said"]
+    assert said == [tr("commands.gamerule.set", "spawn_patrols", str(may).lower())], said
+
+
+def _patrol_is_due(v: RaidVillage, x: float) -> Client:
+    """Starts it: an operator at `x` with all her chunks about her - a place whose chunks within ten blocks are not there is none -, by day, when
+    the clock's first five days are just over."""
+    v.start()
+    a = v.srv.client()
+    join(a, "Alice", view=5)
+    a.send("player_loaded")
+    settle(a)
+    make_op(v.srv, a, "Alice")
+    for line in ("tick freeze", "difficulty normal", "time set 120000", f"tp @s {x} -60 8.5"):
+        run_command(a, line)
+    a.sync_chunks(5, (int(x) >> 4, 0))
+    return a
+
+
+def _patrol_is_thought_of(a: Client) -> int:
+    """The tick in which one comes, or none: how many pillagers there are. (And the next start waits again.)"""
+    _patrols_may_come(a, True)
+    step_game(a, 1)
+    _patrols_may_come(a, False)
+    return _many(a, "pillager", "{}")
+
+
+@test()
+def test_raids_a_patrol_comes_over_the_land():
+    """PatrolSpawner: every ten or eleven minutes, by day, from the clock's fifth day on, one time in five, as many pillagers as the place is
+    hard and one - three of them here - come 24 to 47 blocks off somebody on either axis, the first with the banner; all of them patrol. Three
+    sections from a village's is far enough. While the rule says no it does not count. (Sixty goes, of which none is one once in seven hundred
+    thousand.)"""
+    x = RAID_BED[0] + 48
+    with _patrol_world() as v:
+        for _ in range(60):
+            a = _patrol_is_due(v, x + 0.5)
+            step_game(a, 3)
+            assert _many(a, "pillager", "{}") == 0
+            if came := _patrol_is_thought_of(a):
+                break
+            v.stop()
+        assert came == 3, came
+        assert _many(a, "pillager", '{PatrolLeader:1b,Patrolling:1b,equipment:{head:{id:"minecraft:white_banner"}}}') == 1
+        assert _many(a, "pillager", "{PatrolLeader:0b,Patrolling:1b}") == 2
+        # (Each comes up to four blocks from the last on either axis; in the tick it comes in it may take a step.)
+        first, *others = [e.spawned[0] for _, e in sorted(of_type(a, "kPillager").items())]
+        assert all(23 <= abs(off) <= 48 for off in (first[0] - x, first[2] - 8)), first
+        assert all(abs(at[axis] - first[axis]) <= 9 for at in others for axis in (0, 2)), (first, others)
+
+
+@test(slow=True)
+def test_raids_where_no_patrol_comes():
+    """...and none comes by night, in the clock's first five days, to a spectator, in peace, where a village is two sections off, where it is lit,
+    or on the mushrooms' fields. (Eight goes of each: were it not for its reason one of them would be a patrol, five times in six.)"""
+    LAMPS = "fill 552 -58 -40 648 -58 56 light"
+    far, near = RAID_BED[0] + 48.5, RAID_BED[0] + 32.5
+    fields = RaidVillage(flat_world_of("mushroom_fields"), {"spawn_mobs": "true", "advance_time": "false"})
+    try:
+        fields.start()
+        _patrols_may_come(wet_start(fields.srv), False)
+        fields.stop()
+        with _patrol_world() as v:
+            for world, x, line in ((v, far, "time set 138000"), (v, far, "time set 119999"), (v, far, "difficulty peaceful"), (v, near, None),
+                                   (v, 600.5, LAMPS), (v, far, "gamemode spectator"), (fields, far, None)):
+                for go in range(8):
+                    a = _patrol_is_due(world, x)
+                    if line == LAMPS:       # (which are still there the next time - and she is a spectator still)
+                        assert go or run_command(a, line)["said"][0]["translate"] == "commands.fill.success"
+                    elif line == "gamemode spectator":
+                        go or change_mode(a, line)
+                    elif line:
+                        run_command(a, line)
+                    assert _patrol_is_thought_of(a) == 0, (x, line)
+                    world.stop()
+    finally:
+        if fields.srv:
+            fields.srv.stop()
+        shutil.rmtree(fields.world, ignore_errors=True)

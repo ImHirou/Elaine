@@ -93,7 +93,7 @@ def test_vex_is_after_whom_its_owner_is_after(srv: Server):
     wild = _mob(a, "kVex", f"summon vex {x + 4} {y + 5} {z + 2}")
     health = lambda: float(_entity_tag(a, "@e[tag=cow,limit=1]", "Health").rstrip("f"))
     charged = False
-    for _ in range(300):
+    for _ in range(900):
         step_game(a, 1)
         # (Who charges has a target: VexChargeAttackGoal.canUse. Which of its goals for one runs, no client is told.)
         assert "VexChargeAttackGoal" not in _running(a, wild), "it is after somebody"

@@ -16,8 +16,8 @@
 // What is NOT here:
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
-//   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     some of them say otherwise than Mob does of what they take (a sulfur cube, a villager).
+//   * the dragon of the end, which has no mind: it picks nothing up and a dispenser passes it by, whatever its tag says of
+//     CanPickUpLoot.
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -27,6 +27,7 @@
 #include "item/codec.hpp"
 #include "item/combat.hpp"
 #include "item/components.hpp"
+#include "item/container.hpp"
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -134,6 +135,26 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
     return can_replace_equal(found, current);
 }
 
+void read_inventory(const nbt::Tag& tag, std::span<ItemStack> carried) {
+    const nbt::Tag list = tag.get("Inventory");
+    if (list.type != nbt::kList) return;
+    for (ItemStack& stack : carried) stack = {};
+    for (const nbt::Tag e : list.elements())
+        if (ItemStack stack; item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to(carried, std::move(stack));
+}
+
+void write_inventory(std::span<const ItemStack> carried, nbt::Writer& w, bool all) {
+    const u32 n = static_cast<u32>(std::ranges::count_if(carried, [](const ItemStack& s) { return !s.empty(); }));
+    if (n == 0 && !all) return;
+    w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
+    for (const ItemStack& stack : carried) {
+        if (stack.empty()) continue;
+        w.begin_compound();
+        item::stack_to_nbt(stack, w);
+        w.end_compound();
+    }
+}
+
 }  // namespace pickup
 
 namespace {
@@ -169,7 +190,7 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
 // a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and whatever a class of its own says of it
-// (a nautilus).
+// (a nautilus, a sulfur cube).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     if (const auto fn = hooks_of(type).can_use_slot; UNLIKELY(fn != nullptr))

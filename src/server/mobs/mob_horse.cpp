@@ -26,7 +26,6 @@
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
-//   * AbstractHorse.getSlot: /item and /loot ask it, and neither command is here;
 //   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
 //     goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"
@@ -657,7 +656,7 @@ bool Game::horse_jumps(u32 row) const { return saddled(row); }
 // for being any.)
 void Game::horse_jump(u32 row, i32) {
     stand_if_possible(row);
-    const bool wet = ents_.type[row] == entity_type::kSkeletonHorse && movers_[ents_.slot[row]].body.in_water;
+    const bool wet = ents_.type[row] == entity_type::kSkeletonHorse && in_water(row);
     mob_play_sound(row, wet ? snd::kEntitySkeletonHorseJumpWater : voice_of(ents_.type[row], age_of(row) < 0).jumps, 0.4f, 1.0f);
 }
 

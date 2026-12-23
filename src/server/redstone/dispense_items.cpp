@@ -13,6 +13,7 @@
 #include "base/among.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/mobs/sulfur_cube.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -91,8 +92,20 @@ Game::Dispensed Game::dispense_use(BlockPos pos, u32 facing, ItemStack& stack, I
             }
             wear_stack(stack, 16);
             return brush_failed_ ? Dispensed::kFailed : Dispensed::kDone;
-        case it::kTnt:  // "SulfurCubeBlockDispenseItemBehavior.dispenseBlock(level, target, dispensed)", before it is lit
-            return feed_sulfur_cube(front, stack) ? used_up() : Dispensed::kNotMine;
+        case it::kTnt:
+            // "if (!getGameRules().get(TNT_EXPLODES)) { setSuccess(false); return dispensed; }", then a cube that swallows it
+            // ("dispenseBlock(level, target, dispensed)": and no word of a success), then it is lit: "setSuccess(true)". So
+            // behind one that was refused what a cube swallows clicks, too, until one has been lit again. (As with a brush.)
+            if (UNLIKELY(!tnt_explodes_)) {
+                tnt_refused_ = true;
+                return Dispensed::kFailed;
+            }
+            if (!SulfurCubeCode::feed(*this, front, stack)) {
+                tnt_refused_ = false;
+                return Dispensed::kNotMine;
+            }
+            used_up();
+            return tnt_refused_ ? Dispensed::kFailed : Dispensed::kDone;
         default: break;
     }
     if (stack.info().kind == gen::item_kind::kMobBucket) {  // (the same behaviour as a bucket of water's: "checkExtraContent")
@@ -103,7 +116,8 @@ Game::Dispensed Game::dispense_use(BlockPos pos, u32 facing, ItemStack& stack, I
     // DispenserBlock.getDefaultDispenseMethod, of what is in no registry of behaviours: what is worn, then what a cube swallows,
     // then an egg that says whose it is.
     if (base::among(gen::dispenser::kSpecial, item) || stack.equip_slot() != gen::kNoEquipSlot) return Dispensed::kNotMine;
-    if (base::among(gen::kSulfurCubeSwallowable, item)) return feed_sulfur_cube(front, stack) ? used_up() : Dispensed::kNotMine;
+    if (base::among(gen::kSulfurCubeSwallowable, item))
+        return SulfurCubeCode::feed(*this, front, stack) ? used_up() : Dispensed::kNotMine;
     if (stack.info().kind == gen::item_kind::kSpawnEgg &&
         item::effective(stack, item::component::kEntityData).state == item::Patches::State::kSet) {
         // "type.spawn(level, dispensed, null, source.pos().relative(direction), DISPENSER, direction != UP, false)". Where that

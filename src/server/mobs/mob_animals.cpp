@@ -30,6 +30,7 @@
 #include <utility>
 
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "entity/variants.hpp"
@@ -102,7 +103,7 @@ void Game::set_wool(u32 row, u8 wool) {
 
 // What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: whether it is young -
 // LivingEntity.isBaby, a zombie's too -, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a
-// mooshroom's, whether a raider is a captain; its ATTACKING_ENTITY: a frog's).
+// mooshroom's, how large a slime is, whether a raider is a captain; its ATTACKING_ENTITY: a frog's).
 void Game::loot_who(u32 row, loot::Who& who) const {
     const entity::Cold* c = ents_.cold(row);
     who.baby = c && is_small(row, *c);
@@ -116,6 +117,7 @@ void Game::loot_who(u32 row, loot::Who& who) const {
     // (Of a frog a table asks by another count than its registry's ids: loot::Who.)
     if (UNLIKELY(ents_.type[row] == entity_type::kFrog))
         who.frog_variant = who.variant == reg::frog_variant::kWarm ? 1 : who.variant == reg::frog_variant::kCold ? 2 : 0;
+    if (UNLIKELY(CubeCode::is_cube(ents_.type[row]))) who.slime_size = CubeCode::size(*this, row);
 }
 
 // AbstractCow.getSoundSet, Pig's, Chicken's: the sounds of the sound variant it has - of a young one where
@@ -367,7 +369,6 @@ void Game::mob_sheared(u32 slot, u32 pi) {
 // Mob.ate, and of a sheep: its wool is back, and a young one is a minute older.
 void Game::mob_ate(u32 row) {
     game_event_of(events::kEat, row);
-    if (const auto fn = hooks_of(ents_.type[row]).ate; UNLIKELY(fn != nullptr)) return fn(*this, row);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassSheep)) return;
     if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
@@ -519,7 +520,6 @@ void Game::passed_by(u32 slot, u32 row) {
         if (AnimalOwn& a = own<AnimalOwn>(*m, mobs::kClassAnimal); a.love_until > entity_tick_) ++a.love_until;
     if (is_a(*m, mobs::kClassChicken))
         if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
-    if (const auto fn = hooks_of(m->type).passed_by; UNLIKELY(fn != nullptr)) fn(*this, slot, row, *m);
 }
 
 // ...of what is kept with the entity and not with a mind: its age.
@@ -611,8 +611,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears and the chance it drops each
 // (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
 // keeps the one and not the other) - and this one is gone.
-// kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
-// tick puts out - setSharedFlagOnFire.)
+// kNone: none could be made, and this one stays.
 u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     namespace cold = entity::cold;
     if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
@@ -624,7 +623,9 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     const u32 slot = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
     row = ents_.by_slot(old_slot);
     u32 made = ents_.by_slot(slot);
-    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = ents_.head_yaw[row];
+    // "to.copyPosition(from)": where it is, its yaw and its pitch. Where its head looks nobody sets: it is as LivingEntity's
+    // constructor has it, "random.nextFloat() * 6.2831855f" - of degrees, so to the south -, and is shown so.
+    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = random_float() * 6.2831855f;
     ents_.vx[made] = ents_.vx[row], ents_.vy[made] = ents_.vy[row], ents_.vz[made] = ents_.vz[row];
     if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
         movers_[slot].body.fall_distance = fall;
@@ -665,6 +666,18 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     }
     // "from.getSleepingPos().ifPresent(to::setSleepingPos)" - and not its pose: a witch made of who slept stands, and is asleep.
     if (UNLIKELY(ents_.sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
+    convert_common(old_slot, slot, keep && keep_pick_up);
+    tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
+    remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
+    return slot;
+}
+
+// ConversionType.convertCommon(from, to, params): what a mob that another became, or that came of it (a slime of a larger one:
+// mob_cubes.cpp), has of it whichever way it did. Both are in the world, and the new one is shown to nobody yet.
+void Game::convert_common(u32 old_slot, u32 slot, bool keep_pick_up) {
+    namespace cold = entity::cold;
+    u32 row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    const u32 type = ents_.type[made];
     // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
     if (ents_.effects.any(old_slot)) {
         std::vector<entity::Effect> had;
@@ -685,7 +698,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         to.safe_until = safe_for(row);  // "to.setInvulnerableTime(from.getInvulnerableTime())": counted from its first tick
         if (to.portal_cooldown > 0) watch_portal(made);
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
-                                 cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
+                                 cold::kLeftHanded | (keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
         // "if (from.isBaby()) to.setBaby(true)": of an AgeableMob an age - and between two of them "setAge(oldAgeable.getAge())"
         // -, of a zombie its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
@@ -702,9 +715,12 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
-    tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
-    remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
-    return slot;
+    // "to.setSharedFlagOnFire(from.isOnFire())": it is seen to burn until its first tick, which puts out a fire that is none.
+    row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    if (UNLIKELY(on_fire(row))) ents_.set_shared_flag(made, entity::shared_flag::kOnFire, true);
+    // "to.setNoGravity(from.isNoGravity())"
+    if (UNLIKELY((ents_.flags[row] & entity::flag::kNoGravity) != 0) && (ents_.flags[made] & entity::flag::kNoGravity) == 0)
+        take_gravity(slot);
 }
 
 // ---------------------------------------------------------------------------- a hand on an animal
@@ -776,7 +792,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if (used != Used::kPass) return used;
         if ((row = ents_.by_slot(its_slot)) == kNone) return Used::kPass;
     }
-    if (!mob_of(ents_.type[row])) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
+    if (!mob_of(ents_.type[row])) return Used::kPass;
     if (const auto fn = hooks_of(ents_.type[row]).interact; UNLIKELY(fn != nullptr)) {
         const u32 slot = ents_.slot[row];
         if (Used used = Used::kPass; fn(*this, pi, row, hand, used)) return used;

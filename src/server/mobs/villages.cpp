@@ -5,7 +5,6 @@
 
 #include "base/log.hpp"
 #include "server/game.hpp"
-#include "server/mobs/villager.hpp"
 #include "server/note.hpp"
 
 namespace server {
@@ -25,9 +24,6 @@ void Game::load_poi() {
     std::fclose(f);
     if (!poi_.read(bytes)) LOG_WARN("%s/poi.bin is not whole: what it lacks is known when its chunks come", dir.c_str());
 }
-
-// GolemRandomStrollInVillageGoal.doesVillagerWantGolem: "villager.wantsToSpawnGolem(level.getGameTime())".
-bool Game::villager_wants_golem(u32 row) { return Villagers::wants_to_spawn_golem(*this, row); }
 
 // With every autosave in which one came, went, was taken or given back - and where villagers live one always was. Encoded by this
 // thread, which has the index, and written by a worker: in one go that is 2 ms of 20 000 chunks that have any (0.1 ms of 2000: a

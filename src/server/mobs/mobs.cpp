@@ -192,15 +192,10 @@ void Game::make_mind(u32 slot) {
     if (UNLIKELY(type.nav_length != 0.0f))
         ai::nav_set_required_length(m->nav, type.nav_length, static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange)));
     if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
-    // The goals its classes add and take away are not there until one of them says so (mob_made).
-    m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
+    register_goals(*m);
     m->absent_targets = ((1u << type.late_targets) - 1u) << (type.target_count - type.late_targets);
-    const auto made = [&](u32 first, u32 count) {
-        for (u32 i = first; i < first + count; ++i)
-            if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
-    };
-    made(type.goals, type.goal_count);
-    made(type.targets, type.target_count);
+    for (u32 i = type.targets; i < type.targets + u32{type.target_count}; ++i)
+        if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
     m->index = static_cast<u32>(minds_.size());
     minds_.push_back(m);
     mind_of_slot_[slot] = m;
@@ -227,7 +222,8 @@ void Game::remove_goals(MobTick& t) {
     }());
 }
 
-// Mob.registerGoals, of one whose goals were removed: they are new ones, with nothing in their fields.
+// Mob.registerGoals, but for whom it is after: of a new mind, and of one whose goals were removed - they are new ones, with
+// nothing in their fields. (Those its classes add and take away are not there until one of them says so: mob_made.)
 void Game::register_goals(ai::Mind& m) {
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     const Layout& lay = layout();
@@ -357,7 +353,7 @@ ai::NavEnv Game::nav_env() {
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, as its class has it: Entity's own or - a Breeze's - as high as its eyes. No
-// type that thinks has a row that says another (a SulfurCube's class does).
+// type that thinks has a row that says another (a SulfurCube's class says its own behind it: ClassHooks::body).
 static_assert([] {
     for (u32 type = 0; type < entity_type::kCount; ++type)
         if (mobs::kMobOf[type] != mobs::kNoMob &&
@@ -372,11 +368,16 @@ static_assert([] {
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
-        const PoseSize size = size_of(row);
-        phys::resize(kind, size.width, size.height, size.eyes);
-    }
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) resize_body(row, kind);
     return kind;
+}
+
+// ...of one that is of another size than its type's, that size (Entity.refreshDimensions) - and what else its class makes of its
+// body by what it is now.
+void Game::resize_body(u32 row, phys::Kind& kind) const {
+    const PoseSize size = size_of(row);
+    phys::resize(kind, size.width, size.height, size.eyes);
+    if (const auto fn = hooks_of(ents_.type[row]).body; UNLIKELY(fn != nullptr)) fn(*this, row, kind);
 }
 
 // One mob's tick, to its mind: who it is and what it reads of its body now.
@@ -527,7 +528,7 @@ void Game::list_walker(ai::Mind& m) {
 // ---------------------------------------------------------------------------- a mob that steers, and one that carries
 
 // Mob.getNavigation, getMoveControl: "if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()", which
-// asks the same of what that steers: who walks for a mob is the lowest of those that steer each other - and have a mind here.
+// asks the same of what that steers: who walks for a mob is the lowest of those that steer each other.
 u32 Game::walks_for(u32 row) const {
     for (u32 on; (on = controlled_vehicle(row)) != kNone && mind_of(ents_.slot[on]);) row = on;
     return row;
@@ -569,7 +570,8 @@ void Game::update_control_flags(u32 row, ai::Mind& m) {
 bool Game::think_at_rest(u32 slot) {
     u32 row = ents_.by_slot(slot);
     ai::Mind& m = *mind_of_slot_[slot];
-    if (UNLIKELY(ents_.sleeping(row))) {  // (its bed may be gone: it is up then, and its tick is one in full)
+    if (UNLIKELY(laid_.slot == slot)) laid_.slot = kNone;  // (its tick begins here)
+    if (UNLIKELY(ents_.sleeping(row))) {                   // (its bed may be gone: it is up then, and its tick is one in full)
         tick_lying(slot, false);
         if ((row = ents_.by_slot(slot)) == kNone) return false;
     }
@@ -583,8 +585,7 @@ bool Game::think_at_rest(u32 slot) {
         picks |= (cold->bits & entity::cold::kPickUpLoot) != 0;
         if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
-            const PoseSize size = size_of(row);
-            phys::resize(own, size.width, size.height, size.eyes);
+            resize_body(row, own);
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
@@ -601,8 +602,7 @@ bool Game::think_at_rest(u32 slot) {
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     if (UNLIKELY(own_code.before != nullptr && own_code.size != nullptr)) {  // (as large as that left it)
         if (kind != &own) own = *kind, kind = &own;
-        const PoseSize size = size_of(at);
-        phys::resize(own, size.width, size.height, size.eyes);
+        resize_body(at, own);
     }
     // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
     if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
@@ -625,7 +625,7 @@ bool Game::think_at_rest(u32 slot) {
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(own_code.turn_body != nullptr) && own_code.turn_body(*this, t.row, m, t.self, t.self.x, t.self.z)) &&
         !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
-        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
+        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move: who lies down or gets up is awake of it)
     store_self(t.row, t.self);
     if (UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
@@ -728,20 +728,6 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
     return {{near_players_.data() + cell.first, cell.count}, cell.within8};
-}
-
-// Mob.checkDespawn's first question - "level().getDifficulty() == Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()":
-// discard() - of the monsters that have no mind here. What thinks is asked in its turn of every pass (despawn_check);
-// nobody comes to these, whether something moves them or not, so they are looked for once, as the first pass behind the
-// change begins. (One that would come later is not made: can_spawn. And a game that stands still takes nobody, as
-// vanilla's: ServerLevel.tick asks "isEntityFrozen" first.)
-void Game::take_monsters() {
-    turned_peaceful_ = false;
-    constexpr u8 kMonster = gen::spawning::kMob | gen::spawning::kPeaceful;
-    // (From the last row down: what comes into the place of one that goes was behind it, and has been asked.)
-    for (u32 row = ents_.size(); row-- > players_.size();)
-        if ((gen::spawning::kTypes[ents_.type[row]].flags & kMonster) == gen::spawning::kMob && !mind_of(ents_.slot[row]))
-            remove_entity(ents_.slot[row]);
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
@@ -1208,7 +1194,6 @@ void Game::set_target(u32 row, ai::Mind& m, u32 target) {
         m.target = ents_.handle(target);
     // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
-    if (UNLIKELY(own_code.target_set != nullptr)) own_code.target_set(*this, row, m, target);
 }
 
 // LivingEntity.resolveMobResponsibleForDamage: what lives and hurt it is remembered - "setLastHurtByMob" - unless

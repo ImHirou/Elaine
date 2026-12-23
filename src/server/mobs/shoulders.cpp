@@ -77,7 +77,8 @@ bool Game::sit_on_shoulder(u32 pi, u32 row) {
 }
 
 // removeEntitiesOnShoulder: "if (timeEntitySatOnShoulder + 20L < level().getGameTime())" - both of them, the left one first.
-void Game::empty_shoulders(u32 pi) {
+// `at`: where the player is ("getX(), getY() + 0.7f, getZ()"), if that is not where its client has it.
+void Game::empty_shoulders(u32 pi, const double* at) {
     if (LIKELY(!players_[pi].shouldered) || players_[pi].shouldered_at + 20 >= static_cast<i64>(time_)) return;
     for (u32 side = 0; side < 2; ++side) {
         if (players_[pi].shoulders[side].tag.empty()) continue;
@@ -85,21 +86,22 @@ void Game::empty_shoulders(u32 pi) {
         if (UNLIKELY(ents_.full())) return;
         const std::vector<u8> tag = std::move(players_[pi].shoulders[side].tag);
         put_on_shoulder(pi, side, {});
-        respawn_from_shoulder(pi, tag);
+        const double here[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
+        respawn_from_shoulder(pi, tag, at ? at : here);
     }
 }
 
 // respawnEntityOnShoulder: "EntityType.create(tag, level, LOAD).ifPresent(entity -> { if (entity instanceof TamableAnimal tamed)
 // tamed.setOwner(this); entity.setPos(getX(), getY() + 0.7f, getZ()); level.addWithUUID(entity); })". (One whose UUID is in the
 // level already is not added, and is nobody from then on: addEntityUuid says so in the log.)
-void Game::respawn_from_shoulder(u32 pi, std::span<const u8> bytes) {
+void Game::respawn_from_shoulder(u32 pi, std::span<const u8> bytes, const double at[3]) {
     nbt::Doc doc;
     if (doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
     const nbt::Tag tag = doc.root();
     const u32 type = type_in(tag);
     if (type == world::kNoId || !world::summonable(type) || !can_spawn(type)) return;
     std::string why;
-    const u32 slot = summon(type, ents_.x[pi], ents_.y[pi] + 0.699999988079071, ents_.z[pi], tag, why, 0.0f, true);
+    const u32 slot = summon(type, at[0], at[1] + 0.699999988079071, at[2], tag, why, 0.0f, true);
     if (slot == kNone) {
         LOG_WARN("whoever sat on %s's shoulder is not made again: %s", players_[pi].name.c_str(),
                  why.empty() ? "its UUID is in the level already" : why.c_str());
@@ -110,7 +112,8 @@ void Game::respawn_from_shoulder(u32 pi, std::span<const u8> bytes) {
 }
 
 // handleShoulderEntities, the end of Player.aiStep: what they are heard to say - a draw in two hundred each - and what takes them
-// off.
+// off - from where the player's own travel on the server has just taken it: it is put back where its client is behind this
+// (ServerGamePacketListenerImpl.tickPlayer: "doTick(); absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ..)").
 void Game::tick_shoulders(u32 pi) {
     for (u32 side = 0; side < 2; ++side) {
         const Player::Shoulder& s = players_[pi].shoulders[side];
@@ -124,7 +127,7 @@ void Game::tick_shoulders(u32 pi) {
     }
     const phys::Body& body = movers_[ents_.slot[pi]].body;
     if (body.fall_distance > 0.5 || body.in_water || players_[pi].flying || sleeping(pi) || body.in_powder_snow)
-        empty_shoulders(pi);
+        empty_shoulders(pi, players_[pi].own.at);
 }
 
 }  // namespace server

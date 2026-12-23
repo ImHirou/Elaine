@@ -69,10 +69,6 @@ struct ClassCode<Guardians> {
     static i32 id_count(const T& t) {
         return static_cast<i32>(static_cast<u32>(t.g.tick_count_in_turn(t.slot)) + static_cast<u32>(t.g.ents_.net_id(t.row)));
     }
-    static double distance_sqr(const T& t, u32 to) {
-        const double dx = t.self.x - t.g.ents_.x[to], dy = t.self.y - t.g.ents_.y[to], dz = t.self.z - t.g.ents_.z[to];
-        return dx * dx + dy * dy + dz * dz;
-    }
 
     // ------------------------------------------------------------------------ its tick
 
@@ -140,7 +136,7 @@ struct ClassCode<Guardians> {
 
     // getAmbientSound: "isInWater() ? GUARDIAN_AMBIENT : GUARDIAN_AMBIENT_LAND" - the second is the type's row.
     static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32 sound) {
-        if (!g.movers_[g.ents_.slot[row]].body.in_water) return sound;
+        if (!g.in_water(row)) return sound;
         return elder(m) ? gen::sound::kEntityElderGuardianAmbient : gen::sound::kEntityGuardianAmbient;
     }
 
@@ -173,7 +169,7 @@ struct ClassCode<Guardians> {
     // ------------------------------------------------------------------------ whom it is after, and its beam
 
     // GuardianAttackSelector.test: of a player, a squid, an axolotl (the row's types) one that is more than three blocks off.
-    static bool prey(const T& t, u32 who) { return distance_sqr(t, who) > 9.0; }
+    static bool prey(const T& t, u32 who) { return t.distance_sqr(who) > 9.0; }
 
     // "getTarget() != null && getTarget().isAlive()"
     static bool attack_can_use(T& t, const Row&, void*) { return t.g.target_of(t.row, t.mind) != kNone; }
@@ -182,7 +178,7 @@ struct ClassCode<Guardians> {
     // guardian is let go of; an elder's beam stays on them.
     static bool attack_can_continue(T& t, const Row&, void*) {
         const u32 target = t.g.target_of(t.row, t.mind);
-        return target != kNone && (elder(t.mind) || distance_sqr(t, target) > 9.0);
+        return target != kNone && (elder(t.mind) || t.distance_sqr(target) > 9.0);
     }
 
     // "getLookControl().setLookAt(target, 90.0f, 90.0f)": its eyes.

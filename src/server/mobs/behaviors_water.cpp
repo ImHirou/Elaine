@@ -29,8 +29,6 @@ namespace {
 
 constexpr u8 kHorizontal[4] = {world::kNorth, world::kEast, world::kSouth, world::kWest};  // Direction.Plane.HORIZONTAL
 
-ALWAYS_INLINE BlockPos block_at(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
-
 // LevelReader.findBlocksInBoxByManhattanDistance(origin, range).findFirst(take): of the blocks no further from `origin`
 // than `range` along each axis the first that is taken, as BlockPos.withinBoxByManhattanDistance walks them - the
 // nearest first (the sum of the three), and of those as near from the lowest x up, then from the lowest y, the one on
@@ -140,7 +138,7 @@ bool Behaviors::random_swim_trigger(T& t, const Row& row, void*) {
 bool Behaviors::find_land_trigger(T& t, const Row& row, void* state) {
     FindLandState& s = *static_cast<FindLandState*>(state);
     Game& g = t.g;
-    const BlockPos own = block_at(t.self);
+    const BlockPos own = block_position(t.self);
     if (!world::holds_water(t.env.blocks.block(own.x, own.y, own.z))) return false;
     const i64 now = t.env.game_time;
     if (now < s.next_ok) {
@@ -167,7 +165,7 @@ bool Behaviors::find_land_trigger(T& t, const Row& row, void* state) {
 // over water. The wait is TryFindLand's.
 bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state) {
     FindLandState& s = *static_cast<FindLandState*>(state);
-    const BlockPos own = block_at(t.self);
+    const BlockPos own = block_position(t.self);
     if (world::holds_water_source(t.env.blocks.block(own.x, own.y, own.z))) return false;
     const i64 now = t.env.game_time;
     if (now < s.next_ok) {
@@ -202,7 +200,7 @@ bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state)
 // twenty-two ticks from then: asked in every tick it never looks again, and it is not asked while it has somewhere to go.
 bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
     FindLandState& s = *static_cast<FindLandState*>(state);
-    const BlockPos own = block_at(t.self);
+    const BlockPos own = block_position(t.self);
     if (world::holds_water_source(t.env.blocks.block(own.x, own.y, own.z))) return false;
     const i64 now = t.env.game_time;
     if (now < s.next_ok) {
@@ -244,7 +242,7 @@ bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
 bool Behaviors::lay_spawn_trigger(T& t, const Row&, void*) {
     if (t.self.in_water || !t.self.on_ground) return false;
     Game& g = t.g;
-    const BlockPos own = block_at(t.self);
+    const BlockPos own = block_position(t.self);
     for (const u32 dir : kHorizontal) {
         const BlockPos over{own.x + world::kStepX[dir], own.y, own.z + world::kStepZ[dir]};
         const world::BlockState beside = t.env.blocks.block(over.x, own.y - 1, over.z);

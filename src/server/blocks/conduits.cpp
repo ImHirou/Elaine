@@ -86,14 +86,15 @@ u32 Game::conduit_frame(const Conduit& c) const {
 }
 
 // ConduitBlockEntity.applyEffects: conduit power - thirteen seconds of it, ambient - to the players within
-// sixteen blocks for every seven of the frame that are in water. (getEntitiesOfClass(Player): no spectators.)
+// sixteen blocks for every seven of the frame that are in water, or in the rain. (getEntitiesOfClass(Player): no spectators.)
 void Game::conduit_effects(const Conduit& c, u32 frame) {
     const double range = static_cast<double>(frame / 7 * 16);
     const u32 n = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < n; ++pi) {
         const Player& p = players_[pi];
-        if (p.spectator() || !p.in_water) continue;
+        if (p.spectator()) continue;
         if (!closer_than(c, floor_i(ents_.x[pi]), floor_i(ents_.y[pi]), floor_i(ents_.z[pi]), range)) continue;
+        if (!in_water_or_rain(pi)) continue;  // (the rain will do; and a boat keeps who sits in it dry)
         // "new MobEffectInstance(MobEffects.CONDUIT_POWER, 260, 0, true, true)"
         add_effect(pi, {260, static_cast<u8>(fx::kConduitPower), 0,
                         static_cast<u8>(entity::Effect::kAmbient | entity::Effect::kVisible | entity::Effect::kShowIcon)});
@@ -120,7 +121,7 @@ void Game::conduit_hunt(Conduit& c, bool may_hunt) {
              static_cast<double>(c.z + 1 + kKillRange)}};
         u32 found = 0;
         for (u32 row = static_cast<u32>(players_.size()); row < n; ++row) {
-            if (!entity_type::kInfo[ents_.type[row]].enemy || !movers_[ents_.slot[row]].body.in_water) continue;
+            if (!entity_type::kInfo[ents_.type[row]].enemy || !in_water(row)) continue;
             if (!world::intersects(box_of(row), reach)) continue;
             if (random_int(++found) == 0) prey = row;  // (one of them, each as likely: Util.getRandom)
         }

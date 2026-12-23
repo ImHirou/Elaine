@@ -8,8 +8,8 @@ Emitted file:
 
 A mob's reward is Mob.xpReward - a field its class's constructor sets - unless a class on the way has a
 getBaseExperienceReward of its own. Which classes do either is read off the jar and held to the tables below:
-a class that appears, disappears or sets another number stops the generator. What a class computes from state
-nothing keeps here (a slime's size, a baby) is entered as the mob is made here, with the reason beside it.
+a class that appears, disappears or sets another number stops the generator. What a class computes from its state
+(a slime's size, a baby) is entered as the smallest, or the grown one, has it, with the reason beside it.
 
 (What an enchantment does to either - silk touch, mending - is with the other effects of enchantments: gen_mining.py.)
 """
@@ -28,8 +28,8 @@ XP_REWARD = {
     "Shulker": 5, "Vex": 3, "Zoglin": 5, "Breeze": 10, "Creaking": 0, "Hoglin": 5, "Evoker": 10, "Illusioner": 5, "Piglin": 5,
     "PiglinBrute": 20, "Warden": 5,
 }
-# ...and where it is no constant: "xpReward = actualSize" of a cube, which is made the smallest here (its size
-# is entity data nothing sets).
+# ...and where it is no constant: "xpReward = actualSize" of a cube - the smallest's, to which its own code adds what it is
+# larger (ClassHooks::experience: server/mobs/mob_cubes.cpp).
 XP_REWARD_BY_HAND = {"Slime": 1, "MagmaCube": 1}
 # ...and the classes that set it again later: a hoglin that is a baby (3: Game::experience_reward asks its age), a
 # zombie that is one (two and a half times its own, as it is asked).

@@ -480,7 +480,9 @@ void Game::tick_raids() {
 void Game::tick_raid(Raid& r) {
     if (r.status == RaidStatus::kOngoing) {
         const bool was_active = r.active;
-        r.active = world_.find(r.center.x >> 4, r.center.z >> 4) != nullptr;  // hasChunkAt
+        // "level.hasChunkAt(center)": while somebody has it. A raid that everybody has left waits for them: its chunk stays for a
+        // while, but no wave would find a place there.
+        r.active = somebody_has(r.center.x >> 4, r.center.z >> 4);
         if (difficulty_ == Difficulty::kPeaceful) return stop_raid(r);
         if (was_active != r.active) bar_visible(r.bar, r.active);
         if (!r.active) return;
@@ -675,9 +677,9 @@ void Game::blow_raid_horn(const Raid& r, BlockPos at) {
 // ---------------------------------------------------------------------------- a wave
 
 // "type.create(level, EVENT)" - a patrol's, PATROL -, put where it comes and in the world at once: kNone where nobody can be made
-// - as in vanilla the wave goes on to its next type then. (So it would for a type without a mind, which stood where it was put.)
+// - as in vanilla the wave goes on to its next type then.
 u32 Game::make_raider(u32 type, double x, double y, double z) {
-    if (!can_spawn(type) || ents_.full() || mobs::kMobOf[type] == mobs::kNoMob) return kNone;
+    if (!can_spawn(type) || ents_.full()) return kNone;
     // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
     return summon(type, x, y, z, random_float() * 6.2831855f);
 }

@@ -104,7 +104,7 @@ struct ClassCode<Dolphin> {
     }
 
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
-        return g.movers_[g.ents_.slot[row]].body.in_water ? gen::sound::kEntityDolphinAmbientWater : sound;
+        return g.in_water(row) ? gen::sound::kEntityDolphinAmbientWater : sound;
     }
 
     // "!isBaby() && super.canAttack(target)"
@@ -199,12 +199,6 @@ struct ClassCode<Dolphin> {
         const i32 moist = static_cast<i32>(g.ents_.shown(row, ed::dolphin::kMoistnessLevel));
         if (all || fish) w.put_byte("GotFish", fish);
         if (all || moist != kMoist) w.put_int("Moistness", moist);
-    }
-
-    static double distance_sqr(const T& t, u32 other) {
-        const entity::Store& e = t.g.ents_;
-        const double dx = t.self.x - e.x[other], dy = t.self.y - e.y[other], dz = t.self.z - e.z[other];
-        return dx * dx + dy * dy + dz * dz;
     }
 
     // ---- DolphinSwimToTreasureGoal
@@ -338,7 +332,7 @@ struct ClassCode<Dolphin> {
 
     static bool swim_with_can_continue(T& t, const Row&, void* state) {
         const u32 pi = swims_with(t, state);
-        return pi != kNone && swims(t.g, pi) && distance_sqr(t, pi) < 256.0;
+        return pi != kNone && swims(t.g, pi) && t.distance_sqr(pi) < 256.0;
     }
 
     static void grace(T& t, u32 pi) {  // "new MobEffectInstance(MobEffects.DOLPHINS_GRACE, 100)", from the dolphin
@@ -360,15 +354,11 @@ struct ClassCode<Dolphin> {
         Game& g = t.g;
         ai::set_look_at(t.mind, g.ents_.x[pi], g.eye_y(pi), g.ents_.z[pi], static_cast<float>(t.self.max_head_y + 20),
                         static_cast<float>(t.self.max_head_x));
-        if (distance_sqr(t, pi) < 6.25)
+        if (t.distance_sqr(pi) < 6.25)
             ai::nav_stop(t.way().nav, t.env.pool);
         else
-            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g, pi), row.speed);
+            ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, pi), row.speed);
         if (swims(g, pi) && t.next_int(6) == 0) grace(t, pi);
-    }
-
-    static BlockPos block_of(const Game& g, u32 row) {  // Entity.blockPosition
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
     }
 
     // ---- DolphinJumpGoal: ahead of it, where it is and one, four, five, six and seven blocks on, is water that nothing is in,
@@ -474,7 +464,7 @@ struct ClassCode<Dolphin> {
 
     static void go_to_item(T& t, u32 item) {
         const u32 row = t.g.ents_.by_slot(item);
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(t.g, row), kToItems);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(t.g.ents_, row), kToItems);
     }
 
     static bool to_item_can_use(T& t, const Row&, void* state) {
@@ -558,7 +548,7 @@ struct ClassCode<Dolphin> {
         g.stroke(t, s.goes_ahead ? 0.01f : 0.015f);
         if (--s.recalculate > 0) return;
         s.recalculate = ai::adjusted_tick_delay(10, false);
-        const BlockPos at = block_of(g, pi);
+        const BlockPos at = block_position(g.ents_, pi);
         const Step step = step_of(g.ents_.yaw[pi]);
         const i32 far = s.goes_ahead ? 10 : -1;
         ai::nav_move_to(t.way(), t.goer(), t.env, static_cast<double>(at.x + step.x * far), static_cast<double>(at.y - 1),

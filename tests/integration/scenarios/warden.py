@@ -16,7 +16,20 @@ def _warden(a: Client, x: float, y: float, z: float, more: str = "", memories: s
 
 
 def _warden_is(tag: str = "w") -> str:
-    return f"@e[tag={tag},limit=1]"
+    """The warden of that tag - near who asks, and so in this dimension: of what is in any the answer comes some loops later."""
+    return f"@e[tag={tag},limit=1,distance=..99]"
+
+
+def _warden_shield(a: Client, chest: str | None = None) -> None:
+    """She has a shield in her other hand - and something on her chest -, and holds it up to the south, for long enough that it blocks."""
+    change_mode(a, "gamemode creative")
+    give(a, 45, I["kShield"])
+    if chest:
+        give(a, 6, I[chest])
+    collect(a)
+    change_mode(a, "gamemode survival")
+    use(a, 1, 0.0, 0.0, hand=1)
+    collect(a, ticks=8)
 
 
 def _warden_pose(e) -> str:
@@ -51,6 +64,11 @@ def _warden_angry_at(uuid: str, anger: int) -> str:
 W_ALICE = mc.offline_uuid("Alice")
 
 
+def _warden_steps(a: Client, ticks: int) -> None:
+    """step_game(), of ticks in which somebody may die, which is said."""
+    run_command(a, f"tick step {ticks}", ticks=ticks + 4)
+
+
 def _warden_events(a: Client, mark: int, e) -> list:
     return [what[2] for what in a.entity_log[mark:] if what[:2] == ("entity_event", e.id)]
 
@@ -71,7 +89,7 @@ def warden_comes_up_where_a_shrieker_calls_it(srv: Server):
     assert e.object_data == 1 and _warden_pose(e) == "Emerging", (e.object_data, e.data)
     assert [s for s in a.sounds if s[0] in W_HEARD] == [(mc.SOUND["kEntityWardenAgitated"], 5, (x, y, z), 5.0, 1.0)], a.sounds
     assert a.effects[a.entity_id][mc.EFFECT["kDarkness"]][1] == 260, a.effects
-    run_command(a, "gamemode creative Alice")       # (or it would sniff for her as soon as it can: TryToSniff)
+    change_mode(a, "gamemode creative")       # (or it would sniff for her as soon as it can: TryToSniff)
     # It begins to come up in its second tick: in its first its brain chooses to. (EMERGE_DURATION: 134, and it is over in the tick
     # behind those.)
     mark = len(a.sounds)
@@ -100,7 +118,7 @@ def warden_comes_up_where_a_shrieker_calls_it(srv: Server):
 def warden_digs_itself_in(srv: Server):
     """Digging, WardenAi.setDigCooldown: one that nothing has kept for a minute digs - for a hundred ticks, in which nothing hurts it,
     pushes or throws it (isPushable, ignoreExplosion) - and is gone, and leaves nothing; one that was given to stay has its minute anew
-    with every tick; and one that swims is heard, and gone at once."""
+    with every tick; one that swims is heard, and gone at once; and one that rides gets off first (ForceUnmount)."""
     a = brain_start(srv)
     x, y, z = SPAWN
     e = _warden(a, x + 3, y, z + 10, memories="", tag="digs")
@@ -120,24 +138,43 @@ def warden_digs_itself_in(srv: Server):
     assert _memories(a, let)["dig_cooldown"] == _memories(a, kept)["dig_cooldown"] == "INSTANCE (ttl)"
     step_game(a, 1)
     assert _memories(a, let)["dig_cooldown"] == "-" and set(_brain(a, let)["activities"]) == {"core", "dig"}, _brain(a, let)
-    # A cow in the same place pushes the one that stands, and what bursts beside it throws it up: neither does so to the one that digs.
+    # A boat beside the one that stands shoves it, a cow in the same place pushes it, and what bursts beside it throws it up: none of
+    # them does so to the one that digs.
     where = (x + 3, y, z + 10)
+    for w in (e, kept):
+        run_command(a, f"summon oak_boat {w.pos[0] + 0.9} {y} {w.pos[2]} {{OnGround:1b}}")
+    step_game(a, 3)
+    assert e.pos == where and kept.pos[0] < x - 3.01, (e.pos, kept.pos)
+    run_command(a, "kill @e[type=oak_boat]")
+    was = kept.pos[0]
     for w in (e, kept):
         run_command(a, f"summon cow {w.pos[0] + 0.3} {y} {w.pos[2]} {{{NO_SPEED}}}")
     step_game(a, 3)
-    assert e.pos == where and kept.pos[0] < x - 3.01, (e.pos, kept.pos)
+    assert e.pos == where and kept.pos[0] < was - 0.01, (e.pos, kept.pos)
     run_command(a, "kill @e[type=cow]")
     for w in (e, kept):
         run_command(a, f"summon wind_charge {w.pos[0] + 0.8} {y + 0.6} {w.pos[2]} {{Motion:[0.0d,-0.5d,0.0d],acceleration_power:0.0d}}")
     step_game(a, 3)
     assert e.pos == where and kept.pos[1] > y + 0.2 and not of_type(a, "kWindCharge"), (e.pos, kept.pos)
-    step_game(a, 91)        # (its 103rd: a hundred ticks behind the one it began in)
+    step_game(a, 88)        # (its 103rd: a hundred ticks behind the one it began in)
     assert _warden_pose(e) == "Digging" and e.id in a.entities and e.pos == where
     step_game(a, 1)
     assert e.id not in a.entities and not items_of(a, "kSculkCatalyst") and not of_type(a, "kExperienceOrb"), a.entities
     assert _memories(a, kept)["dig_cooldown"] == "INSTANCE (ttl)" and _warden_pose(kept) == "Standing", _memories(a, kept)
     run_command(a, "kill @e[type=warden]")
     step_game(a, 21)
+    # ---- on a pig, in its second tick. (It had time to set off for somewhere, and digs once it has given that up.)
+    pig = _mob(a, "kPig", f'summon pig {x} {y} {z + 10} {{NoAI:1b,Silent:1b,Passengers:[{{id:"minecraft:warden",{NO_SPEED},Brain:{{memories:{{}}}}}}]}}')
+    (rider,) = of_type(a, "kWarden").values()
+    assert pig.passengers == [rider.id]
+    step_game(a, 1)
+    assert pig.passengers == [rider.id]
+    step_game(a, 1)
+    assert pig.passengers == [] and rider.id in a.entities, pig.passengers
+    assert _until_by(a, lambda: _warden_pose(rider) == "Digging", 400, 10) and rider.pos[1] == y, (_brain(a, rider), rider.pos)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 21)
+    run_command(a, "kill @e[type=!player]")     # (what the pig left would splash, and that is heard)
     # ---- in five blocks of water: it is in a liquid, and does not stand. (Where it set off for in its first tick it gives up first.)
     bx, bz = math.floor(x), math.floor(z) + 12
     run_command(a, f"fill {bx - 4} -60 {bz - 4} {bx + 4} -55 {bz + 4} stone")
@@ -230,7 +267,7 @@ def warden_hears_whose_arrow_it_was(srv: Server):
     e = _warden(a, x, y, z, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
     hers = _warden_int(W_ALICE)
     owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(W_ALICE))))
-    run_command(a, "gamemode creative Alice")
+    change_mode(a, "gamemode creative")
     give(a, 36, I["kStone"])
     hold(a, 0)
     click(a, (8, -61, 10), 1, 1)
@@ -238,7 +275,7 @@ def warden_hears_whose_arrow_it_was(srv: Server):
     assert a.block_at((8, -60, 10)) == mc.BLOCK["kStone"]
     step_game(a, 2)
     assert not a.vibrations, a.vibrations
-    run_command(a, "gamemode survival Alice")
+    change_mode(a, "gamemode survival")
 
     def lands() -> int:
         """An arrow of hers falls four blocks from it, and it hears that: after how many ticks."""
@@ -261,6 +298,101 @@ def warden_hears_whose_arrow_it_was(srv: Server):
     assert _place(a, e, "disturbance_location") == (math.floor(x), -60, math.floor(SPAWN[2])), _brain(a, e)
 
 
+@test()
+def warden_minds_nothing_beyond_the_border(srv: Server):
+    """WorldBorder.isWithinBounds, of a border that is thirty million blocks from the middle but for sixteen: a tag's `listener` may say of
+    any place that something was there (VibrationSystem.Data.CODEC), and it clicks for it, but goes and looks inside the border alone
+    (WardenAi.setDisturbanceLocation). What is done beyond it is not heard (VibrationUser.canReceiveVibration), at whoever sticks out of
+    it it is not angry (canTargetEntity), and none is called up there (SpawnUtil.trySpawnMob)."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    EDGE, NO_SNIFF = 29999984, ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}'
+    for n, (far, within) in enumerate(((EDGE - 0.5, True), (EDGE, False), (-EDGE, True), (-EDGE - 0.5, False), (2.0e9, False), (-2.2e9, False))):
+        heard = f'listener:{{event:{{game_event:"minecraft:step",distance:1.0f,pos:[{float(far)!r}d,64.0d,{float(far)!r}d]}},selector:{{tick:-1L}},event_delay:1}}'
+        mark = len(a.sounds)
+        e = _warden(a, x - 5 + 2 * n, y, z + 9, heard, W_NOT_YET + NO_SNIFF, tag=f"far{n}")
+        step_game(a, 1)
+        assert _warden_heard(a, mark) == ["TendrilClicks"], (far, a.sounds[mark:])
+        assert _place(a, e, "disturbance_location") == ((math.floor(far), 64, math.floor(far)) if within else None), (far, _brain(a, e))
+        assert ("investigate" in _brain(a, e)["activities"]) == within, (far, _brain(a, e))
+    # ---- at the border itself. (The answer to a command that asks for no more than what is near comes at once.)
+    sent_to_chunk(srv, a, {"view": 2}, "Alice", EDGE - 13.5, y, z)
+    a.send("player_loaded")
+    settle(a)
+    e = _warden(a, EDGE - 8.5, y, z, memories=W_NOT_YET + NO_SNIFF)
+    step_game(a, 2)
+    for at, within in ((EDGE, False), (EDGE - 1, True)):
+        setblock(a, (at, -60, 8), "stone")
+        mark = len(a.sounds)
+        setblock(a, (at, -60, 8), "air destroy")
+        step_game(a, 12)
+        assert _warden_heard(a, mark) == (["TendrilClicks"] if within else []), (at, a.sounds[mark:])
+        assert _place(a, e, "disturbance_location") == ((at, -60, 8) if within else None), (at, _brain(a, e))
+    for n, (at, within) in enumerate(((EDGE - 0.4, False), (EDGE - 0.5, True))):       # (a cow is nine tenths of a block wide)
+        cow = _mob(a, "kCow", f'summon cow {at} {y} {z + 3 * n - 1} {{NoAI:1b,Silent:1b,Tags:["cow{n}"]}}')
+        hit = said_one(a, f"damage {_warden_is()} {n + 1} minecraft:mob_attack by {_warden_is(f'cow{n}')}")
+        assert hit["translate"] == "commands.damage.success", hit
+        assert _warden_anger(a) == ({_warden_int(cow.uuid): 100} if within else {}), (at, _warden_anger(a))
+    # ---- a shrieker in the last block of the world has twenty tries at a place for one, five blocks about: there is a floor everywhere and
+    # too low a roof, so that each is a voice - but for the ones beyond the border, about nine.
+    run_command(a, "kill @e[type=!player]")
+    for low, high in ((-58, -58), (-55, -54)):
+        run_command(a, f"fill {EDGE - 7} {low} 2 {EDGE + 5} {high} 14 stone")
+    setblock(a, (EDGE - 1, -60, 8), "sculk_shrieker[can_summon=true,shrieking=true]{warning_level:4}")
+    mark = len(a.sounds)
+    setblock(a, (EDGE - 1, -60, 8), "air destroy")
+    tries = [s[2] for s in a.sounds[mark:] if W_HEARD.get(s[0]) == "Agitated"]
+    assert 0 < len(tries) < 20 and all(at[0] < EDGE for at in tries), tries
+
+
+@test(gamemode="survival")
+def warden_knows_again_who_left(srv: Server):
+    """WardenAi.onTargetInvalid, AngerManagement.tick, Mob.getTarget: who leaves the game while it is after them is not dead. It lets them
+    be, roars once more where they were, and from its next look on it knows them by their UUID: when they are back it roars at them.
+    Whom it was after and is dead is no target: whoever hits it then it is after at once."""
+    a = brain_start(srv)
+    a.ignore |= {"player_info_remove"}
+
+    def bob() -> Client:
+        b = srv.client()
+        join(b, "Bob")
+        a.expect("player_info_update")
+        b.send("player_loaded")
+        b.ignore |= PASSED_BY
+        settle(a, b)
+        return b
+    b = bob()
+    x, y, z = SPAWN
+    his = _warden_int(mc.offline_uuid("Bob"))
+    e = _warden(a, x, y, z + 9, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
+    step_game(a, 1)
+    assert said_one(a, f"damage {_warden_is()} 1 minecraft:player_attack by Bob")["translate"] == "commands.damage.success"
+    step_game(a, 3)
+    assert _memories(a, e)["attack_target"] == "Bob" and _warden_anger(a) == {his: 100}, (_brain(a, e), _warden_anger(a))
+    b.close()
+    pass_ticks((a,), lambda got: b.entity_id not in a.entities)
+    # (An operator is told no more of what goes on in a mob once somebody has stopped seeing it, before somebody comes to see it anew:
+    # TrackingDebugSynchronizer.dropEntity.)
+    step_game(a, 1)         # its fifth
+    assert _warden_pose(e) == "Standing" and _warden_anger(a) == {his: 100}, (e.data, _warden_anger(a))
+    step_game(a, 2)
+    assert _warden_pose(e) == "Roaring" and _warden_anger(a) == {his: 120}, (e.data, _warden_anger(a))
+    step_game(a, 84)
+    assert _warden_pose(e) == "Roaring", e.data
+    step_game(a, 2)         # its 93rd: a tick behind the end of that, and four seconds have taken a point each
+    assert _warden_pose(e) == "Standing" and _warden_anger(a) == {his: 116}, (e.data, _warden_anger(a))
+    # (It looks for who has that UUID every other second - in its hundredth tick or its 120th - and roars in the second behind that.)
+    b = bob()
+    ticks = _until(a, lambda: _warden_pose(e) == "Roaring", 40)
+    assert ticks in (9, 29) and _warden_anger(a) == {his: 135 if ticks == 9 else 134}, (ticks, _warden_anger(a))
+    step_game(a, 85)
+    assert _memories(a, e)["attack_target"] == "Bob", _brain(a, e)
+    run_command(a, "kill Bob")
+    assert said_one(a, f"damage {_warden_is()} 1 minecraft:player_attack by Alice")["translate"] == "commands.damage.success"
+    step_game(a, 1)
+    assert _memories(a, e)["attack_target"] == "Alice", _brain(a, e)
+
+
 @test(gamemode="survival")
 def warden_shrieks_through_a_wall(srv: Server):
     """SonicBoom: at whom it is after and does not get at for ten seconds it shrieks, within fifteen blocks: it draws breath for
@@ -270,10 +402,7 @@ def warden_shrieks_through_a_wall(srv: Server):
     x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 10
     bx, bz = math.floor(x), math.floor(z)
     run_command(a, f"fill {bx - 6} -60 {bz - 5} {bx + 6} -55 {bz - 5} stone")
-    run_command(a, "item replace entity Alice armor.chest with minecraft:diamond_chestplate")
-    run_command(a, "item replace entity Alice weapon.offhand with minecraft:shield")
-    use(a, 1, 0.0, 0.0, hand=1)       # (to the south, at it)
-    collect(a, ticks=8)
+    _warden_shield(a, "kDiamondChestplate")
     e = _warden(a, x, y, z, _warden_angry_at(W_ALICE, 150))
     # (Its first look at who has that UUID is in its 20th tick or its 40th; it roars in the second behind that.)
     assert _until(a, lambda: _warden_pose(e) == "Roaring", 42) in (22, 42), _brain(a, e)
@@ -317,9 +446,7 @@ def warden_strikes_and_puts_a_shield_down(srv: Server):
     is angry at no more (WardenAi.onTargetInvalid)."""
     a = brain_start(srv)
     x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 1.3      # (0.45 + 0.8283 + 0.3 = 1.578: DEFAULT_ATTACK_REACH between their two boxes)
-    run_command(a, "item replace entity Alice weapon.offhand with minecraft:shield")
-    use(a, 1, 0.0, 0.0, hand=1)
-    collect(a, ticks=8)
+    _warden_shield(a)
     e = _warden(a, x, y, z, _warden_angry_at(W_ALICE, 150))
     assert _until(a, lambda: _warden_pose(e) == "Roaring", 42) in (22, 42), _brain(a, e)
     step_game(a, 85)
@@ -332,7 +459,7 @@ def warden_strikes_and_puts_a_shield_down(srv: Server):
     assert a.health == 20.0 and a.cooldowns == [("minecraft:shield", 100)], (a.health, a.cooldowns)
     step_game(a, 18)
     assert blows() == 1 and a.health == 20.0
-    step_game(a, 1)
+    _warden_steps(a, 1)
     assert blows() == 2 and a.health <= 0.0 and a.death_message, a.health
     step_game(a, 1)
     memory = _memories(a, e)
@@ -357,9 +484,9 @@ def warden_notices_whom_it_bumps_into(srv: Server):
     assert _place(a, e, "disturbance_location") == (math.floor(x), -60, math.floor(z)), _brain(a, e)
     assert "investigate" in _brain(a, e)["activities"], _brain(a, e)
     step_game(a, 19)
-    assert _warden_anger(a) == {its: 34}, "less the one of its twentieth tick"
+    assert _warden_anger(a) == {its: 34}, _warden_anger(a)       # less the one of its twentieth tick
     step_game(a, 1)
-    assert _warden_anger(a) == {its: 69}
+    assert _warden_anger(a) == {its: 69}, _warden_anger(a)
     assert _warden_anger(a, "two0") == _warden_anger(a, "two1") == {}
 
 
@@ -369,11 +496,11 @@ def warden_sniffs_out_who_keeps_still(srv: Server):
     six blocks then it is angrier at, and where anybody is it goes. Not for one in creative mode."""
     a = brain_start(srv)
     x, y, z = SPAWN
-    run_command(a, "gamemode creative Alice")
+    change_mode(a, "gamemode creative")
     near = _warden(a, x, y, z + 5, tag="near")
     step_game(a, 40)
     assert _warden_pose(near) == "Standing" and _memories(a, near)["nearest_attackable"] == "-", _brain(a, near)
-    run_command(a, "gamemode survival Alice")
+    change_mode(a, "gamemode survival")
     far = _warden(a, x, y, z - 9, tag="far")
     where = (math.floor(x), -60, math.floor(z))
     a.sounds.clear()
@@ -414,10 +541,10 @@ def warden_goes_for_who_hits_it(srv: Server):
     assert _warden_anger(a) == {hers: 100} and _warden_anger(a, "still") == {} and stands.id in a.entities
     step_game(a, 1)
     assert _memories(a, e)["attack_target"] == "Alice" and set(_brain(a, e)["activities"]) == {"core", "fight"}, _brain(a, e)
-    run_command(a, "gamemode creative Alice")
+    change_mode(a, "gamemode creative")
     step_game(a, 1)
     assert _memories(a, e)["attack_target"] == "-" and _warden_anger(a) == {}, (_brain(a, e), _warden_anger(a))
-    run_command(a, "gamemode survival Alice")
+    change_mode(a, "gamemode survival")
     # ---- by something of hers, from nine blocks off; and from four
     for tag, at, after in (("by_far", (x + 6, y, z + 9), ("-", "Alice")), ("by_near", (x + 4, y, z), ("Alice", "-"))):
         e = _warden(a, *at, tag=tag)
@@ -433,19 +560,22 @@ def warden_goes_for_who_hits_it(srv: Server):
 @test()
 def warden_takes_its_anger_along(srv: Server):
     """Warden.addAdditionalSaveData, readAdditionalSaveData: in the nether it is as angry as it was at whom it was angry at, known by their
-    UUID whether or not they are about, and has as long until it digs itself in."""
+    UUID whether or not they are about, has as long until it digs itself in, and what was on its way to it still is."""
     a, b = _lead_start(srv)
     x, y, z = SPAWN
     _is_sent_to(a, b, "the_nether", (x, 90.0, z + 3.0))
-    run_command(a, "execute in minecraft:the_nether run fill 4 89 4 13 94 13 stone")        # (room for it, whatever is there, and a floor)
-    run_command(a, "execute in minecraft:the_nether run fill 5 90 5 12 93 12 air")
-    e = _warden(a, x + 2, y, z + 4, _warden_angry_at("00000001000000020000000300000004", 90))
+    reaches(a, "execute in minecraft:the_nether run fill 4 89 4 13 94 13 stone", (b,))       # (room for it, whatever is there, and a floor)
+    reaches(a, "execute in minecraft:the_nether run fill 5 90 5 12 93 12 air", (b,))
+    sound = f'listener:{{event:{{game_event:"minecraft:step",distance:5.5f,pos:[{x}d,{y}d,{z}d]}},selector:{{tick:-1L}},event_delay:2000}}'
+    e = _warden(a, x + 2, y, z + 4, _warden_angry_at("00000001000000020000000300000004", 90) + "," + sound)
     step_game(a, 41)        # (two seconds have gone by, and it has looked for that one)
     assert _warden_anger(a) == {1: 88}
-    a.send("chat_command", mc.mc_str(f"execute in minecraft:the_nether run tp {_warden_is()} {x} 90 {z}"))
+    ANYWHERE = "@e[tag=w,limit=1]"
+    a.send("chat_command", mc.mc_str(f"execute in minecraft:the_nether run tp {ANYWHERE} {x} 90 {z}"))
     pass_ticks((a, b), lambda got: e.id not in a.entities and bool(of_type(b, "kWarden")))
     settle(a)
-    asked = lambda path: shown(reaches(a, f"execute in minecraft:the_nether run data get entity {_warden_is()} {path}", (b,))[0]["with"][-1])    # noqa: E731
+    asked = lambda path: shown(reaches(a, f"execute in minecraft:the_nether run data get entity {ANYWHERE} {path}", (b,))[0]["with"][-1])    # noqa: E731
     assert asked("anger") == "{suspects: [{uuid: [I; 1, 2, 3, 4], anger: 88}]}", asked("anger")
     left = int(re.search(r"ttl: (\d+)L", asked("Brain.memories")).group(1))
     assert 1200 - 41 - 5 <= left <= 1200 - 41, left
+    assert asked("listener.event.game_event") == '"minecraft:step"' and 2000 - 41 - 5 <= int(asked("listener.event_delay")) <= 2000 - 41, asked("listener")

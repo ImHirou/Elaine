@@ -185,6 +185,9 @@ def emit(j) -> str:
     o = ["// CatSoundVariant, by its id: what a grown one sounds like, and a young one (CatSoundSet).\n"
          "struct SoundSet {\n    unsigned short ambient, stray_ambient, hiss, hurt, death, eat, beg_for_food, purr, purreow;\n};\n"
          "inline constexpr SoundSet kSounds[][2] = {\n"]
+    # (A phantom has them hiss: ClassCode<Phantom>::cats_hiss.)
+    if j.methods_of("net.minecraft.world.entity.animal.feline.Cat").get("hiss") != ["this.makeSound(this.getSoundSet().hissSound().value());"]:
+        die("tools/mcgen/mobs/cats.py: Cat.hiss is another - read it again (server/mobs/mob_phantom.cpp)")
     names = j.data.entries("cat_sound_variant")
     for name in names:
         v = json.loads(j.data.zip.read(f"data/minecraft/cat_sound_variant/{name.split(':', 1)[1]}.json"))

@@ -1554,11 +1554,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             const BlockPos bed = unpack_block_pos(ents_.sleeping_pos(row));
             w.put_int_array("sleeping_pos", {{bed.x, bed.y, bed.z}});
         }
-        nbt::Doc unread;  // (what nothing here reads of one without a mind may have its brain in it: below)
-        if (c.unread.empty() || unread.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
-            !unread.root().get("Brain"))
-            write_brain_tag(row, w);  // Brain.pack: the memories it keeps (server/mobs/brains.cpp)
-        if (is_player) {              // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
+        write_brain_tag(row, w);  // Brain.pack: the memories it keeps (server/mobs/brains.cpp)
+        if (is_player) {          // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
             const Inventory& inv = players_[row].menu.inv;
             static constexpr struct {
                 u32 index;
@@ -1639,8 +1636,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     write_own_tag(row, w, true);       // ---- what the hooks of its classes write
     write_bucketed_tag(row, w, true);  // ---- who goes into a bucket: what it is one of
     write_villager_tag(row, w);        // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
-    if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
-    if (is_item) {                                                                 // ---- ItemEntity
+    if (!c.unread.empty())
+        w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- what its class keeps and does nothing with
+    if (is_item) {                                              // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const i32 age = item_age(k), delay = item_pickup_delay(k);
         w.put_short("Health", item_health_[k]);

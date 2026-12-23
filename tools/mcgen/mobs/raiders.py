@@ -98,7 +98,7 @@ CLASSES = {
             "getAmbientSound": "engine", "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "performRangedAttack": "ported",
             "getInventory": "ported", "pickUpItem": "ported",
             "wantsItem": "left out: a white banner in a raid, which is a BannerItem and has gone to super.pickUpItem by then: never asked",
-            "getSlot": "left out: /item and /loot do not reach what an entity carries",
+            "getSlot": "ported",
             "applyRaidBuffs": "ported", "getCelebrateSound": "ported",      # (raids.cpp, gen_raids.py)
         },
     },

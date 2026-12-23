@@ -44,7 +44,8 @@ leaves is shown, and the dead who come back in the dimension of their place - an
 player told player_rotation), the bars of /bossbar (section bossbar: every way of writing it, what each bot has on its screen for it -
 one that joins, dies, or goes to another dimension too), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
 or past it), /ride (section ride: every refusal, two players on one mount, whom the tag
-of a /summon has ride), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
+of a /summon has ride), /item (section item: its four ways, a slot of everybody and everything that has any, what is said of one, of
+several and of none, what lies there afterwards, modifiers that draw nothing; between two dimensions: section dimension), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -149,7 +150,7 @@ class Prober(Actor):
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "ride", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
             "time", "tick", "quick", "glide", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
-            "dimension", "bed_rule", "bossbar", "permissions")
+            "dimension", "bed_rule", "bossbar", "item", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -2798,6 +2799,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     reach(f"clear {name_b} minecraft:diamond 1")
     reach("clear @a minecraft:stone")
     reach("clear @a minecraft:stone")                         # nothing found on either
+    reach(f"item replace entity {name_b} weapon.offhand with minecraft:stone 3")
+    reach(f"item replace entity @s weapon.offhand from entity {name_b} weapon.offhand")
+    reach("item fill entity @a hotbar.8 with minecraft:bone")
+    reach('item modify entity @a hotbar.8 {type:"minecraft:set_count",count:5}')
+    reach(f"data get entity {name_b} Inventory")
+    reach("item replace entity @a mob.inventory.0 with minecraft:bone")         # no slot of either
+    reach("item replace entity @a armor.chest with minecraft:bone")             # ...and none that takes it
+    reach("item override entity @a weapon.offhand with minecraft:air")
+    reach("clear @a minecraft:bone")
     reach(f"msg {name_b} over there")
     reach(f"gamemode adventure {name_b}")
     reach("gamemode creative @a")                             # B's; A's is that already
@@ -3063,6 +3073,137 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         on_console("bossbar set first players @a")
         on_console("bossbar get first players")
         on_console("bossbar remove first")
+
+    # ---- /item. (A slot source or a modifier that cannot be read is told in DataFixerUpper's words, which are not ours: those lines
+    # are the unit test's.) What each did is asked of the server: what a client is told of a slot is the inventory probe's.
+    section("item")
+    box, frame = f"{ox + 4} {oy} {oz + 2}", f"{ox + 4} {oy} {oz + 5}"
+    run("clear @a")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    for line in ("/item ", "/item replace ", "/item replace entity @s ", "/item replace entity @s weapon", "/item replace entity @s crafting.",
+                 "/item replace entity @s weapon ", "/item replace entity @s weapon from ", "/item modify entity @s weapon "):
+        step("A asks what could follow: " + line, lambda line=line: a.suggest(line), ticks=3)
+    run("item")
+    run("item replace entity @s")
+    run("item replace entity @s weapon")
+    run("item replace entity @s weapon with")
+    run("item replace entity @s weapon with stone", b)            # not an operator's
+    run("item replace entity @s weapon with stone 100")
+    run("item replace entity @s weapon with stone 65")
+    run("item replace entity @s weapon with diamond_sword 2")
+    run("item replace entity @s container.54 with stone")         # no such name: one of a data pack's, then
+    run("item replace entity @s nonsense:pack with stone")
+    run("item modify entity @s weapon nonsense:pack")
+    run("item replace entity Nobody weapon with stone")
+    # A player's, one name of each kind; and what each of the three does with one stack.
+    PLAYERS = ("contents", "container.35", "hotbar.8", "inventory.0", "enderchest.26", "weapon", "weapon.offhand", "armor.head", "armor.chest",
+               "armor.legs", "armor.feet", "armor.body", "saddle", "player.cursor", "horse.0", "mob.inventory.0", "container.36",
+               "enderchest.*", "armor.*", "weapon.*")
+    for name in PLAYERS:
+        run(f"item replace entity @s {name} with stone 2")
+        run(f"item replace entity @s {name} with air")
+    run("item replace entity @s player.crafting.3 with oak_log")
+    run("item replace entity @s player.crafting.3 with air")
+    for what, slot in (("iron_boots", "feet"), ("elytra", "chest"), ("carved_pumpkin", "head"), ("saddle", "chest"), ("iron_boots", "legs")):
+        run(f"item replace entity {name_b} armor.{slot} with {what}")
+    run(f"item override entity {name_b} armor.* with air")
+    for how in ("replace", "fill", "override"):
+        run("item fill entity @s hotbar.* with dirt 3")
+        run(f"item {how} entity @s hotbar.* with apple 2")
+        run("data get entity @s Inventory")
+    run("item override entity @s hotbar.* with air")
+    run("item replace entity @a weapon with stone")               # two
+    run("item replace entity @a weapon from entity @s weapon.offhand")
+    run("item replace entity @a armor.chest with stone")
+    run("item replace entity @a mob.inventory.* with stone")
+    if wanted():
+        on_console(f"item replace entity {name_a} weapon with stone 7")
+        on_console("item replace entity @s weapon with stone")
+    # A block's: how many it has, and what is none.
+    for block, size in (("chest", 27), ("barrel", 27), ("shulker_box", 27), ("hopper", 5), ("dropper", 9), ("crafter", 9), ("furnace", 3),
+                        ("brewing_stand", 5), ("decorated_pot", 1), ("jukebox", 1), ("chiseled_bookshelf", 6), ("oak_shelf", 3),
+                        ("ender_chest", 0), ("campfire", 0), ("lectern", 0), ("stone", 0)):
+        run(f"setblock {box} air")
+        run(f"setblock {box} {block}")
+        run(f"item replace block {box} container.{max(size - 1, 0)} with {'music_disc_13' if block == 'jukebox' else 'book'}")
+        run(f"item replace block {box} container.{size} with stone")
+        run(f"data get block {box}", ticks=2)
+        run(f"item replace entity @s weapon from block {box} container.{max(size - 1, 0)}")
+        run(f"item replace block {box} container.0 with stone 9")
+        run(f"item override block {box} container.* with air")
+    run(f"setblock {box} air")
+    run(f"setblock {box} chest")
+    run(f"item replace block {box} container.1 with stone 5")
+    run(f"item replace block {box} container.3 with diamond_sword")
+    run(f"item replace entity @s hotbar.* from block {box} container.*")
+    run("data get entity @s Inventory")
+    run(f"item fill entity @s hotbar.* from block {box} container.1")
+    run(f"item replace block {box} container.8 from entity @s weapon {{type:set_count,count:3,add:true}}")
+    run(f"item replace block {box} container.9 from entity @s weapon {{type:discard}}")
+    run(f"item replace block {box} container.10 from block {box} container.27")
+    run(f"item replace block {box} container.10 from block {ox} {oy} {oz + 9} contents")
+    run(f"item replace block {ox} {oy} {oz + 9} contents from block {box} contents")
+    run(f"item replace block {ox + 100000} {oy} {oz} contents with stone")
+    run(f"item replace block {box} {{type:empty}} with stone")
+    run(f"item replace block {box} contents from block {box} {{type:empty}}")
+    # What a source means (the counts are the answer), and modifiers that draw nothing.
+    ALL = '{type:slot_range,slots:"container.*"}'
+    for k, source in enumerate((
+            ALL, f"{{type:limit_slots,limit:4,slot_source:{ALL}}}", f"{{type:filtered,item_filter:{{items:stone}},slot_source:{ALL}}}",
+            f"{{type:filtered,item_filter:{{count:0}},slot_source:{ALL}}}", f'[{{type:slot_range,slots:"container.3"}},{ALL}]',
+            f'[{{type:slot_range,slots:"container.3"}},{{type:limit_slots,limit:3,slot_source:{ALL}}}]',
+            '{type:slot_range,source:this,slots:"weapon"}', '{type:slot_range,source:attacker,slots:"weapon"}')):
+        run(f"item fill block {box} {source} with dirt {k + 1}")
+        run(f"item modify block {box} {source} {{type:set_count,count:{k + 2}}}")
+        run(f"data get block {box} Items[{k}]")
+        run(f"item fill block {box} container.{k + 10} with stone {k + 1}")
+    MODIFIERS = (
+        "{type:set_count,count:200}", "[{type:set_count,count:200},{type:set_count,count:-190,add:true}]", "{type:limit_count,limit:{max:3}}",
+        "{type:set_item,item:diamond}", "{type:furnace_smelt}", "{type:furnace_smelt,use_input_count:false}", '{type:set_name,name:"x"}',
+        '{type:set_name,name:"y",target:item_name}', "{type:set_damage,damage:0.25}", "{type:set_damage,damage:0.25,add:true}",
+        "{type:set_enchantments,enchantments:{sharpness:3}}", "{type:set_enchantments,enchantments:{sharpness:3},add:true}",
+        "{type:set_custom_data,tag:{a:1}}", '{type:set_custom_data,tag:"{b:{c:2}}"}', "{type:set_components,components:{damage:4}}",
+        "{type:set_components,components:{max_stack_size:1}}", "{type:set_potion,id:swiftness}", '{type:set_lore,lore:["a","b"],mode:append}',
+        '{type:set_lore,lore:["c"],mode:insert,offset:1}', '{type:set_lore,lore:["d"],mode:replace_section,offset:1,size:2}',
+        "{type:toggle_tooltips,toggles:{damage:false}}", "{type:set_ominous_bottle_amplifier,amplifier:9}", "{type:explosion_decay}",
+        "{type:set_count,count:9,condition:{type:killed_by_player}}", "{type:set_count,count:9,condition:{type:survives_explosion}}",
+        "{type:filtered,item_filter:{items:stone},on_pass:{type:set_count,count:5},on_fail:{type:set_count,count:6}}", "{type:discard}")
+    for modifier in MODIFIERS:
+        for slot, stack in enumerate(("stone 10", "diamond_sword", "book 3", "potion")):
+            run(f"item replace entity @s hotbar.{slot} with {stack}", ticks=1)
+        run(f"item modify entity @s hotbar.* {modifier}")
+        run("data get entity @s Inventory")
+    # Into a stack: a box's places, a bundle's, which takes no more than a stack's worth.
+    for k, (holder, component) in enumerate((("shulker_box[container=[{slot:1,item:{id:dirt}}]]", "container"),
+                                             ("bundle[bundle_contents=[{id:dirt,count:60}]]", "bundle_contents"),
+                                             ("bundle", "bundle_contents"), ("crossbow", "charged_projectiles"))):
+        within = f'{{type:contents,component:{component},slot_source:{{type:slot_range,slots:"hotbar.{k}"}}}}'
+        run(f"item replace entity @s hotbar.{k} with {holder}")
+        for with_what in ("stone 8", "arrow 40", "air"):
+            run(f"item replace entity @s {within} with {with_what}")
+            run(f"data get entity @s Inventory[{{Slot:{k}b}}]")
+        run(f"item fill entity @s {within} with arrow")
+        run(f"item replace entity @s weapon.offhand from entity @s {within}")
+        run(f"data get entity @s Inventory[{{Slot:{k}b}}]")
+    # What an entity carries, wears, is.
+    CARRIES = (("donkey", "Tame:1b", ("horse.0", "horse.chest", "saddle", "armor.body")), ("camel", "", ("horse.0", "horse.chest", "saddle")),
+               ("llama", "Tame:1b,Strength:2,ChestedHorse:1b", ("horse.5", "horse.6", "armor.body")), ("horse", "Tame:1b", ("horse.0", "horse.chest", "armor.body")),
+               ("piglin", "IsImmuneToZombification:1b", ("mob.inventory.7", "weapon")), ("pillager", "", ("mob.inventory.4", "mob.inventory.5")),
+               ("villager", "", ("mob.inventory.7", "container.0")), ("allay", "", ("mob.inventory.0", "weapon")), ("cow", "", ("contents", "armor.head", "armor.chest")),
+               ("armor_stand", "", ("weapon", "armor.head", "armor.body")), ("chest_minecart", "", ("container.26", "container.27", "weapon")),
+               ("hopper_minecart", "", ("container.4", "container.5")), ("oak_chest_boat", "", ("container.26", "horse.0")),
+               ("item", 'Item:{id:"minecraft:dirt",count:4},PickupDelay:32767s', ("contents", "container.1")), ("item_frame", "Facing:1b,Fixed:1b", ("contents", "weapon")),
+               ("arrow", "NoGravity:1b,pickup:1b", ("contents", "weapon")), ("snowball", "NoGravity:1b", ("contents",)), ("fireball", "", ("contents",)))
+    for kind, tag, slots in CARRIES:
+        run(f'summon {kind} {frame} {{NoAI:1b,Tags:["it"]{"," + tag if tag else ""}}}')
+        for slot in slots:
+            for with_what in ("chest", "stone 7", "saddle", "air"):
+                run(f"item replace entity @e[tag=it,type={kind}] {slot} with {with_what}")
+            run(f"item replace entity @s weapon from entity @e[tag=it,type={kind}] {slot}")
+        run(f"kill @e[tag=it,type={kind}]", ticks=22)
+    run(f"setblock {box} air")
+    run("clear @a")
 
     # ---- what is not a command, and who may run what
     section("permissions")
@@ -3916,8 +4057,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     if holder - 1 in SIGN_SOUNDS:
                         sound, pitch_free = SIGN_SOUNDS[holder - 1], False
                     elif st.get("section") == "eggs":
-                        # Mob.playAmbientSound as an egg's mob appears: a draw of pitch, and of a mob that
-                        # may have no mind here (compared in mob_probe.py, part eggs).
+                        # Mob.playAmbientSound as an egg's mob appears: a draw of pitch
+                        # (compared in mob_probe.py, part eggs).
                         rows.append(("  (not compared)", f"sound {holder - 1}: what a mob says as it appears"))
                         continue
                     elif holder - 1 != mc.SOUND["kEntityItemPickup"]:

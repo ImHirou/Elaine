@@ -23,10 +23,11 @@ def _parrot_shown(data: dict) -> tuple:
     return tuple(told and told[1] for told in shown_as)
 
 
-def _parrot_lands(a: Client, variant: int, tag: str = "one") -> str:
-    """Alice's own parrot, made where she stands: a hundred ticks later it is on her shoulder, and no sooner. Its UUID."""
-    x, y, z = a.feet
-    one = _mob(a, "kParrot", f'summon parrot {x} {y} {z} {{{PARROT_STILL},{_parrot_owner("Alice")},Variant:{variant},Tags:["{tag}"]}}')
+def _parrot_lands(a: Client, variant: int, tag: str = "one", whose: str = "Alice", at: tuple | None = None) -> str:
+    """Alice's own parrot, made where she stands - or somebody's, `at` theirs: a hundred ticks later it is on that shoulder, and no
+    sooner. Its UUID."""
+    x, y, z = at or a.feet
+    one = _mob(a, "kParrot", f'summon parrot {x} {y} {z} {{{PARROT_STILL},{_parrot_owner(whose)},Variant:{variant},Tags:["{tag}"]}}')
     step_game(a, 100)
     assert one.id in a.entities, "it sat down before its hundred ticks were over"
     assert _until(a, lambda: one.id not in a.entities, 4) is not None, (one.pos, a.feet)
@@ -142,6 +143,7 @@ def parrot_sits_on_its_owners_shoulder(srv: Server):
     step_game(a, 110)
     assert third.id in a.entities and shown_to_both() == ((3, 0), (3, 0))
     run_command(a, "kill @e[tag=three]")
+    step_game(a, 22)
 
     # In peace: nought is what is left of the blow, which hurts her no more than that.
     run_command(a, "difficulty peaceful")
@@ -180,7 +182,8 @@ def parrot_sits_on_its_owners_shoulder(srv: Server):
 @test()
 def parrot_leaves_the_shoulder_in_water_in_snow_in_the_air_and_in_a_fall(srv: Server):
     """What takes a parrot off a shoulder beside a hit (ServerPlayer.handleShoulderEntities): water, powder snow, flying, a fall of
-    more than half a block - and not one of less -; and being a spectator."""
+    more than half a block - and not one of less -; and being a spectator. It is seven tenths of a block over where the player is:
+    of who falls that is where the server's own travel of the tick has just taken them, under where their client is."""
     a = wet_start(srv)
     x, y, z = SPAWN
     fx, fy, fz = (math.floor(v) for v in SPAWN)
@@ -209,7 +212,10 @@ def parrot_leaves_the_shoulder_in_water_in_snow_in_the_air_and_in_a_fall(srv: Se
         does()
         settle(a)
         assert _parrot_shown(a.own_data) == (None, None), (reason, a.own_data)
-        assert [_dashed(e) for e in of_type(a, "kParrot").values()] == [uuid], reason
+        (off,) = of_type(a, "kParrot").values()
+        high = off.spawned[0][1] - a.feet[1]
+        # (A tick's fall is 0.0784 at the least, and she falls no further than the ground, four tenths under her.)
+        assert _dashed(off) == uuid and (0.3 - 1e-6 < high < 0.7 - 0.078 if reason == "a fall" else abs(high - 0.7) < 1e-6), (reason, high)
         a.send("player_abilities", b"\x00")
         setblock(a, (fx, fy, fz), "air")
         run_command(a, "kill @e[type=!player]")
@@ -254,6 +260,104 @@ def parrot_on_a_shoulder_goes_where_its_owner_goes(srv: Server):
 
 
 @test()
+def parrot_sits_down_on_nobody_who_is_not_on_firm_ground(srv: Server):
+    """Who is in the air, in water, in powder snow or on something else's back has no parrot sit down (ServerPlayer.setEntityOnShoulder,
+    LandOnOwnersShoulderGoal.canUse) - and has it as soon as that is over."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    cell = tuple(math.floor(v) for v in SPAWN)
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):      # (who touches her stays with her)
+        setblock(a, (cell[0] + dx, cell[1], cell[2] + dz), "glass")
+
+    def stands(up: float = 0.0) -> None:
+        a.send("move_player_pos", struct.pack(">dddB", x, y + up, z, up == 0.0))
+        settle(a)
+
+    def waits() -> object:
+        one = _mob(a, "kParrot", f'summon parrot {x} {y} {z} {{{PARROT_STILL},{_parrot_owner("Alice")}}}')
+        step_game(a, 108)
+        assert one.id in a.entities and _parrot_shown(a.own_data) == (None, None), a.own_data
+        return one
+
+    def hovers(up: float) -> None:      # (with nothing that pulls her down: the server moves her, too)
+        run_command(a, f"attribute @s minecraft:gravity base set {0.08 if up == 0.0 else 0.0}")
+        stands(up)
+
+    stands()
+    for name, begins, ends in (("in the air", lambda: hovers(0.4), lambda: hovers(0.0)),
+                               ("in water", lambda: setblock(a, cell, "water"), lambda: setblock(a, cell, "air")),
+                               ("in powder snow", lambda: setblock(a, cell, "powder_snow"), lambda: setblock(a, cell, "air"))):
+        begins()
+        one = waits()
+        ends()
+        assert _until(a, lambda: one.id not in a.entities, 12) is not None, (name, one.pos)
+        settle(a)
+        assert _parrot_shown(a.own_data)[0] == 0, (name, a.own_data)
+        step_game(a, 21)
+        change_mode(a, "gamemode spectator")        # (...takes it off: she is creative, and nothing hurts her)
+        change_mode(a, "gamemode creative")
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        stands()
+    run_command(a, f'summon pig {x} {y} {z} {{NoAI:1b,Tags:["seat"]}}')
+    run_command(a, "ride @s mount @e[tag=seat,limit=1]")
+    waits()
+
+
+@test()
+def parrot_stays_with_who_dies_at_once(srv: Server):
+    """Nothing takes a parrot off within a second of its sitting down, not even a death (removeEntitiesOnShoulder): who comes back has it
+    still (ServerPlayer.restoreFrom), and whoever sees them is told. A second later it is left where they died."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    x, y, z = SPAWN
+    b.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
+    settle(a, b)
+    for late in (False, True):
+        uuid = _parrot_lands(a, 1, whose="Bob", at=(x, y, z)) if not late else uuid
+        if late:
+            step_game(a, 21)
+        run_command(a, "kill Bob")
+        settle(a, b, ticks=24)
+        come_back(b)
+        b.send("player_loaded")
+        settle(a, b)
+        (bob,) = of_type(a, "kPlayer").values()
+        want = (None, None) if late else (1, None)
+        assert _parrot_shown(bob.data) == _parrot_shown(b.own_data) == want, (late, bob.data, b.own_data)
+        assert [_dashed(e) for e in of_type(a, "kParrot").values()] == ([uuid] if late else []), late
+
+
+@test()
+def parrot_on_a_shoulder_is_heard_as_its_owner(srv: Server):
+    """Who sits on a player says what the monsters near them say, too - a draw in four hundred a tick each -, as loud as any parrot and as
+    one of the players' sounds (ServerPlayer.playShoulderEntityAmbientSound)."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 18000")
+    x, y, z = SPAWN
+    a.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
+    settle(a)
+    for tag in ("one", "two"):
+        _parrot_lands(a, 1, tag)
+    run_command(a, f"summon zombie {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}")
+    run_command(a, "tick rate 1000")
+    IMITATES = mc.SOUND_IDS["entity.parrot.imitate.zombie"]
+    # (Of two in two thousand ticks ten times. None: one run in twenty thousand.)
+    mark = len(a.heard)
+    step_game(a, 2000)
+    said = {(s[1], round(s[3], 2)) for s in a.heard[mark:] if s[0] == IMITATES}
+    assert (PARROT_PLAYERS, 0.7) in said and all(source == PARROT_PLAYERS for source, _ in said), said
+
+
+@test()
 def parrot_says_what_the_monsters_near_it_say(srv: Server):
     """A parrot does the monsters within twenty blocks of it, softly, now and then (Parrot.imitateNearbyMobs: a draw in eight hundred a
     tick) - one that does not think, too -; not one that is silent, nor what is no monster, nor one that is farther off; and a silent
@@ -284,21 +388,25 @@ def parrot_says_what_the_monsters_near_it_say(srv: Server):
 
 @test()
 def parrot_flies_to_a_tree(srv: Server):
-    """A parrot that wanders would rather sit in a tree (Parrot.ParrotWanderGoal): with a log near it, and nothing on that, that is
-    where it is after a while. And it goes after any other mob, to within three blocks of it (FollowMobGoal)."""
+    """A parrot that wanders would rather sit in a tree (Parrot.ParrotWanderGoal): with a log near it, and nothing on that, it looks for
+    its way there - to the block, not to a place about it -, and flies up. And it goes after any other mob, to within three blocks of it (FollowMobGoal)."""
     a = monster_start(srv)
     x, y, z = SPAWN
     fx, fy, fz = (math.floor(v) for v in SPAWN)
     log = (fx + 5, fy + 3, fz)
     setblock(a, log, "oak_log")
     one = _mob(a, "kParrot", f"summon parrot {x + 3} {y} {z} {{PersistenceRequired:1b}}")
-    there = lambda: math.dist(one.pos, (log[0] + 0.5, log[1] + 1.0, log[2] + 0.5)) < 1.0        # noqa: E731
-    # (One look in sixty, of every second tick; and it lands beside it now and then.)
-    assert _until(a, there, 1500) is not None, one.pos
+    path = lambda: a.debug_values.get((one.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))        # noqa: E731
+    # (One look in sixty, of every second tick: none in so many ticks, one run in three hundred thousand. One time in a thousand it does
+    # not think of trees.)
+    assert _until(a, path, 1500) is not None and path()["target"] == (log[0], log[1] + 1, log[2]), path()
+    # It ends a block short of it (RandomStrollGoal: moveTo's accuracy of one), and may come down beside it.
+    assert _until(a, lambda: one.pos[1] > log[1] - 0.5, 100) is not None, one.pos
     run_command(a, "kill @e[type=parrot]")
     step_game(a, 22)
-    # A cow that stands, six blocks off: it is by it within a few looks.
-    _mob(a, "kCow", f"summon cow {x} {y} {z + 6} {{{NO_SPEED}}}")
-    one = _mob(a, "kParrot", f"summon parrot {x} {y} {z} {{PersistenceRequired:1b}}")
-    assert _until(a, lambda: "FollowMobGoal" in _running(a, one), 60) is not None, _running(a, one)
-    assert _until(a, lambda: math.dist(one.pos, (x, y, z + 6)) < 3.6, 200) is not None, one.pos
+    # A cow that stands, six blocks off: it is by it within a few looks. (Alice farther from both than a parrot looks at a player from:
+    # one that looks at her follows nobody.)
+    _mob(a, "kCow", f"summon cow {x} {y} {z + 20} {{{NO_SPEED}}}")
+    one = _mob(a, "kParrot", f"summon parrot {x} {y} {z + 14} {{PersistenceRequired:1b}}")
+    assert _until(a, lambda: "FollowMobGoal" in _running(a, one), 150) is not None, _running(a, one)
+    assert _until(a, lambda: math.dist(one.pos, (x, y, z + 20)) < 3.6, 400) is not None, one.pos

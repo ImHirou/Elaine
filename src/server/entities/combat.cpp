@@ -33,6 +33,7 @@
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -262,7 +263,7 @@ void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
     play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
                : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
                             : gen::sound::kItemMaceSmashGround,
-               gp::kEntity[ents_.type[holder]].sound_source, x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
+               sound_source(holder), x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
     if (row == kNone) return;
     // "level.levelEvent(2013, entity.getOnPos(), 750)": LevelEvent.PARTICLES_SMASH_ATTACK, from the block under the victim.
     const double tx = ents_.x[row], ty = ents_.y[row], tz = ents_.z[row];
@@ -749,7 +750,10 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         // PiercingWeapon.canHitEntity: not what nothing hurts, for good or for a while yet (isInvulnerable), not what is dying;
         // no marker (canBeHitByProjectile: isPickable); a player only where players may hurt players.
         const entity::Cold* cold = ents_.cold(row);
-        if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) continue;
+        if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) {
+            const auto proof = hooks_of(ents_.type[row]).spear_proof;  // (isInvulnerableToPiercingWeapon)
+            if (LIKELY(proof == nullptr) || proof(*this, row)) continue;
+        }
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (player && row < players_.size() && !pvp_) continue;

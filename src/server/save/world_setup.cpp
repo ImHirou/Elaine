@@ -198,8 +198,10 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         yyjson_obj_foreach(yyjson_obj_get(root, "game_rules"), at, count, id, value) {
             const u32 rule = game_rule_named({yyjson_get_str(id), yyjson_get_len(id)});
             if (rule == kGameRuleCount) continue;
-            if (kGameRules[rule].flag ? yyjson_is_bool(value) : yyjson_is_int(value) && game_rule_takes(rule, yyjson_get_sint(value)))
-                out.kept.rules.set(rule, kGameRules[rule].flag ? yyjson_get_bool(value) : static_cast<i32>(yyjson_get_sint(value)));
+            if (kGameRules[rule].flag ? yyjson_is_bool(value)
+                                      : yyjson_is_int(value) && game_rule_takes(rule, yyjson_get_sint(value)))
+                out.kept.rules.set(rule,
+                                   kGameRules[rule].flag ? yyjson_get_bool(value) : static_cast<i32>(yyjson_get_sint(value)));
         }
     }
     if (ok) {  // the maps: how many there are, and where they led
@@ -324,9 +326,9 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         for (u32 i = 0; i < kGameRuleCount; ++i) {
             if (!kept.rules.has[i]) continue;
             const std::string name = "minecraft:" + std::string(kGameRules[i].name);
-            yyjson_mut_obj_add(rules, yyjson_mut_strncpy(doc, name.data(), name.size()),
-                               kGameRules[i].flag ? yyjson_mut_bool(doc, kept.rules.value[i] != 0)
-                                                  : yyjson_mut_sint(doc, kept.rules.value[i]));
+            yyjson_mut_obj_add(
+                rules, yyjson_mut_strncpy(doc, name.data(), name.size()),
+                kGameRules[i].flag ? yyjson_mut_bool(doc, kept.rules.value[i] != 0) : yyjson_mut_sint(doc, kept.rules.value[i]));
         }
     }
     if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)

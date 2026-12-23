@@ -38,7 +38,7 @@ class Cells {
 
     ALWAYS_INLINE world::BlockState block(i32 x, i32 y, i32 z) {
         const world::Chunk* c = chunk(x >> 4, z >> 4);
-        const u32 si = static_cast<u32>((y - min_y_) >> 4);
+        const u32 si = static_cast<u32>(java_sub(y, min_y_) >> 4);  // (a place out of a tag may be of any height)
         if (UNLIKELY(!c || si >= sections_)) return world::kAir;
         return c->sections[si].get(
             world::Section::index(static_cast<u32>(x & 15), static_cast<u32>(y & 15), static_cast<u32>(z & 15)));

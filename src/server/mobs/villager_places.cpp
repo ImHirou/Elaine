@@ -47,11 +47,6 @@ void mark_attempt(Game::MobTick& t, PlaceRetry& r) {
 
 // ---------------------------------------------------------------------------- what several of them ask
 
-double VillagerMind::distance_sqr(const Game& g, u32 row, u32 to) {  // Entity.distanceToSqr
-    const double dx = g.ents_.x[row] - g.ents_.x[to], dy = g.ents_.y[row] - g.ents_.y[to], dz = g.ents_.z[row] - g.ents_.z[to];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 // "(int) (xd + yd + zd)", each a float: "Math.abs(pos.getX() - getX())"
 i32 VillagerMind::manhattan(BlockPos a, BlockPos b) {
     const auto apart = [](i32 x, i32 y) {
@@ -148,6 +143,7 @@ bool VillagerMind::acquire(T& t, const Row& row, void* state) {
     s.next_start = now + 20 + t.next_int(20);
     s.tried.remove_if([&](const PlaceRetry& r) { return java_sub(now, r.last) >= 400; });  // isStillValid
     const poi::Types types = places(g, t.row, row.n[0]);
+    if (!types) return true;  // (a nitwit's workplace)
     std::vector<poi::Record>& found = g.poi_found_;
     // (Every one that is due again is marked as tried again, also those that are not among the five.)
     g.poi_.find_all_closest_first(types, feet(t), kScanRange, poi::Occupancy::kHasSpace, found, [&](BlockPos at) {
@@ -158,9 +154,11 @@ bool VillagerMind::acquire(T& t, const Row& row, void* state) {
         return true;
     });
     if (found.size() > kBatch) found.resize(kBatch);
-    // validateBedPoi: "is(VILLAGERS_CAN_SLEEP_ON_BED) && !getValue(OCCUPIED)"
+    // validateBedPoi: "is(VILLAGERS_CAN_SLEEP_ON_BED) && !getValue(OCCUPIED)". (Vanilla brings the chunk in for that. Here one
+    // whose chunk is not in the world is taken for a bed: no way leads there, so it rests, and the next ones have their turn.)
     if (row.n[0] == of_brain::kPlacesHome)
         std::erase_if(found, [&](const poi::Record& r) {
+            if (UNLIKELY(!g.world_.find(r.pos.x >> 4, r.pos.z >> 4))) return false;
             const BlockState bed = g.state_for_client(r.pos);
             return !sleeps_on(bed) || taken(bed);
         });
