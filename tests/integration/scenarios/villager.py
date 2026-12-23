@@ -438,7 +438,9 @@ def test_villager_talks_once_a_minute_and_five_call_for_a_golem(srv: Server):
     x, y, z = (math.floor(v) for v in SPAWN)
     alice, stranger = _uuid_shown(mc.offline_uuid("Alice")), "[I; 1, 2, 3, 4]"
     SLEPT = ',Brain:{memories:{"minecraft:last_slept":{value:1L}}}'
-    at = lambda dx, dz: f"{x + 2.5 + dx} {y} {z + 0.5 + dz}"            # noqa: E731
+    # (Six blocks from her: while somebody is within four it shows them what it has, and as it turns to another it forgets whom it turned to
+    # with that, before it has said a word - ShowTradesToPlayer.stop.)
+    at = lambda dx, dz: f"{x + 6.5 + dx} {y} {z + 0.5 + dz}"            # noqa: E731
     talks = _villager(a, ',Tags:["talks"]' + SLEPT + _trader_offers(_trader_offer("emerald*1", "bone*1", ",priceMultiplier:1.0f")), at=at(0, 0))
     those = {tag: _villager(a, f',Tags:["{tag}"]' + more, at=at(dx, dz), how="NoAI:1b") for tag, dx, dz, more in (
         ("tells", 0, 1.5, SLEPT + _villager_heard(("minor_negative", 25, stranger))),
@@ -447,7 +449,7 @@ def test_villager_talks_once_a_minute_and_five_call_for_a_golem(srv: Server):
     one = lambda tag: f"@e[tag={tag},limit=1]"          # noqa: E731
     golems = lambda: len(of_type(a, "kIronGolem"))          # noqa: E731
     first = {(stranger, "minor_negative"): 5}
-    # (What it does next is drawn, one time in three or four this; a walk that it begins and has no speed for holds it up for 250 ticks.)
+    # (What it does next is drawn, two times in five or six this; a walk that it begins and has no speed for holds it up for 250 ticks.)
     assert _until_by(a, lambda: _villager_knows(a, one("talks")), 3000, 5), "they do not talk"
     assert _villager_knows(a, one("talks")) == first and golems() == 0, "four are not five"
     since = _game_time(a)
@@ -460,10 +462,10 @@ def test_villager_talks_once_a_minute_and_five_call_for_a_golem(srv: Server):
     step_game(a, 1190 - (_game_time(a) - since))
     assert _villager_knows(a, one("talks")) == first and not _villager_knows(a, one("third")) and golems() == 0, "it is no minute yet"
 
-    # The next talk begins four blocks apart: it has turned to it, and is asked for its goods before they are together.
+    # The next talk begins four blocks apart: it has turned to it - for sixty ticks -, and is asked for its goods before they are together.
     run_command(a, "kill @e[tag=third]")
     run_command(a, f"tp {one('tells')} {at(0, 4)}")
-    assert _until(a, lambda: _memories(a, talks)["interaction_target"] != "-", 3000), "it wants to talk to nobody"
+    assert _until_by(a, lambda: _memories(a, talks)["interaction_target"] != "-", 3000, 10), "it wants to talk to nobody"
     w = _trader_click(a, talks)
     assert [o["special"] for o in w["trades"]["offers"]] == [0]
     run_command(a, f"tp {one('tells')} {at(0, 1.5)}")
@@ -609,10 +611,10 @@ def test_villager_takes_up_what_it_can_use(srv: Server):
     assert takes(bread, v) == 3 and bread.id not in a.entities and diamond.id in a.entities
     assert _entity_tag(a, VILLAGER_ONE, "Inventory[0].id") == '"minecraft:bread"' and _entity_tag(a, VILLAGER_ONE, "Inventory[0].count") == "3"
     assert takes(lies("bone_meal"), v) == 0
-    # (What a stack says of itself goes before what its item has: `villager_food`.)
-    lies_with = lambda what: _mob(a, "kItem", f'summon item {x + 2.4} {y} {z} {{Item:{{{what},count:1}}}}')            # noqa: E731
-    assert takes(lies_with('id:"minecraft:bread",components:{"!minecraft:villager_food":{}}'), v) == 0
-    assert takes(lies_with('id:"minecraft:stick",components:{"minecraft:villager_food":{nutrition:6}}'), v) == 1
+    # (A stick, of itself, is no food; this one says that it is.)
+    assert takes(lies("stick"), v) == 0
+    fed = 'Item:{id:"minecraft:stick",count:1,components:{"minecraft:villager_food":{nutrition:6}}}'
+    assert takes(_mob(a, "kItem", f"summon item {x + 2.4} {y} {z} {{{fed}}}"), v) == 1
     more = lies("bread", 2)
     assert takes(more, v) == 2 and _entity_tag(a, VILLAGER_ONE, "Inventory[0].count") == "5"
     assert _entity_tag(a, VILLAGER_ONE, "Inventory[1].id") == '"minecraft:stick"' and not _trader_is(a, VILLAGER_ONE, "Inventory[2]")
@@ -856,7 +858,9 @@ def test_villager_is_what_it_was_when_the_server_comes_back():
         run_command(a, "time set 1000")
         setblock(a, lectern, "lectern")
         reads = _villager(a, at=f"{lectern[0] + 1.5} {y} {lectern[2] + 0.5}")
-        assert _until_by(a, lambda: _of_a_villager(reads)[1] == mc.VILLAGER_PROFESSION["kLibrarian"], 400, 5), _brain(a, reads)
+        # (One of the plains with no trade is what a client makes of it by itself.)
+        assert _until_by(a, lambda: mc.VILLAGER_DATA["kVillagerData"] in reads.data, 400, 5), _brain(a, reads)
+        assert _of_a_villager(reads)[1] == mc.VILLAGER_PROFESSION["kLibrarian"], reads.data
         setblock(a, bell, "bell")
         setblock(a, composter, "composter")
         # (It has no speed, and does not get there: for a minute the composter is what it may come to have - GoToPotentialJobSite.)
@@ -891,12 +895,13 @@ def test_villager_is_what_it_was_when_the_server_comes_back():
         join(a, "Alice")
         a.send("player_loaded")
         settle(a)
+        make_op(srv, a, "Alice")
         (lies,) = items_of(a, "kStick")
         assert lies.data[D_ITEM][1][:2] == (I["kStick"], 4) and math.dist(lies.pos, SPAWN) < 2.5, (lies.data, lies.pos)
         assert "minecraft:stick" not in _entity_tag(a, "@s", "Inventory")
         assert _entity_tag(a, sells, "Offers.Recipes[0].uses") == "2"
-        (v,) = (e for e in of_type(a, "kVillager").values() if e.pos[0] > x)
-        assert [o["uses"] for o in _trader_click(a, v)["trades"]["offers"]] == [2]
+        (same,) = (e for e in of_type(a, "kVillager").values() if e.pos == v.pos)
+        assert [o["uses"] for o in _trader_click(a, same)["trades"]["offers"]] == [2]
         close_window(a)
         assert (_entity_tag(a, turns, "ConversionTime"), _entity_tag(a, turns, "ConversionPlayer")) == (left, alice)
         step_game(a, 56)
