@@ -1670,6 +1670,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         }
         if (hurting_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotLargeFireball) w.put_byte("ExplosionPower", shot.explosion_power);
+        if (shot.kind == kShotWitherSkull) w.put_byte("dangerous", ents_.dangerous(row));
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity

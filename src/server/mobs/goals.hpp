@@ -114,10 +114,11 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
         if (!of(ents_.type[row]) || !world::intersects(area, box_of(row)) || !in_search(row, area)) return;
-        if (!selector(row) || !can_target(t, row, how)) return;
+        if (!selector(row)) return;
+        // (Farther than one that will do: nobody asks whether it is in sight.)
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         const double d = dx * dx + dy * dy + dz * dz;
-        if (best == -1.0 || d < best) best = d, found = row;
+        if ((best == -1.0 || d < best) && can_target(t, row, how)) best = d, found = row;
     };
     const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
     const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);

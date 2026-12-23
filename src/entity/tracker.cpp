@@ -77,7 +77,7 @@ ALWAYS_INLINE bool is_thrown_item(u32 type) {
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
 ALWAYS_INLINE bool is_hurting(u32 type) {
     return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball || type == entity_type::kFireball ||
-           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge;
+           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge || type == entity_type::kWitherSkull;
 }
 
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
@@ -306,6 +306,7 @@ void Tracker::vanish(u32 player, base::ByteBuf* const* outs) {
         for (u64 w = r[k]; w; w &= w - 1) {
             const u32 e = k * 64 + static_cast<u32>(std::countr_zero(w));
             --sent_[e].viewers;
+            if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[player], s_.slot[e], false});
             write_packet(*outs[player], threshold_, cb::RemoveEntity{s_.net_id(e)});
         }
         r[k] = 0;
@@ -543,6 +544,8 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kWitherSkull) {
+        if (s_.dangerous(e)) mask |= bit_of(ed::wither_skull::kDangerous);
     } else if (hangs(s_.type[e])) {
         if (s_.hung_dir(e) != kDefaultFacing) mask |= bit_of(ed::hanging_entity::kDirection);
         if (is_frame(s_.type[e])) {
@@ -937,6 +940,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kWitherSkull) {
+        if (mask & bit_of(ed::wither_skull::kDangerous))
+            p = cb::put_entity_bool(p, ed::wither_skull::kDangerous, s_.dangerous(e));
         return p;
     }
     if (s_.type[e] == entity_type::kCushion) {
@@ -1351,6 +1359,7 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
     row(w)[e >> 6] |= 1ull << (e & 63);
     ++sent_[e].viewers;
     ++stats_.added;
+    if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[w], s_.slot[e], true});
 }
 
 // The bundle, onto bundles_, for one who is owed these parts of it: without its name, and with stacks that are only what they are
@@ -1418,6 +1427,7 @@ void Tracker::unpair(u32 w, u32 e, base::ByteBuf& out) {
     row(w)[e >> 6] &= ~(1ull << (e & 63));
     --sent_[e].viewers;
     ++stats_.removed;
+    if (UNLIKELY(tells_seen_[s_.type[e]])) sightings_.push_back({s_.slot[w], s_.slot[e], false});
 }
 
 // ChunkMap.isChunkTracked, for a player that still has chunks to be sent: is the chunk the entity

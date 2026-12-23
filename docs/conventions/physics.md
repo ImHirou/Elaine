@@ -67,8 +67,8 @@ nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule
 - **`NoGravity`** goes through `Game::set_no_gravity(row, on)`: a vex's, at the end of each tick. (`FlyingMoveControl`'s is the engine's.)
 - **a bat's rest** is `movers_[slot].body.hangs`, set before its tick and cleared as it lets go; the physics does the rest of `Bat.tick`,
   and one that hangs may come to rest.
-- **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` hands it nobody, until its mind has a head that
-  looks at somebody. The call stands between `living_base` and `living_settle`, where a lead's pull does.
+- **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` (`server/mobs/mob_wither.cpp`) hands it whom its
+  middle head was shown to be after as its last tick ended (`WitherOwn::goes_for`): this tick's is found behind it. The call stands between `living_base` and `living_settle`, where a lead's pull does.
 - **a velocity that a move control writes** - a ghast's drift, a vex's charge, a phantom's circles - is that mob's: it writes
   `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`.
 

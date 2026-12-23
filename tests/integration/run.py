@@ -21009,6 +21009,8 @@ def an_entitys_counters_are_any_int(srv: Server):
         ("hen", f"chicken {x - 9} {y} {z - 3} {{NoAI:1b,Tags:[hen],EggLayTime:-2147483648}}", {"EggLayTime": "2147483647"}),
         # Armadillo.customServerAiStep: "--scuteTime <= 0";
         ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
+        # WitherBoss.customServerAiStep: "getInvulnerableTicks() - 1", for as long as it is above nought;
+        ("gathers", f"wither {x - 12} {y} {z + 6} {{{NO_SPEED},Tags:[gathers],Invul:2147483647}}", {"Invul": "2147483646"}),
         # FallingBlockEntity.tick: "++time", and it is gone past six hundred. Where its `BlockState` is none - StateHolder.codec asks for
         # a block's `id`, not its `Name` - it is sand, and all else it says is read just the same;
         ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647,'
@@ -31930,7 +31932,7 @@ def heads_and_banners(srv: Server):
     assert all(changes.get(p) == AIR for p in ((4, -60, 4), (3, -59, 4), (4, -59, 4), (5, -59, 4), (3, -58, 4), (4, -58, 4),
                                                (5, -58, 4))), changes
     (wither,) = of_type(a, "kWither").values()
-    assert wither.pos == (4.5, -59.45, 4.5), wither.pos
+    assert wither.spawned[0] == (4.5, -59.45, 4.5), wither.spawned        # (it sinks to the ground from there)
 
 
 @test()
@@ -47108,7 +47110,8 @@ def monsters_are_kept():
     bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar bear - is angry at and
     until when - and a snow golem without its pumpkin, an iron golem a player built and whom it is angry at, what a
     parched picked up; of a vindicator that it is Johnny, that it leads, patrols and where to, its raid's wave and that it
-    may join one - and that one is Johnny, or leads, of which a tag said nothing else."""
+    may join one - and that one is Johnny, or leads, of which a tag said nothing else -; of a wither how long it still gathers its
+    strength, and its name on its bar."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -47152,6 +47155,8 @@ def monsters_are_kept():
         # ...and a vindicator, which does not think either: it would be after the golem.
         run_command(a, f'summon vindicator {x} {y} {z + 6} {{NoAI:1b,PersistenceRequired:1b,Johnny:1b,PatrolLeader:1b,Patrolling:1b,'
                        'CanJoinRaid:1b,Wave:3,patrol_target:[I;1,-2,3],Tags:["v"]}')
+        # ...a wither that gathers its strength, and has a bar.
+        run_command(a, f'summon wither {x + 6} {y} {z + 9} {{NoAI:1b,Invul:57,CustomName:"Wilma",Tags:["wi"]}}')
         # ...a parched that picks a sword up: it keeps it, leaves it for certain, and is itself kept.
         run_command(a, f'summon parched {x + 6} {y} {z + 3} {{{NO_SPEED},CanPickUpLoot:1b,Tags:["u"]}}')
         run_command(a, f'summon item {x + 7} {y} {z + 3} {{Item:{{id:"minecraft:iron_sword",count:1}},PickupDelay:0s}}')
@@ -47215,6 +47220,7 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=i,limit=1]", "anger_end_time") == golem_until
         assert [_entity_tag(c, "@e[tag=v,limit=1]", key) for key in (
             "Johnny", "PatrolLeader", "Patrolling", "CanJoinRaid", "Wave", "patrol_target")] == ["1b", "1b", "1b", "1b", "3", "[I; 1, -2, 3]"]
+        assert _entity_tag(c, "@e[tag=wi,limit=1]", "Invul") == "57" and [plain_text(b["name"]) for b in c.bars.values()] == ["Wilma"], c.bars
         assert [_entity_tag(c, "@e[tag=u,limit=1]", key) for key in
                 ("equipment.mainhand.id", "drop_chances.mainhand", "PersistenceRequired", "CanPickUpLoot")] == \
             ['"minecraft:iron_sword"', "2.0f", "1b", "1b"]
@@ -47355,6 +47361,7 @@ OWN_KEYS = {
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
     "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
+    "wither": {"Invul": "200"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
 # powder snow, is -1 of one that is not.

@@ -136,7 +136,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
             // LivingEntity.class, and "target.attackable()": all of them but an armor stand (ArmorStand.attackable).
             found = g.nearest_where(
                 t, [](u32 type) { return entity_type::kInfo[type].living && type != entity_type::kArmorStand; }, area, how,
-                t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+                t.self.x, t.self.eye_y(), t.self.z, [&](u32 who) { return target_selected(t, row, who); });
         } else {
             found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
                                  [&](u32 other) { return target_selected(t, row, other); });
