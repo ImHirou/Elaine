@@ -628,7 +628,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
             }
         }
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
+        // (Entity.baseTick, updateSwimming: by what it wanted before it thinks - of one that has thought at rest that is asked
+        // there.)
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
+            mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);

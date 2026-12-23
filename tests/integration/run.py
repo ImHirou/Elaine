@@ -36804,6 +36804,51 @@ def a_mob_is_heard_to_swim(srv: Server):
 
 
 @test()
+def who_breathes_water_gasps_out_of_it(srv: Server):
+    """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
+    gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
+    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    axolotl's (isInWaterOrRain), nobody else's."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    who = {}
+    for i, (kind, ai) in enumerate((("nautilus", ""), ("nautilus", "NoAI:1b,"), ("axolotl", ""), ("axolotl", "NoAI:1b,"), ("cod", ""), ("cod", "NoAI:1b,"))):
+        tag = f"{kind}{'_still' if ai else ''}"
+        who[tag] = _mob(a, "k" + kind.capitalize(), f'summon {kind} {x + 4 + 4 * (i // 2)} {y} {z + 4 * (i % 2)} '
+                        f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
+    air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
+    health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
+    still = {"nautilus_still": -18, "axolotl_still": -18}
+    had, hits = health(), len(a.damage_events)
+    step_game(a, 1)
+    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    step_game(a, 1)
+    assert air() == {tag: 0 for tag in who} | still, air()
+    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
+    assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
+        (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
+    step_game(a, 1)
+    assert air() == {tag: -1 for tag in who} | still, air()
+    # ---- into the water: about each of the two that dry out
+    for tag in ("nautilus", "axolotl"):
+        px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
+        run_command(a, f"fill {px - 1} -60 {pz - 1} {px + 1} -60 {pz + 1} water")
+    step_game(a, 1)
+    got = air()
+    assert (got["nautilus"], got["axolotl"]) == (300, 6000), got
+    # ---- the rain, once it has come (Level.isRaining: more than a fifth of it, at a hundredth a tick)
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "weather rain 1d")
+    step_game(a, 40)
+    for i, kind in enumerate(("nautilus", "axolotl")):
+        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+    step_game(a, 3)
+    got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
+    assert got == ["97s", "6000s"], got
+
+
+@test()
 def what_hurts_a_mob_is_heard_before_it_steps(srv: Server):
     """A mob's tick in the order it is heard in. First what its base tick does to it - here the last of that, a point of
     poison (LivingEntity.tickEffects) -, then the step its move ends with (Entity.move). Then what the blocks do, and the

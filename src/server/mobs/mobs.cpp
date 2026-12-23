@@ -542,6 +542,13 @@ bool Game::think_at_rest(u32 slot) {
         const PoseSize size = size_of(at);
         phys::resize(own, size.width, size.height, size.eyes);
     }
+    // Entity.baseTick goes by whether it wants to swim before it thinks (Drowned.updateSwimming): asked here, and by tick_living
+    // no more. One that wants another thing than when it was last asked has a tick in full, which shows it.
+    if (UNLIKELY(kind->water_travel == gp::kWaterSwims)) {
+        phys::Body& body = movers_[slot].body;
+        const bool wants = !no_ai(at) && wants_to_swim(at, m);
+        if (wants != body.wants_to_swim) body.wants_to_swim = wants, wake(slot);
+    }
     ambient_sound(at, m);
     MobTick t = tick_of(slot, at, m, *kind);
     const float yaw = t.self.yaw;
